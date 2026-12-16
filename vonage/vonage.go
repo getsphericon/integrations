@@ -1,0 +1,151 @@
+// Package vonage implements outbound SMS using the Vonage Messages API.
+package vonage
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+const (
+	ID              = "vonage"
+	defaultEndpoint = "https://api.nexmo.com/v1/messages"
+)
+
+var messageID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+type Adapter struct {
+	client   http.Client
+	endpoint string
+}
+
+// New creates an SMS adapter. The endpoint is a full Messages API URL. An empty
+// endpoint uses the production URL. Overrides support controlled fixtures.
+func New(client *http.Client, endpoint string) *Adapter {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if endpoint == "" {
+		endpoint = defaultEndpoint
+	}
+	config := *client
+	config.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &Adapter{client: config, endpoint: endpoint}
+}
+
+func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
+	return &integrationv1.ProviderManifest{
+		ProviderId:       ID,
+		DisplayName:      "Vonage",
+		Capabilities:     []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
+		SettingsVersion:  1,
+		DocumentationUrl: "https://developer.vonage.com/en/api/messages",
+	}
+}
+
+func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if sms.GetApiKey() == "" || sms.GetApiSecret() == "" || sms.GetFrom() == "" || sms.GetTo() == "" || sms.GetBody() == "" {
+		return refused("missing_settings", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+
+	payload, err := json.Marshal(outboundSMS{
+		To:          strings.TrimPrefix(sms.GetTo(), "+"),
+		From:        strings.TrimPrefix(sms.GetFrom(), "+"),
+		Text:        sms.GetBody(),
+		Channel:     "sms",
+		MessageType: "text",
+	})
+	if err != nil {
+		return refused("invalid_message", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return refused("invalid_endpoint", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	request.SetBasicAuth(sms.GetApiKey(), sms.GetApiSecret())
+
+	response, err := a.client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return unconfirmed("provider_transport"), nil
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusAccepted {
+		return classifyStatus(response.StatusCode), nil
+	}
+
+	const maxResponseBytes = 16 << 10
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return unconfirmed("provider_transport"), nil
+	}
+	var result struct {
+		MessageID string `json:"message_uuid"`
+	}
+	if len(body) > maxResponseBytes || json.Unmarshal(body, &result) != nil || !messageID.MatchString(result.MessageID) {
+		return unconfirmed("invalid_provider_response"), nil
+	}
+	return &integrationv1.SendSMSResponse{
+		Outcome:   integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED,
+		MessageId: result.MessageID,
+	}, nil
+}
+
+type outboundSMS struct {
+	To          string `json:"to"`
+	From        string `json:"from"`
+	Text        string `json:"text"`
+	Channel     string `json:"channel"`
+	MessageType string `json:"message_type"`
+}
+
+func classifyStatus(status int) *integrationv1.SendSMSResponse {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return refused("invalid_message", integrationv1.FailureKind_FAILURE_KIND_VALIDATION)
+	case http.StatusUnauthorized:
+		return refused("unauthorized", integrationv1.FailureKind_FAILURE_KIND_AUTHENTICATION)
+	case http.StatusPaymentRequired:
+		return refused("quota_exhausted", integrationv1.FailureKind_FAILURE_KIND_QUOTA)
+	case http.StatusForbidden:
+		return refused("forbidden", integrationv1.FailureKind_FAILURE_KIND_PERMISSION)
+	case http.StatusTooManyRequests:
+		return refused("rate_limited", integrationv1.FailureKind_FAILURE_KIND_THROTTLED)
+	default:
+		return unconfirmed("unexpected_provider_status")
+	}
+}
+
+func refused(code string, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {
+	return &integrationv1.SendSMSResponse{
+		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
+		Code:        code,
+		FailureKind: kind,
+	}
+}
+
+func unconfirmed(code string) *integrationv1.SendSMSResponse {
+	return &integrationv1.SendSMSResponse{
+		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
+		Code:        code,
+		FailureKind: integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+	}
+}

@@ -1,0 +1,40 @@
+//go:build live
+
+package integrations_test
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/getsphericon/integrations"
+	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/vonage"
+)
+
+func TestLiveVonageSMS(t *testing.T) {
+	key, secret := os.Getenv("VONAGE_API_KEY"), os.Getenv("VONAGE_API_SECRET")
+	from, to := os.Getenv("VONAGE_SMS_FROM"), os.Getenv("VONAGE_SMS_TO")
+	if key == "" || secret == "" || from == "" || to == "" {
+		t.Skip("set VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_SMS_FROM and VONAGE_SMS_TO for the live test")
+	}
+
+	registry := integrations.NewRegistry()
+	if err := registry.Register(vonage.New(nil, "")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	result, err := registry.SendSMS(ctx, &integrationv1.SendSMSRequest{
+		ProviderId: vonage.ID,
+		ApiKey:     key,
+		ApiSecret:  secret,
+		From:       from,
+		To:         to,
+		Body:       "Sphericon SMS integration test",
+	})
+	if err != nil || result.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || result.GetMessageId() == "" {
+		t.Fatalf("SMS acceptance failed with outcome %s and code %q: %v", result.GetOutcome(), result.GetCode(), err)
+	}
+}
