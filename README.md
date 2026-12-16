@@ -88,12 +88,17 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST and stops at redirects.
 
+After CI pushes the first container image, open the integrations package settings on GitHub and
+change its visibility to **Public** so operators can pull it anonymously.
+[GitHub package visibility settings](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
 ## RPC compatibility
 
 The Go module tag, RPC package version and provider settings versions evolve independently.
 Within a major RPC version, releases preserve the wire contract and generated client API. Add fields
 using new numbers and allow peers that predate a field to omit or ignore it. CI checks the schema against
-the preceding release and exercises catalog and sends in both directions across that release boundary.
+the latest stable module release and exercises catalog and sends in both directions across that
+release boundary.
 For the first release, the original v1 contract serves as the baseline.
 
 When introducing a new major RPC version, publish it under a new Protobuf package and serve both majors
