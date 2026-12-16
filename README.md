@@ -34,7 +34,26 @@ result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
 
 ## Standalone use
 
-Register the same providers in a server process. Given a listener and a `*tls.Config` with a server
+A release tag versions both the Go module and the Linux `amd64` and `arm64` container image.
+Developers can choose a version with `go get github.com/getsphericon/integrations@v0.1.0`.
+Operators can run the matching `ghcr.io/getsphericon/integrations:v0.1.0` image or install
+`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.1.0`.
+
+```sh
+docker run --rm --stop-timeout 25 -p 127.0.0.1:8443:8443 \
+  --mount type=bind,source="$PWD/tls",target=/tls,readonly \
+  ghcr.io/getsphericon/integrations:v0.1.0 \
+  -tls-cert /tls/server.pem -tls-key /tls/server-key.pem -client-ca /tls/client-ca.pem
+```
+
+The daemon defaults to `:8443` and requires a server certificate chain, private key and client CA bundle.
+Give the container's UID `65532` read access to the mounted files. Use a server certificate with a DNS
+name or IP address that matches the client's target and issue each authorized client a client-authentication
+certificate from the configured CA. Keep the listener on a trusted operator network. Set `-listen` to use a
+different address. The `-vonage-endpoint` override supports controlled fixtures. Leave it unset to use the
+production endpoint.
+
+To host the service in your own Go server, register the same providers with a `*tls.Config` with a server
 certificate, a client CA and `ClientAuth: tls.RequireAndVerifyClientCert`, register the reusable
 service and serve it.
 
@@ -68,6 +87,18 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
 
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST and stops at redirects.
+
+## RPC compatibility
+
+The Go module tag, RPC package version and provider settings versions evolve independently.
+Within a major RPC version, releases preserve the wire contract and generated client API. Add fields
+using new numbers and allow peers that predate a field to omit or ignore it. CI checks the schema against
+the preceding release and exercises catalog and sends in both directions across that release boundary.
+For the first release, the original v1 contract serves as the baseline.
+
+When introducing a new major RPC version, publish it under a new Protobuf package and serve both majors
+for at least two minor releases and 90 days after the new major ships. Support the previous major's clients
+throughout that overlap. Announce the retirement release and migration instructions before removing its service.
 
 ## Tests
 
