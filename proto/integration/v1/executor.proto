@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package integration.v1;
+
+option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
+
+service ExecutorService {
+  rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
+  rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
+}
+
+message ListProvidersRequest {}
+
+message ListProvidersResponse {
+  repeated ProviderManifest providers = 1;
+}
+
+message ProviderManifest {
+  string provider_id = 1;
+  string display_name = 2;
+  repeated Capability capabilities = 3;
+  // Accounts and senders record this independently of the RPC version.
+  uint32 settings_version = 4;
+  string documentation_url = 5;
+}
+
+enum Capability {
+  CAPABILITY_UNSPECIFIED = 0;
+  CAPABILITY_SMS_SEND = 1;
+}
+
+message SendSMSRequest {
+  string provider_id = 1;
+  string api_key = 2;
+  string api_secret = 3;
+  string from = 4;
+  string to = 5;
+  string body = 6;
+}
+
+message SendSMSResponse {
+  SendOutcome outcome = 1;
+  // Set on acceptance. Acceptance does not establish delivery.
+  string message_id = 2;
+  // Bounded, safe diagnostic code. Never an upstream response body.
+  string code = 3;
+  FailureKind failure_kind = 4;
+}
+
+enum SendOutcome {
+  SEND_OUTCOME_UNSPECIFIED = 0;
+  SEND_OUTCOME_ACCEPTED = 1;
+  SEND_OUTCOME_REFUSED = 2;
+  SEND_OUTCOME_UNCONFIRMED = 3;
+}
+
+enum FailureKind {
+  FAILURE_KIND_UNSPECIFIED = 0;
+  FAILURE_KIND_VALIDATION = 1;
+  FAILURE_KIND_AUTHENTICATION = 2;
+  FAILURE_KIND_PERMISSION = 3;
+  FAILURE_KIND_THROTTLED = 4;
+  FAILURE_KIND_QUOTA = 5;
+  FAILURE_KIND_UNSUPPORTED = 6;
+  FAILURE_KIND_AMBIGUOUS = 7;
+}
