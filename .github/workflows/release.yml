@@ -25,19 +25,7 @@ jobs:
       - name: Select a compatibility baseline
         shell: bash
         run: |
-          exclude=()
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
-              echo "Expected a Go module version tag" >&2
-              exit 1
-            fi
-            exclude=(--exclude "$GITHUB_REF_NAME")
-          fi
-          if ! ref=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${exclude[@]}"); then
-            # The initial release is checked against the first committed v1 contract.
-            ref=$(git log --diff-filter=A --format=%H -- proto/integration/v1/executor.proto | tail -n 1)
-          fi
-          git rev-parse --verify "$ref^{commit}" > "$RUNNER_TEMP/contract-baseline"
+          bash .github/scripts/contract-baseline.sh > "$RUNNER_TEMP/contract-baseline"
       - run: bash .github/scripts/check-contract.sh "$(cat "$RUNNER_TEMP/contract-baseline")"
       - run: go test ./...
       - run: bash .github/scripts/check-skew.sh "$(cat "$RUNNER_TEMP/contract-baseline")"

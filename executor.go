@@ -9,12 +9,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
 
 const sendTimeout = 15 * time.Second
+
+var errExecutorOperation = errors.New("executor operation failed")
 
 // Executor is the common entry point for discovery and delivery. A SendSMS
 // error leaves acceptance unknown. The caller must not retry that message.
@@ -83,6 +86,9 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if refusal := refuseInvalidSMSUTF8(req); refusal != nil {
+		return refusal, nil
+	}
 	r.mu.RLock()
 	provider, exists := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
@@ -93,5 +99,32 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 			FailureKind: integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED,
 		}, nil
 	}
-	return provider.provider.SendSMS(ctx, req)
+	response, err := provider.provider.SendSMS(ctx, req)
+	switch {
+	case err == nil:
+		return response, nil
+	case errors.Is(err, context.Canceled):
+		return nil, context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return nil, context.DeadlineExceeded
+	default:
+		return nil, errExecutorOperation
+	}
+}
+
+// Protobuf strings must be UTF-8. Apply the same refusal in the registry and
+// remote client before the request reaches either the provider or gRPC codec.
+func refuseInvalidSMSUTF8(req *integrationv1.SendSMSRequest) *integrationv1.SendSMSResponse {
+	for _, field := range [...]string{
+		req.GetProviderId(), req.GetApiKey(), req.GetApiSecret(), req.GetFrom(), req.GetTo(), req.GetBody(),
+	} {
+		if !utf8.ValidString(field) {
+			return &integrationv1.SendSMSResponse{
+				Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
+				Code:        "invalid_utf8",
+				FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
+			}
+		}
+	}
+	return nil
 }

@@ -35,6 +35,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 		endpoint = defaultEndpoint
 	}
 	config := *client
+	// A redirect can replay the SMS POST or expose credentials to another endpoint.
 	config.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -55,8 +56,12 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if sms.GetApiKey() == "" || sms.GetApiSecret() == "" || sms.GetFrom() == "" || sms.GetTo() == "" || sms.GetBody() == "" {
+	if sms.GetApiKey() == "" || sms.GetApiSecret() == "" || sms.GetFrom() == "" {
 		return refused("missing_settings", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+
+	if sms.GetTo() == "" || sms.GetBody() == "" {
+		return refused("missing_send_input", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
 	payload, err := json.Marshal(outboundSMS{
@@ -79,10 +84,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 
 	response, err := a.client.Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return unconfirmed("provider_transport"), nil
+		return transportFailure(ctx)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusAccepted {
@@ -92,10 +94,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	const maxResponseBytes = 16 << 10
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return unconfirmed("provider_transport"), nil
+		return transportFailure(ctx)
 	}
 	var result struct {
 		MessageID string `json:"message_uuid"`
@@ -115,6 +114,13 @@ type outboundSMS struct {
 	Text        string `json:"text"`
 	Channel     string `json:"channel"`
 	MessageType string `json:"message_type"`
+}
+
+func transportFailure(ctx context.Context) (*integrationv1.SendSMSResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return unconfirmed("provider_transport"), nil
 }
 
 func classifyStatus(status int) *integrationv1.SendSMSResponse {

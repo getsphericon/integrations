@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,6 +86,126 @@ func TestExecutorClassifiesProviderOutcomes(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestExecutorRefusesInvalidUTF8BeforeDispatch(t *testing.T) {
+	var attempts atomic.Int32
+	withExecutors(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}), func(t *testing.T, executor integrations.Executor) {
+		for _, field := range []struct {
+			name string
+			set  func(*integrationv1.SendSMSRequest, string)
+		}{
+			{"provider_id", func(req *integrationv1.SendSMSRequest, value string) { req.ProviderId = value }},
+			{"api_key", func(req *integrationv1.SendSMSRequest, value string) { req.ApiKey = value }},
+			{"api_secret", func(req *integrationv1.SendSMSRequest, value string) { req.ApiSecret = value }},
+			{"from", func(req *integrationv1.SendSMSRequest, value string) { req.From = value }},
+			{"to", func(req *integrationv1.SendSMSRequest, value string) { req.To = value }},
+			{"body", func(req *integrationv1.SendSMSRequest, value string) { req.Body = value }},
+		} {
+			t.Run(field.name, func(t *testing.T) {
+				req := testRequest()
+				field.set(req, string([]byte{0xff}))
+				response, err := executor.SendSMS(t.Context(), req)
+				if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
+					response.GetCode() != "invalid_utf8" {
+					t.Fatalf("expected invalid_utf8 refusal, got %v, %v", response, err)
+				}
+			})
+		}
+	})
+	if got := attempts.Load(); got != 0 {
+		t.Fatalf("invalid requests reached the provider %d times", got)
+	}
+}
+
+func TestExecutorDistinguishesMissingSettingsFromMissingInput(t *testing.T) {
+	var attempts atomic.Int32
+	withExecutors(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}), func(t *testing.T, executor integrations.Executor) {
+		for _, tc := range []struct {
+			name  string
+			clear func(*integrationv1.SendSMSRequest)
+			code  string
+		}{
+			{"api_key", func(req *integrationv1.SendSMSRequest) { req.ApiKey = "" }, "missing_settings"},
+			{"api_secret", func(req *integrationv1.SendSMSRequest) { req.ApiSecret = "" }, "missing_settings"},
+			{"from", func(req *integrationv1.SendSMSRequest) { req.From = "" }, "missing_settings"},
+			{"to", func(req *integrationv1.SendSMSRequest) { req.To = "" }, "missing_send_input"},
+			{"body", func(req *integrationv1.SendSMSRequest) { req.Body = "" }, "missing_send_input"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := testRequest()
+				tc.clear(req)
+				response, err := executor.SendSMS(t.Context(), req)
+				if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
+					response.GetCode() != tc.code {
+					t.Fatalf("expected %s refusal, got %v, %v", tc.code, response, err)
+				}
+			})
+		}
+	})
+	if got := attempts.Load(); got != 0 {
+		t.Fatalf("incomplete requests reached the provider %d times", got)
+	}
+}
+
+func TestExecutorRedactsProviderErrors(t *testing.T) {
+	const privateDetail = "private provider detail"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"generic", errors.New(privateDetail), nil},
+		{"canceled", fmt.Errorf("%s: %w", privateDetail, context.Canceled), context.Canceled},
+		{"deadline", fmt.Errorf("%s: %w", privateDetail, context.DeadlineExceeded), context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := integrations.NewRegistry()
+			if err := registry.Register(failingSMSProvider{err: tc.err}); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []struct {
+				name     string
+				executor integrations.Executor
+			}{
+				{"embedded", registry},
+				{"grpc", newRemoteFixture(t, registry)},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					req := testRequest()
+					req.ProviderId = "test-provider"
+					response, err := mode.executor.SendSMS(t.Context(), req)
+					if response != nil || err == nil || strings.Contains(err.Error(), privateDetail) ||
+						errors.Is(err, tc.err) || (tc.want != nil && !errors.Is(err, tc.want)) {
+						t.Fatalf("expected a redacted provider error, got %v, %v", response, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+type failingSMSProvider struct {
+	err error
+}
+
+func (failingSMSProvider) Manifest() *integrationv1.ProviderManifest {
+	return &integrationv1.ProviderManifest{
+		ProviderId: "test-provider", DisplayName: "Test Provider", SettingsVersion: 1,
+		Capabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
+	}
+}
+
+func (provider failingSMSProvider) SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
+	return nil, provider.err
 }
 
 func TestExecutorDoesNotReplayWhenProviderResponseIsLost(t *testing.T) {

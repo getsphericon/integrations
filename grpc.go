@@ -31,6 +31,12 @@ func (r *remote) ListProviders(ctx context.Context) ([]*integrationv1.ProviderMa
 func (r *remote) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if refusal := refuseInvalidSMSUTF8(req); refusal != nil {
+		return refusal, nil
+	}
 	if req == nil {
 		req = &integrationv1.SendSMSRequest{}
 	}
@@ -88,5 +94,5 @@ func serverError(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, context.DeadlineExceeded.Error())
 	}
-	return status.Error(codes.Internal, "executor operation failed")
+	return status.Error(codes.Internal, errExecutorOperation.Error())
 }
