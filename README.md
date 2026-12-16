@@ -118,3 +118,15 @@ one real test SMS to a number you control, set `VONAGE_API_KEY`, `VONAGE_API_SEC
 `go test -tags live . -run '^TestLiveVonageSMS$' -count=1`. [Vonage Messages API Sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
 
 Licensed under the [Elastic License 2.0](LICENSE).
+
+## Vonage delivery callbacks
+
+Enable signed Messages API webhooks on the account and copy its signature secret into the caller's
+credential store. A send can pass the caller's public route URL in `delivery_callback_url`. Vonage
+uses it for that message's v1 status updates. [Vonage Messages API](https://developer.vonage.com/en/api/messages)
+
+Receive the HTTP request in the caller and pass the original URL, method, headers and bytes to
+`CallbackExecutor.VerifyCallback` with the account's `api_key` and `signature_secret`. The adapter
+verifies the JWT and payload hash and returns normalized SMS delivery notices. The caller persists
+verified facts, correlates each notice to the sender and provider message ID, and answers the
+provider. A remote executor serves this operation over the existing authenticated gRPC connection.

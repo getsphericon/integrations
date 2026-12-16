@@ -100,15 +100,19 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 		}, nil
 	}
 	response, err := provider.provider.SendSMS(ctx, req)
+	return response, safeOperationError(err)
+}
+
+func safeOperationError(err error) error {
 	switch {
 	case err == nil:
-		return response, nil
+		return nil
 	case errors.Is(err, context.Canceled):
-		return nil, context.Canceled
+		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
-		return nil, context.DeadlineExceeded
+		return context.DeadlineExceeded
 	default:
-		return nil, errExecutorOperation
+		return errExecutorOperation
 	}
 }
 
@@ -116,7 +120,7 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 // remote client before the request reaches either the provider or gRPC codec.
 func refuseInvalidSMSUTF8(req *integrationv1.SendSMSRequest) *integrationv1.SendSMSResponse {
 	for _, field := range [...]string{
-		req.GetProviderId(), req.GetApiKey(), req.GetApiSecret(), req.GetFrom(), req.GetTo(), req.GetBody(),
+		req.GetProviderId(), req.GetApiKey(), req.GetApiSecret(), req.GetFrom(), req.GetTo(), req.GetBody(), req.GetDeliveryCallbackUrl(),
 	} {
 		if !utf8.ValidString(field) {
 			return &integrationv1.SendSMSResponse{

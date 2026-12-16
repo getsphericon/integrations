@@ -7,6 +7,7 @@ option go_package = "github.com/getsphericon/integrations/gen/integration/v1;int
 service ExecutorService {
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
+  rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
 message ListProvidersRequest {}
@@ -36,6 +37,7 @@ message ProviderManifest {
 enum Capability {
   CAPABILITY_UNSPECIFIED = 0;
   CAPABILITY_SMS_SEND = 1;
+  CAPABILITY_DELIVERY_CALLBACK = 2;
 }
 
 enum Maturity {
@@ -62,6 +64,7 @@ message SendSMSRequest {
   string from = 4;
   string to = 5;
   string body = 6;
+  string delivery_callback_url = 7;
 }
 
 message SendSMSResponse {
@@ -89,4 +92,53 @@ enum FailureKind {
   FAILURE_KIND_QUOTA = 5;
   FAILURE_KIND_UNSUPPORTED = 6;
   FAILURE_KIND_AMBIGUOUS = 7;
+}
+
+message VerifyCallbackRequest {
+  string provider_id = 1;
+  // Only the credentials needed to verify the callback.
+  map<string, string> credentials = 2;
+  string url = 3;
+  string method = 4;
+  repeated CallbackHeader headers = 5;
+  bytes body = 6;
+}
+
+message CallbackHeader {
+  string name = 1;
+  repeated bytes values = 2;
+}
+
+message VerifyCallbackResponse {
+  CallbackOutcome outcome = 1;
+  repeated DeliveryNotice notices = 2;
+  // A byte-for-byte response to a verification challenge.
+  // Mutually exclusive with normalized facts.
+  CallbackChallenge challenge = 3;
+}
+
+enum CallbackOutcome {
+  CALLBACK_OUTCOME_UNSPECIFIED = 0;
+  CALLBACK_OUTCOME_VERIFIED = 1;
+  CALLBACK_OUTCOME_UNAUTHENTIC = 2;
+  CALLBACK_OUTCOME_MALFORMED = 3;
+  CALLBACK_OUTCOME_UNSUPPORTED = 4;
+}
+
+message CallbackChallenge {
+  bytes body = 1;
+  string content_type = 2;
+}
+
+message DeliveryNotice {
+  // Stable across retries and scoped to the provider account.
+  string event_id = 1;
+  string message_id = 2;
+  DeliveryStatus status = 3;
+}
+
+enum DeliveryStatus {
+  DELIVERY_STATUS_UNSPECIFIED = 0;
+  DELIVERY_STATUS_DELIVERED = 1;
+  DELIVERY_STATUS_UNDELIVERED = 2;
 }

@@ -46,7 +46,7 @@ func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
 		ProviderId:           ID,
 		DisplayName:          "Vonage",
-		Capabilities:         []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
+		Capabilities:         []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		SettingsVersion:      1,
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/vonage",
 		Description:          "Send SMS with your Vonage account.",
@@ -68,13 +68,18 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 		return refused("missing_send_input", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
-	payload, err := json.Marshal(outboundSMS{
+	message := outboundSMS{
 		To:          strings.TrimPrefix(sms.GetTo(), "+"),
 		From:        strings.TrimPrefix(sms.GetFrom(), "+"),
 		Text:        sms.GetBody(),
 		Channel:     "sms",
 		MessageType: "text",
-	})
+	}
+	if hook := sms.GetDeliveryCallbackUrl(); hook != "" {
+		message.WebhookURL = hook
+		message.WebhookVersion = "v1"
+	}
+	payload, err := json.Marshal(message)
 	if err != nil {
 		return refused("invalid_message", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
@@ -113,11 +118,13 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 }
 
 type outboundSMS struct {
-	To          string `json:"to"`
-	From        string `json:"from"`
-	Text        string `json:"text"`
-	Channel     string `json:"channel"`
-	MessageType string `json:"message_type"`
+	To             string `json:"to"`
+	From           string `json:"from"`
+	Text           string `json:"text"`
+	Channel        string `json:"channel"`
+	MessageType    string `json:"message_type"`
+	WebhookURL     string `json:"webhook_url,omitempty"`
+	WebhookVersion string `json:"webhook_version,omitempty"`
 }
 
 func transportFailure(ctx context.Context) (*integrationv1.SendSMSResponse, error) {

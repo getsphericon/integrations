@@ -24,8 +24,9 @@ const (
 type Capability int32
 
 const (
-	Capability_CAPABILITY_UNSPECIFIED Capability = 0
-	Capability_CAPABILITY_SMS_SEND    Capability = 1
+	Capability_CAPABILITY_UNSPECIFIED       Capability = 0
+	Capability_CAPABILITY_SMS_SEND          Capability = 1
+	Capability_CAPABILITY_DELIVERY_CALLBACK Capability = 2
 )
 
 // Enum value maps for Capability.
@@ -33,10 +34,12 @@ var (
 	Capability_name = map[int32]string{
 		0: "CAPABILITY_UNSPECIFIED",
 		1: "CAPABILITY_SMS_SEND",
+		2: "CAPABILITY_DELIVERY_CALLBACK",
 	}
 	Capability_value = map[string]int32{
-		"CAPABILITY_UNSPECIFIED": 0,
-		"CAPABILITY_SMS_SEND":    1,
+		"CAPABILITY_UNSPECIFIED":       0,
+		"CAPABILITY_SMS_SEND":          1,
+		"CAPABILITY_DELIVERY_CALLBACK": 2,
 	}
 )
 
@@ -296,6 +299,110 @@ func (FailureKind) EnumDescriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{4}
 }
 
+type CallbackOutcome int32
+
+const (
+	CallbackOutcome_CALLBACK_OUTCOME_UNSPECIFIED CallbackOutcome = 0
+	CallbackOutcome_CALLBACK_OUTCOME_VERIFIED    CallbackOutcome = 1
+	CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC CallbackOutcome = 2
+	CallbackOutcome_CALLBACK_OUTCOME_MALFORMED   CallbackOutcome = 3
+	CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED CallbackOutcome = 4
+)
+
+// Enum value maps for CallbackOutcome.
+var (
+	CallbackOutcome_name = map[int32]string{
+		0: "CALLBACK_OUTCOME_UNSPECIFIED",
+		1: "CALLBACK_OUTCOME_VERIFIED",
+		2: "CALLBACK_OUTCOME_UNAUTHENTIC",
+		3: "CALLBACK_OUTCOME_MALFORMED",
+		4: "CALLBACK_OUTCOME_UNSUPPORTED",
+	}
+	CallbackOutcome_value = map[string]int32{
+		"CALLBACK_OUTCOME_UNSPECIFIED": 0,
+		"CALLBACK_OUTCOME_VERIFIED":    1,
+		"CALLBACK_OUTCOME_UNAUTHENTIC": 2,
+		"CALLBACK_OUTCOME_MALFORMED":   3,
+		"CALLBACK_OUTCOME_UNSUPPORTED": 4,
+	}
+)
+
+func (x CallbackOutcome) Enum() *CallbackOutcome {
+	p := new(CallbackOutcome)
+	*p = x
+	return p
+}
+
+func (x CallbackOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CallbackOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[5].Descriptor()
+}
+
+func (CallbackOutcome) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[5]
+}
+
+func (x CallbackOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CallbackOutcome.Descriptor instead.
+func (CallbackOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{5}
+}
+
+type DeliveryStatus int32
+
+const (
+	DeliveryStatus_DELIVERY_STATUS_UNSPECIFIED DeliveryStatus = 0
+	DeliveryStatus_DELIVERY_STATUS_DELIVERED   DeliveryStatus = 1
+	DeliveryStatus_DELIVERY_STATUS_UNDELIVERED DeliveryStatus = 2
+)
+
+// Enum value maps for DeliveryStatus.
+var (
+	DeliveryStatus_name = map[int32]string{
+		0: "DELIVERY_STATUS_UNSPECIFIED",
+		1: "DELIVERY_STATUS_DELIVERED",
+		2: "DELIVERY_STATUS_UNDELIVERED",
+	}
+	DeliveryStatus_value = map[string]int32{
+		"DELIVERY_STATUS_UNSPECIFIED": 0,
+		"DELIVERY_STATUS_DELIVERED":   1,
+		"DELIVERY_STATUS_UNDELIVERED": 2,
+	}
+)
+
+func (x DeliveryStatus) Enum() *DeliveryStatus {
+	p := new(DeliveryStatus)
+	*p = x
+	return p
+}
+
+func (x DeliveryStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DeliveryStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[6].Descriptor()
+}
+
+func (DeliveryStatus) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[6]
+}
+
+func (x DeliveryStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DeliveryStatus.Descriptor instead.
+func (DeliveryStatus) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{6}
+}
+
 type ListProvidersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -505,15 +612,16 @@ func (x *ProviderManifest) GetUseSchemasJson() map[string]string {
 }
 
 type SendSMSRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProviderId    string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	ApiKey        string                 `protobuf:"bytes,2,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	ApiSecret     string                 `protobuf:"bytes,3,opt,name=api_secret,json=apiSecret,proto3" json:"api_secret,omitempty"`
-	From          string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
-	To            string                 `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
-	Body          string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId          string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	ApiKey              string                 `protobuf:"bytes,2,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
+	ApiSecret           string                 `protobuf:"bytes,3,opt,name=api_secret,json=apiSecret,proto3" json:"api_secret,omitempty"`
+	From                string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
+	To                  string                 `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
+	Body                string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
+	DeliveryCallbackUrl string                 `protobuf:"bytes,7,opt,name=delivery_callback_url,json=deliveryCallbackUrl,proto3" json:"delivery_callback_url,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *SendSMSRequest) Reset() {
@@ -588,6 +696,13 @@ func (x *SendSMSRequest) GetBody() string {
 	return ""
 }
 
+func (x *SendSMSRequest) GetDeliveryCallbackUrl() string {
+	if x != nil {
+		return x.DeliveryCallbackUrl
+	}
+	return ""
+}
+
 type SendSMSResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Outcome SendOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=integration.v1.SendOutcome" json:"outcome,omitempty"`
@@ -658,6 +773,318 @@ func (x *SendSMSResponse) GetFailureKind() FailureKind {
 	return FailureKind_FAILURE_KIND_UNSPECIFIED
 }
 
+type VerifyCallbackRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// Only the credentials needed to verify the callback.
+	Credentials   map[string]string `protobuf:"bytes,2,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Url           string            `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	Method        string            `protobuf:"bytes,4,opt,name=method,proto3" json:"method,omitempty"`
+	Headers       []*CallbackHeader `protobuf:"bytes,5,rep,name=headers,proto3" json:"headers,omitempty"`
+	Body          []byte            `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyCallbackRequest) Reset() {
+	*x = VerifyCallbackRequest{}
+	mi := &file_integration_v1_executor_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyCallbackRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyCallbackRequest) ProtoMessage() {}
+
+func (x *VerifyCallbackRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyCallbackRequest.ProtoReflect.Descriptor instead.
+func (*VerifyCallbackRequest) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *VerifyCallbackRequest) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *VerifyCallbackRequest) GetCredentials() map[string]string {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+func (x *VerifyCallbackRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *VerifyCallbackRequest) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *VerifyCallbackRequest) GetHeaders() []*CallbackHeader {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+func (x *VerifyCallbackRequest) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+type CallbackHeader struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Values        [][]byte               `protobuf:"bytes,2,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallbackHeader) Reset() {
+	*x = CallbackHeader{}
+	mi := &file_integration_v1_executor_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallbackHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallbackHeader) ProtoMessage() {}
+
+func (x *CallbackHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallbackHeader.ProtoReflect.Descriptor instead.
+func (*CallbackHeader) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *CallbackHeader) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CallbackHeader) GetValues() [][]byte {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type VerifyCallbackResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Outcome CallbackOutcome        `protobuf:"varint,1,opt,name=outcome,proto3,enum=integration.v1.CallbackOutcome" json:"outcome,omitempty"`
+	Notices []*DeliveryNotice      `protobuf:"bytes,2,rep,name=notices,proto3" json:"notices,omitempty"`
+	// A byte-for-byte response to a verification challenge.
+	// Mutually exclusive with normalized facts.
+	Challenge     *CallbackChallenge `protobuf:"bytes,3,opt,name=challenge,proto3" json:"challenge,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyCallbackResponse) Reset() {
+	*x = VerifyCallbackResponse{}
+	mi := &file_integration_v1_executor_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyCallbackResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyCallbackResponse) ProtoMessage() {}
+
+func (x *VerifyCallbackResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyCallbackResponse.ProtoReflect.Descriptor instead.
+func (*VerifyCallbackResponse) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *VerifyCallbackResponse) GetOutcome() CallbackOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return CallbackOutcome_CALLBACK_OUTCOME_UNSPECIFIED
+}
+
+func (x *VerifyCallbackResponse) GetNotices() []*DeliveryNotice {
+	if x != nil {
+		return x.Notices
+	}
+	return nil
+}
+
+func (x *VerifyCallbackResponse) GetChallenge() *CallbackChallenge {
+	if x != nil {
+		return x.Challenge
+	}
+	return nil
+}
+
+type CallbackChallenge struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Body          []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
+	ContentType   string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallbackChallenge) Reset() {
+	*x = CallbackChallenge{}
+	mi := &file_integration_v1_executor_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallbackChallenge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallbackChallenge) ProtoMessage() {}
+
+func (x *CallbackChallenge) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallbackChallenge.ProtoReflect.Descriptor instead.
+func (*CallbackChallenge) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *CallbackChallenge) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *CallbackChallenge) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+type DeliveryNotice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable across retries and scoped to the provider account.
+	EventId       string         `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	MessageId     string         `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	Status        DeliveryStatus `protobuf:"varint,3,opt,name=status,proto3,enum=integration.v1.DeliveryStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeliveryNotice) Reset() {
+	*x = DeliveryNotice{}
+	mi := &file_integration_v1_executor_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeliveryNotice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeliveryNotice) ProtoMessage() {}
+
+func (x *DeliveryNotice) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeliveryNotice.ProtoReflect.Descriptor instead.
+func (*DeliveryNotice) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DeliveryNotice) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *DeliveryNotice) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *DeliveryNotice) GetStatus() DeliveryStatus {
+	if x != nil {
+		return x.Status
+	}
+	return DeliveryStatus_DELIVERY_STATUS_UNSPECIFIED
+}
+
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
@@ -684,7 +1111,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10use_schemas_json\x18\v \x03(\v24.integration.v1.ProviderManifest.UseSchemasJsonEntryR\x0euseSchemasJson\x1aA\n" +
 	"\x13UseSchemasJsonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd5\x01\n" +
 	"\x0eSendSMSRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x17\n" +
@@ -693,17 +1120,45 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"api_secret\x18\x03 \x01(\tR\tapiSecret\x12\x12\n" +
 	"\x04from\x18\x04 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x05 \x01(\tR\x02to\x12\x12\n" +
-	"\x04body\x18\x06 \x01(\tR\x04body\"\xbb\x01\n" +
+	"\x04body\x18\x06 \x01(\tR\x04body\x122\n" +
+	"\x15delivery_callback_url\x18\a \x01(\tR\x13deliveryCallbackUrl\"\xbb\x01\n" +
 	"\x0fSendSMSResponse\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.integration.v1.SendOutcomeR\aoutcome\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x12\n" +
 	"\x04code\x18\x03 \x01(\tR\x04code\x12>\n" +
-	"\ffailure_kind\x18\x04 \x01(\x0e2\x1b.integration.v1.FailureKindR\vfailureKind*A\n" +
+	"\ffailure_kind\x18\x04 \x01(\x0e2\x1b.integration.v1.FailureKindR\vfailureKind\"\xca\x02\n" +
+	"\x15VerifyCallbackRequest\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12X\n" +
+	"\vcredentials\x18\x02 \x03(\v26.integration.v1.VerifyCallbackRequest.CredentialsEntryR\vcredentials\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\x12\x16\n" +
+	"\x06method\x18\x04 \x01(\tR\x06method\x128\n" +
+	"\aheaders\x18\x05 \x03(\v2\x1e.integration.v1.CallbackHeaderR\aheaders\x12\x12\n" +
+	"\x04body\x18\x06 \x01(\fR\x04body\x1a>\n" +
+	"\x10CredentialsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +
+	"\x0eCallbackHeader\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06values\x18\x02 \x03(\fR\x06values\"\xce\x01\n" +
+	"\x16VerifyCallbackResponse\x129\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x1f.integration.v1.CallbackOutcomeR\aoutcome\x128\n" +
+	"\anotices\x18\x02 \x03(\v2\x1e.integration.v1.DeliveryNoticeR\anotices\x12?\n" +
+	"\tchallenge\x18\x03 \x01(\v2!.integration.v1.CallbackChallengeR\tchallenge\"J\n" +
+	"\x11CallbackChallenge\x12\x12\n" +
+	"\x04body\x18\x01 \x01(\fR\x04body\x12!\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\"\x82\x01\n" +
+	"\x0eDeliveryNotice\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x126\n" +
+	"\x06status\x18\x03 \x01(\x0e2\x1e.integration.v1.DeliveryStatusR\x06status*c\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
-	"\x13CAPABILITY_SMS_SEND\x10\x01*\x80\x01\n" +
+	"\x13CAPABILITY_SMS_SEND\x10\x01\x12 \n" +
+	"\x1cCAPABILITY_DELIVERY_CALLBACK\x10\x02*\x80\x01\n" +
 	"\bMaturity\x12\x18\n" +
 	"\x14MATURITY_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fMATURITY_STABLE\x10\x01\x12\x11\n" +
@@ -730,10 +1185,21 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x16FAILURE_KIND_THROTTLED\x10\x04\x12\x16\n" +
 	"\x12FAILURE_KIND_QUOTA\x10\x05\x12\x1c\n" +
 	"\x18FAILURE_KIND_UNSUPPORTED\x10\x06\x12\x1a\n" +
-	"\x16FAILURE_KIND_AMBIGUOUS\x10\a2\xbb\x01\n" +
+	"\x16FAILURE_KIND_AMBIGUOUS\x10\a*\xb6\x01\n" +
+	"\x0fCallbackOutcome\x12 \n" +
+	"\x1cCALLBACK_OUTCOME_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19CALLBACK_OUTCOME_VERIFIED\x10\x01\x12 \n" +
+	"\x1cCALLBACK_OUTCOME_UNAUTHENTIC\x10\x02\x12\x1e\n" +
+	"\x1aCALLBACK_OUTCOME_MALFORMED\x10\x03\x12 \n" +
+	"\x1cCALLBACK_OUTCOME_UNSUPPORTED\x10\x04*q\n" +
+	"\x0eDeliveryStatus\x12\x1f\n" +
+	"\x1bDELIVERY_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19DELIVERY_STATUS_DELIVERED\x10\x01\x12\x1f\n" +
+	"\x1bDELIVERY_STATUS_UNDELIVERED\x10\x022\x9c\x02\n" +
 	"\x0fExecutorService\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12J\n" +
-	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponseBGZEgithub.com/getsphericon/integrations/gen/integration/v1;integrationv1b\x06proto3"
+	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12_\n" +
+	"\x0eVerifyCallback\x12%.integration.v1.VerifyCallbackRequest\x1a&.integration.v1.VerifyCallbackResponseBGZEgithub.com/getsphericon/integrations/gen/integration/v1;integrationv1b\x06proto3"
 
 var (
 	file_integration_v1_executor_proto_rawDescOnce sync.Once
@@ -747,39 +1213,55 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 	return file_integration_v1_executor_proto_rawDescData
 }
 
-var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_integration_v1_executor_proto_goTypes = []any{
-	(Capability)(0),               // 0: integration.v1.Capability
-	(Maturity)(0),                 // 1: integration.v1.Maturity
-	(Category)(0),                 // 2: integration.v1.Category
-	(SendOutcome)(0),              // 3: integration.v1.SendOutcome
-	(FailureKind)(0),              // 4: integration.v1.FailureKind
-	(*ListProvidersRequest)(nil),  // 5: integration.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil), // 6: integration.v1.ListProvidersResponse
-	(*ProviderManifest)(nil),      // 7: integration.v1.ProviderManifest
-	(*SendSMSRequest)(nil),        // 8: integration.v1.SendSMSRequest
-	(*SendSMSResponse)(nil),       // 9: integration.v1.SendSMSResponse
-	nil,                           // 10: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	(Capability)(0),                // 0: integration.v1.Capability
+	(Maturity)(0),                  // 1: integration.v1.Maturity
+	(Category)(0),                  // 2: integration.v1.Category
+	(SendOutcome)(0),               // 3: integration.v1.SendOutcome
+	(FailureKind)(0),               // 4: integration.v1.FailureKind
+	(CallbackOutcome)(0),           // 5: integration.v1.CallbackOutcome
+	(DeliveryStatus)(0),            // 6: integration.v1.DeliveryStatus
+	(*ListProvidersRequest)(nil),   // 7: integration.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),  // 8: integration.v1.ListProvidersResponse
+	(*ProviderManifest)(nil),       // 9: integration.v1.ProviderManifest
+	(*SendSMSRequest)(nil),         // 10: integration.v1.SendSMSRequest
+	(*SendSMSResponse)(nil),        // 11: integration.v1.SendSMSResponse
+	(*VerifyCallbackRequest)(nil),  // 12: integration.v1.VerifyCallbackRequest
+	(*CallbackHeader)(nil),         // 13: integration.v1.CallbackHeader
+	(*VerifyCallbackResponse)(nil), // 14: integration.v1.VerifyCallbackResponse
+	(*CallbackChallenge)(nil),      // 15: integration.v1.CallbackChallenge
+	(*DeliveryNotice)(nil),         // 16: integration.v1.DeliveryNotice
+	nil,                            // 17: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                            // 18: integration.v1.VerifyCallbackRequest.CredentialsEntry
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
-	7,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
+	9,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
 	0,  // 1: integration.v1.ProviderManifest.capabilities:type_name -> integration.v1.Capability
 	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	10, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	17, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
 	3,  // 6: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	4,  // 7: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	5,  // 8: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	8,  // 9: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	6,  // 10: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	9,  // 11: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	10, // [10:12] is the sub-list for method output_type
-	8,  // [8:10] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	18, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	13, // 9: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
+	5,  // 10: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
+	16, // 11: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
+	15, // 12: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
+	6,  // 13: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
+	7,  // 14: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	10, // 15: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	12, // 16: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	8,  // 17: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	11, // 18: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	14, // 19: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	17, // [17:20] is the sub-list for method output_type
+	14, // [14:17] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -792,8 +1274,8 @@ func file_integration_v1_executor_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   6,
+			NumEnums:      7,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

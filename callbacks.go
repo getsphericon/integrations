@@ -1,0 +1,94 @@
+package integrations
+
+import (
+	"context"
+	"time"
+	"unicode/utf8"
+
+	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+// CallbackExecutor verifies and normalizes a public callback without storing
+// facts or answering the HTTP request. Registry and NewRemote both implement it.
+type CallbackExecutor interface {
+	VerifyCallback(context.Context, *integrationv1.VerifyCallbackRequest) (*integrationv1.VerifyCallbackResponse, error)
+}
+
+const (
+	callbackTimeout      = 5 * time.Second
+	maxCallbackBodyBytes = 1 << 20
+)
+
+func (r *Registry) VerifyCallback(ctx context.Context, req *integrationv1.VerifyCallbackRequest) (*integrationv1.VerifyCallbackResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, callbackTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validCallbackRequest(req) {
+		return malformedCallback(), nil
+	}
+	r.mu.RLock()
+	entry := r.providers[req.GetProviderId()]
+	r.mu.RUnlock()
+	provider, ok := entry.provider.(CallbackExecutor)
+	if !ok {
+		return unsupportedCallback(), nil
+	}
+	response, err := provider.VerifyCallback(ctx, req)
+	return response, safeOperationError(err)
+}
+
+func (r *remote) VerifyCallback(ctx context.Context, req *integrationv1.VerifyCallbackRequest) (*integrationv1.VerifyCallbackResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, callbackTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validCallbackRequest(req) {
+		return malformedCallback(), nil
+	}
+	response, err := r.client.VerifyCallback(ctx, req)
+	if err != nil {
+		return nil, safeRPCError(err)
+	}
+	return response, nil
+}
+
+func (s *server) VerifyCallback(ctx context.Context, req *integrationv1.VerifyCallbackRequest) (*integrationv1.VerifyCallbackResponse, error) {
+	executor, ok := s.executor.(CallbackExecutor)
+	if !ok {
+		return unsupportedCallback(), nil
+	}
+	response, err := executor.VerifyCallback(ctx, req)
+	if err != nil {
+		return nil, serverError(err)
+	}
+	return response, nil
+}
+
+func validCallbackRequest(req *integrationv1.VerifyCallbackRequest) bool {
+	if req == nil || len(req.Body) > maxCallbackBodyBytes || !utf8.ValidString(req.ProviderId) ||
+		!utf8.ValidString(req.Method) || !utf8.ValidString(req.Url) {
+		return false
+	}
+	for k, v := range req.Credentials {
+		if !utf8.ValidString(k) || !utf8.ValidString(v) {
+			return false
+		}
+	}
+	for _, header := range req.Headers {
+		if !utf8.ValidString(header.GetName()) {
+			return false
+		}
+	}
+	return true
+}
+
+func malformedCallback() *integrationv1.VerifyCallbackResponse {
+	return &integrationv1.VerifyCallbackResponse{Outcome: integrationv1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED}
+}
+
+func unsupportedCallback() *integrationv1.VerifyCallbackResponse {
+	return &integrationv1.VerifyCallbackResponse{Outcome: integrationv1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED}
+}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,7 +45,7 @@ func TestExecutorAcceptsSMS(t *testing.T) {
 
 		providers, err := executor.ListProviders(ctx)
 		if err != nil || len(providers) != 1 || providers[0].GetProviderId() != "vonage" ||
-			len(providers[0].GetCapabilities()) != 1 || providers[0].GetCapabilities()[0] != integrationv1.Capability_CAPABILITY_SMS_SEND {
+			!slices.Contains(providers[0].GetCapabilities(), integrationv1.Capability_CAPABILITY_SMS_SEND) {
 			t.Fatalf("expected a Vonage SMS manifest, got %v, %v", providers, err)
 		}
 		response, err := executor.SendSMS(ctx, testRequest())
