@@ -1,0 +1,88 @@
+// Command integrationsd serves the registered integrations over mutual TLS.
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/vonage"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+)
+
+func main() {
+	address := flag.String("listen", ":8443", "gRPC listen address")
+	certFile := flag.String("tls-cert", "", "PEM-encoded server certificate chain")
+	keyFile := flag.String("tls-key", "", "PEM-encoded server private key")
+	caFile := flag.String("client-ca", "", "PEM-encoded CA bundle for client certificates")
+	endpoint := flag.String("vonage-endpoint", "", "Vonage Messages API URL override for controlled fixtures")
+	flag.Parse()
+
+	if err := serve(*address, *certFile, *keyFile, *caFile, *endpoint); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func serve(address, certFile, keyFile, caFile, endpoint string) error {
+	if certFile == "" || keyFile == "" || caFile == "" {
+		return errors.New("-tls-cert, -tls-key and -client-ca are required")
+	}
+	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return fmt.Errorf("load server certificate and key: %w", err)
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return fmt.Errorf("read client CA bundle: %w", err)
+	}
+	clientCAs := x509.NewCertPool()
+	if !clientCAs.AppendCertsFromPEM(caPEM) {
+		return errors.New("client CA bundle contains no valid certificates")
+	}
+	registry := integrations.NewRegistry()
+	if err := registry.Register(vonage.New(nil, endpoint)); err != nil {
+		return err
+	}
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    clientCAs,
+		MinVersion:   tls.VersionTLS12,
+	})))
+	integrations.RegisterServer(server, registry)
+
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	defer listener.Close()
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-signals:
+			// Drain bounded sends before the container runtime stops the process.
+			timer := time.AfterFunc(20*time.Second, server.Stop)
+			defer timer.Stop()
+			server.GracefulStop()
+		case <-done:
+		}
+	}()
+
+	fmt.Printf("listening on %s\n", listener.Addr())
+	return server.Serve(listener)
+}
