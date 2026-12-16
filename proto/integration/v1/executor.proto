@@ -22,11 +22,37 @@ message ProviderManifest {
   // Accounts and senders record this independently of the RPC version.
   uint32 settings_version = 4;
   string documentation_url = 5;
+  Maturity maturity = 6;
+  repeated Category categories = 7;
+  // Unknown advertised capabilities can be hidden. Unknown required capabilities block setup.
+  repeated Capability required_capabilities = 8;
+  string description = 9;
+  // JSON Schema documents for app-owned setup controls.
+  string account_schema_json = 10;
+  // Keys are Capability enum names.
+  map<string, string> use_schemas_json = 11;
 }
 
 enum Capability {
   CAPABILITY_UNSPECIFIED = 0;
   CAPABILITY_SMS_SEND = 1;
+}
+
+enum Maturity {
+  MATURITY_UNSPECIFIED = 0;
+  MATURITY_STABLE = 1;
+  MATURITY_BETA = 2;
+  MATURITY_EXPERIMENTAL = 3;
+  MATURITY_DEPRECATED = 4;
+}
+
+enum Category {
+  CATEGORY_UNSPECIFIED = 0;
+  CATEGORY_MESSAGING = 1;
+  CATEGORY_SMS = 2;
+  CATEGORY_EMAIL = 3;
+  CATEGORY_CHAT = 4;
+  CATEGORY_COMMERCE = 5;
 }
 
 message SendSMSRequest {

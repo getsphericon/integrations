@@ -72,6 +72,10 @@ trusted operator network access. Keep request payloads out of RPC debug logs, tr
 
 Discover registered manifests with `ListProviders` through either executor. Each manifest gives a
 stable Provider ID, display name, supported capabilities, settings version and documentation URL.
+A manifest can also declare its description, maturity and multiple categories for catalog filters.
+Clients may ignore unknown categories and optional capabilities. A client must block setup when it
+does not understand a required capability. Account and per-use JSON Schemas describe settings
+for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 

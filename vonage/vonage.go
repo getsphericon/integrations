@@ -44,11 +44,15 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
-		ProviderId:       ID,
-		DisplayName:      "Vonage",
-		Capabilities:     []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
-		SettingsVersion:  1,
-		DocumentationUrl: "https://developer.vonage.com/en/api/messages",
+		ProviderId:           ID,
+		DisplayName:          "Vonage",
+		Capabilities:         []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
+		SettingsVersion:      1,
+		DocumentationUrl:     "https://getsphericon.com/docs/integrations/vonage",
+		Description:          "Send SMS with your Vonage account.",
+		Maturity:             integrationv1.Maturity_MATURITY_BETA,
+		Categories:           []integrationv1.Category{integrationv1.Category_CATEGORY_MESSAGING, integrationv1.Category_CATEGORY_SMS},
+		RequiredCapabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
 	}
 }
 

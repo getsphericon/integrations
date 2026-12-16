@@ -67,6 +67,119 @@ func (Capability) EnumDescriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{0}
 }
 
+type Maturity int32
+
+const (
+	Maturity_MATURITY_UNSPECIFIED  Maturity = 0
+	Maturity_MATURITY_STABLE       Maturity = 1
+	Maturity_MATURITY_BETA         Maturity = 2
+	Maturity_MATURITY_EXPERIMENTAL Maturity = 3
+	Maturity_MATURITY_DEPRECATED   Maturity = 4
+)
+
+// Enum value maps for Maturity.
+var (
+	Maturity_name = map[int32]string{
+		0: "MATURITY_UNSPECIFIED",
+		1: "MATURITY_STABLE",
+		2: "MATURITY_BETA",
+		3: "MATURITY_EXPERIMENTAL",
+		4: "MATURITY_DEPRECATED",
+	}
+	Maturity_value = map[string]int32{
+		"MATURITY_UNSPECIFIED":  0,
+		"MATURITY_STABLE":       1,
+		"MATURITY_BETA":         2,
+		"MATURITY_EXPERIMENTAL": 3,
+		"MATURITY_DEPRECATED":   4,
+	}
+)
+
+func (x Maturity) Enum() *Maturity {
+	p := new(Maturity)
+	*p = x
+	return p
+}
+
+func (x Maturity) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Maturity) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[1].Descriptor()
+}
+
+func (Maturity) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[1]
+}
+
+func (x Maturity) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Maturity.Descriptor instead.
+func (Maturity) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{1}
+}
+
+type Category int32
+
+const (
+	Category_CATEGORY_UNSPECIFIED Category = 0
+	Category_CATEGORY_MESSAGING   Category = 1
+	Category_CATEGORY_SMS         Category = 2
+	Category_CATEGORY_EMAIL       Category = 3
+	Category_CATEGORY_CHAT        Category = 4
+	Category_CATEGORY_COMMERCE    Category = 5
+)
+
+// Enum value maps for Category.
+var (
+	Category_name = map[int32]string{
+		0: "CATEGORY_UNSPECIFIED",
+		1: "CATEGORY_MESSAGING",
+		2: "CATEGORY_SMS",
+		3: "CATEGORY_EMAIL",
+		4: "CATEGORY_CHAT",
+		5: "CATEGORY_COMMERCE",
+	}
+	Category_value = map[string]int32{
+		"CATEGORY_UNSPECIFIED": 0,
+		"CATEGORY_MESSAGING":   1,
+		"CATEGORY_SMS":         2,
+		"CATEGORY_EMAIL":       3,
+		"CATEGORY_CHAT":        4,
+		"CATEGORY_COMMERCE":    5,
+	}
+)
+
+func (x Category) Enum() *Category {
+	p := new(Category)
+	*p = x
+	return p
+}
+
+func (x Category) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Category) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[2].Descriptor()
+}
+
+func (Category) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[2]
+}
+
+func (x Category) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Category.Descriptor instead.
+func (Category) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{2}
+}
+
 type SendOutcome int32
 
 const (
@@ -103,11 +216,11 @@ func (x SendOutcome) String() string {
 }
 
 func (SendOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[1].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[3].Descriptor()
 }
 
 func (SendOutcome) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[1]
+	return &file_integration_v1_executor_proto_enumTypes[3]
 }
 
 func (x SendOutcome) Number() protoreflect.EnumNumber {
@@ -116,7 +229,7 @@ func (x SendOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SendOutcome.Descriptor instead.
 func (SendOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{1}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{3}
 }
 
 type FailureKind int32
@@ -167,11 +280,11 @@ func (x FailureKind) String() string {
 }
 
 func (FailureKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[2].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[4].Descriptor()
 }
 
 func (FailureKind) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[2]
+	return &file_integration_v1_executor_proto_enumTypes[4]
 }
 
 func (x FailureKind) Number() protoreflect.EnumNumber {
@@ -180,7 +293,7 @@ func (x FailureKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FailureKind.Descriptor instead.
 func (FailureKind) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{2}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{4}
 }
 
 type ListProvidersRequest struct {
@@ -269,10 +382,19 @@ type ProviderManifest struct {
 	DisplayName  string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	Capabilities []Capability           `protobuf:"varint,3,rep,packed,name=capabilities,proto3,enum=integration.v1.Capability" json:"capabilities,omitempty"`
 	// Accounts and senders record this independently of the RPC version.
-	SettingsVersion  uint32 `protobuf:"varint,4,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
-	DocumentationUrl string `protobuf:"bytes,5,opt,name=documentation_url,json=documentationUrl,proto3" json:"documentation_url,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	SettingsVersion  uint32     `protobuf:"varint,4,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	DocumentationUrl string     `protobuf:"bytes,5,opt,name=documentation_url,json=documentationUrl,proto3" json:"documentation_url,omitempty"`
+	Maturity         Maturity   `protobuf:"varint,6,opt,name=maturity,proto3,enum=integration.v1.Maturity" json:"maturity,omitempty"`
+	Categories       []Category `protobuf:"varint,7,rep,packed,name=categories,proto3,enum=integration.v1.Category" json:"categories,omitempty"`
+	// Unknown advertised capabilities can be hidden. Unknown required capabilities block setup.
+	RequiredCapabilities []Capability `protobuf:"varint,8,rep,packed,name=required_capabilities,json=requiredCapabilities,proto3,enum=integration.v1.Capability" json:"required_capabilities,omitempty"`
+	Description          string       `protobuf:"bytes,9,opt,name=description,proto3" json:"description,omitempty"`
+	// JSON Schema documents for app-owned setup controls.
+	AccountSchemaJson string `protobuf:"bytes,10,opt,name=account_schema_json,json=accountSchemaJson,proto3" json:"account_schema_json,omitempty"`
+	// Keys are Capability enum names.
+	UseSchemasJson map[string]string `protobuf:"bytes,11,rep,name=use_schemas_json,json=useSchemasJson,proto3" json:"use_schemas_json,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ProviderManifest) Reset() {
@@ -338,6 +460,48 @@ func (x *ProviderManifest) GetDocumentationUrl() string {
 		return x.DocumentationUrl
 	}
 	return ""
+}
+
+func (x *ProviderManifest) GetMaturity() Maturity {
+	if x != nil {
+		return x.Maturity
+	}
+	return Maturity_MATURITY_UNSPECIFIED
+}
+
+func (x *ProviderManifest) GetCategories() []Category {
+	if x != nil {
+		return x.Categories
+	}
+	return nil
+}
+
+func (x *ProviderManifest) GetRequiredCapabilities() []Capability {
+	if x != nil {
+		return x.RequiredCapabilities
+	}
+	return nil
+}
+
+func (x *ProviderManifest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *ProviderManifest) GetAccountSchemaJson() string {
+	if x != nil {
+		return x.AccountSchemaJson
+	}
+	return ""
+}
+
+func (x *ProviderManifest) GetUseSchemasJson() map[string]string {
+	if x != nil {
+		return x.UseSchemasJson
+	}
+	return nil
 }
 
 type SendSMSRequest struct {
@@ -501,14 +665,26 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\"\x16\n" +
 	"\x14ListProvidersRequest\"W\n" +
 	"\x15ListProvidersResponse\x12>\n" +
-	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xee\x01\n" +
+	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xa4\x05\n" +
 	"\x10ProviderManifest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12>\n" +
 	"\fcapabilities\x18\x03 \x03(\x0e2\x1a.integration.v1.CapabilityR\fcapabilities\x12)\n" +
 	"\x10settings_version\x18\x04 \x01(\rR\x0fsettingsVersion\x12+\n" +
-	"\x11documentation_url\x18\x05 \x01(\tR\x10documentationUrl\"\xa1\x01\n" +
+	"\x11documentation_url\x18\x05 \x01(\tR\x10documentationUrl\x124\n" +
+	"\bmaturity\x18\x06 \x01(\x0e2\x18.integration.v1.MaturityR\bmaturity\x128\n" +
+	"\n" +
+	"categories\x18\a \x03(\x0e2\x18.integration.v1.CategoryR\n" +
+	"categories\x12O\n" +
+	"\x15required_capabilities\x18\b \x03(\x0e2\x1a.integration.v1.CapabilityR\x14requiredCapabilities\x12 \n" +
+	"\vdescription\x18\t \x01(\tR\vdescription\x12.\n" +
+	"\x13account_schema_json\x18\n" +
+	" \x01(\tR\x11accountSchemaJson\x12^\n" +
+	"\x10use_schemas_json\x18\v \x03(\v24.integration.v1.ProviderManifest.UseSchemasJsonEntryR\x0euseSchemasJson\x1aA\n" +
+	"\x13UseSchemasJsonEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x01\n" +
 	"\x0eSendSMSRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x17\n" +
@@ -527,7 +703,20 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
-	"\x13CAPABILITY_SMS_SEND\x10\x01*~\n" +
+	"\x13CAPABILITY_SMS_SEND\x10\x01*\x80\x01\n" +
+	"\bMaturity\x12\x18\n" +
+	"\x14MATURITY_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fMATURITY_STABLE\x10\x01\x12\x11\n" +
+	"\rMATURITY_BETA\x10\x02\x12\x19\n" +
+	"\x15MATURITY_EXPERIMENTAL\x10\x03\x12\x17\n" +
+	"\x13MATURITY_DEPRECATED\x10\x04*\x8c\x01\n" +
+	"\bCategory\x12\x18\n" +
+	"\x14CATEGORY_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12CATEGORY_MESSAGING\x10\x01\x12\x10\n" +
+	"\fCATEGORY_SMS\x10\x02\x12\x12\n" +
+	"\x0eCATEGORY_EMAIL\x10\x03\x12\x11\n" +
+	"\rCATEGORY_CHAT\x10\x04\x12\x15\n" +
+	"\x11CATEGORY_COMMERCE\x10\x05*~\n" +
 	"\vSendOutcome\x12\x1c\n" +
 	"\x18SEND_OUTCOME_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15SEND_OUTCOME_ACCEPTED\x10\x01\x12\x18\n" +
@@ -558,32 +747,39 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 	return file_integration_v1_executor_proto_rawDescData
 }
 
-var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(Capability)(0),               // 0: integration.v1.Capability
-	(SendOutcome)(0),              // 1: integration.v1.SendOutcome
-	(FailureKind)(0),              // 2: integration.v1.FailureKind
-	(*ListProvidersRequest)(nil),  // 3: integration.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil), // 4: integration.v1.ListProvidersResponse
-	(*ProviderManifest)(nil),      // 5: integration.v1.ProviderManifest
-	(*SendSMSRequest)(nil),        // 6: integration.v1.SendSMSRequest
-	(*SendSMSResponse)(nil),       // 7: integration.v1.SendSMSResponse
+	(Maturity)(0),                 // 1: integration.v1.Maturity
+	(Category)(0),                 // 2: integration.v1.Category
+	(SendOutcome)(0),              // 3: integration.v1.SendOutcome
+	(FailureKind)(0),              // 4: integration.v1.FailureKind
+	(*ListProvidersRequest)(nil),  // 5: integration.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil), // 6: integration.v1.ListProvidersResponse
+	(*ProviderManifest)(nil),      // 7: integration.v1.ProviderManifest
+	(*SendSMSRequest)(nil),        // 8: integration.v1.SendSMSRequest
+	(*SendSMSResponse)(nil),       // 9: integration.v1.SendSMSResponse
+	nil,                           // 10: integration.v1.ProviderManifest.UseSchemasJsonEntry
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
-	5, // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
-	0, // 1: integration.v1.ProviderManifest.capabilities:type_name -> integration.v1.Capability
-	1, // 2: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
-	2, // 3: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	3, // 4: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	6, // 5: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	4, // 6: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	7, // 7: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	7,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
+	0,  // 1: integration.v1.ProviderManifest.capabilities:type_name -> integration.v1.Capability
+	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
+	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
+	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
+	10, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	3,  // 6: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
+	4,  // 7: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
+	5,  // 8: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	8,  // 9: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	6,  // 10: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	9,  // 11: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	10, // [10:12] is the sub-list for method output_type
+	8,  // [8:10] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -596,8 +792,8 @@ func file_integration_v1_executor_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   5,
+			NumEnums:      5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
