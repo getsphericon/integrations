@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "title": "API key and secret",
+  "description": "Use the credentials from your Vonage account dashboard.",
+  "required": ["apiKey", "apiSecret"],
+  "properties": {
+    "apiKey": {"type": "string", "title": "API key", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true},
+    "apiSecret": {"type": "string", "title": "API secret", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true},
+    "signatureSecret": {"type": "string", "title": "Signature secret", "description": "Required to verify delivery callbacks.", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true}
+  }
+}

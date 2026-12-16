@@ -4,6 +4,7 @@ package vonage
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,6 +18,12 @@ const (
 	ID              = "vonage"
 	defaultEndpoint = "https://api.nexmo.com/v1/messages"
 )
+
+//go:embed schema/account.json
+var accountSchema string
+
+//go:embed schema/sms-send.json
+var smsSendSchema string
 
 var messageID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
@@ -44,10 +51,14 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
-		ProviderId:           ID,
-		DisplayName:          "Vonage",
-		Capabilities:         []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},
-		SettingsVersion:      1,
+		ProviderId:        ID,
+		DisplayName:       "Vonage",
+		Capabilities:      []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		SettingsVersion:   1,
+		AccountSchemaJson: accountSchema,
+		UseSchemasJson: map[string]string{
+			integrationv1.Capability_CAPABILITY_SMS_SEND.String(): smsSendSchema,
+		},
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/vonage",
 		Description:          "Send SMS with your Vonage account.",
 		Maturity:             integrationv1.Maturity_MATURITY_BETA,

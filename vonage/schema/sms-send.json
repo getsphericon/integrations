@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["from"],
+  "properties": {
+    "from": {"type": "string", "title": "Sender", "description": "The phone number or alphanumeric sender ID to show on messages.", "minLength": 1, "maxLength": 16, "pattern": "^(\\+?[1-9][0-9]{6,14}|[A-Za-z0-9][A-Za-z0-9 ]{0,10})$"}
+  }
+}
