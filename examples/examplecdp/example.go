@@ -1,0 +1,88 @@
+// Package examplecdp demonstrates an operator-installed Event source adapter.
+package examplecdp
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const ID = "example-cdp"
+
+type Provider struct{}
+
+func (Provider) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId:        ID,
+		DisplayName:       "Example CDP",
+		IconUrl:           "https://github.githubassets.com/images/icons/emoji/unicode/1f4e1.png",
+		SetupInstructions: "Post a JSON delivery to this Event source URL. Set Authorization to Bearer followed by the Key.",
+		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EVENT_SOURCE},
+		SettingsVersion:   1,
+	}
+}
+
+type delivery struct {
+	ID        string                     `json:"id"`
+	Operation string                     `json:"operation"`
+	Visitor   string                     `json:"visitor"`
+	Person    string                     `json:"person"`
+	Email     string                     `json:"email"`
+	Name      string                     `json:"name"`
+	At        time.Time                  `json:"at"`
+	Data      map[string]json.RawMessage `json:"data"`
+}
+
+func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{normalize(req.GetBody())}}, nil
+}
+
+func normalize(body []byte) *v1.EventSourceResult {
+	result := &v1.EventSourceResult{}
+	var in *delivery
+	if json.Unmarshal(body, &in) != nil || in == nil {
+		return refuse(result, "Expected a JSON delivery object", true)
+	}
+
+	result.MessageId = in.ID
+	result.UserId = in.Person
+	result.AnonymousId = in.Visitor
+	result.Email = in.Email
+	if !in.At.IsZero() {
+		result.OccurredAt = timestamppb.New(in.At)
+	}
+
+	var data []byte
+	if in.Data != nil {
+		var err error
+		data, err = json.Marshal(in.Data)
+		if err != nil {
+			return refuse(result, "Expected a JSON data object", false)
+		}
+	}
+	switch in.Operation {
+	case "track":
+		result.Call = v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK
+		result.Operation = &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: in.Name, PropertiesJson: data}}
+	case "identify":
+		result.Call = v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY
+		result.Operation = &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: data}}
+	default:
+		return refuse(result, "Expected a track or identify operation", false)
+	}
+	if in.ID == "" {
+		return refuse(result, "A delivery ID is required", false)
+	}
+	return result
+}
+
+func refuse(result *v1.EventSourceResult, reason string, invalidBody bool) *v1.EventSourceResult {
+	result.Operation = &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: reason, InvalidBody: invalidBody}}
+	return result
+}
