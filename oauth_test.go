@@ -1,4 +1,4 @@
-package shopify_test
+package integrations_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -16,14 +17,21 @@ import (
 	"github.com/getsphericon/integrations/shopify"
 )
 
-type transport func(*http.Request) (*http.Response, error)
+type oauthTransport func(*http.Request) (*http.Response, error)
 
-func (f transport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+func (f oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestShopifyExchangesOnlyVerifiedCallbacks(t *testing.T) {
-	calls := 0
-	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-		calls++
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) { testShopifyExchange(t, mode) })
+	}
+}
+
+func testShopifyExchange(t *testing.T, mode string) {
+	t.Helper()
+	var calls atomic.Int32
+	client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
 		if req.URL.String() != "https://sample-store.myshopify.com/admin/oauth/access_token" {
 			t.Fatalf("unexpected Shopify URL: %v", req.URL)
 		}
@@ -38,21 +46,25 @@ func TestShopifyExchangesOnlyVerifiedCallbacks(t *testing.T) {
 	if err := registry.Register(shopify.New(client)); err != nil {
 		t.Fatal(err)
 	}
+	var executor integrations.OAuthExecutor = registry
+	if mode == "grpc" {
+		executor = newRemoteFixture(t, registry).(integrations.OAuthExecutor)
+	}
 	query := "code=example-code&shop=sample-store.myshopify.com&state=example-state&timestamp=1800000000"
 	mac := hmac.New(sha256.New, []byte("example-app-secret"))
 	_, _ = mac.Write([]byte(query))
 	request := &v1.OAuthRequest{ProviderId: "shopify", SettingsVersion: 1, Account: "sample-store.myshopify.com",
 		ClientId: "example-app-id", ClientSecret: "example-app-secret",
 		Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: query + "&hmac=bad", State: "example-state"}}}
-	response, err := registry.OAuth(context.Background(), request)
-	if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || calls != 0 {
-		t.Fatalf("unsigned callback reached exchange, issue=%v, calls=%d, err=%v", response.GetIssue(), calls, err)
+	response, err := executor.OAuth(t.Context(), request)
+	if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || calls.Load() != 0 {
+		t.Fatalf("unsigned callback reached exchange, issue=%v, calls=%d, err=%v", response.GetIssue(), calls.Load(), err)
 	}
 	request.GetExchange().CallbackQuery = query + "&hmac=" + hex.EncodeToString(mac.Sum(nil))
-	response, err = registry.OAuth(context.Background(), request)
+	response, err = executor.OAuth(t.Context(), request)
 	if err != nil || response.GetTokens().GetAccessToken() != "example-access" || response.GetTokens().GetRefreshToken() != "example-refresh" ||
-		response.GetTokens().GetExpiresInSeconds() != 3600 || calls != 1 {
-		t.Fatalf("expected expiring offline credentials, calls=%d, err=%v", calls, err)
+		response.GetTokens().GetExpiresInSeconds() != 3600 || calls.Load() != 1 {
+		t.Fatalf("expected expiring offline credentials, calls=%d, err=%v", calls.Load(), err)
 	}
 }
 
