@@ -31,6 +31,7 @@ const (
 	ExecutorService_ConfigureSMSCallback_FullMethodName = "/integration.v1.ExecutorService/ConfigureSMSCallback"
 	ExecutorService_SendSMS_FullMethodName              = "/integration.v1.ExecutorService/SendSMS"
 	ExecutorService_Telegram_FullMethodName             = "/integration.v1.ExecutorService/Telegram"
+	ExecutorService_NormalizeEventSource_FullMethodName = "/integration.v1.ExecutorService/NormalizeEventSource"
 	ExecutorService_VerifyCallback_FullMethodName       = "/integration.v1.ExecutorService/VerifyCallback"
 )
 
@@ -50,6 +51,7 @@ type ExecutorServiceClient interface {
 	ConfigureSMSCallback(ctx context.Context, in *ConfigureSMSCallbackRequest, opts ...grpc.CallOption) (*ConfigureSMSCallbackResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
+	NormalizeEventSource(ctx context.Context, in *NormalizeEventSourceRequest, opts ...grpc.CallOption) (*NormalizeEventSourceResponse, error)
 	VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error)
 }
 
@@ -181,6 +183,16 @@ func (c *executorServiceClient) Telegram(ctx context.Context, in *TelegramReques
 	return out, nil
 }
 
+func (c *executorServiceClient) NormalizeEventSource(ctx context.Context, in *NormalizeEventSourceRequest, opts ...grpc.CallOption) (*NormalizeEventSourceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NormalizeEventSourceResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_NormalizeEventSource_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorServiceClient) VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(VerifyCallbackResponse)
@@ -207,6 +219,7 @@ type ExecutorServiceServer interface {
 	ConfigureSMSCallback(context.Context, *ConfigureSMSCallbackRequest) (*ConfigureSMSCallbackResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
+	NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error)
 	VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error)
 	mustEmbedUnimplementedExecutorServiceServer()
 }
@@ -253,6 +266,9 @@ func (UnimplementedExecutorServiceServer) SendSMS(context.Context, *SendSMSReque
 }
 func (UnimplementedExecutorServiceServer) Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Telegram not implemented")
+}
+func (UnimplementedExecutorServiceServer) NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method NormalizeEventSource not implemented")
 }
 func (UnimplementedExecutorServiceServer) VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyCallback not implemented")
@@ -494,6 +510,24 @@ func _ExecutorService_Telegram_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorService_NormalizeEventSource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NormalizeEventSourceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).NormalizeEventSource(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_NormalizeEventSource_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).NormalizeEventSource(ctx, req.(*NormalizeEventSourceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorService_VerifyCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(VerifyCallbackRequest)
 	if err := dec(in); err != nil {
@@ -566,6 +600,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Telegram",
 			Handler:    _ExecutorService_Telegram_Handler,
+		},
+		{
+			MethodName: "NormalizeEventSource",
+			Handler:    _ExecutorService_NormalizeEventSource_Handler,
 		},
 		{
 			MethodName: "VerifyCallback",

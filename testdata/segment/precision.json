@@ -1,0 +1,12 @@
+{
+  "type": "track",
+  "messageId": 9007199254740997,
+  "anonymousId": 9007199254740993,
+  "event": "Imported",
+  "timestamp": "2026-12-11T11:30:00.123456789Z",
+  "originalTimestamp": "2026-12-11T11:29:00Z",
+  "properties": {
+    "sequence": 9007199254740995,
+    "nested": { "total": 123456789.123456789 }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "identify",
+  "userId": "user-1",
+  "traits": {"firstName": "Ada"},
+  "context": {"library": {"name": "rudderstack-sdk"}}
+}
