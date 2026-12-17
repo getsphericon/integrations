@@ -1,0 +1,86 @@
+// Package shopify implements Shopify Admin API authorization.
+package shopify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+const (
+	ID              = "shopify"
+	SettingsVersion = 1
+	graphqlPath     = "/admin/api/2026-10/graphql.json"
+)
+
+var (
+	shopDomain     = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com$`)
+	requiredScopes = [...]string{"read_customers", "read_orders"}
+	errResponse    = errors.New("invalid Shopify response")
+)
+
+type Adapter struct {
+	client http.Client
+}
+
+func New(client *http.Client) *Adapter {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	copy := *client
+	// Shopify-bound secrets must never be forwarded to a redirect destination.
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Adapter{client: copy}
+}
+
+func (*Adapter) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion,
+		Maturity:          v1.Maturity_MATURITY_BETA,
+		Categories:        []v1.Category{v1.Category_CATEGORY_COMMERCE},
+		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_COMMERCE_SYNC, v1.Capability_CAPABILITY_BUSINESS_EVENTS},
+		Description:       "Connect a Shopify store to import customer and order data and receive business events.",
+		AccountSchemaJson: `{"type":"object","required":["shop"],"properties":{"shop":{"type":"string","title":"Shopify store domain"}}}`,
+		Oauth:             &v1.OAuthSetup{RequiredScopes: append([]string(nil), requiredScopes[:]...)},
+	}
+}
+
+func (a *Adapter) request(ctx context.Context, shop, path, contentType, token string, body io.Reader, output any) (v1.CheckIssue, error) {
+	if !shopDomain.MatchString(shop) {
+		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+shop+path, body)
+	if err != nil {
+		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+	}
+	req.Header.Set("Content-Type", contentType)
+	if token != "" {
+		req.Header.Set("X-Shopify-Access-Token", token)
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+		}
+		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(output); err != nil {
+			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		}
+		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	case http.StatusBadRequest, http.StatusUnauthorized:
+		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+	case http.StatusForbidden:
+		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+	default:
+		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+	}
+}

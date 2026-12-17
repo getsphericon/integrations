@@ -22,6 +22,7 @@ const (
 	ExecutorService_CheckConnection_FullMethodName = "/integration.v1.ExecutorService/CheckConnection"
 	ExecutorService_ListOptions_FullMethodName     = "/integration.v1.ExecutorService/ListOptions"
 	ExecutorService_ListProviders_FullMethodName   = "/integration.v1.ExecutorService/ListProviders"
+	ExecutorService_OAuth_FullMethodName           = "/integration.v1.ExecutorService/OAuth"
 	ExecutorService_SendEmail_FullMethodName       = "/integration.v1.ExecutorService/SendEmail"
 	ExecutorService_SendSMS_FullMethodName         = "/integration.v1.ExecutorService/SendSMS"
 	ExecutorService_Telegram_FullMethodName        = "/integration.v1.ExecutorService/Telegram"
@@ -35,6 +36,7 @@ type ExecutorServiceClient interface {
 	CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error)
 	ListOptions(ctx context.Context, in *ListOptionsRequest, opts ...grpc.CallOption) (*ListOptionsResponse, error)
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
+	OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
@@ -73,6 +75,16 @@ func (c *executorServiceClient) ListProviders(ctx context.Context, in *ListProvi
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListProvidersResponse)
 	err := c.cc.Invoke(ctx, ExecutorService_ListProviders_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorServiceClient) OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OAuthResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_OAuth_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +138,7 @@ type ExecutorServiceServer interface {
 	CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error)
 	ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error)
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
+	OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
@@ -148,6 +161,9 @@ func (UnimplementedExecutorServiceServer) ListOptions(context.Context, *ListOpti
 }
 func (UnimplementedExecutorServiceServer) ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviders not implemented")
+}
+func (UnimplementedExecutorServiceServer) OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OAuth not implemented")
 }
 func (UnimplementedExecutorServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendEmail not implemented")
@@ -232,6 +248,24 @@ func _ExecutorService_ListProviders_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutorServiceServer).ListProviders(ctx, req.(*ListProvidersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorService_OAuth_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OAuthRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).OAuth(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_OAuth_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).OAuth(ctx, req.(*OAuthRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -326,6 +360,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListProviders",
 			Handler:    _ExecutorService_ListProviders_Handler,
+		},
+		{
+			MethodName: "OAuth",
+			Handler:    _ExecutorService_OAuth_Handler,
 		},
 		{
 			MethodName: "SendEmail",
