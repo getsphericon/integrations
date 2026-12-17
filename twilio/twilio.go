@@ -16,6 +16,7 @@ import (
 )
 
 const ID = "twilio"
+const DefaultAPIURL = "https://api.twilio.com"
 
 //go:embed schema/account.json
 var accountSchema string
@@ -24,11 +25,13 @@ var accountSchema string
 var smsSchema string
 
 var (
-	accountSID = regexp.MustCompile(`^AC[0-9a-fA-F]{32}$`)
-	keySID     = regexp.MustCompile(`^SK[0-9a-fA-F]{32}$`)
-	serviceSID = regexp.MustCompile(`^MG[0-9a-fA-F]{32}$`)
-	messageSID = regexp.MustCompile(`^(SM|MM)[0-9a-fA-F]{32}$`)
-	phone      = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
+	accountSID   = regexp.MustCompile(`^AC[0-9a-fA-F]{32}$`)
+	keySID       = regexp.MustCompile(`^SK[0-9a-fA-F]{32}$`)
+	serviceSID   = regexp.MustCompile(`^MG[0-9a-fA-F]{32}$`)
+	messageSID   = regexp.MustCompile(`^(SM|MM)[0-9a-fA-F]{32}$`)
+	alphanumeric = regexp.MustCompile(`^[A-Za-z0-9 ]{1,11}$`)
+	hasLetter    = regexp.MustCompile(`[A-Za-z]`)
+	phone        = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 )
 
 type Adapter struct {
@@ -112,12 +115,26 @@ func (a *Adapter) accountURL(account string) string {
 	return a.api + "/2010-04-01/Accounts/" + account
 }
 
+// SenderKind identifies the Twilio sender type from its value.
+func SenderKind(from string) string {
+	switch {
+	case phone.MatchString(from):
+		return "number"
+	case serviceSID.MatchString(from):
+		return "service"
+	case alphanumeric.MatchString(from) && hasLetter.MatchString(from):
+		return "alphanumeric"
+	default:
+		return ""
+	}
+}
+
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	credentials, ok := auth(req.GetCredentials())
 	from := req.GetSettings()["from"]
 	kind := req.GetSettings()["senderKind"]
 	if !ok || req.GetSettingsVersion() != 1 || req.GetTo() == "" || req.GetBody() == "" ||
-		!(kind == "number" && phone.MatchString(from) || kind == "service" && serviceSID.MatchString(from)) {
+		kind == "" || SenderKind(from) != kind {
 		return refusal("missing_or_invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	data := url.Values{"To": {req.GetTo()}, "Body": {req.GetBody()}}
@@ -138,7 +155,10 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, ctx.Err()
 	}
 	if status >= 400 && status < 500 {
-		return refusal("provider_refused", failure(status, response.Code)), nil
+		if response.Code == 21606 && kind == "alphanumeric" && status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusTooManyRequests {
+			return refusal("provider_refused", v1.FailureKind_FAILURE_KIND_DESTINATION), nil
+		}
+		return refusal("provider_refused", Failure(status, response.Code)), nil
 	}
 	if err != nil || status != http.StatusCreated || !messageSID.MatchString(response.SID) {
 		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Code: "unknown_acceptance", FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}, nil
@@ -150,7 +170,8 @@ func refusal(code string, kind v1.FailureKind) *v1.SendSMSResponse {
 	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
 }
 
-func failure(status, code int) v1.FailureKind {
+// Failure classifies a Twilio error code and HTTP status.
+func Failure(status, code int) v1.FailureKind {
 	switch status {
 	case http.StatusUnauthorized:
 		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION

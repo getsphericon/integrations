@@ -90,3 +90,42 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 		})
 	}
 }
+
+func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
+	const hook = "https://example.com/hooks/fixture"
+	path := "/v1/Services/" + twilioService
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && (r.PostFormValue("InboundRequestUrl") != hook ||
+			r.PostFormValue("InboundMethod") != http.MethodPost || r.PostFormValue("StatusCallback") != hook ||
+			r.PostFormValue("UseInboundWebhookOnNumber") != "false") {
+			t.Error("unexpected callback registration form")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(w, `{"sid":%q}`, twilioService)
+	}))
+	defer fixture.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+		t.Run(mode, func(t *testing.T) {
+			setup := executor.(integrations.SMSCallbackConfigurer)
+			response, err := setup.ConfigureSMSCallback(t.Context(), &v1.ConfigureSMSCallbackRequest{
+				ProviderId: "twilio", SettingsVersion: 1,
+				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
+				Settings:    map[string]string{"senderKind": "service", "from": twilioService},
+				Url:         hook,
+			})
+			if err != nil || !response.GetRegistered() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				t.Fatalf("want registered callback, got %v, %v", response, err)
+			}
+		})
+	}
+}

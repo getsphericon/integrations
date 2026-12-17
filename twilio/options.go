@@ -14,6 +14,7 @@ import (
 )
 
 type number struct {
+	SID          string          `json:"sid"`
 	PhoneNumber  string          `json:"phone_number"`
 	Capabilities map[string]bool `json:"capabilities"`
 }

@@ -52,7 +52,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		code, _ := strconv.Atoi(form.Get("ErrorCode"))
 		response.Notices = []*v1.DeliveryNotice{{
 			EventId: sid + "/" + status, MessageId: sid, Status: verdict,
-			Destination: form.Get("To"), FailureKind: failure(0, code),
+			Destination: form.Get("To"), FailureKind: Failure(0, code),
 		}}
 		return response, nil
 	}
