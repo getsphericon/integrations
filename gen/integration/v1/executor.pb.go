@@ -5054,7 +5054,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"Permission\x12\x1a\n" +
 	"\x16PERMISSION_UNSPECIFIED\x10\x00\x12#\n" +
-	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\xc3\b\n" +
+	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\xc0\b\n" +
 	"\x0fExecutorService\x12b\n" +
 	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12V\n" +
 	"\vListOptions\x12\".integration.v1.ListOptionsRequest\x1a#.integration.v1.ListOptionsResponse\x12\\\n" +
@@ -5063,8 +5063,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05OAuth\x12\x1c.integration.v1.OAuthRequest\x1a\x1d.integration.v1.OAuthResponse\x12\\\n" +
 	"\rListCustomers\x12$.integration.v1.ListCustomersRequest\x1a%.integration.v1.ListCustomersResponse\x12S\n" +
 	"\n" +
-	"ListOrders\x12!.integration.v1.ListOrdersRequest\x1a\".integration.v1.ListOrdersResponse\x12k\n" +
-	"\x14SetOrderSubscription\x12(.integration.v1.OrderSubscriptionRequest\x1a).integration.v1.OrderSubscriptionResponse\x12P\n" +
+	"ListOrders\x12!.integration.v1.ListOrdersRequest\x1a\".integration.v1.ListOrdersResponse\x12h\n" +
+	"\x11OrderSubscription\x12(.integration.v1.OrderSubscriptionRequest\x1a).integration.v1.OrderSubscriptionResponse\x12P\n" +
 	"\tSendEmail\x12 .integration.v1.SendEmailRequest\x1a!.integration.v1.SendEmailResponse\x12J\n" +
 	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12M\n" +
 	"\bTelegram\x12\x1f.integration.v1.TelegramRequest\x1a .integration.v1.TelegramResponse\x12_\n" +
@@ -5242,7 +5242,7 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	46, // 75: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
 	54, // 76: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
 	61, // 77: integration.v1.ExecutorService.ListOrders:input_type -> integration.v1.ListOrdersRequest
-	57, // 78: integration.v1.ExecutorService.SetOrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
+	57, // 78: integration.v1.ExecutorService.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
 	16, // 79: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
 	18, // 80: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
 	27, // 81: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
@@ -5254,7 +5254,7 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	51, // 87: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
 	55, // 88: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
 	62, // 89: integration.v1.ExecutorService.ListOrders:output_type -> integration.v1.ListOrdersResponse
-	58, // 90: integration.v1.ExecutorService.SetOrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
+	58, // 90: integration.v1.ExecutorService.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
 	17, // 91: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
 	19, // 92: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
 	34, // 93: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse

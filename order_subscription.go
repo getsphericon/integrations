@@ -29,7 +29,7 @@ func (r *Registry) SetOrderSubscription(ctx context.Context, req *v1.OrderSubscr
 	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() {
 		return unsupportedSubscription(), nil
 	}
-	response, err := observeProviderCall(ctx, r, entry, "SetOrderSubscription", req, subscriber.SetOrderSubscription)
+	response, err := observeProviderCall(ctx, r, entry, "OrderSubscription", req, subscriber.SetOrderSubscription)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}
@@ -45,14 +45,14 @@ func (r *remote) SetOrderSubscription(ctx context.Context, req *v1.OrderSubscrip
 	if !validSubscription(req) {
 		return unsupportedSubscription(), nil
 	}
-	response, err := r.client.SetOrderSubscription(ctx, req)
+	response, err := r.client.OrderSubscription(ctx, req)
 	if err != nil {
 		return nil, safeRPCError(err)
 	}
 	return response, nil
 }
 
-func (s *server) SetOrderSubscription(ctx context.Context, req *v1.OrderSubscriptionRequest) (*v1.OrderSubscriptionResponse, error) {
+func (s *server) OrderSubscription(ctx context.Context, req *v1.OrderSubscriptionRequest) (*v1.OrderSubscriptionResponse, error) {
 	subscriber, ok := s.executor.(OrderSubscriber)
 	if !ok {
 		return unsupportedSubscription(), nil

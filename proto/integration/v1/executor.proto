@@ -14,7 +14,7 @@ service ExecutorService {
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
-  rpc SetOrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
+  rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);

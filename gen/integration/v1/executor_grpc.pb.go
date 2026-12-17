@@ -19,18 +19,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecutorService_CheckConnection_FullMethodName      = "/integration.v1.ExecutorService/CheckConnection"
-	ExecutorService_ListOptions_FullMethodName          = "/integration.v1.ExecutorService/ListOptions"
-	ExecutorService_ListProviders_FullMethodName        = "/integration.v1.ExecutorService/ListProviders"
-	ExecutorService_MigrateSettings_FullMethodName      = "/integration.v1.ExecutorService/MigrateSettings"
-	ExecutorService_OAuth_FullMethodName                = "/integration.v1.ExecutorService/OAuth"
-	ExecutorService_ListCustomers_FullMethodName        = "/integration.v1.ExecutorService/ListCustomers"
-	ExecutorService_ListOrders_FullMethodName           = "/integration.v1.ExecutorService/ListOrders"
-	ExecutorService_SetOrderSubscription_FullMethodName = "/integration.v1.ExecutorService/SetOrderSubscription"
-	ExecutorService_SendEmail_FullMethodName            = "/integration.v1.ExecutorService/SendEmail"
-	ExecutorService_SendSMS_FullMethodName              = "/integration.v1.ExecutorService/SendSMS"
-	ExecutorService_Telegram_FullMethodName             = "/integration.v1.ExecutorService/Telegram"
-	ExecutorService_VerifyCallback_FullMethodName       = "/integration.v1.ExecutorService/VerifyCallback"
+	ExecutorService_CheckConnection_FullMethodName   = "/integration.v1.ExecutorService/CheckConnection"
+	ExecutorService_ListOptions_FullMethodName       = "/integration.v1.ExecutorService/ListOptions"
+	ExecutorService_ListProviders_FullMethodName     = "/integration.v1.ExecutorService/ListProviders"
+	ExecutorService_MigrateSettings_FullMethodName   = "/integration.v1.ExecutorService/MigrateSettings"
+	ExecutorService_OAuth_FullMethodName             = "/integration.v1.ExecutorService/OAuth"
+	ExecutorService_ListCustomers_FullMethodName     = "/integration.v1.ExecutorService/ListCustomers"
+	ExecutorService_ListOrders_FullMethodName        = "/integration.v1.ExecutorService/ListOrders"
+	ExecutorService_OrderSubscription_FullMethodName = "/integration.v1.ExecutorService/OrderSubscription"
+	ExecutorService_SendEmail_FullMethodName         = "/integration.v1.ExecutorService/SendEmail"
+	ExecutorService_SendSMS_FullMethodName           = "/integration.v1.ExecutorService/SendSMS"
+	ExecutorService_Telegram_FullMethodName          = "/integration.v1.ExecutorService/Telegram"
+	ExecutorService_VerifyCallback_FullMethodName    = "/integration.v1.ExecutorService/VerifyCallback"
 )
 
 // ExecutorServiceClient is the client API for ExecutorService service.
@@ -44,7 +44,7 @@ type ExecutorServiceClient interface {
 	OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error)
 	ListCustomers(ctx context.Context, in *ListCustomersRequest, opts ...grpc.CallOption) (*ListCustomersResponse, error)
 	ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error)
-	SetOrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error)
+	OrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
@@ -129,10 +129,10 @@ func (c *executorServiceClient) ListOrders(ctx context.Context, in *ListOrdersRe
 	return out, nil
 }
 
-func (c *executorServiceClient) SetOrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error) {
+func (c *executorServiceClient) OrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OrderSubscriptionResponse)
-	err := c.cc.Invoke(ctx, ExecutorService_SetOrderSubscription_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorService_OrderSubscription_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ type ExecutorServiceServer interface {
 	OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error)
 	ListCustomers(context.Context, *ListCustomersRequest) (*ListCustomersResponse, error)
 	ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error)
-	SetOrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error)
+	OrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
@@ -226,8 +226,8 @@ func (UnimplementedExecutorServiceServer) ListCustomers(context.Context, *ListCu
 func (UnimplementedExecutorServiceServer) ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOrders not implemented")
 }
-func (UnimplementedExecutorServiceServer) SetOrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method SetOrderSubscription not implemented")
+func (UnimplementedExecutorServiceServer) OrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OrderSubscription not implemented")
 }
 func (UnimplementedExecutorServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendEmail not implemented")
@@ -388,20 +388,20 @@ func _ExecutorService_ListOrders_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorService_SetOrderSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorService_OrderSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(OrderSubscriptionRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorServiceServer).SetOrderSubscription(ctx, in)
+		return srv.(ExecutorServiceServer).OrderSubscription(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorService_SetOrderSubscription_FullMethodName,
+		FullMethod: ExecutorService_OrderSubscription_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorServiceServer).SetOrderSubscription(ctx, req.(*OrderSubscriptionRequest))
+		return srv.(ExecutorServiceServer).OrderSubscription(ctx, req.(*OrderSubscriptionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -514,8 +514,8 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutorService_ListOrders_Handler,
 		},
 		{
-			MethodName: "SetOrderSubscription",
-			Handler:    _ExecutorService_SetOrderSubscription_Handler,
+			MethodName: "OrderSubscription",
+			Handler:    _ExecutorService_OrderSubscription_Handler,
 		},
 		{
 			MethodName: "SendEmail",
