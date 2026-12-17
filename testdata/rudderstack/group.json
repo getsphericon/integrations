@@ -1,0 +1,6 @@
+{
+  "type": "group",
+  "userId": "user-1",
+  "groupId": "group-1",
+  "context": {"library": {"name": "rudderstack-sdk"}}
+}
