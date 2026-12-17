@@ -3,10 +3,14 @@ package rudderstack
 
 import (
 	"context"
+	_ "embed"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/segmentformat"
 )
+
+//go:embed rudderstack.png
+var rudderstackLogo string
 
 const ID = "rudderstack"
 
@@ -23,6 +27,7 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		Maturity:          v1.Maturity_MATURITY_STABLE,
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/rudderstack/",
 		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/rudderstack-icon.svg",
+		LogoPng:           []byte(rudderstackLogo),
 		SetupInstructions: "In RudderStack, add the Webhook destination. Set its method to POST and its URL to the Event source URL. Add an Authorization header with the Event source Key as a Bearer token.",
 	}
 }

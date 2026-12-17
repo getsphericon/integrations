@@ -238,6 +238,8 @@ Sources for the bundled marks:
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
+- [segment](https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/segment-icon.svg), rendered to PNG
+- [rudderstack](https://avatars.githubusercontent.com/u/52480567?v=4&s=192)
 
 ## Event source deliveries
 

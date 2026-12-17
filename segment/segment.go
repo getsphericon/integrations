@@ -3,10 +3,14 @@ package segment
 
 import (
 	"context"
+	_ "embed"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/segmentformat"
 )
+
+//go:embed segment.png
+var segmentLogo string
 
 const ID = "segment"
 
@@ -23,6 +27,7 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		Maturity:          v1.Maturity_MATURITY_STABLE,
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/segment/",
 		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/segment-icon.svg",
+		LogoPng:           []byte(segmentLogo),
 		SetupInstructions: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token.",
 	}
 }

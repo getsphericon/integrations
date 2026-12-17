@@ -19,6 +19,8 @@ import (
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/plivo"
+	"github.com/getsphericon/integrations/rudderstack"
+	"github.com/getsphericon/integrations/segment"
 	"github.com/getsphericon/integrations/ses"
 	"github.com/getsphericon/integrations/shopify"
 	"github.com/getsphericon/integrations/smtp"
@@ -375,7 +377,8 @@ func newRemoteFixture(t *testing.T, registry *integrations.Registry, options ...
 
 func TestBundledProviderLogos(t *testing.T) {
 	for _, manifest := range []*integrationv1.ProviderManifest{
-		plivo.New(nil, "").Manifest(), ses.New(nil).Manifest(), shopify.New(nil).Manifest(),
+		plivo.New(nil, "").Manifest(), rudderstack.New().Manifest(), segment.New().Manifest(),
+		ses.New(nil).Manifest(), shopify.New(nil).Manifest(),
 		smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
 		smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
 		telegram.New(nil, "").Manifest(), twilio.New(nil, "").Manifest(), vonage.New(nil, "").Manifest(),
