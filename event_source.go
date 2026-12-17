@@ -8,6 +8,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// MaxEventSourceOperations bounds the number of items in a single delivery.
+const MaxEventSourceOperations = 100
+
 // EventSourceNormalizer normalizes an authenticated body without access to
 // the caller's Key, Workspace, source state or trust declaration.
 type EventSourceNormalizer interface {

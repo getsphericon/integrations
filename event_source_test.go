@@ -151,7 +151,44 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 	}
 }
 
-// Every body yields one operation or refusal through the embedded executor.
+func TestSegmentBatchExecutorContract(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(segment.New()); err != nil {
+		t.Fatal(err)
+	}
+	identify := &v1.EventSourceResult{
+		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: "identify", UserId: "u",
+		Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{}},
+	}
+	bad := &v1.EventSourceResult{
+		Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: "the message is not a JSON object"}},
+	}
+	track := &v1.EventSourceResult{
+		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: "track", UserId: "u",
+		Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: "Finished", PropertiesJson: []byte(`{"id":9007199254740993}`)}},
+	}
+	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
+		t.Run(name, func(t *testing.T) {
+			normalize := func(body string) *v1.NormalizeEventSourceResponse {
+				t.Helper()
+				res, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+					ProviderId: "segment", SettingsVersion: 1, Body: []byte(body),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res
+			}
+			got := normalize(`{"batch":[{"type":"identify","messageId":"identify","userId":"u"},null,{"type":"track","messageId":"track","userId":"u","event":"Finished","properties":{"id":9007199254740993}}]}`)
+			want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{identify, bad, track}}
+			if !proto.Equal(want, got) {
+				t.Fatalf("normalized batch differs from expectation: %v", got)
+			}
+		})
+	}
+}
+
+// Every delivery yields a bounded sequence of operations or refusals.
 func FuzzSegmentExecutorNormalization(f *testing.F) {
 	files, err := filepath.Glob("testdata/segment/*.json")
 	if err != nil || len(files) == 0 {
@@ -177,12 +214,16 @@ func FuzzSegmentExecutorNormalization(f *testing.F) {
 			ProviderId: "segment", SettingsVersion: 1, Body: body,
 		})
 		results := res.GetResults()
-		if err != nil || len(results) != 1 || results[0].GetOperation() == nil {
-			t.Fatalf("expected one normalized operation or refusal, got %d results and error %v", len(results), err)
+		if err != nil || len(results) == 0 || len(results) > integrations.MaxEventSourceOperations {
+			t.Fatalf("expected bounded normalized operations or refusals, got %d results and error %v", len(results), err)
 		}
-		item := results[0]
-		if item.GetRefusal() == nil && item.GetUserId() == "" && item.GetAnonymousId() == "" {
-			t.Fatal("normalized operation has no identity")
+		for _, item := range results {
+			if item.GetOperation() == nil {
+				t.Fatal("missing normalized operation")
+			}
+			if item.GetRefusal() == nil && item.GetUserId() == "" && item.GetAnonymousId() == "" {
+				t.Fatal("normalized operation has no identity")
+			}
 		}
 	})
 }
