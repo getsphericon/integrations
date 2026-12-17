@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/smtp"
 	"github.com/getsphericon/integrations/telegram"
+	"github.com/getsphericon/integrations/twilio"
 	"github.com/getsphericon/integrations/vonage"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -55,6 +56,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	registry := integrations.NewRegistry()
 	if err := registry.Register(vonage.New(nil, endpoint)); err != nil {
 		return err
+	}
+	if err := registry.Register(twilio.New(nil, "")); err != nil {
+		log.Fatal(err)
 	}
 	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
 		return err

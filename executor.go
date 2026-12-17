@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
@@ -97,7 +96,7 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 	provider, exists := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	sender, canSend := provider.provider.(SMSProvider)
-	if !exists || !canSend {
+	if !exists || !canSend || (req.GetSettingsVersion() != 0 && provider.manifest.GetSettingsVersion() != req.GetSettingsVersion()) {
 		return &integrationv1.SendSMSResponse{
 			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
 			Code:        "unsupported_provider",
@@ -124,15 +123,11 @@ func safeOperationError(err error) error {
 // Protobuf strings must be UTF-8. Apply the same refusal in the registry and
 // remote client before the request reaches either the provider or gRPC codec.
 func refuseInvalidSMSUTF8(req *integrationv1.SendSMSRequest) *integrationv1.SendSMSResponse {
-	for _, field := range [...]string{
-		req.GetProviderId(), req.GetApiKey(), req.GetApiSecret(), req.GetFrom(), req.GetTo(), req.GetBody(), req.GetDeliveryCallbackUrl(),
-	} {
-		if !utf8.ValidString(field) {
-			return &integrationv1.SendSMSResponse{
-				Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-				Code:        "invalid_utf8",
-				FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
-			}
+	if _, err := proto.Marshal(req); err != nil {
+		return &integrationv1.SendSMSResponse{
+			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
+			Code:        "invalid_utf8",
+			FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
 		}
 	}
 	return nil

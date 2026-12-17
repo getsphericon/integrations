@@ -90,6 +90,9 @@ message SendSMSRequest {
   string to = 5;
   string body = 6;
   string delivery_callback_url = 7;
+  uint32 settings_version = 8;
+  map<string, string> credentials = 9;
+  map<string, string> settings = 10;
 }
 
 message SendSMSResponse {
@@ -117,6 +120,10 @@ enum FailureKind {
   FAILURE_KIND_QUOTA = 5;
   FAILURE_KIND_UNSUPPORTED = 6;
   FAILURE_KIND_AMBIGUOUS = 7;
+  FAILURE_KIND_DESTINATION = 8;
+  FAILURE_KIND_OPTED_OUT = 9;
+  FAILURE_KIND_DEAD_NUMBER = 10;
+  FAILURE_KIND_CONTENT = 11;
 }
 
 message VerifyCallbackRequest {
@@ -127,6 +134,7 @@ message VerifyCallbackRequest {
   string method = 4;
   repeated CallbackHeader headers = 5;
   bytes body = 6;
+  map<string, string> settings = 7;
 }
 
 message CallbackHeader {
@@ -141,6 +149,9 @@ message VerifyCallbackResponse {
   // Mutually exclusive with normalized facts.
   CallbackChallenge challenge = 3;
   repeated TelegramUpdate telegram_updates = 4;
+  repeated SMSUpdate sms_updates = 5;
+  // An acknowledgement returned after normalized facts are durably accepted.
+  CallbackChallenge acknowledgement = 6;
 }
 
 enum CallbackOutcome {
@@ -161,6 +172,16 @@ message DeliveryNotice {
   string event_id = 1;
   string message_id = 2;
   DeliveryStatus status = 3;
+  string destination = 4;
+  FailureKind failure_kind = 5;
+}
+
+message SMSUpdate {
+  string event_id = 1;
+  string destination = 2;
+  string country = 3;
+  string message_id = 4;
+  string text = 5;
 }
 
 enum DeliveryStatus {

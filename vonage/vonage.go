@@ -71,7 +71,11 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if sms.GetApiKey() == "" || sms.GetApiSecret() == "" || sms.GetFrom() == "" {
+	key, secret, from := sms.GetApiKey(), sms.GetApiSecret(), sms.GetFrom()
+	if sms.GetSettingsVersion() != 0 {
+		key, secret, from = sms.GetCredentials()["apiKey"], sms.GetCredentials()["apiSecret"], sms.GetSettings()["from"]
+	}
+	if key == "" || secret == "" || from == "" {
 		return refused("missing_settings", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
@@ -81,7 +85,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 
 	message := outboundSMS{
 		To:          strings.TrimPrefix(sms.GetTo(), "+"),
-		From:        strings.TrimPrefix(sms.GetFrom(), "+"),
+		From:        strings.TrimPrefix(from, "+"),
 		Text:        sms.GetBody(),
 		Channel:     "sms",
 		MessageType: "text",
@@ -100,7 +104,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
-	request.SetBasicAuth(sms.GetApiKey(), sms.GetApiSecret())
+	request.SetBasicAuth(key, secret)
 
 	response, err := a.client.Do(request)
 	if err != nil {
