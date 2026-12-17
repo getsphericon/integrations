@@ -8,6 +8,7 @@ service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
+  rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -36,6 +37,7 @@ message ProviderManifest {
   string account_schema_json = 10;
   // Keys are Capability enum names.
   map<string, string> use_schemas_json = 11;
+  OAuthSetup oauth = 12;
 }
 
 enum Capability {
@@ -44,6 +46,8 @@ enum Capability {
   CAPABILITY_DELIVERY_CALLBACK = 2;
   CAPABILITY_TELEGRAM_BOT = 3;
   CAPABILITY_EMAIL_SEND = 4;
+  CAPABILITY_COMMERCE_SYNC = 5;
+  CAPABILITY_BUSINESS_EVENTS = 6;
 }
 
 enum Maturity {
@@ -270,6 +274,7 @@ message CheckConnectionResponse {
   AccountBalance account_balance = 4;
   // Names are stable permission identifiers, never upstream messages.
   repeated PermissionCheck permissions = 5;
+  repeated string granted_scopes = 6;
 }
 
 enum CheckState {
@@ -341,4 +346,62 @@ message ListOptionsResponse {
 message ResourceOption {
   string value = 1;
   string label = 2;
+}
+
+// OAuth exchanges provider authorization. The caller owns state, PKCE and storage.
+message OAuthRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string client_id = 4;
+  string client_secret = 5;
+  oneof operation {
+    OAuthBegin begin = 6;
+    OAuthExchange exchange = 7;
+    OAuthRefresh refresh = 8;
+    OAuthRevoke revoke = 9;
+  }
+}
+
+message OAuthBegin {
+  string redirect_uri = 1;
+  string state = 2;
+  string code_challenge = 3;
+  repeated string scopes = 4;
+}
+
+message OAuthExchange {
+  string redirect_uri = 1;
+  string state = 2;
+  string code_verifier = 3;
+  // Original callback query, including any provider signature.
+  string callback_query = 4;
+}
+
+message OAuthRefresh {
+  string refresh_token = 1;
+}
+
+message OAuthRevoke {
+  string access_token = 1;
+}
+
+message OAuthResponse {
+  CheckIssue issue = 1;
+  string authorization_url = 2;
+  OAuthTokens tokens = 3;
+}
+
+message OAuthTokens {
+  string access_token = 1;
+  string refresh_token = 2;
+  int64 expires_in_seconds = 3;
+  int64 refresh_expires_in_seconds = 4;
+  repeated string granted_scopes = 5;
+}
+
+message OAuthSetup {
+  bool supports_pkce = 1;
+  bool supports_incremental_scopes = 2;
+  repeated string required_scopes = 3;
 }

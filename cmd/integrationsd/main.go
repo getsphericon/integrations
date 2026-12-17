@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/shopify"
 	"github.com/getsphericon/integrations/smtp"
 	"github.com/getsphericon/integrations/telegram"
 	"github.com/getsphericon/integrations/twilio"
@@ -64,6 +65,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 		return err
 	}
 	if err := registry.Register(smtp.New(smtp.Connection{}, false)); err != nil {
+		return err
+	}
+	if err := registry.Register(shopify.New(nil)); err != nil {
 		return err
 	}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{

@@ -1,0 +1,129 @@
+package shopify
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
+	shop := req.GetAccount()
+	if !shopDomain.MatchString(shop) {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+	}
+	switch req.GetOperation().(type) {
+	case *v1.OAuthRequest_Begin:
+		return begin(req), nil
+	case *v1.OAuthRequest_Exchange:
+		return a.exchange(ctx, req)
+	case *v1.OAuthRequest_Refresh:
+		return a.tokens(ctx, req, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {req.GetRefresh().GetRefreshToken()}})
+	case *v1.OAuthRequest_Revoke:
+		return a.revoke(ctx, shop, req.GetRevoke().GetAccessToken())
+	default:
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+	}
+}
+
+func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
+	begin := req.GetBegin()
+	if req.GetClientId() == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+	}
+	query := url.Values{
+		"client_id": {req.GetClientId()}, "redirect_uri": {begin.GetRedirectUri()},
+		"state": {begin.GetState()}, "scope": {strings.Join(requiredScopes[:], ",")},
+	}
+	return &v1.OAuthResponse{AuthorizationUrl: "https://" + req.GetAccount() + "/admin/oauth/authorize?" + query.Encode()}
+}
+
+func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
+	exchange := req.GetExchange()
+	query, err := url.ParseQuery(exchange.GetCallbackQuery())
+	if err != nil || req.GetClientSecret() == "" || exchange.GetState() == "" ||
+		query.Get("state") != exchange.GetState() || query.Get("shop") != req.GetAccount() ||
+		query.Get("timestamp") == "" || query.Get("code") == "" || !validCallback(query, req.GetClientSecret()) {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+	}
+	return a.tokens(ctx, req, url.Values{"code": {query.Get("code")}, "expiring": {"1"}})
+}
+
+func validCallback(query url.Values, secret string) bool {
+	for _, values := range query {
+		if len(values) != 1 {
+			return false
+		}
+	}
+	imprint, err := hex.DecodeString(query.Get("hmac"))
+	if err != nil {
+		return false
+	}
+	query.Del("hmac")
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(query.Encode()))
+	return hmac.Equal(imprint, mac.Sum(nil))
+}
+
+func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Values) (*v1.OAuthResponse, error) {
+	if req.GetClientId() == "" || req.GetClientSecret() == "" ||
+		(form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == "") {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+	}
+	form.Set("client_id", req.GetClientId())
+	form.Set("client_secret", req.GetClientSecret())
+	var response struct {
+		AccessToken      string `json:"access_token"`
+		RefreshToken     string `json:"refresh_token"`
+		Scope            string `json:"scope"`
+		ExpiresIn        int64  `json:"expires_in"`
+		RefreshExpiresIn int64  `json:"refresh_token_expires_in"`
+	}
+	issue, err := a.request(ctx, req.GetAccount(), "/admin/oauth/access_token", "application/x-www-form-urlencoded", "", strings.NewReader(form.Encode()), &response)
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || err != nil {
+		return oauthIssue(issue), err
+	}
+	if response.AccessToken == "" || response.RefreshToken == "" || response.ExpiresIn <= 0 || response.RefreshExpiresIn <= 0 {
+		return nil, errResponse
+	}
+	scopes := strings.FieldsFunc(response.Scope, func(r rune) bool { return r == ',' || r == ' ' })
+	slices.Sort(scopes)
+	return &v1.OAuthResponse{Tokens: &v1.OAuthTokens{
+		AccessToken: response.AccessToken, RefreshToken: response.RefreshToken,
+		ExpiresInSeconds: response.ExpiresIn, RefreshExpiresInSeconds: response.RefreshExpiresIn,
+		GrantedScopes: slices.Compact(scopes),
+	}}, nil
+}
+
+func (a *Adapter) revoke(ctx context.Context, shop, token string) (*v1.OAuthResponse, error) {
+	if token == "" {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+	}
+	var response struct {
+		Data struct {
+			Uninstall *struct {
+				UserErrors []json.RawMessage `json:"userErrors"`
+			} `json:"appUninstall"`
+		}
+		Errors []json.RawMessage
+	}
+	body := strings.NewReader(`{"query":"mutation { appUninstall { userErrors { code } } }"}`)
+	issue, err := a.request(ctx, shop, graphqlPath, "application/json", token, body, &response)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return oauthIssue(issue), err
+	}
+	if response.Data.Uninstall == nil || len(response.Data.Uninstall.UserErrors) > 0 || len(response.Errors) > 0 {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+	}
+	return &v1.OAuthResponse{}, nil
+}
+
+func oauthIssue(issue v1.CheckIssue) *v1.OAuthResponse {
+	return &v1.OAuthResponse{Issue: issue}
+}
