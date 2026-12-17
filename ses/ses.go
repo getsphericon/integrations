@@ -28,6 +28,8 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/maypok86/otter/v2"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const ID = "ses"
@@ -144,7 +146,11 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if req.GetSettings()["testSend"] == "true" {
 		input.EmailTags = []types.MessageTag{{Name: new("sphericon-origin"), Value: new("test")}}
 	}
-	out, err := client.SendEmail(ctx, input)
+	ctx, span := otel.Tracer("github.com/getsphericon/integrations/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
+	out, err := client.SendEmail(ctx, input, func(options *sesv2.Options) {
+		options.HTTPClient = tracedSend{client: options.HTTPClient}
+	})
 	if err != nil {
 		return classify(err), nil
 	}
@@ -208,4 +214,14 @@ func invalidCredentials(code string) bool {
 		return true
 	}
 	return false
+}
+
+// Only propagate the send span. SDK instrumentation can export raw provider
+// errors, and baggage may contain data the endpoint should never receive.
+type tracedSend struct{ client aws.HTTPClient }
+
+func (t tracedSend) Do(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(req.Header))
+	return t.client.Do(req)
 }
