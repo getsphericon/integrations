@@ -27,6 +27,7 @@ const (
 	Capability_CAPABILITY_UNSPECIFIED       Capability = 0
 	Capability_CAPABILITY_SMS_SEND          Capability = 1
 	Capability_CAPABILITY_DELIVERY_CALLBACK Capability = 2
+	Capability_CAPABILITY_TELEGRAM_BOT      Capability = 3
 )
 
 // Enum value maps for Capability.
@@ -35,11 +36,13 @@ var (
 		0: "CAPABILITY_UNSPECIFIED",
 		1: "CAPABILITY_SMS_SEND",
 		2: "CAPABILITY_DELIVERY_CALLBACK",
+		3: "CAPABILITY_TELEGRAM_BOT",
 	}
 	Capability_value = map[string]int32{
 		"CAPABILITY_UNSPECIFIED":       0,
 		"CAPABILITY_SMS_SEND":          1,
 		"CAPABILITY_DELIVERY_CALLBACK": 2,
+		"CAPABILITY_TELEGRAM_BOT":      3,
 	}
 )
 
@@ -916,9 +919,10 @@ type VerifyCallbackResponse struct {
 	Notices []*DeliveryNotice      `protobuf:"bytes,2,rep,name=notices,proto3" json:"notices,omitempty"`
 	// A byte-for-byte response to a verification challenge.
 	// Mutually exclusive with normalized facts.
-	Challenge     *CallbackChallenge `protobuf:"bytes,3,opt,name=challenge,proto3" json:"challenge,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Challenge       *CallbackChallenge `protobuf:"bytes,3,opt,name=challenge,proto3" json:"challenge,omitempty"`
+	TelegramUpdates []*TelegramUpdate  `protobuf:"bytes,4,rep,name=telegram_updates,json=telegramUpdates,proto3" json:"telegram_updates,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *VerifyCallbackResponse) Reset() {
@@ -968,6 +972,13 @@ func (x *VerifyCallbackResponse) GetNotices() []*DeliveryNotice {
 func (x *VerifyCallbackResponse) GetChallenge() *CallbackChallenge {
 	if x != nil {
 		return x.Challenge
+	}
+	return nil
+}
+
+func (x *VerifyCallbackResponse) GetTelegramUpdates() []*TelegramUpdate {
+	if x != nil {
+		return x.TelegramUpdates
 	}
 	return nil
 }
@@ -1085,6 +1096,665 @@ func (x *DeliveryNotice) GetStatus() DeliveryStatus {
 	return DeliveryStatus_DELIVERY_STATUS_UNSPECIFIED
 }
 
+type TelegramRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// Types that are valid to be assigned to Operation:
+	//
+	//	*TelegramRequest_Identify
+	//	*TelegramRequest_Register
+	//	*TelegramRequest_Release
+	//	*TelegramRequest_Send
+	//	*TelegramRequest_Acknowledge
+	Operation     isTelegramRequest_Operation `protobuf_oneof:"operation"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelegramRequest) Reset() {
+	*x = TelegramRequest{}
+	mi := &file_integration_v1_executor_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramRequest) ProtoMessage() {}
+
+func (x *TelegramRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramRequest.ProtoReflect.Descriptor instead.
+func (*TelegramRequest) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *TelegramRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *TelegramRequest) GetOperation() isTelegramRequest_Operation {
+	if x != nil {
+		return x.Operation
+	}
+	return nil
+}
+
+func (x *TelegramRequest) GetIdentify() *TelegramIdentify {
+	if x != nil {
+		if x, ok := x.Operation.(*TelegramRequest_Identify); ok {
+			return x.Identify
+		}
+	}
+	return nil
+}
+
+func (x *TelegramRequest) GetRegister() *TelegramWebhook {
+	if x != nil {
+		if x, ok := x.Operation.(*TelegramRequest_Register); ok {
+			return x.Register
+		}
+	}
+	return nil
+}
+
+func (x *TelegramRequest) GetRelease() *TelegramRelease {
+	if x != nil {
+		if x, ok := x.Operation.(*TelegramRequest_Release); ok {
+			return x.Release
+		}
+	}
+	return nil
+}
+
+func (x *TelegramRequest) GetSend() *TelegramMessage {
+	if x != nil {
+		if x, ok := x.Operation.(*TelegramRequest_Send); ok {
+			return x.Send
+		}
+	}
+	return nil
+}
+
+func (x *TelegramRequest) GetAcknowledge() *TelegramAcknowledgement {
+	if x != nil {
+		if x, ok := x.Operation.(*TelegramRequest_Acknowledge); ok {
+			return x.Acknowledge
+		}
+	}
+	return nil
+}
+
+type isTelegramRequest_Operation interface {
+	isTelegramRequest_Operation()
+}
+
+type TelegramRequest_Identify struct {
+	Identify *TelegramIdentify `protobuf:"bytes,2,opt,name=identify,proto3,oneof"`
+}
+
+type TelegramRequest_Register struct {
+	Register *TelegramWebhook `protobuf:"bytes,3,opt,name=register,proto3,oneof"`
+}
+
+type TelegramRequest_Release struct {
+	Release *TelegramRelease `protobuf:"bytes,4,opt,name=release,proto3,oneof"`
+}
+
+type TelegramRequest_Send struct {
+	Send *TelegramMessage `protobuf:"bytes,5,opt,name=send,proto3,oneof"`
+}
+
+type TelegramRequest_Acknowledge struct {
+	Acknowledge *TelegramAcknowledgement `protobuf:"bytes,6,opt,name=acknowledge,proto3,oneof"`
+}
+
+func (*TelegramRequest_Identify) isTelegramRequest_Operation() {}
+
+func (*TelegramRequest_Register) isTelegramRequest_Operation() {}
+
+func (*TelegramRequest_Release) isTelegramRequest_Operation() {}
+
+func (*TelegramRequest_Send) isTelegramRequest_Operation() {}
+
+func (*TelegramRequest_Acknowledge) isTelegramRequest_Operation() {}
+
+type TelegramIdentify struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelegramIdentify) Reset() {
+	*x = TelegramIdentify{}
+	mi := &file_integration_v1_executor_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramIdentify) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramIdentify) ProtoMessage() {}
+
+func (x *TelegramIdentify) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramIdentify.ProtoReflect.Descriptor instead.
+func (*TelegramIdentify) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{11}
+}
+
+type TelegramWebhook struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Url                string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	SecretToken        string                 `protobuf:"bytes,2,opt,name=secret_token,json=secretToken,proto3" json:"secret_token,omitempty"`
+	DropPendingUpdates bool                   `protobuf:"varint,3,opt,name=drop_pending_updates,json=dropPendingUpdates,proto3" json:"drop_pending_updates,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *TelegramWebhook) Reset() {
+	*x = TelegramWebhook{}
+	mi := &file_integration_v1_executor_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramWebhook) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramWebhook) ProtoMessage() {}
+
+func (x *TelegramWebhook) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramWebhook.ProtoReflect.Descriptor instead.
+func (*TelegramWebhook) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *TelegramWebhook) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *TelegramWebhook) GetSecretToken() string {
+	if x != nil {
+		return x.SecretToken
+	}
+	return ""
+}
+
+func (x *TelegramWebhook) GetDropPendingUpdates() bool {
+	if x != nil {
+		return x.DropPendingUpdates
+	}
+	return false
+}
+
+type TelegramRelease struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Release only a webhook currently pointing at this URL.
+	ExpectedUrl   string `protobuf:"bytes,1,opt,name=expected_url,json=expectedUrl,proto3" json:"expected_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelegramRelease) Reset() {
+	*x = TelegramRelease{}
+	mi := &file_integration_v1_executor_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramRelease) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramRelease) ProtoMessage() {}
+
+func (x *TelegramRelease) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramRelease.ProtoReflect.Descriptor instead.
+func (*TelegramRelease) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *TelegramRelease) GetExpectedUrl() string {
+	if x != nil {
+		return x.ExpectedUrl
+	}
+	return ""
+}
+
+type TelegramMessage struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	ChatId            string                 `protobuf:"bytes,1,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
+	Text              string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	ImageUrl          string                 `protobuf:"bytes,3,opt,name=image_url,json=imageUrl,proto3" json:"image_url,omitempty"`
+	Buttons           []*TelegramButton      `protobuf:"bytes,4,rep,name=buttons,proto3" json:"buttons,omitempty"`
+	NoLinkPreview     bool                   `protobuf:"varint,5,opt,name=no_link_preview,json=noLinkPreview,proto3" json:"no_link_preview,omitempty"`
+	UnsubscribeButton string                 `protobuf:"bytes,6,opt,name=unsubscribe_button,json=unsubscribeButton,proto3" json:"unsubscribe_button,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *TelegramMessage) Reset() {
+	*x = TelegramMessage{}
+	mi := &file_integration_v1_executor_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramMessage) ProtoMessage() {}
+
+func (x *TelegramMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramMessage.ProtoReflect.Descriptor instead.
+func (*TelegramMessage) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *TelegramMessage) GetChatId() string {
+	if x != nil {
+		return x.ChatId
+	}
+	return ""
+}
+
+func (x *TelegramMessage) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *TelegramMessage) GetImageUrl() string {
+	if x != nil {
+		return x.ImageUrl
+	}
+	return ""
+}
+
+func (x *TelegramMessage) GetButtons() []*TelegramButton {
+	if x != nil {
+		return x.Buttons
+	}
+	return nil
+}
+
+func (x *TelegramMessage) GetNoLinkPreview() bool {
+	if x != nil {
+		return x.NoLinkPreview
+	}
+	return false
+}
+
+func (x *TelegramMessage) GetUnsubscribeButton() string {
+	if x != nil {
+		return x.UnsubscribeButton
+	}
+	return ""
+}
+
+type TelegramButton struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelegramButton) Reset() {
+	*x = TelegramButton{}
+	mi := &file_integration_v1_executor_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramButton) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramButton) ProtoMessage() {}
+
+func (x *TelegramButton) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramButton.ProtoReflect.Descriptor instead.
+func (*TelegramButton) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TelegramButton) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *TelegramButton) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+type TelegramAcknowledgement struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CallbackId    string                 `protobuf:"bytes,1,opt,name=callback_id,json=callbackId,proto3" json:"callback_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelegramAcknowledgement) Reset() {
+	*x = TelegramAcknowledgement{}
+	mi := &file_integration_v1_executor_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramAcknowledgement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramAcknowledgement) ProtoMessage() {}
+
+func (x *TelegramAcknowledgement) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramAcknowledgement.ProtoReflect.Descriptor instead.
+func (*TelegramAcknowledgement) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *TelegramAcknowledgement) GetCallbackId() string {
+	if x != nil {
+		return x.CallbackId
+	}
+	return ""
+}
+
+type TelegramResponse struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Outcome           SendOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=integration.v1.SendOutcome" json:"outcome,omitempty"`
+	BotId             int64                  `protobuf:"varint,2,opt,name=bot_id,json=botId,proto3" json:"bot_id,omitempty"`
+	Username          string                 `protobuf:"bytes,3,opt,name=username,proto3" json:"username,omitempty"`
+	MessageId         int64                  `protobuf:"varint,4,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	ErrorCode         int32                  `protobuf:"varint,5,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	Reason            string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	RetryAfterSeconds int32                  `protobuf:"varint,7,opt,name=retry_after_seconds,json=retryAfterSeconds,proto3" json:"retry_after_seconds,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *TelegramResponse) Reset() {
+	*x = TelegramResponse{}
+	mi := &file_integration_v1_executor_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramResponse) ProtoMessage() {}
+
+func (x *TelegramResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramResponse.ProtoReflect.Descriptor instead.
+func (*TelegramResponse) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TelegramResponse) GetOutcome() SendOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return SendOutcome_SEND_OUTCOME_UNSPECIFIED
+}
+
+func (x *TelegramResponse) GetBotId() int64 {
+	if x != nil {
+		return x.BotId
+	}
+	return 0
+}
+
+func (x *TelegramResponse) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *TelegramResponse) GetMessageId() int64 {
+	if x != nil {
+		return x.MessageId
+	}
+	return 0
+}
+
+func (x *TelegramResponse) GetErrorCode() int32 {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return 0
+}
+
+func (x *TelegramResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *TelegramResponse) GetRetryAfterSeconds() int32 {
+	if x != nil {
+		return x.RetryAfterSeconds
+	}
+	return 0
+}
+
+type TelegramUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	ChatId        string                 `protobuf:"bytes,3,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
+	MessageId     string                 `protobuf:"bytes,4,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	Text          string                 `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
+	CallbackId    string                 `protobuf:"bytes,6,opt,name=callback_id,json=callbackId,proto3" json:"callback_id,omitempty"`
+	Payload       string                 `protobuf:"bytes,7,opt,name=payload,proto3" json:"payload,omitempty"`
+	UnixSeconds   *int64                 `protobuf:"varint,8,opt,name=unix_seconds,json=unixSeconds,proto3,oneof" json:"unix_seconds,omitempty"`
+	Reachable     *bool                  `protobuf:"varint,9,opt,name=reachable,proto3,oneof" json:"reachable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelegramUpdate) Reset() {
+	*x = TelegramUpdate{}
+	mi := &file_integration_v1_executor_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelegramUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelegramUpdate) ProtoMessage() {}
+
+func (x *TelegramUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelegramUpdate.ProtoReflect.Descriptor instead.
+func (*TelegramUpdate) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *TelegramUpdate) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetChatId() string {
+	if x != nil {
+		return x.ChatId
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetCallbackId() string {
+	if x != nil {
+		return x.CallbackId
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetPayload() string {
+	if x != nil {
+		return x.Payload
+	}
+	return ""
+}
+
+func (x *TelegramUpdate) GetUnixSeconds() int64 {
+	if x != nil && x.UnixSeconds != nil {
+		return *x.UnixSeconds
+	}
+	return 0
+}
+
+func (x *TelegramUpdate) GetReachable() bool {
+	if x != nil && x.Reachable != nil {
+		return *x.Reachable
+	}
+	return false
+}
+
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
@@ -1141,11 +1811,12 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +
 	"\x0eCallbackHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\fR\x06values\"\xce\x01\n" +
+	"\x06values\x18\x02 \x03(\fR\x06values\"\x99\x02\n" +
 	"\x16VerifyCallbackResponse\x129\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1f.integration.v1.CallbackOutcomeR\aoutcome\x128\n" +
 	"\anotices\x18\x02 \x03(\v2\x1e.integration.v1.DeliveryNoticeR\anotices\x12?\n" +
-	"\tchallenge\x18\x03 \x01(\v2!.integration.v1.CallbackChallengeR\tchallenge\"J\n" +
+	"\tchallenge\x18\x03 \x01(\v2!.integration.v1.CallbackChallengeR\tchallenge\x12I\n" +
+	"\x10telegram_updates\x18\x04 \x03(\v2\x1e.integration.v1.TelegramUpdateR\x0ftelegramUpdates\"J\n" +
 	"\x11CallbackChallenge\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12!\n" +
 	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\"\x82\x01\n" +
@@ -1153,12 +1824,66 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x126\n" +
-	"\x06status\x18\x03 \x01(\x0e2\x1e.integration.v1.DeliveryStatusR\x06status*c\n" +
+	"\x06status\x18\x03 \x01(\x0e2\x1e.integration.v1.DeliveryStatusR\x06status\"\xf4\x02\n" +
+	"\x0fTelegramRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12>\n" +
+	"\bidentify\x18\x02 \x01(\v2 .integration.v1.TelegramIdentifyH\x00R\bidentify\x12=\n" +
+	"\bregister\x18\x03 \x01(\v2\x1f.integration.v1.TelegramWebhookH\x00R\bregister\x12;\n" +
+	"\arelease\x18\x04 \x01(\v2\x1f.integration.v1.TelegramReleaseH\x00R\arelease\x125\n" +
+	"\x04send\x18\x05 \x01(\v2\x1f.integration.v1.TelegramMessageH\x00R\x04send\x12K\n" +
+	"\vacknowledge\x18\x06 \x01(\v2'.integration.v1.TelegramAcknowledgementH\x00R\vacknowledgeB\v\n" +
+	"\toperation\"\x12\n" +
+	"\x10TelegramIdentify\"x\n" +
+	"\x0fTelegramWebhook\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12!\n" +
+	"\fsecret_token\x18\x02 \x01(\tR\vsecretToken\x120\n" +
+	"\x14drop_pending_updates\x18\x03 \x01(\bR\x12dropPendingUpdates\"4\n" +
+	"\x0fTelegramRelease\x12!\n" +
+	"\fexpected_url\x18\x01 \x01(\tR\vexpectedUrl\"\xec\x01\n" +
+	"\x0fTelegramMessage\x12\x17\n" +
+	"\achat_id\x18\x01 \x01(\tR\x06chatId\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1b\n" +
+	"\timage_url\x18\x03 \x01(\tR\bimageUrl\x128\n" +
+	"\abuttons\x18\x04 \x03(\v2\x1e.integration.v1.TelegramButtonR\abuttons\x12&\n" +
+	"\x0fno_link_preview\x18\x05 \x01(\bR\rnoLinkPreview\x12-\n" +
+	"\x12unsubscribe_button\x18\x06 \x01(\tR\x11unsubscribeButton\"8\n" +
+	"\x0eTelegramButton\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\":\n" +
+	"\x17TelegramAcknowledgement\x12\x1f\n" +
+	"\vcallback_id\x18\x01 \x01(\tR\n" +
+	"callbackId\"\x82\x02\n" +
+	"\x10TelegramResponse\x125\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x1b.integration.v1.SendOutcomeR\aoutcome\x12\x15\n" +
+	"\x06bot_id\x18\x02 \x01(\x03R\x05botId\x12\x1a\n" +
+	"\busername\x18\x03 \x01(\tR\busername\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x04 \x01(\x03R\tmessageId\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x05 \x01(\x05R\terrorCode\x12\x16\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\x12.\n" +
+	"\x13retry_after_seconds\x18\a \x01(\x05R\x11retryAfterSeconds\"\xbe\x02\n" +
+	"\x0eTelegramUpdate\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12 \n" +
+	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x17\n" +
+	"\achat_id\x18\x03 \x01(\tR\x06chatId\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x04 \x01(\tR\tmessageId\x12\x12\n" +
+	"\x04text\x18\x05 \x01(\tR\x04text\x12\x1f\n" +
+	"\vcallback_id\x18\x06 \x01(\tR\n" +
+	"callbackId\x12\x18\n" +
+	"\apayload\x18\a \x01(\tR\apayload\x12&\n" +
+	"\funix_seconds\x18\b \x01(\x03H\x00R\vunixSeconds\x88\x01\x01\x12!\n" +
+	"\treachable\x18\t \x01(\bH\x01R\treachable\x88\x01\x01B\x0f\n" +
+	"\r_unix_secondsB\f\n" +
+	"\n" +
+	"_reachable*\x80\x01\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13CAPABILITY_SMS_SEND\x10\x01\x12 \n" +
-	"\x1cCAPABILITY_DELIVERY_CALLBACK\x10\x02*\x80\x01\n" +
+	"\x1cCAPABILITY_DELIVERY_CALLBACK\x10\x02\x12\x1b\n" +
+	"\x17CAPABILITY_TELEGRAM_BOT\x10\x03*\x80\x01\n" +
 	"\bMaturity\x12\x18\n" +
 	"\x14MATURITY_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fMATURITY_STABLE\x10\x01\x12\x11\n" +
@@ -1195,10 +1920,11 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x0eDeliveryStatus\x12\x1f\n" +
 	"\x1bDELIVERY_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19DELIVERY_STATUS_DELIVERED\x10\x01\x12\x1f\n" +
-	"\x1bDELIVERY_STATUS_UNDELIVERED\x10\x022\x9c\x02\n" +
+	"\x1bDELIVERY_STATUS_UNDELIVERED\x10\x022\xeb\x02\n" +
 	"\x0fExecutorService\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12J\n" +
-	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12_\n" +
+	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12M\n" +
+	"\bTelegram\x12\x1f.integration.v1.TelegramRequest\x1a .integration.v1.TelegramResponse\x12_\n" +
 	"\x0eVerifyCallback\x12%.integration.v1.VerifyCallbackRequest\x1a&.integration.v1.VerifyCallbackResponseBGZEgithub.com/getsphericon/integrations/gen/integration/v1;integrationv1b\x06proto3"
 
 var (
@@ -1214,27 +1940,36 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_integration_v1_executor_proto_goTypes = []any{
-	(Capability)(0),                // 0: integration.v1.Capability
-	(Maturity)(0),                  // 1: integration.v1.Maturity
-	(Category)(0),                  // 2: integration.v1.Category
-	(SendOutcome)(0),               // 3: integration.v1.SendOutcome
-	(FailureKind)(0),               // 4: integration.v1.FailureKind
-	(CallbackOutcome)(0),           // 5: integration.v1.CallbackOutcome
-	(DeliveryStatus)(0),            // 6: integration.v1.DeliveryStatus
-	(*ListProvidersRequest)(nil),   // 7: integration.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil),  // 8: integration.v1.ListProvidersResponse
-	(*ProviderManifest)(nil),       // 9: integration.v1.ProviderManifest
-	(*SendSMSRequest)(nil),         // 10: integration.v1.SendSMSRequest
-	(*SendSMSResponse)(nil),        // 11: integration.v1.SendSMSResponse
-	(*VerifyCallbackRequest)(nil),  // 12: integration.v1.VerifyCallbackRequest
-	(*CallbackHeader)(nil),         // 13: integration.v1.CallbackHeader
-	(*VerifyCallbackResponse)(nil), // 14: integration.v1.VerifyCallbackResponse
-	(*CallbackChallenge)(nil),      // 15: integration.v1.CallbackChallenge
-	(*DeliveryNotice)(nil),         // 16: integration.v1.DeliveryNotice
-	nil,                            // 17: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                            // 18: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	(Capability)(0),                 // 0: integration.v1.Capability
+	(Maturity)(0),                   // 1: integration.v1.Maturity
+	(Category)(0),                   // 2: integration.v1.Category
+	(SendOutcome)(0),                // 3: integration.v1.SendOutcome
+	(FailureKind)(0),                // 4: integration.v1.FailureKind
+	(CallbackOutcome)(0),            // 5: integration.v1.CallbackOutcome
+	(DeliveryStatus)(0),             // 6: integration.v1.DeliveryStatus
+	(*ListProvidersRequest)(nil),    // 7: integration.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),   // 8: integration.v1.ListProvidersResponse
+	(*ProviderManifest)(nil),        // 9: integration.v1.ProviderManifest
+	(*SendSMSRequest)(nil),          // 10: integration.v1.SendSMSRequest
+	(*SendSMSResponse)(nil),         // 11: integration.v1.SendSMSResponse
+	(*VerifyCallbackRequest)(nil),   // 12: integration.v1.VerifyCallbackRequest
+	(*CallbackHeader)(nil),          // 13: integration.v1.CallbackHeader
+	(*VerifyCallbackResponse)(nil),  // 14: integration.v1.VerifyCallbackResponse
+	(*CallbackChallenge)(nil),       // 15: integration.v1.CallbackChallenge
+	(*DeliveryNotice)(nil),          // 16: integration.v1.DeliveryNotice
+	(*TelegramRequest)(nil),         // 17: integration.v1.TelegramRequest
+	(*TelegramIdentify)(nil),        // 18: integration.v1.TelegramIdentify
+	(*TelegramWebhook)(nil),         // 19: integration.v1.TelegramWebhook
+	(*TelegramRelease)(nil),         // 20: integration.v1.TelegramRelease
+	(*TelegramMessage)(nil),         // 21: integration.v1.TelegramMessage
+	(*TelegramButton)(nil),          // 22: integration.v1.TelegramButton
+	(*TelegramAcknowledgement)(nil), // 23: integration.v1.TelegramAcknowledgement
+	(*TelegramResponse)(nil),        // 24: integration.v1.TelegramResponse
+	(*TelegramUpdate)(nil),          // 25: integration.v1.TelegramUpdate
+	nil,                             // 26: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                             // 27: integration.v1.VerifyCallbackRequest.CredentialsEntry
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
 	9,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
@@ -1242,26 +1977,36 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	17, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	26, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
 	3,  // 6: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	4,  // 7: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	18, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	27, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
 	13, // 9: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
 	5,  // 10: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
 	16, // 11: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
 	15, // 12: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
-	6,  // 13: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
-	7,  // 14: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	10, // 15: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	12, // 16: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	8,  // 17: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	11, // 18: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	14, // 19: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	17, // [17:20] is the sub-list for method output_type
-	14, // [14:17] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	25, // 13: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdate
+	6,  // 14: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
+	18, // 15: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
+	19, // 16: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
+	20, // 17: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
+	21, // 18: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
+	23, // 19: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
+	22, // 20: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
+	3,  // 21: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
+	7,  // 22: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	10, // 23: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	17, // 24: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
+	12, // 25: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	8,  // 26: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	11, // 27: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	24, // 28: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
+	14, // 29: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	26, // [26:30] is the sub-list for method output_type
+	22, // [22:26] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -1269,13 +2014,21 @@ func file_integration_v1_executor_proto_init() {
 	if File_integration_v1_executor_proto != nil {
 		return
 	}
+	file_integration_v1_executor_proto_msgTypes[10].OneofWrappers = []any{
+		(*TelegramRequest_Identify)(nil),
+		(*TelegramRequest_Register)(nil),
+		(*TelegramRequest_Release)(nil),
+		(*TelegramRequest_Send)(nil),
+		(*TelegramRequest_Acknowledge)(nil),
+	}
+	file_integration_v1_executor_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   12,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

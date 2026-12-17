@@ -7,6 +7,7 @@ option go_package = "github.com/getsphericon/integrations/gen/integration/v1;int
 service ExecutorService {
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
+  rpc Telegram(TelegramRequest) returns (TelegramResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
@@ -38,6 +39,7 @@ enum Capability {
   CAPABILITY_UNSPECIFIED = 0;
   CAPABILITY_SMS_SEND = 1;
   CAPABILITY_DELIVERY_CALLBACK = 2;
+  CAPABILITY_TELEGRAM_BOT = 3;
 }
 
 enum Maturity {
@@ -115,6 +117,7 @@ message VerifyCallbackResponse {
   // A byte-for-byte response to a verification challenge.
   // Mutually exclusive with normalized facts.
   CallbackChallenge challenge = 3;
+  repeated TelegramUpdate telegram_updates = 4;
 }
 
 enum CallbackOutcome {
@@ -141,4 +144,68 @@ enum DeliveryStatus {
   DELIVERY_STATUS_UNSPECIFIED = 0;
   DELIVERY_STATUS_DELIVERED = 1;
   DELIVERY_STATUS_UNDELIVERED = 2;
+}
+
+message TelegramRequest {
+  string token = 1;
+  oneof operation {
+    TelegramIdentify identify = 2;
+    TelegramWebhook register = 3;
+    TelegramRelease release = 4;
+    TelegramMessage send = 5;
+    TelegramAcknowledgement acknowledge = 6;
+  }
+}
+
+message TelegramIdentify {}
+
+message TelegramWebhook {
+  string url = 1;
+  string secret_token = 2;
+  bool drop_pending_updates = 3;
+}
+
+message TelegramRelease {
+  // Release only a webhook currently pointing at this URL.
+  string expected_url = 1;
+}
+
+message TelegramMessage {
+  string chat_id = 1;
+  string text = 2;
+  string image_url = 3;
+  repeated TelegramButton buttons = 4;
+  bool no_link_preview = 5;
+  string unsubscribe_button = 6;
+}
+
+message TelegramButton {
+  string label = 1;
+  string url = 2;
+}
+
+message TelegramAcknowledgement {
+  string callback_id = 1;
+}
+
+message TelegramResponse {
+  SendOutcome outcome = 1;
+  int64 bot_id = 2;
+  string username = 3;
+  int64 message_id = 4;
+  int32 error_code = 5;
+  string reason = 6;
+  int32 retry_after_seconds = 7;
+}
+
+message TelegramUpdate {
+  string event_id = 1;
+  string destination = 2;
+  string chat_id = 3;
+  string message_id = 4;
+  string text = 5;
+  string callback_id = 6;
+  string payload = 7;
+  optional int64 unix_seconds = 8;
+  optional bool reachable = 9;
 }

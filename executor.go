@@ -27,14 +27,18 @@ type Executor interface {
 }
 
 // SMSProvider supplies one provider manifest and implements SMS delivery.
-type SMSProvider interface {
+type Provider interface {
 	Manifest() *integrationv1.ProviderManifest
+}
+
+type SMSProvider interface {
+	Provider
 	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
 }
 
 type registration struct {
 	manifest *integrationv1.ProviderManifest
-	provider SMSProvider
+	provider Provider
 }
 
 // Registry executes explicitly registered providers in-process. Its catalog
@@ -48,11 +52,11 @@ func NewRegistry() *Registry {
 	return &Registry{providers: make(map[string]registration)}
 }
 
-func (r *Registry) Register(provider SMSProvider) error {
+func (r *Registry) Register(provider Provider) error {
 	manifest := provider.Manifest()
 	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" || manifest.GetSettingsVersion() == 0 ||
-		!slices.Contains(manifest.GetCapabilities(), integrationv1.Capability_CAPABILITY_SMS_SEND) {
-		return errors.New("invalid SMS provider manifest")
+		len(manifest.GetCapabilities()) == 0 {
+		return errors.New("invalid provider manifest")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -92,14 +96,15 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 	r.mu.RLock()
 	provider, exists := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
-	if !exists {
+	sender, canSend := provider.provider.(SMSProvider)
+	if !exists || !canSend {
 		return &integrationv1.SendSMSResponse{
 			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
 			Code:        "unsupported_provider",
 			FailureKind: integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED,
 		}, nil
 	}
-	response, err := provider.provider.SendSMS(ctx, req)
+	response, err := sender.SendSMS(ctx, req)
 	return response, safeOperationError(err)
 }
 

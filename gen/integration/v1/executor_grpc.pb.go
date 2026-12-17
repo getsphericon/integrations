@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	ExecutorService_ListProviders_FullMethodName  = "/integration.v1.ExecutorService/ListProviders"
 	ExecutorService_SendSMS_FullMethodName        = "/integration.v1.ExecutorService/SendSMS"
+	ExecutorService_Telegram_FullMethodName       = "/integration.v1.ExecutorService/Telegram"
 	ExecutorService_VerifyCallback_FullMethodName = "/integration.v1.ExecutorService/VerifyCallback"
 )
 
@@ -30,6 +31,7 @@ const (
 type ExecutorServiceClient interface {
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
+	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
 	VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error)
 }
 
@@ -61,6 +63,16 @@ func (c *executorServiceClient) SendSMS(ctx context.Context, in *SendSMSRequest,
 	return out, nil
 }
 
+func (c *executorServiceClient) Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TelegramResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_Telegram_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorServiceClient) VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(VerifyCallbackResponse)
@@ -77,6 +89,7 @@ func (c *executorServiceClient) VerifyCallback(ctx context.Context, in *VerifyCa
 type ExecutorServiceServer interface {
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
+	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
 	VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error)
 	mustEmbedUnimplementedExecutorServiceServer()
 }
@@ -93,6 +106,9 @@ func (UnimplementedExecutorServiceServer) ListProviders(context.Context, *ListPr
 }
 func (UnimplementedExecutorServiceServer) SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendSMS not implemented")
+}
+func (UnimplementedExecutorServiceServer) Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Telegram not implemented")
 }
 func (UnimplementedExecutorServiceServer) VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyCallback not implemented")
@@ -154,6 +170,24 @@ func _ExecutorService_SendSMS_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorService_Telegram_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TelegramRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).Telegram(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_Telegram_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).Telegram(ctx, req.(*TelegramRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorService_VerifyCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(VerifyCallbackRequest)
 	if err := dec(in); err != nil {
@@ -186,6 +220,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendSMS",
 			Handler:    _ExecutorService_SendSMS_Handler,
+		},
+		{
+			MethodName: "Telegram",
+			Handler:    _ExecutorService_Telegram_Handler,
 		},
 		{
 			MethodName: "VerifyCallback",

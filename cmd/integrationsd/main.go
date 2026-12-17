@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/telegram"
 	"github.com/getsphericon/integrations/vonage"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -26,14 +27,15 @@ func main() {
 	keyFile := flag.String("tls-key", "", "PEM-encoded server private key")
 	caFile := flag.String("client-ca", "", "PEM-encoded CA bundle for client certificates")
 	endpoint := flag.String("vonage-endpoint", "", "Vonage Messages API URL override for controlled fixtures")
+	telegramAPI := flag.String("telegram-api", "", "Telegram Bot API URL override for controlled fixtures")
 	flag.Parse()
 
-	if err := serve(*address, *certFile, *keyFile, *caFile, *endpoint); err != nil {
+	if err := serve(*address, *certFile, *keyFile, *caFile, *endpoint, *telegramAPI); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func serve(address, certFile, keyFile, caFile, endpoint string) error {
+func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) error {
 	if certFile == "" || keyFile == "" || caFile == "" {
 		return errors.New("-tls-cert, -tls-key and -client-ca are required")
 	}
@@ -51,6 +53,9 @@ func serve(address, certFile, keyFile, caFile, endpoint string) error {
 	}
 	registry := integrations.NewRegistry()
 	if err := registry.Register(vonage.New(nil, endpoint)); err != nil {
+		return err
+	}
+	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
 		return err
 	}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
