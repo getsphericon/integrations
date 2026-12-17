@@ -14,7 +14,13 @@ func Example() {
 	if err := registry.Register(examplecdp.Provider{}); err != nil {
 		panic(err)
 	}
-	out, err := registry.NormalizeEventSource(context.Background(), &v1.NormalizeEventSourceRequest{
+	ctx := context.Background()
+	manifests, err := registry.ListProviders(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(manifests[0].GetProviderId(), manifests[0].GetDisplayName())
+	out, err := registry.NormalizeEventSource(ctx, &v1.NormalizeEventSourceRequest{
 		ProviderId: examplecdp.ID, SettingsVersion: 1,
 		Body: []byte(`{"id":"msg-1","operation":"track","visitor":"visitor-1","name":"Demo viewed","data":{"amount":9007199254740993}}`),
 	})
@@ -25,7 +31,7 @@ func Example() {
 	fmt.Println(track.GetMessageId(), track.GetAnonymousId(), track.GetTrack().GetAction())
 	fmt.Println(string(track.GetTrack().GetPropertiesJson()))
 
-	out, err = registry.NormalizeEventSource(context.Background(), &v1.NormalizeEventSourceRequest{
+	out, err = registry.NormalizeEventSource(ctx, &v1.NormalizeEventSourceRequest{
 		ProviderId: examplecdp.ID, SettingsVersion: 1,
 		Body: []byte(`{"id":"msg-2","operation":"identify","visitor":"visitor-1","person":"person-1","email":"person@example.com","data":{"firstName":"Pat"}}`),
 	})
@@ -37,6 +43,7 @@ func Example() {
 	fmt.Println(string(identify.GetIdentify().GetTraitsJson()))
 
 	// Output:
+	// example-cdp Example CDP
 	// msg-1 visitor-1 Demo viewed
 	// {"amount":9007199254740993}
 	// msg-2 person-1 person@example.com
