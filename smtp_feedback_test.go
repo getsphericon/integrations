@@ -68,6 +68,23 @@ func TestSMTPProviderFeedback(t *testing.T) {
 }
 
 // Authorization values travel as strings across settings storage and both executors.
+func TestPrivateSMTPManifestAcceptsOperatorRelayPorts(t *testing.T) {
+	manifest := smtp.New(smtp.Connection{}, true).Manifest()
+	var schema struct {
+		Properties map[string]struct {
+			Pattern string
+			Enum    []string
+		}
+	}
+	if err := json.Unmarshal([]byte(manifest.GetAccountSchemaJson()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	port := schema.Properties["port"]
+	if port.Pattern == "" || len(port.Enum) != 0 {
+		t.Fatalf("private SMTP relay ports are restricted to the public allowlist: %s", manifest.GetAccountSchemaJson())
+	}
+}
+
 func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
 	registry := integrations.NewRegistry()
 	for _, provider := range []*smtp.Adapter{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false)} {

@@ -44,6 +44,10 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		AccountSchemaJson:    `{"type":"object","required":["host","port"],"x-identity":["host","port","username"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"string","title":"SMTP port","enum":["25","465","587","2525"]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","writeOnly":true}}}`,
 		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
+	if a.allowPrivate || a.connection.Public != nil {
+		manifest.AccountSchemaJson = strings.Replace(manifest.AccountSchemaJson,
+			`"enum":["25","465","587","2525"]`, `"pattern":"^[1-9][0-9]{0,4}$"`, 1)
+	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name
 		manifest.Description = feedback.instructions
