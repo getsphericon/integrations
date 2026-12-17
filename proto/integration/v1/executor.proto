@@ -540,10 +540,15 @@ message ListOrdersRequest {
   string page_token = 5;
   // If supplied, include only orders processed before this RFC3339 timestamp.
   string before = 6;
+  // Both bounds are required for reconciliation. The lower bound is inclusive.
+  string updated_after = 7;
+  string updated_before = 8;
 }
 
 message ListOrdersResponse {
   repeated Order orders = 1;
   string next_page_token = 2;
   CheckIssue issue = 3;
+  // Older executors ignore updated bounds. Callers only advance recovery on confirmation.
+  bool updated_window_applied = 4;
 }

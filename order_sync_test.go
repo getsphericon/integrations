@@ -24,7 +24,8 @@ func TestShopifyOrderPage(t *testing.T) {
 					t.Fatal(err)
 				}
 				if req.URL.Host != "sample-store.myshopify.com" || req.Header.Get("X-Shopify-Access-Token") != "fixture-access" ||
-					request.Variables["after"] != "previous-page" || !strings.Contains(request.Variables["filter"].(string), "financial_status:paid") {
+					request.Variables["after"] != "previous-page" ||
+					request.Variables["filter"] != "financial_status:paid updated_at:>='2026-12-01T00:00:00Z' updated_at:<'2026-12-02T00:00:00Z'" {
 					t.Fatal("unexpected order request")
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
@@ -41,8 +42,9 @@ func TestShopifyOrderPage(t *testing.T) {
 			page, err := executor.ListOrders(t.Context(), &v1.ListOrdersRequest{
 				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Account: "sample-store.myshopify.com",
 				AccessToken: "fixture-access", PageToken: "previous-page",
+				UpdatedAfter: "2026-12-01T00:00:00Z", UpdatedBefore: "2026-12-02T00:00:00Z",
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || page.GetNextPageToken() != "next-page" || len(page.GetOrders()) != 1 {
+			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || !page.GetUpdatedWindowApplied() || page.GetNextPageToken() != "next-page" || len(page.GetOrders()) != 1 {
 				t.Fatalf("expected an order and continuation, issue=%v error=%v", page.GetIssue(), err)
 			}
 			order := page.GetOrders()[0]

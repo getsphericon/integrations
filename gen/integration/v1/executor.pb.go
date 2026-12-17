@@ -4419,7 +4419,10 @@ type ListOrdersRequest struct {
 	AccessToken     string                 `protobuf:"bytes,4,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
 	PageToken       string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// If supplied, include only orders processed before this RFC3339 timestamp.
-	Before        string `protobuf:"bytes,6,opt,name=before,proto3" json:"before,omitempty"`
+	Before string `protobuf:"bytes,6,opt,name=before,proto3" json:"before,omitempty"`
+	// Both bounds are required for reconciliation. The lower bound is inclusive.
+	UpdatedAfter  string `protobuf:"bytes,7,opt,name=updated_after,json=updatedAfter,proto3" json:"updated_after,omitempty"`
+	UpdatedBefore string `protobuf:"bytes,8,opt,name=updated_before,json=updatedBefore,proto3" json:"updated_before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4496,13 +4499,29 @@ func (x *ListOrdersRequest) GetBefore() string {
 	return ""
 }
 
+func (x *ListOrdersRequest) GetUpdatedAfter() string {
+	if x != nil {
+		return x.UpdatedAfter
+	}
+	return ""
+}
+
+func (x *ListOrdersRequest) GetUpdatedBefore() string {
+	if x != nil {
+		return x.UpdatedBefore
+	}
+	return ""
+}
+
 type ListOrdersResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Orders        []*Order               `protobuf:"bytes,1,rep,name=orders,proto3" json:"orders,omitempty"`
 	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	Issue         CheckIssue             `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Older executors ignore updated bounds. Callers only advance recovery on confirmation.
+	UpdatedWindowApplied bool `protobuf:"varint,4,opt,name=updated_window_applied,json=updatedWindowApplied,proto3" json:"updated_window_applied,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ListOrdersResponse) Reset() {
@@ -4554,6 +4573,13 @@ func (x *ListOrdersResponse) GetIssue() CheckIssue {
 		return x.Issue
 	}
 	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
+}
+
+func (x *ListOrdersResponse) GetUpdatedWindowApplied() bool {
+	if x != nil {
+		return x.UpdatedWindowApplied
+	}
+	return false
 }
 
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
@@ -4933,7 +4959,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x03sku\x18\x04 \x01(\tR\x03sku\x12\x1a\n" +
 	"\bquantity\x18\x05 \x01(\x03R\bquantity\x12\x1d\n" +
 	"\n" +
-	"unit_price\x18\x06 \x01(\tR\tunitPrice\"\xd3\x01\n" +
+	"unit_price\x18\x06 \x01(\tR\tunitPrice\"\x9f\x02\n" +
 	"\x11ListOrdersRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -4942,11 +4968,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\faccess_token\x18\x04 \x01(\tR\vaccessToken\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x05 \x01(\tR\tpageToken\x12\x16\n" +
-	"\x06before\x18\x06 \x01(\tR\x06before\"\x9d\x01\n" +
+	"\x06before\x18\x06 \x01(\tR\x06before\x12#\n" +
+	"\rupdated_after\x18\a \x01(\tR\fupdatedAfter\x12%\n" +
+	"\x0eupdated_before\x18\b \x01(\tR\rupdatedBefore\"\xd3\x01\n" +
 	"\x12ListOrdersResponse\x12-\n" +
 	"\x06orders\x18\x01 \x03(\v2\x15.integration.v1.OrderR\x06orders\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x120\n" +
-	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue*\xd9\x01\n" +
+	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x124\n" +
+	"\x16updated_window_applied\x18\x04 \x01(\bR\x14updatedWindowApplied*\xd9\x01\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +

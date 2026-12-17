@@ -79,6 +79,16 @@ func (a *Adapter) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v
 		}
 		filter += " processed_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
 	}
+	reconcile := req.GetUpdatedAfter() != "" || req.GetUpdatedBefore() != ""
+	if reconcile {
+		after, afterErr := time.Parse(time.RFC3339Nano, req.GetUpdatedAfter())
+		before, beforeErr := time.Parse(time.RFC3339Nano, req.GetUpdatedBefore())
+		if afterErr != nil || beforeErr != nil || !after.Before(before) {
+			return &v1.ListOrdersResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		}
+		filter += " updated_at:>='" + after.UTC().Format(time.RFC3339Nano) +
+			"' updated_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
+	}
 	page, issue, err := a.orderGraphQL(ctx, req, ordersQuery, map[string]any{"after": cursorValue(req.GetPageToken()), "filter": filter})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ListOrdersResponse{Issue: issue}, err
@@ -87,7 +97,7 @@ func (a *Adapter) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v
 		return nil, errResponse
 	}
 	list := page.Data.Orders
-	out := &v1.ListOrdersResponse{}
+	out := &v1.ListOrdersResponse{UpdatedWindowApplied: reconcile}
 	if list.PageInfo.HasNextPage {
 		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
 			return nil, errResponse
