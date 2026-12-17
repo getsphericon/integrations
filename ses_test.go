@@ -97,3 +97,23 @@ func TestSESReports(t *testing.T) {
 		})
 	}
 }
+
+func TestSESPeriodicSendQuotaManifest(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(ses.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.Executor{
+		"embedded": registry, "remote": newRemoteFixture(t, registry),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			manifests, err := executor.ListProviders(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(manifests) != 1 || manifests[0].GetProviderId() != ses.ID || !manifests[0].GetPeriodicSendQuota() {
+				t.Fatal("expected SES to advertise periodic send quota checks")
+			}
+		})
+	}
+}
