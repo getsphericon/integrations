@@ -215,3 +215,53 @@ Invalid entries yield permanent refusals while other entries still normalize.
 An invalid envelope yields one refusal with `invalid_body` set. The caller caps
 request bytes before invoking the adapter and handles processing, replay and
 HTTP acknowledgments.
+
+### Register a third-party Event source
+
+The [Example CDP adapter](examples/examplecdp/example.go) maps a sample platform's
+own Track and Identify payloads to the v1 contract. Run
+`go test ./examples/examplecdp` to execute both examples through registry discovery
+and normalization.
+
+1. Register `examplecdp.Provider{}` with `registry.Register` in a gRPC executor
+   configured for mutual TLS as described under [Standalone use](#standalone-use).
+   The example is intentionally absent from the default executor.
+2. On Sphericon, set `SPHERICON_PROVIDER_CATALOG_CACHE` to a writable, persistent
+   file path. Add the remote service and an explicit route to
+   `SPHERICON_PROVIDER_EXECUTION`, retaining any existing entries. The keys
+   `caFile`, `certFile`, and `keyFile` refer to PEM files on the Sphericon host.
+
+   ```json
+   {
+     "services": {
+       "custom-cdp": {
+         "address": "executor.example.com:8443",
+         "caFile": "/etc/sphericon/executor-ca.pem",
+         "certFile": "/etc/sphericon/client.pem",
+         "keyFile": "/etc/sphericon/client-key.pem"
+       }
+     },
+     "routes": {"example-cdp": "custom-cdp"}
+   }
+   ```
+
+3. Restart Sphericon with that configuration. In the Workspace, an Owner or
+   Admin can find Example CDP in the catalog, connect it in Event sources, and
+   copy the URL and one-time Key.
+4. Send a sample delivery to that URL, using `Authorization: Bearer <key>` and
+   `Content-Type: application/json`. Use a new delivery ID for each operation
+   and retain the same ID for retries.
+
+   ```json
+   {"id":"msg-1","operation":"track","visitor":"visitor-1","name":"Demo viewed"}
+   ```
+
+   ```json
+   {"id":"msg-2","operation":"identify","visitor":"visitor-1","person":"person-1","email":"person@example.com"}
+   ```
+
+Choose a permanent platform ID when implementing an adapter. Sphericon accepts
+up to 63 lowercase ASCII letters, digits, underscores and hyphens, beginning
+with a letter or digit. It reserves `tracker`, `browser`, `server`, and
+`backfill`. Display names may change independently of the ID. Supply icons and
+documentation through HTTPS URLs and setup instructions as plain text.
