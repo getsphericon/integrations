@@ -10,6 +10,7 @@ service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
+  rpc MigrateSettings(MigrateSettingsRequest) returns (MigrateSettingsResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
@@ -43,6 +44,24 @@ message ProviderManifest {
   // Keys are Capability enum names.
   map<string, string> use_schemas_json = 11;
   OAuthSetup oauth = 12;
+  // Explicit source versions accepted by MigrateSettings for this target.
+  repeated uint32 settings_migration_from = 13;
+}
+
+// Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
+message MigrateSettingsRequest {
+  string provider_id = 1;
+  uint32 from_version = 2;
+  uint32 to_version = 3;
+  // UNSPECIFIED selects account settings. Otherwise translate one use of the named capability.
+  Capability capability = 4;
+  map<string, string> settings = 5;
+}
+
+message MigrateSettingsResponse {
+  // Set SETUP_REQUIRED when translation needs new authorization.
+  CheckIssue issue = 1;
+  map<string, string> settings = 2;
 }
 
 enum Capability {

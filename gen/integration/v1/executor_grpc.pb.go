@@ -22,6 +22,7 @@ const (
 	ExecutorService_CheckConnection_FullMethodName      = "/integration.v1.ExecutorService/CheckConnection"
 	ExecutorService_ListOptions_FullMethodName          = "/integration.v1.ExecutorService/ListOptions"
 	ExecutorService_ListProviders_FullMethodName        = "/integration.v1.ExecutorService/ListProviders"
+	ExecutorService_MigrateSettings_FullMethodName      = "/integration.v1.ExecutorService/MigrateSettings"
 	ExecutorService_OAuth_FullMethodName                = "/integration.v1.ExecutorService/OAuth"
 	ExecutorService_ListCustomers_FullMethodName        = "/integration.v1.ExecutorService/ListCustomers"
 	ExecutorService_ListOrders_FullMethodName           = "/integration.v1.ExecutorService/ListOrders"
@@ -39,6 +40,7 @@ type ExecutorServiceClient interface {
 	CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error)
 	ListOptions(ctx context.Context, in *ListOptionsRequest, opts ...grpc.CallOption) (*ListOptionsResponse, error)
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
+	MigrateSettings(ctx context.Context, in *MigrateSettingsRequest, opts ...grpc.CallOption) (*MigrateSettingsResponse, error)
 	OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error)
 	ListCustomers(ctx context.Context, in *ListCustomersRequest, opts ...grpc.CallOption) (*ListCustomersResponse, error)
 	ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error)
@@ -81,6 +83,16 @@ func (c *executorServiceClient) ListProviders(ctx context.Context, in *ListProvi
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListProvidersResponse)
 	err := c.cc.Invoke(ctx, ExecutorService_ListProviders_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorServiceClient) MigrateSettings(ctx context.Context, in *MigrateSettingsRequest, opts ...grpc.CallOption) (*MigrateSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MigrateSettingsResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_MigrateSettings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +186,7 @@ type ExecutorServiceServer interface {
 	CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error)
 	ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error)
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
+	MigrateSettings(context.Context, *MigrateSettingsRequest) (*MigrateSettingsResponse, error)
 	OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error)
 	ListCustomers(context.Context, *ListCustomersRequest) (*ListCustomersResponse, error)
 	ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error)
@@ -200,6 +213,9 @@ func (UnimplementedExecutorServiceServer) ListOptions(context.Context, *ListOpti
 }
 func (UnimplementedExecutorServiceServer) ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviders not implemented")
+}
+func (UnimplementedExecutorServiceServer) MigrateSettings(context.Context, *MigrateSettingsRequest) (*MigrateSettingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MigrateSettings not implemented")
 }
 func (UnimplementedExecutorServiceServer) OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OAuth not implemented")
@@ -296,6 +312,24 @@ func _ExecutorService_ListProviders_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutorServiceServer).ListProviders(ctx, req.(*ListProvidersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorService_MigrateSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MigrateSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).MigrateSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_MigrateSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).MigrateSettings(ctx, req.(*MigrateSettingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -462,6 +496,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListProviders",
 			Handler:    _ExecutorService_ListProviders_Handler,
+		},
+		{
+			MethodName: "MigrateSettings",
+			Handler:    _ExecutorService_MigrateSettings_Handler,
 		},
 		{
 			MethodName: "OAuth",

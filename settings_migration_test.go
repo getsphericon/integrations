@@ -1,0 +1,55 @@
+package integrations_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+type settingsV2 struct{}
+
+func (settingsV2) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 2,
+		Capabilities:          []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
+		SettingsMigrationFrom: []uint32{1},
+	}
+}
+
+func (settingsV2) MigrateSettings(_ context.Context, req *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {
+	if req.GetSettings()["key"] == "" {
+		return &v1.MigrateSettingsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+	}
+	return &v1.MigrateSettingsResponse{Settings: map[string]string{"apiKey": req.GetSettings()["key"]}}, nil
+}
+
+func TestSettingsMigrationInBothExecutors(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(settingsV2{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, executor := range map[string]integrations.Executor{
+		"embedded": registry, "remote": newRemoteFixture(t, registry),
+	} {
+		t.Run(name, func(t *testing.T) {
+			migrator := executor.(integrations.SettingsMigrator)
+			request := &v1.MigrateSettingsRequest{ProviderId: "fixture", FromVersion: 1, ToVersion: 2, Settings: map[string]string{"key": "example"}}
+			result, err := migrator.MigrateSettings(t.Context(), request)
+			if err != nil || result.GetIssue() != 0 || result.GetSettings()["apiKey"] != "example" {
+				t.Fatal("expected translated settings")
+			}
+			request.Settings = nil
+			result, err = migrator.MigrateSettings(t.Context(), request)
+			if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || len(result.GetSettings()) != 0 {
+				t.Fatal("expected a request for new authorization")
+			}
+			request.FromVersion = 3
+			result, err = migrator.MigrateSettings(t.Context(), request)
+			if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+				t.Fatal("expected an unsupported downgrade")
+			}
+		})
+	}
+}
