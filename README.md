@@ -220,3 +220,13 @@ Sources for the bundled marks:
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
+
+## Event source deliveries
+
+Segment and RudderStack normalize a single message or an object with a nonempty
+`batch` array of up to 100 messages. Each entry yields one result in input order.
+Track and Identify messages need a stable `messageId`; reuse it on retries.
+Invalid entries yield permanent refusals while other entries still normalize.
+An invalid envelope yields one refusal with `invalid_body` set. The caller caps
+request bytes before invoking the adapter and handles processing, replay and
+HTTP acknowledgments.

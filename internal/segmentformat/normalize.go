@@ -4,29 +4,61 @@ package segmentformat
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func Normalize(body []byte) *v1.EventSourceResult {
-	result := &v1.EventSourceResult{}
+func Normalize(body []byte) []*v1.EventSourceResult {
 	if !json.Valid(body) {
-		return refuse(result, "the body is not valid JSON", true)
+		return invalidEnvelope("the body is not valid JSON")
 	}
 	raw := object(body)
 	if raw == nil {
-		return refuse(result, "the body is not a JSON object", true)
+		return invalidEnvelope("the body is not a JSON object")
 	}
-	if _, batch := raw["batch"]; batch || text(raw["type"]) == "batch" {
-		return refuse(result, "a batch body is not accepted: send one message per request", true)
+	batch, hasBatch := raw["batch"]
+	if !hasBatch && messageType(raw) != "batch" {
+		return []*v1.EventSourceResult{normalizeMessage(raw, true)}
 	}
-	call := strings.ToLower(strings.TrimSpace(text(raw["type"])))
+	var items []json.RawMessage
+	if err := json.Unmarshal(batch, &items); err != nil || len(items) == 0 {
+		return invalidEnvelope("batch must be a nonempty array of messages")
+	}
+	if len(items) > integrations.MaxEventSourceOperations {
+		return invalidEnvelope(fmt.Sprintf("batch exceeds the limit of %d messages", integrations.MaxEventSourceOperations))
+	}
+	results := make([]*v1.EventSourceResult, 0, len(items))
+	for _, item := range items {
+		results = append(results, normalizeMessage(object(item), false))
+	}
+	return results
+}
+
+func invalidEnvelope(reason string) []*v1.EventSourceResult {
+	return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, reason, true)}
+}
+
+func messageType(raw map[string]json.RawMessage) string {
+	return strings.ToLower(strings.TrimSpace(text(raw["type"])))
+}
+
+func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSourceResult {
+	result := &v1.EventSourceResult{}
+	if raw == nil {
+		return refuse(result, "the message is not a JSON object", false)
+	}
+	if _, nested := raw["batch"]; nested || messageType(raw) == "batch" {
+		return refuse(result, "nested batches are not accepted", false)
+	}
+	call := messageType(raw)
 	switch call {
 	case "":
-		return refuse(result, "the message has no type", true)
+		return refuse(result, "the message has no type", single)
 	case "track", "page", "screen":
 		result.Call = v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK
 	case "identify":
@@ -40,7 +72,7 @@ func Normalize(body []byte) *v1.EventSourceResult {
 	result.UserId = strings.TrimSpace(text(raw["userId"]))
 	result.AnonymousId = strings.TrimSpace(text(raw["anonymousId"]))
 	if result.UserId == "" && result.AnonymousId == "" {
-		return refuse(result, "the message names no one: it needs a userId or an anonymousId", true)
+		return refuse(result, "the message names no one: it needs a userId or an anonymousId", single)
 	}
 
 	var at time.Time
@@ -51,7 +83,7 @@ func Normalize(body []byte) *v1.EventSourceResult {
 		}
 		parsed, err := time.Parse(time.RFC3339Nano, input)
 		if err != nil || timestamppb.New(parsed).CheckValid() != nil {
-			return refuse(result, name+" is not an RFC 3339 time", true)
+			return refuse(result, name+" is not an RFC 3339 time", single)
 		}
 		if at.IsZero() {
 			at = parsed

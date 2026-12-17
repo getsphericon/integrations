@@ -31,5 +31,5 @@ func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEvent
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{segmentformat.Normalize(req.GetBody())}}, nil
+	return &v1.NormalizeEventSourceResponse{Results: segmentformat.Normalize(req.GetBody())}, nil
 }
