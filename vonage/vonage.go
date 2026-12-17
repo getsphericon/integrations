@@ -4,6 +4,7 @@ package vonage
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,6 +18,12 @@ const (
 	ID              = "vonage"
 	defaultEndpoint = "https://api.nexmo.com/v1/messages"
 )
+
+//go:embed schema/account.json
+var accountSchema string
+
+//go:embed schema/sms-send.json
+var smsSendSchema string
 
 var messageID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
@@ -44,11 +51,19 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
-		ProviderId:       ID,
-		DisplayName:      "Vonage",
-		Capabilities:     []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
-		SettingsVersion:  1,
-		DocumentationUrl: "https://developer.vonage.com/en/api/messages",
+		ProviderId:        ID,
+		DisplayName:       "Vonage",
+		Capabilities:      []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		SettingsVersion:   1,
+		AccountSchemaJson: accountSchema,
+		UseSchemasJson: map[string]string{
+			integrationv1.Capability_CAPABILITY_SMS_SEND.String(): smsSendSchema,
+		},
+		DocumentationUrl:     "https://getsphericon.com/docs/integrations/vonage",
+		Description:          "Send SMS with your Vonage account.",
+		Maturity:             integrationv1.Maturity_MATURITY_BETA,
+		Categories:           []integrationv1.Category{integrationv1.Category_CATEGORY_MESSAGING, integrationv1.Category_CATEGORY_SMS},
+		RequiredCapabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
 	}
 }
 
@@ -56,7 +71,11 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if sms.GetApiKey() == "" || sms.GetApiSecret() == "" || sms.GetFrom() == "" {
+	key, secret, from := sms.GetApiKey(), sms.GetApiSecret(), sms.GetFrom()
+	if sms.GetSettingsVersion() != 0 {
+		key, secret, from = sms.GetCredentials()["apiKey"], sms.GetCredentials()["apiSecret"], sms.GetSettings()["from"]
+	}
+	if key == "" || secret == "" || from == "" {
 		return refused("missing_settings", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
@@ -64,13 +83,18 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 		return refused("missing_send_input", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
-	payload, err := json.Marshal(outboundSMS{
+	message := outboundSMS{
 		To:          strings.TrimPrefix(sms.GetTo(), "+"),
-		From:        strings.TrimPrefix(sms.GetFrom(), "+"),
+		From:        strings.TrimPrefix(from, "+"),
 		Text:        sms.GetBody(),
 		Channel:     "sms",
 		MessageType: "text",
-	})
+	}
+	if hook := sms.GetDeliveryCallbackUrl(); hook != "" {
+		message.WebhookURL = hook
+		message.WebhookVersion = "v1"
+	}
+	payload, err := json.Marshal(message)
 	if err != nil {
 		return refused("invalid_message", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
@@ -80,7 +104,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
-	request.SetBasicAuth(sms.GetApiKey(), sms.GetApiSecret())
+	request.SetBasicAuth(key, secret)
 
 	response, err := a.client.Do(request)
 	if err != nil {
@@ -109,11 +133,13 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 }
 
 type outboundSMS struct {
-	To          string `json:"to"`
-	From        string `json:"from"`
-	Text        string `json:"text"`
-	Channel     string `json:"channel"`
-	MessageType string `json:"message_type"`
+	To             string `json:"to"`
+	From           string `json:"from"`
+	Text           string `json:"text"`
+	Channel        string `json:"channel"`
+	MessageType    string `json:"message_type"`
+	WebhookURL     string `json:"webhook_url,omitempty"`
+	WebhookVersion string `json:"webhook_version,omitempty"`
 }
 
 func transportFailure(ctx context.Context) (*integrationv1.SendSMSResponse, error) {

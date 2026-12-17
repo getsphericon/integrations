@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
@@ -27,14 +26,18 @@ type Executor interface {
 }
 
 // SMSProvider supplies one provider manifest and implements SMS delivery.
-type SMSProvider interface {
+type Provider interface {
 	Manifest() *integrationv1.ProviderManifest
+}
+
+type SMSProvider interface {
+	Provider
 	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
 }
 
 type registration struct {
 	manifest *integrationv1.ProviderManifest
-	provider SMSProvider
+	provider Provider
 }
 
 // Registry executes explicitly registered providers in-process. Its catalog
@@ -42,17 +45,18 @@ type registration struct {
 type Registry struct {
 	mu        sync.RWMutex
 	providers map[string]registration
+	telemetry providerTelemetry
 }
 
 func NewRegistry() *Registry {
-	return &Registry{providers: make(map[string]registration)}
+	return &Registry{providers: make(map[string]registration), telemetry: newProviderTelemetry()}
 }
 
-func (r *Registry) Register(provider SMSProvider) error {
+func (r *Registry) Register(provider Provider) error {
 	manifest := provider.Manifest()
 	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" || manifest.GetSettingsVersion() == 0 ||
-		!slices.Contains(manifest.GetCapabilities(), integrationv1.Capability_CAPABILITY_SMS_SEND) {
-		return errors.New("invalid SMS provider manifest")
+		len(manifest.GetCapabilities()) == 0 {
+		return errors.New("invalid provider manifest")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -92,38 +96,39 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 	r.mu.RLock()
 	provider, exists := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
-	if !exists {
+	sender, canSend := provider.provider.(SMSProvider)
+	if !exists || !canSend || (req.GetSettingsVersion() != 0 && provider.manifest.GetSettingsVersion() != req.GetSettingsVersion()) {
 		return &integrationv1.SendSMSResponse{
 			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
 			Code:        "unsupported_provider",
 			FailureKind: integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED,
 		}, nil
 	}
-	response, err := provider.provider.SendSMS(ctx, req)
+	response, err := observeProviderCall(ctx, r, provider, "SendSMS", req, sender.SendSMS)
+	return response, safeOperationError(err)
+}
+
+func safeOperationError(err error) error {
 	switch {
 	case err == nil:
-		return response, nil
+		return nil
 	case errors.Is(err, context.Canceled):
-		return nil, context.Canceled
+		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
-		return nil, context.DeadlineExceeded
+		return context.DeadlineExceeded
 	default:
-		return nil, errExecutorOperation
+		return errExecutorOperation
 	}
 }
 
 // Protobuf strings must be UTF-8. Apply the same refusal in the registry and
 // remote client before the request reaches either the provider or gRPC codec.
 func refuseInvalidSMSUTF8(req *integrationv1.SendSMSRequest) *integrationv1.SendSMSResponse {
-	for _, field := range [...]string{
-		req.GetProviderId(), req.GetApiKey(), req.GetApiSecret(), req.GetFrom(), req.GetTo(), req.GetBody(),
-	} {
-		if !utf8.ValidString(field) {
-			return &integrationv1.SendSMSResponse{
-				Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-				Code:        "invalid_utf8",
-				FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
-			}
+	if _, err := proto.Marshal(req); err != nil {
+		return &integrationv1.SendSMSResponse{
+			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
+			Code:        "invalid_utf8",
+			FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
 		}
 	}
 	return nil

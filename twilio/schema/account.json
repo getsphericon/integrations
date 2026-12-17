@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "title": "Twilio account",
+  "additionalProperties": false,
+  "x-callback-headers": ["X-Twilio-Signature"],
+  "x-identity": ["accountSid"],
+  "required": ["accountSid", "authToken"],
+  "properties": {
+    "accountSid": {"type": "string", "title": "Account SID", "x-callback": true, "pattern": "^AC[0-9a-fA-F]{32}$", "writeOnly": true},
+    "authToken": {"type": "string", "title": "Auth Token", "x-callback": true, "description": "Required to verify signed Twilio callbacks. Also used for API calls when no API key is supplied.", "maxLength": 4096, "writeOnly": true},
+    "apiKeySid": {"type": "string", "title": "API Key SID", "pattern": "^SK[0-9a-fA-F]{32}$", "writeOnly": true},
+    "apiKeySecret": {"type": "string", "title": "API key secret", "maxLength": 4096, "writeOnly": true}
+  }
+}

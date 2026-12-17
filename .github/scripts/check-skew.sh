@@ -24,4 +24,4 @@ else
   cp cmd/integrationsd/main.go "$work/client/"
   (cd "$work/client" && go build -mod=mod -o "$work/baseline-server" .)
 fi
-INTEGRATIONSD_SMOKE_COMMAND="$work/baseline-server" go test -count=1 ./cmd/integrationsd
+INTEGRATIONSD_BASELINE_SERVER=1 INTEGRATIONSD_SMOKE_COMMAND="$work/baseline-server" go test -count=1 ./cmd/integrationsd

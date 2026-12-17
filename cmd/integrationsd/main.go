@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -15,7 +16,17 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/plivo"
+	"github.com/getsphericon/integrations/ses"
+	"github.com/getsphericon/integrations/shopify"
+	"github.com/getsphericon/integrations/smtp"
+	"github.com/getsphericon/integrations/telegram"
+	"github.com/getsphericon/integrations/twilio"
 	"github.com/getsphericon/integrations/vonage"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/contrib/otelconf"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -26,14 +37,32 @@ func main() {
 	keyFile := flag.String("tls-key", "", "PEM-encoded server private key")
 	caFile := flag.String("client-ca", "", "PEM-encoded CA bundle for client certificates")
 	endpoint := flag.String("vonage-endpoint", "", "Vonage Messages API URL override for controlled fixtures")
+	telegramAPI := flag.String("telegram-api", "", "Telegram Bot API URL override for controlled fixtures")
 	flag.Parse()
 
-	if err := serve(*address, *certFile, *keyFile, *caFile, *endpoint); err != nil {
+	if err := run(*address, *certFile, *keyFile, *caFile, *endpoint, *telegramAPI); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func serve(address, certFile, keyFile, caFile, endpoint string) error {
+func run(address, certFile, keyFile, caFile, endpoint, telegramAPI string) (err error) {
+	if os.Getenv("OTEL_CONFIG_FILE") != "" {
+		sdk, setupErr := otelconf.NewSDK()
+		if setupErr != nil {
+			return fmt.Errorf("initialize OpenTelemetry SDK: %w", setupErr)
+		}
+		otel.SetTracerProvider(sdk.TracerProvider())
+		otel.SetMeterProvider(sdk.MeterProvider())
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			err = errors.Join(err, sdk.Shutdown(ctx))
+		}()
+	}
+	return serve(address, certFile, keyFile, caFile, endpoint, telegramAPI)
+}
+
+func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) error {
 	if certFile == "" || keyFile == "" || caFile == "" {
 		return errors.New("-tls-cert, -tls-key and -client-ca are required")
 	}
@@ -53,12 +82,38 @@ func serve(address, certFile, keyFile, caFile, endpoint string) error {
 	if err := registry.Register(vonage.New(nil, endpoint)); err != nil {
 		return err
 	}
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
-		Certificates: []tls.Certificate{certificate},
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		ClientCAs:    clientCAs,
-		MinVersion:   tls.VersionTLS12,
-	})))
+	if err := registry.Register(twilio.New(nil, "")); err != nil {
+		log.Fatal(err)
+	}
+	if err := registry.Register(plivo.New(nil, "")); err != nil {
+		return err
+	}
+	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
+		return err
+	}
+	if err := registry.Register(ses.New(nil)); err != nil {
+		return err
+	}
+	for _, provider := range []*smtp.Adapter{
+		smtp.New(smtp.Connection{}, false),
+		smtp.NewMailgun(smtp.Connection{}, false),
+		smtp.NewPostmark(smtp.Connection{}, false),
+	} {
+		if err := registry.Register(provider); err != nil {
+			return err
+		}
+	}
+	if err := registry.Register(shopify.New(nil)); err != nil {
+		return err
+	}
+	server := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			Certificates: []tls.Certificate{certificate},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    clientCAs,
+			MinVersion:   tls.VersionTLS12,
+		})))
 	integrations.RegisterServer(server, registry)
 
 	listener, err := net.Listen("tcp", address)

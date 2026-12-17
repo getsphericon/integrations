@@ -24,9 +24,9 @@ if err := registry.Register(vonage.New(nil, "")); err != nil {
 var executor integrations.Executor = registry
 result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
     ProviderId: vonage.ID,
-    ApiKey:     apiKey,
-    ApiSecret:  apiSecret,
-    From:       approvedSender,
+    SettingsVersion: 1,
+    Credentials: map[string]string{"apiKey": apiKey, "apiSecret": apiSecret},
+    Settings: map[string]string{"from": approvedSender},
     To:         recipient,
     Body:       message,
 })
@@ -35,14 +35,14 @@ result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
 ## Standalone use
 
 A release tag versions both the Go module and the Linux `amd64` and `arm64` container image.
-Developers can choose a version with `go get github.com/getsphericon/integrations@v0.1.0`.
-Operators can run the matching `ghcr.io/getsphericon/integrations:v0.1.0` image or install
-`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.1.0`.
+Developers can choose a version with `go get github.com/getsphericon/integrations@v0.2.0`.
+Operators can run the matching `ghcr.io/getsphericon/integrations:v0.2.0` image or install
+`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.2.0`.
 
 ```sh
 docker run --rm --stop-timeout 25 -p 127.0.0.1:8443:8443 \
   --mount type=bind,source="$PWD/tls",target=/tls,readonly \
-  ghcr.io/getsphericon/integrations:v0.1.0 \
+  ghcr.io/getsphericon/integrations:v0.2.0 \
   -tls-cert /tls/server.pem -tls-key /tls/server-key.pem -client-ca /tls/client-ca.pem
 ```
 
@@ -72,6 +72,10 @@ trusted operator network access. Keep request payloads out of RPC debug logs, tr
 
 Discover registered manifests with `ListProviders` through either executor. Each manifest gives a
 stable Provider ID, display name, supported capabilities, settings version and documentation URL.
+A manifest can also declare its description, maturity and multiple categories for catalog filters.
+Clients may ignore unknown categories and optional capabilities. A client must block setup when it
+does not understand a required capability. Account and per-use JSON Schemas describe settings
+for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
@@ -87,10 +91,6 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
 
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST and stops at redirects.
-
-After CI pushes the first container image, open the integrations package settings on GitHub and
-change its visibility to **Public** so operators can pull it anonymously.
-[GitHub package visibility settings](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 
 ## RPC compatibility
 
@@ -114,3 +114,94 @@ one real test SMS to a number you control, set `VONAGE_API_KEY`, `VONAGE_API_SEC
 `go test -tags live . -run '^TestLiveVonageSMS$' -count=1`. [Vonage Messages API Sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
 
 Licensed under the [Elastic License 2.0](LICENSE).
+
+## Vonage delivery callbacks
+
+Enable signed Messages API webhooks on the account and copy its signature secret into the caller's
+credential store. A send can pass the caller's public route URL in `delivery_callback_url`. Vonage
+uses it for that message's v1 status updates. [Vonage Messages API](https://developer.vonage.com/en/api/messages)
+
+Receive the HTTP request in the caller and pass the original URL, method, headers and bytes to
+`CallbackExecutor.VerifyCallback` with the account's `apiKey` and `signatureSecret`. The adapter
+verifies the JWT and payload hash and returns normalized SMS delivery notices. The caller persists
+verified facts, correlates each notice to the sender and provider message ID, and answers the
+provider. A remote executor serves this operation over the existing authenticated gRPC connection.
+
+## Plivo SMS
+
+Plivo is included in the standalone daemon catalog. For embedded use, register
+`plivo.New(nil, "")`. Settings version 1 uses the Plivo dashboard's Auth ID and Auth Token
+(`authId` and `authToken`) for the account and an approved number, short code, or alphanumeric
+sender ID (`from`) for the SMS use. Supply one destination in international format per message.
+[Plivo Send Message API](https://docs.plivo.com/docs/messaging/api/message/send-a-message)
+
+Supply the public HTTPS delivery callback URL with each send. Pass the original callback URL,
+HTTP method, form body, `X-Plivo-Signature-V2` and `X-Plivo-Signature-V2-Nonce` headers, and
+the account's Auth Token to `VerifyCallback`. It returns terminal delivery notices keyed by the
+provider message UUID. The caller correlates notices to its outbound messages and deduplicates
+them before acknowledging the callback. Plivo's signature covers the callback URI and nonce,
+so serve callbacks over HTTPS and keep their signature headers out of logs.
+[Plivo SMS callback signatures](https://www.plivo.com/docs/messaging/concepts/signature-validation)
+
+## Twilio SMS
+
+Supply the Account SID and Auth Token for callback verification. An optional API key pair
+can authorize API calls. List numbers or Messaging Services before choosing a sender.
+For reply-capable senders, claim the resource before changing the webhook. Forward the
+public URL, form bytes and Twilio signature unchanged. The caller applies consent changes
+only after verification. See [Twilio setup](https://getsphericon.com/docs/integrations/twilio).
+
+## Telegram
+
+Use a dedicated bot. Verify the bot identity on token rotation and check webhook ownership
+before releasing a binding. The caller stores the webhook secret and routes verified updates
+to the correct conversation. See [Telegram setup](https://getsphericon.com/docs/integrations/telegram).
+
+## Shopify
+
+The OAuth application requests `read_customers` and `read_orders` together. Keep authorization
+state, the store identity, encrypted tokens and import checkpoints in the caller. Historical
+reads and live `orders/paid` callbacks may describe the same purchase. Deduplicate by store and
+order ID before applying effects. See [Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).
+
+## SMTP
+
+Register `smtp.New(smtp.Connection{}, false)` to send app-built MIME with
+`EmailExecutor.SendEmail` in either execution mode. Supply the SMTP credentials
+(`host`, `port`, and optionally `username` and `password`), the SMTP envelope,
+and MIME bytes with CRLF line endings. The adapter preserves the MIME contents
+and leaves DKIM, tracking, and Message-ID generation to the caller. A message can
+contain up to 3 MiB of MIME, and the whole request must fit within 4 MiB. SMTP
+relays may enforce a lower limit.
+
+SMTP acceptance establishes no delivery, bounce, or complaint reporting.
+SMTP on port 465 uses implicit TLS. Other public relays require STARTTLS.
+The standalone server allows only public addresses and standard SMTP ports
+(25, 465, 587, 2525). Only an embedded caller under operator control should allow
+a private relay.
+
+## Amazon SES
+
+Register `ses.New(nil)` for embedded execution. The server registers SES by default. The
+Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
+supports compatible services. Private addresses and redirects are blocked. Sending settings
+include the optional configuration set. SES receives raw MIME, including its existing headers
+and signatures. An uncertain result must never be replayed.
+
+Read-only inspection checks account quota and enforcement, configuration-set existence and
+domain identity settings. The executor forwards no upstream error payload. Configure SNS
+signature verification for a specific topic, or configure EventBridge event publishing with
+HTTP Basic authentication. Route the callback through the application so it can persist verified
+delivery, bounce and complaint notices. A verified SNS subscription confirmation asks the caller
+to confirm the subscription.
+
+## Executor telemetry
+
+Set `OTEL_CONFIG_FILE` to an OpenTelemetry declarative SDK configuration
+file in the executor process to export traces and metrics. Configure a
+distinct `service.name` resource attribute for each service. gRPC
+propagates W3C Trace Context from instrumented callers. The same
+`provider.<operation>` spans run for embedded and remote provider calls.
+The `sphericon.provider.operation.duration` histogram records seconds
+by operation and bounded result. Call payloads and provider error text
+are excluded.

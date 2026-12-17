@@ -1,0 +1,227 @@
+// Package ses implements Amazon SES and SES-compatible email delivery.
+package ses
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"code.dny.dev/ssrf"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
+	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/metrics/smithyotelmetrics"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/maypok86/otter/v2"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const ID = "ses"
+
+var regionPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)+$`)
+
+type Adapter struct {
+	client    aws.HTTPClient
+	certs     Certificates
+	certCache func() *otter.Cache[string, *x509.Certificate]
+}
+
+// New guards customer-supplied endpoints against private networks by default.
+// The optional client supplies the transport for controlled fixtures or operator policy.
+func New(client *http.Client) *Adapter {
+	if client == nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		guard := ssrf.New()
+		transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: guard.Safe}).DialContext
+		client = &http.Client{Transport: transport, Timeout: 15 * time.Second}
+	}
+	copy := *client
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Adapter{client: &copy, certCache: sync.OnceValue(newCertificateCache)}
+}
+
+// NewWithHTTPClient constructs an adapter over a controlled fixture's SDK transport.
+func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
+	a := New(nil)
+	a.client = client
+	return a
+}
+
+func (*Adapter) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId: ID, SettingsVersion: 1, DisplayName: "Amazon SES",
+		DocumentationUrl:     "https://getsphericon.com/docs/integrations/ses",
+		Description:          "Send email through Amazon SES or a compatible API and receive verified delivery feedback.",
+		Maturity:             v1.Maturity_MATURITY_STABLE,
+		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_EMAIL},
+		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
+		AccountSchemaJson:    `{"type":"object","required":["region","accessKeyId","secretAccessKey"],"x-identity":["region","accessKeyId","endpoint"],"properties":{"region":{"type":"string","title":"Region"},"accessKeyId":{"type":"string","title":"Access key ID"},"secretAccessKey":{"type":"string","writeOnly":true,"title":"Secret access key"},"endpoint":{"type":"string","pattern":"^https://","title":"Compatible API endpoint"}}}`,
+		UseSchemasJson: map[string]string{
+			"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
+		},
+	}
+}
+
+func ValidEndpoint(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == "" && u.RawQuery == ""
+}
+
+func (a *Adapter) clientFor(values map[string]string) *sesv2.Client {
+	region, key, secret, endpoint := values["region"], values["accessKeyId"], values["secretAccessKey"], values["endpoint"]
+	if (endpoint == "" && !regionPattern.MatchString(region)) || region == "" || key == "" || secret == "" || !ValidEndpoint(endpoint) {
+		return nil
+	}
+	options := sesv2.Options{
+		Region:      region,
+		Credentials: credentials.NewStaticCredentialsProvider(key, secret, ""),
+		HTTPClient:  a.client,
+		Retryer: retry.NewStandard(func(o *retry.StandardOptions) {
+			// Retry explicit server failures only. A missing answer may follow acceptance.
+			o.Retryables = slices.Insert(o.Retryables, 0, retry.IsErrorRetryable(retry.IsErrorRetryableFunc(func(err error) aws.Ternary {
+				if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok &&
+					response.HTTPStatusCode() >= 500 && throttles.IsErrorThrottle(err) != aws.TrueTernary {
+					return aws.UnknownTernary
+				}
+				return aws.FalseTernary
+			})))
+		}),
+		MeterProvider: smithyotelmetrics.Adapt(otel.GetMeterProvider()),
+	}
+	if endpoint != "" {
+		options.BaseEndpoint = &endpoint
+	}
+	// Registry telemetry records the safe outcome. The SDK tracing middleware
+	// would export raw AWS error messages.
+	return sesv2.New(options)
+}
+
+func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+	if len(req.GetMime()) > integrations.MaxEmailMIMEBytes {
+		return refused("message_too_large", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+	if len(req.GetMime()) == 0 || req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 {
+		return refused("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+	client := a.clientFor(req.GetCredentials())
+	if client == nil {
+		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+
+	input := &sesv2.SendEmailInput{
+		FromEmailAddress: new(req.GetEnvelopeFrom()),
+		Destination:      &types.Destination{ToAddresses: req.GetEnvelopeTo()},
+		Content:          &types.EmailContent{Raw: &types.RawMessage{Data: req.GetMime()}},
+	}
+	if set := req.GetSettings()["configurationSet"]; set != "" {
+		input.ConfigurationSetName = &set
+	}
+	if req.GetSettings()["testSend"] == "true" {
+		input.EmailTags = []types.MessageTag{{Name: new("sphericon-origin"), Value: new("test")}}
+	}
+	ctx, span := otel.Tracer("github.com/getsphericon/integrations/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
+	out, err := client.SendEmail(ctx, input, func(options *sesv2.Options) {
+		options.HTTPClient = tracedSend{client: options.HTTPClient}
+	})
+	if err != nil {
+		return classify(err), nil
+	}
+	if out == nil || aws.ToString(out.MessageId) == "" {
+		return unconfirmed(), nil
+	}
+	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: aws.ToString(out.MessageId)}, nil
+}
+
+func refused(code string, kind v1.FailureKind) *v1.SendEmailResponse {
+	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
+}
+
+func unconfirmed() *v1.SendEmailResponse {
+	return &v1.SendEmailResponse{
+		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Code: "acceptance_unknown", FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+	}
+}
+
+var throttles = retry.IsErrorThrottles(retry.DefaultThrottles)
+
+func classify(err error) *v1.SendEmailResponse {
+	api, isAPI := errors.AsType[smithy.APIError](err)
+	if isAPI {
+		text := strings.ToLower(api.ErrorMessage())
+		if strings.Contains(text, "quota") && (strings.Contains(text, "daily") || strings.Contains(text, "24")) {
+			return refused("quota_exceeded", v1.FailureKind_FAILURE_KIND_QUOTA)
+		}
+		switch api.ErrorCode() {
+		case "AccessDenied", "AccessDeniedException", "MailFromDomainNotVerifiedException", "NotFoundException":
+			return refused("sender_refused", v1.FailureKind_FAILURE_KIND_PERMISSION)
+		case "MessageRejected":
+			return refused("message_rejected", v1.FailureKind_FAILURE_KIND_CONTENT)
+		case "BadRequestException":
+			return refused("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION)
+		}
+		if invalidCredentials(api.ErrorCode()) {
+			return refused("sender_configuration", v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
+		}
+	}
+	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
+		return refused("throttled", v1.FailureKind_FAILURE_KIND_THROTTLED)
+	}
+	// A malformed success response and a missing response both leave the send unknown.
+	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() >= 300 {
+		return refused("provider_refused", v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+	}
+	if dial, ok := errors.AsType[*net.OpError](err); ok && dial.Op == "dial" {
+		return refused("transport_failure", v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return refused("invalid_certificate", v1.FailureKind_FAILURE_KIND_PERMISSION)
+	}
+	return unconfirmed()
+}
+
+func invalidCredentials(code string) bool {
+	switch code {
+	case "UnrecognizedClientException", "InvalidClientTokenId", "InvalidAccessKeyId",
+		"InvalidSignatureException", "SignatureDoesNotMatch", "ExpiredTokenException":
+		return true
+	}
+	return false
+}
+
+// Only propagate the send span. SDK instrumentation can export raw provider
+// errors, and baggage may contain data the endpoint should never receive.
+type tracedSend struct{ client aws.HTTPClient }
+
+func (t tracedSend) Do(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(req.Header))
+	return t.client.Do(req)
+}

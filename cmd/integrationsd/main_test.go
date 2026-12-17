@@ -100,6 +100,14 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}) {
 		t.Fatalf("expected Vonage from catalog: %v, %v", providers, err)
 	}
+	// The same assertion also runs against the current daemon using the previous
+	// release's client API in check-skew.sh.
+	if os.Getenv("INTEGRATIONSD_BASELINE_SERVER") == "" && !slices.ContainsFunc(providers, func(provider *integrationv1.ProviderManifest) bool {
+		return provider.GetProviderId() == "plivo" && provider.GetSettingsVersion() == 1 &&
+			slices.Contains(provider.GetCapabilities(), integrationv1.Capability_CAPABILITY_SMS_SEND)
+	}) {
+		t.Fatalf("expected Plivo SMS from catalog: %v", providers)
+	}
 	response, err := remote.SendSMS(ctx, &integrationv1.SendSMSRequest{
 		ProviderId: "vonage", ApiKey: "fixture-key", ApiSecret: "fixture-secret",
 		From: "Example", To: "+447700900000", Body: "Fixture message",

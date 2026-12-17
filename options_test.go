@@ -1,0 +1,71 @@
+package integrations_test
+
+import (
+	"fmt"
+	"testing"
+
+	"context"
+
+	"github.com/getsphericon/integrations"
+	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+type resourceFixture struct{}
+
+func (resourceFixture) Manifest() *integrationv1.ProviderManifest {
+	return &integrationv1.ProviderManifest{ProviderId: "example", DisplayName: "Example", SettingsVersion: 1,
+		Capabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND}}
+}
+
+func (resourceFixture) ListOptions(_ context.Context, req *integrationv1.ListOptionsRequest) (*integrationv1.ListOptionsResponse, error) {
+	if req.GetCredentials()["apiKey"] != "account-a" || req.GetDependencies()["region"] != "north" || req.GetSource() != "senders" {
+		return &integrationv1.ListOptionsResponse{}, nil
+	}
+	if req.GetSearch() == "offline" {
+		return nil, fmt.Errorf("private account failure")
+	}
+	if req.GetSelectedValue() == "second" || req.GetPageToken() == "next" {
+		return &integrationv1.ListOptionsResponse{Options: []*integrationv1.ResourceOption{{Value: "second", Label: "Second sender"}}}, nil
+	}
+	if req.GetSelectedValue() != "" || req.GetSearch() != "First" {
+		return &integrationv1.ListOptionsResponse{}, nil
+	}
+	return &integrationv1.ListOptionsResponse{
+		Options: []*integrationv1.ResourceOption{{Value: "first", Label: "First sender"}}, NextPageToken: "next",
+	}, nil
+}
+
+func TestListOptionsUsesAccountDependenciesSearchAndPageAcrossExecutors(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(resourceFixture{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []struct {
+		mode string
+		exec integrations.Executor
+	}{{"embedded", registry}, {"grpc", newRemoteFixture(t, registry)}} {
+		t.Run(executor.mode, func(t *testing.T) {
+			lister := executor.exec.(integrations.OptionLister)
+			req := &integrationv1.ListOptionsRequest{ProviderId: "example", SettingsVersion: 1, Source: "senders",
+				Credentials: map[string]string{"apiKey": "account-a"}, Dependencies: map[string]string{"region": "north"}, Search: "First"}
+			page, err := lister.ListOptions(t.Context(), req)
+			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetLabel() != "First sender" || page.GetNextPageToken() != "next" {
+				t.Fatalf("expected first page, got %v, %v", page, err)
+			}
+			req.PageToken = page.GetNextPageToken()
+			page, err = lister.ListOptions(t.Context(), req)
+			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetValue() != "second" {
+				t.Fatalf("expected second page, got %v, %v", page, err)
+			}
+			req.PageToken, req.Search, req.SelectedValue = "", "", "second"
+			page, err = lister.ListOptions(t.Context(), req)
+			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetValue() != "second" {
+				t.Fatalf("expected exact authorized option, got %v, %v", page, err)
+			}
+			req.Dependencies["region"] = "south"
+			if page, err := lister.ListOptions(t.Context(), req); err != nil || len(page.GetOptions()) != 0 {
+				t.Fatalf("expected no options for changed dependency, got %v, %v", page, err)
+			}
+		})
+	}
+}

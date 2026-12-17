@@ -1,0 +1,46 @@
+package shopify
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+	credentials := req.GetCredentials()
+	if credentials["accessToken"] == "" {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+	}
+	var response struct {
+		Data struct {
+			Installation *struct {
+				AccessScopes []struct{ Handle string } `json:"accessScopes"`
+			} `json:"currentAppInstallation"`
+		}
+		Errors []json.RawMessage
+	}
+	body := strings.NewReader(`{"query":"{ currentAppInstallation { accessScopes { handle } } }"}`)
+	issue, err := a.request(ctx, credentials["shop"], graphqlPath, "application/json", credentials["accessToken"], body, &response)
+	if err != nil {
+		return nil, err
+	}
+	switch issue {
+	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
+	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	default:
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
+	}
+	if response.Data.Installation == nil || len(response.Errors) > 0 {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+	}
+	scopes := make([]string, 0, len(response.Data.Installation.AccessScopes))
+	for _, scope := range response.Data.Installation.AccessScopes {
+		scopes = append(scopes, scope.Handle)
+	}
+	slices.Sort(scopes)
+	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, GrantedScopes: slices.Compact(scopes)}, nil
+}

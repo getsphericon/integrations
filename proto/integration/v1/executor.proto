@@ -4,9 +4,22 @@ package integration.v1;
 
 option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
 
+import "google/protobuf/struct.proto";
+
 service ExecutorService {
+  rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
+  rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
+  rpc MigrateSettings(MigrateSettingsRequest) returns (MigrateSettingsResponse);
+  rpc OAuth(OAuthRequest) returns (OAuthResponse);
+  rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
+  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
+  rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
+  rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
+  rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
+  rpc Telegram(TelegramRequest) returns (TelegramResponse);
+  rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
 message ListProvidersRequest {}
@@ -22,11 +35,96 @@ message ProviderManifest {
   // Accounts and senders record this independently of the RPC version.
   uint32 settings_version = 4;
   string documentation_url = 5;
+  Maturity maturity = 6;
+  repeated Category categories = 7;
+  // Unknown advertised capabilities can be hidden. Unknown required capabilities block setup.
+  repeated Capability required_capabilities = 8;
+  string description = 9;
+  // JSON Schema documents for app-owned setup controls.
+  string account_schema_json = 10;
+  // Keys are Capability enum names.
+  map<string, string> use_schemas_json = 11;
+  OAuthSetup oauth = 12;
+  // Explicit source versions accepted by MigrateSettings for this target.
+  repeated uint32 settings_migration_from = 13;
+}
+
+// Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
+message MigrateSettingsRequest {
+  string provider_id = 1;
+  uint32 from_version = 2;
+  uint32 to_version = 3;
+  // UNSPECIFIED selects account settings. Otherwise translate one use of the named capability.
+  Capability capability = 4;
+  map<string, string> settings = 5;
+}
+
+message MigrateSettingsResponse {
+  // Set SETUP_REQUIRED when translation needs new authorization.
+  CheckIssue issue = 1;
+  map<string, string> settings = 2;
 }
 
 enum Capability {
   CAPABILITY_UNSPECIFIED = 0;
   CAPABILITY_SMS_SEND = 1;
+  CAPABILITY_DELIVERY_CALLBACK = 2;
+  CAPABILITY_TELEGRAM_BOT = 3;
+  CAPABILITY_EMAIL_SEND = 4;
+  CAPABILITY_COMMERCE_SYNC = 5;
+  CAPABILITY_BUSINESS_EVENTS = 6;
+}
+
+enum Maturity {
+  MATURITY_UNSPECIFIED = 0;
+  MATURITY_STABLE = 1;
+  MATURITY_BETA = 2;
+  MATURITY_EXPERIMENTAL = 3;
+  MATURITY_DEPRECATED = 4;
+}
+
+enum Category {
+  CATEGORY_UNSPECIFIED = 0;
+  CATEGORY_MESSAGING = 1;
+  CATEGORY_SMS = 2;
+  CATEGORY_EMAIL = 3;
+  CATEGORY_CHAT = 4;
+  CATEGORY_COMMERCE = 5;
+}
+
+// SendEmail transports app-rendered MIME without rewriting its headers or body.
+message SendEmailRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  string envelope_from = 4;
+  repeated string envelope_to = 5;
+  bytes mime = 6;
+  map<string, string> settings = 7;
+}
+
+message SendEmailResponse {
+  // Acceptance means the relay took responsibility, not that a mailbox received it.
+  SendOutcome outcome = 1;
+  string message_id = 2;
+  // Stable diagnostic code. Never an upstream reply or message content.
+  string code = 3;
+  FailureKind failure_kind = 4;
+}
+
+// Check sender access and optionally point the sender's callbacks at the supplied URL.
+message ConfigureSMSCallbackRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  map<string, string> settings = 4;
+  string url = 5;
+}
+
+message ConfigureSMSCallbackResponse {
+  CheckIssue issue = 1;
+  // False with no issue means the caller may need to configure callbacks manually.
+  bool registered = 2;
 }
 
 message SendSMSRequest {
@@ -36,6 +134,10 @@ message SendSMSRequest {
   string from = 4;
   string to = 5;
   string body = 6;
+  string delivery_callback_url = 7;
+  uint32 settings_version = 8;
+  map<string, string> credentials = 9;
+  map<string, string> settings = 10;
 }
 
 message SendSMSResponse {
@@ -63,4 +165,408 @@ enum FailureKind {
   FAILURE_KIND_QUOTA = 5;
   FAILURE_KIND_UNSUPPORTED = 6;
   FAILURE_KIND_AMBIGUOUS = 7;
+  FAILURE_KIND_DESTINATION = 8;
+  FAILURE_KIND_OPTED_OUT = 9;
+  FAILURE_KIND_DEAD_NUMBER = 10;
+  FAILURE_KIND_CONTENT = 11;
+}
+
+message VerifyCallbackRequest {
+  string provider_id = 1;
+  // Only the credentials needed to verify the callback.
+  map<string, string> credentials = 2;
+  string url = 3;
+  string method = 4;
+  repeated CallbackHeader headers = 5;
+  bytes body = 6;
+  map<string, string> settings = 7;
+}
+
+message CallbackHeader {
+  string name = 1;
+  repeated bytes values = 2;
+}
+
+message VerifyCallbackResponse {
+  CallbackOutcome outcome = 1;
+  repeated DeliveryNotice notices = 2;
+  // A byte-for-byte response to a verification challenge.
+  // Mutually exclusive with normalized facts.
+  CallbackChallenge challenge = 3;
+  repeated TelegramUpdate telegram_updates = 4;
+  repeated SMSUpdate sms_updates = 5;
+  // An acknowledgement returned after normalized facts are durably accepted.
+  CallbackChallenge acknowledgement = 6;
+  // A verified provider subscription confirmation URL. The caller validates it before fetching.
+  string confirmation_url = 7;
+  repeated Order orders = 8;
+}
+
+enum CallbackOutcome {
+  CALLBACK_OUTCOME_UNSPECIFIED = 0;
+  CALLBACK_OUTCOME_VERIFIED = 1;
+  CALLBACK_OUTCOME_UNAUTHENTIC = 2;
+  CALLBACK_OUTCOME_MALFORMED = 3;
+  CALLBACK_OUTCOME_UNSUPPORTED = 4;
+  CALLBACK_OUTCOME_UNREADABLE = 5;
+}
+
+message CallbackChallenge {
+  bytes body = 1;
+  string content_type = 2;
+}
+
+message DeliveryNotice {
+  // Stable across retries and scoped to the provider account.
+  string event_id = 1;
+  string message_id = 2;
+  DeliveryStatus status = 3;
+  string destination = 4;
+  FailureKind failure_kind = 5;
+  EmailDeliveryDetails email = 6;
+  // Safe provider error code without the provider response text.
+  string code = 7;
+}
+
+message EmailDeliveryDetails {
+  bool hard_bounce = 1;
+  string sending_domain = 2;
+  string reason = 3;
+  string enhanced_status_code = 4;
+  bool test_send = 5;
+}
+
+message SMSUpdate {
+  string event_id = 1;
+  string destination = 2;
+  string country = 3;
+  string message_id = 4;
+  string text = 5;
+}
+
+enum DeliveryStatus {
+  DELIVERY_STATUS_UNSPECIFIED = 0;
+  DELIVERY_STATUS_DELIVERED = 1;
+  DELIVERY_STATUS_UNDELIVERED = 2;
+  DELIVERY_STATUS_BOUNCED = 3;
+  DELIVERY_STATUS_COMPLAINT = 4;
+  DELIVERY_STATUS_DELAYED = 5;
+  DELIVERY_STATUS_DROPPED = 6;
+}
+
+message TelegramRequest {
+  string token = 1;
+  oneof operation {
+    TelegramIdentify identify = 2;
+    TelegramWebhook register = 3;
+    TelegramRelease release = 4;
+    TelegramMessage send = 5;
+    TelegramAcknowledgement acknowledge = 6;
+  }
+}
+
+message TelegramIdentify {}
+
+message TelegramWebhook {
+  string url = 1;
+  string secret_token = 2;
+  bool drop_pending_updates = 3;
+}
+
+message TelegramRelease {
+  // Release only a webhook currently pointing at this URL.
+  string expected_url = 1;
+}
+
+message TelegramMessage {
+  string chat_id = 1;
+  string text = 2;
+  string image_url = 3;
+  repeated TelegramButton buttons = 4;
+  bool no_link_preview = 5;
+  string unsubscribe_button = 6;
+}
+
+message TelegramButton {
+  string label = 1;
+  string url = 2;
+}
+
+message TelegramAcknowledgement {
+  string callback_id = 1;
+}
+
+message TelegramResponse {
+  SendOutcome outcome = 1;
+  int64 bot_id = 2;
+  string username = 3;
+  int64 message_id = 4;
+  int32 error_code = 5;
+  string reason = 6;
+  int32 retry_after_seconds = 7;
+}
+
+message TelegramUpdate {
+  string event_id = 1;
+  string destination = 2;
+  string chat_id = 3;
+  string message_id = 4;
+  string text = 5;
+  string callback_id = 6;
+  string payload = 7;
+  optional int64 unix_seconds = 8;
+  optional bool reachable = 9;
+}
+
+// CheckConnection inspects authorization and capabilities without sending,
+// registering callbacks or changing provider settings.
+message CheckConnectionRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  // Only credentials needed by the read-only operation.
+  map<string, string> credentials = 3;
+  // Absent for account access, sending availability and quota.
+  oneof email_inspection {
+    string configuration_set = 4;
+    string email_domain = 5;
+  }
+}
+
+message CheckConnectionResponse {
+  CheckState access = 1;
+  CheckIssue issue = 2;
+  repeated FeatureCheck features = 3;
+  AccountBalance account_balance = 4;
+  // Names are stable permission identifiers, never upstream messages.
+  repeated PermissionCheck permissions = 5;
+  repeated string granted_scopes = 6;
+  SendQuota send_quota = 7;
+  optional bool configuration_set_exists = 8;
+  MailFromCheck mail_from = 9;
+}
+
+message SendQuota {
+  optional int64 per_second = 1;
+  optional int64 per_day = 2;
+  bool sandbox = 3;
+  string enforcement = 4;
+}
+
+message MailFromCheck {
+  string region = 1;
+  string domain = 2;
+  string status = 3;
+  string mx_failure_behavior = 4;
+  bool verified_for_sending = 5;
+}
+
+enum CheckState {
+  CHECK_STATE_UNSPECIFIED = 0;
+  CHECK_STATE_AVAILABLE = 1;
+  CHECK_STATE_UNAVAILABLE = 2;
+  CHECK_STATE_UNKNOWN = 3;
+}
+
+enum CheckIssue {
+  CHECK_ISSUE_UNSPECIFIED = 0;
+  CHECK_ISSUE_UNSUPPORTED = 1;
+  CHECK_ISSUE_INVALID_CREDENTIALS = 2;
+  CHECK_ISSUE_PERMISSION_DENIED = 3;
+  CHECK_ISSUE_TEMPORARILY_UNAVAILABLE = 4;
+  CHECK_ISSUE_SETUP_REQUIRED = 5;
+}
+
+message FeatureCheck {
+  Capability capability = 1;
+  CheckState availability = 2;
+  CheckIssue issue = 3;
+  HookState hook_state = 4;
+}
+
+enum HookState {
+  HOOK_STATE_UNSPECIFIED = 0;
+  HOOK_STATE_SETUP_REQUIRED = 1;
+  HOOK_STATE_CONFIGURED = 2;
+  HOOK_STATE_VERIFIED = 3;
+}
+
+message PermissionCheck {
+  Permission permission = 1;
+  CheckState availability = 2;
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  PERMISSION_ACCOUNT_BALANCE_READ = 1;
+}
+
+message AccountBalance {
+  double amount = 1;
+  string currency = 2;
+}
+
+// ListOptions reads account resources without changing provider state.
+message ListOptionsRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  // Stable source declared by the selected use's setup schema.
+  string source = 3;
+  map<string, string> credentials = 4;
+  map<string, string> dependencies = 5;
+  string search = 6;
+  string page_token = 7;
+  // Exact authorization check. This excludes search and pagination.
+  string selected_value = 8;
+}
+
+message ListOptionsResponse {
+  repeated ResourceOption options = 1;
+  string next_page_token = 2;
+  // A failed lookup leaves options empty.
+  CheckIssue issue = 3;
+}
+
+message ResourceOption {
+  string value = 1;
+  string label = 2;
+}
+
+// OAuth exchanges provider authorization. The caller owns state, PKCE and storage.
+message OAuthRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string client_id = 4;
+  string client_secret = 5;
+  oneof operation {
+    OAuthBegin begin = 6;
+    OAuthExchange exchange = 7;
+    OAuthRefresh refresh = 8;
+    OAuthRevoke revoke = 9;
+  }
+}
+
+message OAuthBegin {
+  string redirect_uri = 1;
+  string state = 2;
+  string code_challenge = 3;
+  repeated string scopes = 4;
+}
+
+message OAuthExchange {
+  string redirect_uri = 1;
+  string state = 2;
+  string code_verifier = 3;
+  // Original callback query, including any provider signature.
+  string callback_query = 4;
+}
+
+message OAuthRefresh {
+  string refresh_token = 1;
+}
+
+message OAuthRevoke {
+  string access_token = 1;
+}
+
+message OAuthResponse {
+  CheckIssue issue = 1;
+  string authorization_url = 2;
+  OAuthTokens tokens = 3;
+}
+
+message OAuthTokens {
+  string access_token = 1;
+  string refresh_token = 2;
+  int64 expires_in_seconds = 3;
+  int64 refresh_expires_in_seconds = 4;
+  repeated string granted_scopes = 5;
+}
+
+message OAuthSetup {
+  bool supports_pkce = 1;
+  bool supports_incremental_scopes = 2;
+  repeated string required_scopes = 3;
+}
+
+// Account-bound read of a normalized customer page.
+message ListCustomersRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string access_token = 4;
+  string page_token = 5;
+}
+
+message ListCustomersResponse {
+  repeated Customer customers = 1;
+  string next_page_token = 2;
+  CheckIssue issue = 3;
+}
+
+message Customer {
+  string external_id = 1;
+  string email = 2;
+  string phone = 3;
+  string first_name = 4;
+  string last_name = 5;
+  string locale = 6;
+  // Provider-approved business properties only. Names are qualified by provider namespace.
+  map<string, google.protobuf.Value> properties = 7;
+}
+
+// Set the subscription for paid orders at precisely this callback URL.
+message OrderSubscriptionRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string access_token = 4;
+  string url = 5;
+  bool active = 6;
+}
+
+message OrderSubscriptionResponse {
+  CheckIssue issue = 1;
+}
+
+// An account-scoped order. Identifiers are stable across live delivery and backfill.
+message Order {
+  string external_id = 1;
+  string occurred_at = 2;
+  string currency = 3;
+  // Amounts are decimal strings in the shop currency.
+  string total = 4;
+  repeated OrderLine lines = 5;
+  string email = 6;
+}
+
+message OrderLine {
+  string product_id = 1;
+  string variant_id = 2;
+  string name = 3;
+  string sku = 4;
+  int64 quantity = 5;
+  string unit_price = 6;
+}
+
+// Account-bound read of paid orders that Shopify makes available to this connection.
+message ListOrdersRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string access_token = 4;
+  string page_token = 5;
+  // If supplied, include only orders processed before this RFC3339 timestamp.
+  string before = 6;
+  // Both bounds are required for reconciliation. The lower bound is inclusive.
+  string updated_after = 7;
+  string updated_before = 8;
+}
+
+message ListOrdersResponse {
+  repeated Order orders = 1;
+  string next_page_token = 2;
+  CheckIssue issue = 3;
+  // Older executors ignore updated bounds. Callers only advance recovery on confirmation.
+  bool updated_window_applied = 4;
 }
