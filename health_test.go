@@ -57,6 +57,40 @@ func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.
 	}
 }
 
+func TestConnectionCheckSeparatesRevokedCredentialsFromDeniedPermission(t *testing.T) {
+	for _, tc := range []struct {
+		code   int
+		access integrationv1.CheckState
+		issue  integrationv1.CheckIssue
+	}{
+		{http.StatusUnauthorized, integrationv1.CheckState_CHECK_STATE_UNAVAILABLE, integrationv1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+		{http.StatusForbidden, integrationv1.CheckState_CHECK_STATE_UNKNOWN, integrationv1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+	} {
+		t.Run(http.StatusText(tc.code), func(t *testing.T) {
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "sensitive upstream diagnostic", tc.code)
+			}))
+			t.Cleanup(fixture.Close)
+			fixtureURL, err := url.Parse(fixture.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry := integrations.NewRegistry()
+			if err := registry.Register(vonage.New(&http.Client{Transport: healthTransport{target: fixtureURL}}, "")); err != nil {
+				t.Fatal(err)
+			}
+			checker := newRemoteFixture(t, registry).(integrations.ConnectionChecker)
+			report, err := checker.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
+				ProviderId: vonage.ID, SettingsVersion: 1,
+				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},
+			})
+			if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue {
+				t.Fatalf("expected classified safe account check, got %v, %v", report, err)
+			}
+		})
+	}
+}
+
 type healthTransport struct {
 	target *url.URL
 }
