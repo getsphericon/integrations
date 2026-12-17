@@ -1,0 +1,69 @@
+package integrations_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/vonage"
+)
+
+func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.T) {
+	var reads atomic.Int32
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		key, secret, ok := r.BasicAuth()
+		if r.Method != http.MethodGet || r.URL.Path != "/account/get-balance" || r.URL.RawQuery != "" ||
+			!ok || key != "example-key" || secret != "example-secret" {
+			t.Error("expected a read-only authenticated balance request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, `{"value":12.34,"autoReload":false}`)
+	}))
+	t.Cleanup(fixture.Close)
+	fixtureURL, err := url.Parse(fixture.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := integrations.NewRegistry()
+	client := &http.Client{Transport: healthTransport{target: fixtureURL}}
+	if err := registry.Register(vonage.New(client, "")); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			var executor integrations.ConnectionChecker = registry
+			if mode == "grpc" {
+				executor = newRemoteFixture(t, registry).(integrations.ConnectionChecker)
+			}
+			result, err := executor.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
+				ProviderId: vonage.ID, SettingsVersion: 1,
+				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},
+			})
+			if err != nil || result.GetAccess() != integrationv1.CheckState_CHECK_STATE_AVAILABLE ||
+				result.GetAccountBalance().GetAmount() != 12.34 || result.GetAccountBalance().GetCurrency() != "EUR" {
+				t.Fatalf("expected verified access and balance, got %v, %v", result, err)
+			}
+		})
+	}
+	if reads.Load() != 2 {
+		t.Fatalf("expected one account read per mode, got %d", reads.Load())
+	}
+}
+
+type healthTransport struct {
+	target *url.URL
+}
+
+func (h healthTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	req := r.Clone(r.Context())
+	req.URL.Scheme = h.target.Scheme
+	req.URL.Host = h.target.Host
+	return http.DefaultTransport.RoundTrip(req)
+}

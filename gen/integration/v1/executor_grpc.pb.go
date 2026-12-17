@@ -19,16 +19,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecutorService_ListProviders_FullMethodName  = "/integration.v1.ExecutorService/ListProviders"
-	ExecutorService_SendSMS_FullMethodName        = "/integration.v1.ExecutorService/SendSMS"
-	ExecutorService_Telegram_FullMethodName       = "/integration.v1.ExecutorService/Telegram"
-	ExecutorService_VerifyCallback_FullMethodName = "/integration.v1.ExecutorService/VerifyCallback"
+	ExecutorService_CheckConnection_FullMethodName = "/integration.v1.ExecutorService/CheckConnection"
+	ExecutorService_ListProviders_FullMethodName   = "/integration.v1.ExecutorService/ListProviders"
+	ExecutorService_SendSMS_FullMethodName         = "/integration.v1.ExecutorService/SendSMS"
+	ExecutorService_Telegram_FullMethodName        = "/integration.v1.ExecutorService/Telegram"
+	ExecutorService_VerifyCallback_FullMethodName  = "/integration.v1.ExecutorService/VerifyCallback"
 )
 
 // ExecutorServiceClient is the client API for ExecutorService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ExecutorServiceClient interface {
+	CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error)
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
@@ -41,6 +43,16 @@ type executorServiceClient struct {
 
 func NewExecutorServiceClient(cc grpc.ClientConnInterface) ExecutorServiceClient {
 	return &executorServiceClient{cc}
+}
+
+func (c *executorServiceClient) CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckConnectionResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_CheckConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *executorServiceClient) ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error) {
@@ -87,6 +99,7 @@ func (c *executorServiceClient) VerifyCallback(ctx context.Context, in *VerifyCa
 // All implementations must embed UnimplementedExecutorServiceServer
 // for forward compatibility.
 type ExecutorServiceServer interface {
+	CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error)
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
@@ -101,6 +114,9 @@ type ExecutorServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedExecutorServiceServer struct{}
 
+func (UnimplementedExecutorServiceServer) CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckConnection not implemented")
+}
 func (UnimplementedExecutorServiceServer) ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviders not implemented")
 }
@@ -132,6 +148,24 @@ func RegisterExecutorServiceServer(s grpc.ServiceRegistrar, srv ExecutorServiceS
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&ExecutorService_ServiceDesc, srv)
+}
+
+func _ExecutorService_CheckConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckConnectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).CheckConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_CheckConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).CheckConnection(ctx, req.(*CheckConnectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _ExecutorService_ListProviders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -213,6 +247,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "integration.v1.ExecutorService",
 	HandlerType: (*ExecutorServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CheckConnection",
+			Handler:    _ExecutorService_CheckConnection_Handler,
+		},
 		{
 			MethodName: "ListProviders",
 			Handler:    _ExecutorService_ListProviders_Handler,

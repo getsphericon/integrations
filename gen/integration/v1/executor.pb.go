@@ -406,6 +406,214 @@ func (DeliveryStatus) EnumDescriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{6}
 }
 
+type CheckState int32
+
+const (
+	CheckState_CHECK_STATE_UNSPECIFIED CheckState = 0
+	CheckState_CHECK_STATE_AVAILABLE   CheckState = 1
+	CheckState_CHECK_STATE_UNAVAILABLE CheckState = 2
+	CheckState_CHECK_STATE_UNKNOWN     CheckState = 3
+)
+
+// Enum value maps for CheckState.
+var (
+	CheckState_name = map[int32]string{
+		0: "CHECK_STATE_UNSPECIFIED",
+		1: "CHECK_STATE_AVAILABLE",
+		2: "CHECK_STATE_UNAVAILABLE",
+		3: "CHECK_STATE_UNKNOWN",
+	}
+	CheckState_value = map[string]int32{
+		"CHECK_STATE_UNSPECIFIED": 0,
+		"CHECK_STATE_AVAILABLE":   1,
+		"CHECK_STATE_UNAVAILABLE": 2,
+		"CHECK_STATE_UNKNOWN":     3,
+	}
+)
+
+func (x CheckState) Enum() *CheckState {
+	p := new(CheckState)
+	*p = x
+	return p
+}
+
+func (x CheckState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CheckState) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[7].Descriptor()
+}
+
+func (CheckState) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[7]
+}
+
+func (x CheckState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CheckState.Descriptor instead.
+func (CheckState) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{7}
+}
+
+type CheckIssue int32
+
+const (
+	CheckIssue_CHECK_ISSUE_UNSPECIFIED             CheckIssue = 0
+	CheckIssue_CHECK_ISSUE_UNSUPPORTED             CheckIssue = 1
+	CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS     CheckIssue = 2
+	CheckIssue_CHECK_ISSUE_PERMISSION_DENIED       CheckIssue = 3
+	CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE CheckIssue = 4
+	CheckIssue_CHECK_ISSUE_SETUP_REQUIRED          CheckIssue = 5
+)
+
+// Enum value maps for CheckIssue.
+var (
+	CheckIssue_name = map[int32]string{
+		0: "CHECK_ISSUE_UNSPECIFIED",
+		1: "CHECK_ISSUE_UNSUPPORTED",
+		2: "CHECK_ISSUE_INVALID_CREDENTIALS",
+		3: "CHECK_ISSUE_PERMISSION_DENIED",
+		4: "CHECK_ISSUE_TEMPORARILY_UNAVAILABLE",
+		5: "CHECK_ISSUE_SETUP_REQUIRED",
+	}
+	CheckIssue_value = map[string]int32{
+		"CHECK_ISSUE_UNSPECIFIED":             0,
+		"CHECK_ISSUE_UNSUPPORTED":             1,
+		"CHECK_ISSUE_INVALID_CREDENTIALS":     2,
+		"CHECK_ISSUE_PERMISSION_DENIED":       3,
+		"CHECK_ISSUE_TEMPORARILY_UNAVAILABLE": 4,
+		"CHECK_ISSUE_SETUP_REQUIRED":          5,
+	}
+)
+
+func (x CheckIssue) Enum() *CheckIssue {
+	p := new(CheckIssue)
+	*p = x
+	return p
+}
+
+func (x CheckIssue) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CheckIssue) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[8].Descriptor()
+}
+
+func (CheckIssue) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[8]
+}
+
+func (x CheckIssue) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CheckIssue.Descriptor instead.
+func (CheckIssue) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{8}
+}
+
+type HookState int32
+
+const (
+	HookState_HOOK_STATE_UNSPECIFIED    HookState = 0
+	HookState_HOOK_STATE_SETUP_REQUIRED HookState = 1
+	HookState_HOOK_STATE_CONFIGURED     HookState = 2
+	HookState_HOOK_STATE_VERIFIED       HookState = 3
+)
+
+// Enum value maps for HookState.
+var (
+	HookState_name = map[int32]string{
+		0: "HOOK_STATE_UNSPECIFIED",
+		1: "HOOK_STATE_SETUP_REQUIRED",
+		2: "HOOK_STATE_CONFIGURED",
+		3: "HOOK_STATE_VERIFIED",
+	}
+	HookState_value = map[string]int32{
+		"HOOK_STATE_UNSPECIFIED":    0,
+		"HOOK_STATE_SETUP_REQUIRED": 1,
+		"HOOK_STATE_CONFIGURED":     2,
+		"HOOK_STATE_VERIFIED":       3,
+	}
+)
+
+func (x HookState) Enum() *HookState {
+	p := new(HookState)
+	*p = x
+	return p
+}
+
+func (x HookState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HookState) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[9].Descriptor()
+}
+
+func (HookState) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[9]
+}
+
+func (x HookState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use HookState.Descriptor instead.
+func (HookState) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{9}
+}
+
+type Permission int32
+
+const (
+	Permission_PERMISSION_UNSPECIFIED          Permission = 0
+	Permission_PERMISSION_ACCOUNT_BALANCE_READ Permission = 1
+)
+
+// Enum value maps for Permission.
+var (
+	Permission_name = map[int32]string{
+		0: "PERMISSION_UNSPECIFIED",
+		1: "PERMISSION_ACCOUNT_BALANCE_READ",
+	}
+	Permission_value = map[string]int32{
+		"PERMISSION_UNSPECIFIED":          0,
+		"PERMISSION_ACCOUNT_BALANCE_READ": 1,
+	}
+)
+
+func (x Permission) Enum() *Permission {
+	p := new(Permission)
+	*p = x
+	return p
+}
+
+func (x Permission) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Permission) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[10].Descriptor()
+}
+
+func (Permission) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[10]
+}
+
+func (x Permission) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Permission.Descriptor instead.
+func (Permission) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{10}
+}
+
 type ListProvidersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1755,6 +1963,318 @@ func (x *TelegramUpdate) GetReachable() bool {
 	return false
 }
 
+// CheckConnection inspects authorization and capabilities without sending,
+// registering callbacks or changing provider settings.
+type CheckConnectionRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	SettingsVersion uint32                 `protobuf:"varint,2,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	// Only credentials needed by the read-only operation.
+	Credentials   map[string]string `protobuf:"bytes,3,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckConnectionRequest) Reset() {
+	*x = CheckConnectionRequest{}
+	mi := &file_integration_v1_executor_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckConnectionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckConnectionRequest) ProtoMessage() {}
+
+func (x *CheckConnectionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckConnectionRequest.ProtoReflect.Descriptor instead.
+func (*CheckConnectionRequest) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *CheckConnectionRequest) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *CheckConnectionRequest) GetSettingsVersion() uint32 {
+	if x != nil {
+		return x.SettingsVersion
+	}
+	return 0
+}
+
+func (x *CheckConnectionRequest) GetCredentials() map[string]string {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+type CheckConnectionResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Access         CheckState             `protobuf:"varint,1,opt,name=access,proto3,enum=integration.v1.CheckState" json:"access,omitempty"`
+	Issue          CheckIssue             `protobuf:"varint,2,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	Features       []*FeatureCheck        `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
+	AccountBalance *AccountBalance        `protobuf:"bytes,4,opt,name=account_balance,json=accountBalance,proto3" json:"account_balance,omitempty"`
+	// Names are stable permission identifiers, never upstream messages.
+	Permissions   []*PermissionCheck `protobuf:"bytes,5,rep,name=permissions,proto3" json:"permissions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckConnectionResponse) Reset() {
+	*x = CheckConnectionResponse{}
+	mi := &file_integration_v1_executor_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckConnectionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckConnectionResponse) ProtoMessage() {}
+
+func (x *CheckConnectionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckConnectionResponse.ProtoReflect.Descriptor instead.
+func (*CheckConnectionResponse) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CheckConnectionResponse) GetAccess() CheckState {
+	if x != nil {
+		return x.Access
+	}
+	return CheckState_CHECK_STATE_UNSPECIFIED
+}
+
+func (x *CheckConnectionResponse) GetIssue() CheckIssue {
+	if x != nil {
+		return x.Issue
+	}
+	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
+}
+
+func (x *CheckConnectionResponse) GetFeatures() []*FeatureCheck {
+	if x != nil {
+		return x.Features
+	}
+	return nil
+}
+
+func (x *CheckConnectionResponse) GetAccountBalance() *AccountBalance {
+	if x != nil {
+		return x.AccountBalance
+	}
+	return nil
+}
+
+func (x *CheckConnectionResponse) GetPermissions() []*PermissionCheck {
+	if x != nil {
+		return x.Permissions
+	}
+	return nil
+}
+
+type FeatureCheck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Capability    Capability             `protobuf:"varint,1,opt,name=capability,proto3,enum=integration.v1.Capability" json:"capability,omitempty"`
+	Availability  CheckState             `protobuf:"varint,2,opt,name=availability,proto3,enum=integration.v1.CheckState" json:"availability,omitempty"`
+	Issue         CheckIssue             `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	HookState     HookState              `protobuf:"varint,4,opt,name=hook_state,json=hookState,proto3,enum=integration.v1.HookState" json:"hook_state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FeatureCheck) Reset() {
+	*x = FeatureCheck{}
+	mi := &file_integration_v1_executor_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FeatureCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FeatureCheck) ProtoMessage() {}
+
+func (x *FeatureCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FeatureCheck.ProtoReflect.Descriptor instead.
+func (*FeatureCheck) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *FeatureCheck) GetCapability() Capability {
+	if x != nil {
+		return x.Capability
+	}
+	return Capability_CAPABILITY_UNSPECIFIED
+}
+
+func (x *FeatureCheck) GetAvailability() CheckState {
+	if x != nil {
+		return x.Availability
+	}
+	return CheckState_CHECK_STATE_UNSPECIFIED
+}
+
+func (x *FeatureCheck) GetIssue() CheckIssue {
+	if x != nil {
+		return x.Issue
+	}
+	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
+}
+
+func (x *FeatureCheck) GetHookState() HookState {
+	if x != nil {
+		return x.HookState
+	}
+	return HookState_HOOK_STATE_UNSPECIFIED
+}
+
+type PermissionCheck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Permission    Permission             `protobuf:"varint,1,opt,name=permission,proto3,enum=integration.v1.Permission" json:"permission,omitempty"`
+	Availability  CheckState             `protobuf:"varint,2,opt,name=availability,proto3,enum=integration.v1.CheckState" json:"availability,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PermissionCheck) Reset() {
+	*x = PermissionCheck{}
+	mi := &file_integration_v1_executor_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PermissionCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PermissionCheck) ProtoMessage() {}
+
+func (x *PermissionCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PermissionCheck.ProtoReflect.Descriptor instead.
+func (*PermissionCheck) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *PermissionCheck) GetPermission() Permission {
+	if x != nil {
+		return x.Permission
+	}
+	return Permission_PERMISSION_UNSPECIFIED
+}
+
+func (x *PermissionCheck) GetAvailability() CheckState {
+	if x != nil {
+		return x.Availability
+	}
+	return CheckState_CHECK_STATE_UNSPECIFIED
+}
+
+type AccountBalance struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Amount        float64                `protobuf:"fixed64,1,opt,name=amount,proto3" json:"amount,omitempty"`
+	Currency      string                 `protobuf:"bytes,2,opt,name=currency,proto3" json:"currency,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountBalance) Reset() {
+	*x = AccountBalance{}
+	mi := &file_integration_v1_executor_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountBalance) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountBalance) ProtoMessage() {}
+
+func (x *AccountBalance) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountBalance.ProtoReflect.Descriptor instead.
+func (*AccountBalance) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *AccountBalance) GetAmount() float64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+func (x *AccountBalance) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
@@ -1877,7 +2397,37 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\treachable\x18\t \x01(\bH\x01R\treachable\x88\x01\x01B\x0f\n" +
 	"\r_unix_secondsB\f\n" +
 	"\n" +
-	"_reachable*\x80\x01\n" +
+	"_reachable\"\xff\x01\n" +
+	"\x16CheckConnectionRequest\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12)\n" +
+	"\x10settings_version\x18\x02 \x01(\rR\x0fsettingsVersion\x12Y\n" +
+	"\vcredentials\x18\x03 \x03(\v27.integration.v1.CheckConnectionRequest.CredentialsEntryR\vcredentials\x1a>\n" +
+	"\x10CredentialsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc5\x02\n" +
+	"\x17CheckConnectionResponse\x122\n" +
+	"\x06access\x18\x01 \x01(\x0e2\x1a.integration.v1.CheckStateR\x06access\x120\n" +
+	"\x05issue\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x128\n" +
+	"\bfeatures\x18\x03 \x03(\v2\x1c.integration.v1.FeatureCheckR\bfeatures\x12G\n" +
+	"\x0faccount_balance\x18\x04 \x01(\v2\x1e.integration.v1.AccountBalanceR\x0eaccountBalance\x12A\n" +
+	"\vpermissions\x18\x05 \x03(\v2\x1f.integration.v1.PermissionCheckR\vpermissions\"\xf6\x01\n" +
+	"\fFeatureCheck\x12:\n" +
+	"\n" +
+	"capability\x18\x01 \x01(\x0e2\x1a.integration.v1.CapabilityR\n" +
+	"capability\x12>\n" +
+	"\favailability\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckStateR\favailability\x120\n" +
+	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x128\n" +
+	"\n" +
+	"hook_state\x18\x04 \x01(\x0e2\x19.integration.v1.HookStateR\thookState\"\x8d\x01\n" +
+	"\x0fPermissionCheck\x12:\n" +
+	"\n" +
+	"permission\x18\x01 \x01(\x0e2\x1a.integration.v1.PermissionR\n" +
+	"permission\x12>\n" +
+	"\favailability\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckStateR\favailability\"D\n" +
+	"\x0eAccountBalance\x12\x16\n" +
+	"\x06amount\x18\x01 \x01(\x01R\x06amount\x12\x1a\n" +
+	"\bcurrency\x18\x02 \x01(\tR\bcurrency*\x80\x01\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -1920,8 +2470,32 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x0eDeliveryStatus\x12\x1f\n" +
 	"\x1bDELIVERY_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19DELIVERY_STATUS_DELIVERED\x10\x01\x12\x1f\n" +
-	"\x1bDELIVERY_STATUS_UNDELIVERED\x10\x022\xeb\x02\n" +
-	"\x0fExecutorService\x12\\\n" +
+	"\x1bDELIVERY_STATUS_UNDELIVERED\x10\x02*z\n" +
+	"\n" +
+	"CheckState\x12\x1b\n" +
+	"\x17CHECK_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15CHECK_STATE_AVAILABLE\x10\x01\x12\x1b\n" +
+	"\x17CHECK_STATE_UNAVAILABLE\x10\x02\x12\x17\n" +
+	"\x13CHECK_STATE_UNKNOWN\x10\x03*\xd7\x01\n" +
+	"\n" +
+	"CheckIssue\x12\x1b\n" +
+	"\x17CHECK_ISSUE_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17CHECK_ISSUE_UNSUPPORTED\x10\x01\x12#\n" +
+	"\x1fCHECK_ISSUE_INVALID_CREDENTIALS\x10\x02\x12!\n" +
+	"\x1dCHECK_ISSUE_PERMISSION_DENIED\x10\x03\x12'\n" +
+	"#CHECK_ISSUE_TEMPORARILY_UNAVAILABLE\x10\x04\x12\x1e\n" +
+	"\x1aCHECK_ISSUE_SETUP_REQUIRED\x10\x05*z\n" +
+	"\tHookState\x12\x1a\n" +
+	"\x16HOOK_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19HOOK_STATE_SETUP_REQUIRED\x10\x01\x12\x19\n" +
+	"\x15HOOK_STATE_CONFIGURED\x10\x02\x12\x17\n" +
+	"\x13HOOK_STATE_VERIFIED\x10\x03*M\n" +
+	"\n" +
+	"Permission\x12\x1a\n" +
+	"\x16PERMISSION_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\xcf\x03\n" +
+	"\x0fExecutorService\x12b\n" +
+	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12J\n" +
 	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12M\n" +
 	"\bTelegram\x12\x1f.integration.v1.TelegramRequest\x1a .integration.v1.TelegramResponse\x12_\n" +
@@ -1939,8 +2513,8 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 	return file_integration_v1_executor_proto_rawDescData
 }
 
-var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(Capability)(0),                 // 0: integration.v1.Capability
 	(Maturity)(0),                   // 1: integration.v1.Maturity
@@ -1949,64 +2523,88 @@ var file_integration_v1_executor_proto_goTypes = []any{
 	(FailureKind)(0),                // 4: integration.v1.FailureKind
 	(CallbackOutcome)(0),            // 5: integration.v1.CallbackOutcome
 	(DeliveryStatus)(0),             // 6: integration.v1.DeliveryStatus
-	(*ListProvidersRequest)(nil),    // 7: integration.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil),   // 8: integration.v1.ListProvidersResponse
-	(*ProviderManifest)(nil),        // 9: integration.v1.ProviderManifest
-	(*SendSMSRequest)(nil),          // 10: integration.v1.SendSMSRequest
-	(*SendSMSResponse)(nil),         // 11: integration.v1.SendSMSResponse
-	(*VerifyCallbackRequest)(nil),   // 12: integration.v1.VerifyCallbackRequest
-	(*CallbackHeader)(nil),          // 13: integration.v1.CallbackHeader
-	(*VerifyCallbackResponse)(nil),  // 14: integration.v1.VerifyCallbackResponse
-	(*CallbackChallenge)(nil),       // 15: integration.v1.CallbackChallenge
-	(*DeliveryNotice)(nil),          // 16: integration.v1.DeliveryNotice
-	(*TelegramRequest)(nil),         // 17: integration.v1.TelegramRequest
-	(*TelegramIdentify)(nil),        // 18: integration.v1.TelegramIdentify
-	(*TelegramWebhook)(nil),         // 19: integration.v1.TelegramWebhook
-	(*TelegramRelease)(nil),         // 20: integration.v1.TelegramRelease
-	(*TelegramMessage)(nil),         // 21: integration.v1.TelegramMessage
-	(*TelegramButton)(nil),          // 22: integration.v1.TelegramButton
-	(*TelegramAcknowledgement)(nil), // 23: integration.v1.TelegramAcknowledgement
-	(*TelegramResponse)(nil),        // 24: integration.v1.TelegramResponse
-	(*TelegramUpdate)(nil),          // 25: integration.v1.TelegramUpdate
-	nil,                             // 26: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                             // 27: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	(CheckState)(0),                 // 7: integration.v1.CheckState
+	(CheckIssue)(0),                 // 8: integration.v1.CheckIssue
+	(HookState)(0),                  // 9: integration.v1.HookState
+	(Permission)(0),                 // 10: integration.v1.Permission
+	(*ListProvidersRequest)(nil),    // 11: integration.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),   // 12: integration.v1.ListProvidersResponse
+	(*ProviderManifest)(nil),        // 13: integration.v1.ProviderManifest
+	(*SendSMSRequest)(nil),          // 14: integration.v1.SendSMSRequest
+	(*SendSMSResponse)(nil),         // 15: integration.v1.SendSMSResponse
+	(*VerifyCallbackRequest)(nil),   // 16: integration.v1.VerifyCallbackRequest
+	(*CallbackHeader)(nil),          // 17: integration.v1.CallbackHeader
+	(*VerifyCallbackResponse)(nil),  // 18: integration.v1.VerifyCallbackResponse
+	(*CallbackChallenge)(nil),       // 19: integration.v1.CallbackChallenge
+	(*DeliveryNotice)(nil),          // 20: integration.v1.DeliveryNotice
+	(*TelegramRequest)(nil),         // 21: integration.v1.TelegramRequest
+	(*TelegramIdentify)(nil),        // 22: integration.v1.TelegramIdentify
+	(*TelegramWebhook)(nil),         // 23: integration.v1.TelegramWebhook
+	(*TelegramRelease)(nil),         // 24: integration.v1.TelegramRelease
+	(*TelegramMessage)(nil),         // 25: integration.v1.TelegramMessage
+	(*TelegramButton)(nil),          // 26: integration.v1.TelegramButton
+	(*TelegramAcknowledgement)(nil), // 27: integration.v1.TelegramAcknowledgement
+	(*TelegramResponse)(nil),        // 28: integration.v1.TelegramResponse
+	(*TelegramUpdate)(nil),          // 29: integration.v1.TelegramUpdate
+	(*CheckConnectionRequest)(nil),  // 30: integration.v1.CheckConnectionRequest
+	(*CheckConnectionResponse)(nil), // 31: integration.v1.CheckConnectionResponse
+	(*FeatureCheck)(nil),            // 32: integration.v1.FeatureCheck
+	(*PermissionCheck)(nil),         // 33: integration.v1.PermissionCheck
+	(*AccountBalance)(nil),          // 34: integration.v1.AccountBalance
+	nil,                             // 35: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                             // 36: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	nil,                             // 37: integration.v1.CheckConnectionRequest.CredentialsEntry
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
-	9,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
+	13, // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
 	0,  // 1: integration.v1.ProviderManifest.capabilities:type_name -> integration.v1.Capability
 	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	26, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	35, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
 	3,  // 6: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	4,  // 7: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	27, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
-	13, // 9: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
+	36, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	17, // 9: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
 	5,  // 10: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
-	16, // 11: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
-	15, // 12: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
-	25, // 13: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdate
+	20, // 11: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
+	19, // 12: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
+	29, // 13: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdate
 	6,  // 14: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
-	18, // 15: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
-	19, // 16: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
-	20, // 17: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
-	21, // 18: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
-	23, // 19: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
-	22, // 20: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
+	22, // 15: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
+	23, // 16: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
+	24, // 17: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
+	25, // 18: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
+	27, // 19: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
+	26, // 20: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
 	3,  // 21: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	7,  // 22: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	10, // 23: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	17, // 24: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
-	12, // 25: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	8,  // 26: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	11, // 27: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	24, // 28: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
-	14, // 29: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	26, // [26:30] is the sub-list for method output_type
-	22, // [22:26] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	37, // 22: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	7,  // 23: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
+	8,  // 24: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
+	32, // 25: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
+	34, // 26: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
+	33, // 27: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
+	0,  // 28: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
+	7,  // 29: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
+	8,  // 30: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
+	9,  // 31: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
+	10, // 32: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
+	7,  // 33: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
+	30, // 34: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	11, // 35: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	14, // 36: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	21, // 37: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
+	16, // 38: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	31, // 39: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	12, // 40: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	15, // 41: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	28, // 42: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
+	18, // 43: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	39, // [39:44] is the sub-list for method output_type
+	34, // [34:39] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -2027,8 +2625,8 @@ func file_integration_v1_executor_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   21,
+			NumEnums:      11,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

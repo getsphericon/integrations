@@ -5,6 +5,7 @@ package integration.v1;
 option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
 
 service ExecutorService {
+  rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -208,4 +209,67 @@ message TelegramUpdate {
   string payload = 7;
   optional int64 unix_seconds = 8;
   optional bool reachable = 9;
+}
+
+// CheckConnection inspects authorization and capabilities without sending,
+// registering callbacks or changing provider settings.
+message CheckConnectionRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  // Only credentials needed by the read-only operation.
+  map<string, string> credentials = 3;
+}
+
+message CheckConnectionResponse {
+  CheckState access = 1;
+  CheckIssue issue = 2;
+  repeated FeatureCheck features = 3;
+  AccountBalance account_balance = 4;
+  // Names are stable permission identifiers, never upstream messages.
+  repeated PermissionCheck permissions = 5;
+}
+
+enum CheckState {
+  CHECK_STATE_UNSPECIFIED = 0;
+  CHECK_STATE_AVAILABLE = 1;
+  CHECK_STATE_UNAVAILABLE = 2;
+  CHECK_STATE_UNKNOWN = 3;
+}
+
+enum CheckIssue {
+  CHECK_ISSUE_UNSPECIFIED = 0;
+  CHECK_ISSUE_UNSUPPORTED = 1;
+  CHECK_ISSUE_INVALID_CREDENTIALS = 2;
+  CHECK_ISSUE_PERMISSION_DENIED = 3;
+  CHECK_ISSUE_TEMPORARILY_UNAVAILABLE = 4;
+  CHECK_ISSUE_SETUP_REQUIRED = 5;
+}
+
+message FeatureCheck {
+  Capability capability = 1;
+  CheckState availability = 2;
+  CheckIssue issue = 3;
+  HookState hook_state = 4;
+}
+
+enum HookState {
+  HOOK_STATE_UNSPECIFIED = 0;
+  HOOK_STATE_SETUP_REQUIRED = 1;
+  HOOK_STATE_CONFIGURED = 2;
+  HOOK_STATE_VERIFIED = 3;
+}
+
+message PermissionCheck {
+  Permission permission = 1;
+  CheckState availability = 2;
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  PERMISSION_ACCOUNT_BALANCE_READ = 1;
+}
+
+message AccountBalance {
+  double amount = 1;
+  string currency = 2;
 }
