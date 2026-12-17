@@ -1,6 +1,9 @@
 package integrations_test
 
 import (
+	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,10 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/rudderstack"
 	"github.com/getsphericon/integrations/segment"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -211,6 +218,39 @@ func TestBatchExecutorContract(t *testing.T) {
 
 			})
 		}
+	}
+}
+
+func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(segment.New()); err != nil {
+		t.Fatal(err)
+	}
+	request := &v1.NormalizeEventSourceRequest{ProviderId: segment.ID, SettingsVersion: 1, Body: []byte(`{"private-field":`)}
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
+		t.Run(mode, func(t *testing.T) {
+			res, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), request)
+			if err != nil || len(res.GetResults()) != 1 {
+				t.Fatalf("expected one permanent refusal, got %d results and error %v", len(res.GetResults()), err)
+			}
+			refusal := res.GetResults()[0].GetRefusal()
+			if !refusal.GetInvalidBody() || refusal.GetReason() != "the body is not valid JSON" {
+				t.Fatal("expected a safe reason for invalid JSON")
+			}
+		})
+	}
+	conn, err := grpc.NewClient("passthrough:///offline",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			return nil, errors.New("private proxy address")
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	res, err := integrations.NewRemote(conn).(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), request)
+	if res != nil || status.Code(err) != codes.Unavailable || status.Convert(err).Message() != "executor RPC failed" {
+		t.Fatal("expected a separate, sanitized transport failure")
 	}
 }
 
