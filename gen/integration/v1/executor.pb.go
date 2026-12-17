@@ -2275,6 +2275,222 @@ func (x *AccountBalance) GetCurrency() string {
 	return ""
 }
 
+// ListOptions reads account resources without changing provider state.
+type ListOptionsRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	SettingsVersion uint32                 `protobuf:"varint,2,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	// Stable source declared by the selected use's setup schema.
+	Source       string            `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	Credentials  map[string]string `protobuf:"bytes,4,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Dependencies map[string]string `protobuf:"bytes,5,rep,name=dependencies,proto3" json:"dependencies,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Search       string            `protobuf:"bytes,6,opt,name=search,proto3" json:"search,omitempty"`
+	PageToken    string            `protobuf:"bytes,7,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Exact authorization check. This excludes search and pagination.
+	SelectedValue string `protobuf:"bytes,8,opt,name=selected_value,json=selectedValue,proto3" json:"selected_value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOptionsRequest) Reset() {
+	*x = ListOptionsRequest{}
+	mi := &file_integration_v1_executor_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOptionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOptionsRequest) ProtoMessage() {}
+
+func (x *ListOptionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOptionsRequest.ProtoReflect.Descriptor instead.
+func (*ListOptionsRequest) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ListOptionsRequest) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *ListOptionsRequest) GetSettingsVersion() uint32 {
+	if x != nil {
+		return x.SettingsVersion
+	}
+	return 0
+}
+
+func (x *ListOptionsRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *ListOptionsRequest) GetCredentials() map[string]string {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+func (x *ListOptionsRequest) GetDependencies() map[string]string {
+	if x != nil {
+		return x.Dependencies
+	}
+	return nil
+}
+
+func (x *ListOptionsRequest) GetSearch() string {
+	if x != nil {
+		return x.Search
+	}
+	return ""
+}
+
+func (x *ListOptionsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListOptionsRequest) GetSelectedValue() string {
+	if x != nil {
+		return x.SelectedValue
+	}
+	return ""
+}
+
+type ListOptionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Options       []*ResourceOption      `protobuf:"bytes,1,rep,name=options,proto3" json:"options,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// A failed lookup leaves options empty.
+	Issue         CheckIssue `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOptionsResponse) Reset() {
+	*x = ListOptionsResponse{}
+	mi := &file_integration_v1_executor_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOptionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOptionsResponse) ProtoMessage() {}
+
+func (x *ListOptionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOptionsResponse.ProtoReflect.Descriptor instead.
+func (*ListOptionsResponse) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ListOptionsResponse) GetOptions() []*ResourceOption {
+	if x != nil {
+		return x.Options
+	}
+	return nil
+}
+
+func (x *ListOptionsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListOptionsResponse) GetIssue() CheckIssue {
+	if x != nil {
+		return x.Issue
+	}
+	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
+}
+
+type ResourceOption struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResourceOption) Reset() {
+	*x = ResourceOption{}
+	mi := &file_integration_v1_executor_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResourceOption) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResourceOption) ProtoMessage() {}
+
+func (x *ResourceOption) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResourceOption.ProtoReflect.Descriptor instead.
+func (*ResourceOption) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ResourceOption) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *ResourceOption) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
@@ -2427,7 +2643,31 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\favailability\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckStateR\favailability\"D\n" +
 	"\x0eAccountBalance\x12\x16\n" +
 	"\x06amount\x18\x01 \x01(\x01R\x06amount\x12\x1a\n" +
-	"\bcurrency\x18\x02 \x01(\tR\bcurrency*\x80\x01\n" +
+	"\bcurrency\x18\x02 \x01(\tR\bcurrency\"\x88\x04\n" +
+	"\x12ListOptionsRequest\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12)\n" +
+	"\x10settings_version\x18\x02 \x01(\rR\x0fsettingsVersion\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12U\n" +
+	"\vcredentials\x18\x04 \x03(\v23.integration.v1.ListOptionsRequest.CredentialsEntryR\vcredentials\x12X\n" +
+	"\fdependencies\x18\x05 \x03(\v24.integration.v1.ListOptionsRequest.DependenciesEntryR\fdependencies\x12\x16\n" +
+	"\x06search\x18\x06 \x01(\tR\x06search\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\a \x01(\tR\tpageToken\x12%\n" +
+	"\x0eselected_value\x18\b \x01(\tR\rselectedValue\x1a>\n" +
+	"\x10CredentialsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
+	"\x11DependenciesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa9\x01\n" +
+	"\x13ListOptionsResponse\x128\n" +
+	"\aoptions\x18\x01 \x03(\v2\x1e.integration.v1.ResourceOptionR\aoptions\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x120\n" +
+	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"<\n" +
+	"\x0eResourceOption\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label*\x80\x01\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -2493,9 +2733,10 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"Permission\x12\x1a\n" +
 	"\x16PERMISSION_UNSPECIFIED\x10\x00\x12#\n" +
-	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\xcf\x03\n" +
+	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\xa7\x04\n" +
 	"\x0fExecutorService\x12b\n" +
-	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12\\\n" +
+	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12V\n" +
+	"\vListOptions\x12\".integration.v1.ListOptionsRequest\x1a#.integration.v1.ListOptionsResponse\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12J\n" +
 	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12M\n" +
 	"\bTelegram\x12\x1f.integration.v1.TelegramRequest\x1a .integration.v1.TelegramResponse\x12_\n" +
@@ -2514,7 +2755,7 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(Capability)(0),                 // 0: integration.v1.Capability
 	(Maturity)(0),                   // 1: integration.v1.Maturity
@@ -2551,9 +2792,14 @@ var file_integration_v1_executor_proto_goTypes = []any{
 	(*FeatureCheck)(nil),            // 32: integration.v1.FeatureCheck
 	(*PermissionCheck)(nil),         // 33: integration.v1.PermissionCheck
 	(*AccountBalance)(nil),          // 34: integration.v1.AccountBalance
-	nil,                             // 35: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                             // 36: integration.v1.VerifyCallbackRequest.CredentialsEntry
-	nil,                             // 37: integration.v1.CheckConnectionRequest.CredentialsEntry
+	(*ListOptionsRequest)(nil),      // 35: integration.v1.ListOptionsRequest
+	(*ListOptionsResponse)(nil),     // 36: integration.v1.ListOptionsResponse
+	(*ResourceOption)(nil),          // 37: integration.v1.ResourceOption
+	nil,                             // 38: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                             // 39: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	nil,                             // 40: integration.v1.CheckConnectionRequest.CredentialsEntry
+	nil,                             // 41: integration.v1.ListOptionsRequest.CredentialsEntry
+	nil,                             // 42: integration.v1.ListOptionsRequest.DependenciesEntry
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
 	13, // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
@@ -2561,10 +2807,10 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	35, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	38, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
 	3,  // 6: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	4,  // 7: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	36, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	39, // 8: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
 	17, // 9: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
 	5,  // 10: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
 	20, // 11: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
@@ -2578,7 +2824,7 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	27, // 19: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
 	26, // 20: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
 	3,  // 21: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	37, // 22: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	40, // 22: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
 	7,  // 23: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
 	8,  // 24: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
 	32, // 25: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
@@ -2590,21 +2836,27 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	9,  // 31: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
 	10, // 32: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
 	7,  // 33: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
-	30, // 34: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	11, // 35: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	14, // 36: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	21, // 37: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
-	16, // 38: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	31, // 39: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	12, // 40: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	15, // 41: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	28, // 42: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
-	18, // 43: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	39, // [39:44] is the sub-list for method output_type
-	34, // [34:39] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	41, // 34: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
+	42, // 35: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
+	37, // 36: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
+	8,  // 37: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
+	30, // 38: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	35, // 39: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	11, // 40: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	14, // 41: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	21, // 42: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
+	16, // 43: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	31, // 44: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	36, // 45: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	12, // 46: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	15, // 47: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	28, // 48: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
+	18, // 49: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	44, // [44:50] is the sub-list for method output_type
+	38, // [38:44] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -2626,7 +2878,7 @@ func file_integration_v1_executor_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   27,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
