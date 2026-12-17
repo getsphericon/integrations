@@ -36,6 +36,9 @@ import (
 //go:embed ses.png
 var sesLogo string
 
+//go:embed schema/account.json
+var accountSchema string
+
 const ID = "ses"
 
 var regionPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)+$`)
@@ -79,7 +82,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_EMAIL},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
-		AccountSchemaJson:    `{"type":"object","required":["region","accessKeyId","secretAccessKey"],"x-identity":["region","accessKeyId","endpoint"],"properties":{"region":{"type":"string","title":"Region"},"accessKeyId":{"type":"string","title":"Access key ID"},"secretAccessKey":{"type":"string","writeOnly":true,"title":"Secret access key"},"endpoint":{"type":"string","pattern":"^https://","title":"Compatible API endpoint"}}}`,
+		AccountSchemaJson:    accountSchema,
 		UseSchemasJson: map[string]string{
 			"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
 		},

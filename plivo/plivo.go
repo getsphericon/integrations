@@ -56,7 +56,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		LogoPng:    []byte(plivoLogo),
 		ProviderId: ID, DisplayName: "Plivo", SettingsVersion: 1,
 		Description:          "Send SMS and receive delivery reports from your Plivo account.",
-		DocumentationUrl:     "https://docs.plivo.com/docs/messaging/api/message/send-a-message",
+		DocumentationUrl:     "https://getsphericon.com/docs/integrations/plivo",
 		Maturity:             v1.Maturity_MATURITY_BETA,
 		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},

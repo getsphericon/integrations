@@ -1,0 +1,31 @@
+package smtp
+
+import "testing"
+
+func TestRelayHost(t *testing.T) {
+	for name, tc := range map[string]struct {
+		adapter     *Adapter
+		credentials map[string]string
+		want        string
+	}{
+		"smtp":                     {New(Connection{}, false), map[string]string{"host": "smtp.example.com", "port": "587"}, "smtp.example.com"},
+		"mailgun us":               {NewMailgun(Connection{}, false), map[string]string{"region": "us", "port": "587"}, "smtp.mailgun.org"},
+		"mailgun eu":               {NewMailgun(Connection{}, false), map[string]string{"region": "eu", "port": "465"}, "smtp.eu.mailgun.org"},
+		"mailgun unknown region":   {NewMailgun(Connection{}, false), map[string]string{"region": "asia", "port": "587"}, ""},
+		"mailgun takes no host":    {NewMailgun(Connection{}, true), map[string]string{"host": "smtp.example.com", "port": "587"}, ""},
+		"postmark transactional":   {NewPostmark(Connection{}, false), map[string]string{"messageType": "transactional", "port": "587"}, "smtp.postmarkapp.com"},
+		"postmark broadcast":       {NewPostmark(Connection{}, false), map[string]string{"messageType": "broadcast", "port": "2525"}, "smtp-broadcasts.postmarkapp.com"},
+		"postmark has no TLS port": {NewPostmark(Connection{}, false), map[string]string{"messageType": "broadcast", "port": "465"}, ""},
+		"postmark port too large":  {NewPostmark(Connection{}, false), map[string]string{"messageType": "broadcast", "port": "66123"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			relay, ok := tc.adapter.relay(tc.adapter.providerID, 1, tc.credentials)
+			if ok != (tc.want != "") {
+				t.Fatalf("accepted: %v", ok)
+			}
+			if ok && relay.host != tc.want {
+				t.Fatalf("host %q, want %q", relay.host, tc.want)
+			}
+		})
+	}
+}

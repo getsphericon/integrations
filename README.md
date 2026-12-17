@@ -164,6 +164,21 @@ state, the store identity, encrypted tokens and import checkpoints in the caller
 reads and live `orders/paid` callbacks may describe the same purchase. Deduplicate by store and
 order ID before applying effects. See [Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).
 
+## Setup fields
+
+Each account field of a bundled adapter has a `description` that says what the value is and where
+to find it. Keep it to one or two sentences and put the steps in the guide at `documentation_url`.
+Choose the kind of field by the values it takes:
+
+- A closed list that rarely changes uses `enum`, for example the region of a Mailgun account.
+- A known list that can grow uses `examples`, and the caller also accepts any other value. SES
+  regions work this way, since a compatible service may name its own.
+- Choices that depend on the account use `x-options` and `ListOptions`.
+- Anything else is text, with a `pattern` where the format is fixed.
+
+`x-labels` maps every value of `enum` or `examples` to the name shown for it. `default` fills in a
+new form. `TestSetupFieldsExplainThemselves` checks these rules.
+
 ## SMTP
 
 Register `smtp.New(smtp.Connection{}, false)` to send app-built MIME with
@@ -173,6 +188,9 @@ and MIME bytes with CRLF line endings. The adapter preserves the MIME contents
 and leaves DKIM, tracking, and Message-ID generation to the caller. A message can
 contain up to 3 MiB of MIME, and the whole request must fit within 4 MiB. SMTP
 relays may enforce a lower limit.
+
+Mailgun and Postmark take no `host`. Mailgun takes a `region` (`us` or `eu`) and Postmark a
+`messageType` (`broadcast` or `transactional`). `smtp.Host` returns the relay they select.
 
 SMTP acceptance establishes no delivery, bounce, or complaint reporting.
 SMTP on port 465 uses implicit TLS. Other public relays require STARTTLS.

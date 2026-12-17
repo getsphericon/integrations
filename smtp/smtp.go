@@ -41,12 +41,9 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
-		AccountSchemaJson:    `{"type":"object","required":["host","port"],"x-identity":["host","port","username"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"string","title":"SMTP port","enum":["25","465","587","2525"]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","writeOnly":true}}}`,
+		AccountSchemaJson:    a.accountSchema(),
+		DocumentationUrl:     "https://getsphericon.com/docs/integrations/" + a.providerID,
 		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
-	}
-	if a.allowPrivate || a.connection.Public != nil {
-		manifest.AccountSchemaJson = strings.Replace(manifest.AccountSchemaJson,
-			`"enum":["25","465","587","2525"]`, `"pattern":"^[1-9][0-9]{0,4}$"`, 1)
 	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name
@@ -122,9 +119,9 @@ type relayCredentials struct {
 
 func (a *Adapter) relay(provider string, version uint32, credentials map[string]string) (relayCredentials, bool) {
 	port, err := strconv.Atoi(credentials["port"])
-	c := relayCredentials{host: credentials["host"], port: port, username: credentials["username"], password: credentials["password"]}
+	c := relayCredentials{host: Host(a.providerID, credentials), port: port, username: credentials["username"], password: credentials["password"]}
 	return c, provider == a.providerID && version == 1 && c.host != "" &&
-		err == nil && ValidPort(port, a.allowPrivate || a.connection.Public != nil)
+		err == nil && a.validPort(port)
 }
 
 func (a *Adapter) dial(ctx context.Context, credentials relayCredentials) (*smtpclient.Client, func(), error) {
