@@ -32,7 +32,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	}
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
 	sid := form.Get("MessageSid")
-	if !messageSID.MatchString(sid) {
+	if sid == "" || len(sid) > 96 || strings.ContainsFunc(sid, func(r rune) bool { return r <= ' ' || r >= 127 }) {
 		return malformed, nil
 	}
 	if form.Has("MessageStatus") && !form.Has("Body") {
@@ -64,7 +64,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return response, nil
 	}
 	from := form.Get("From")
-	if !phone.MatchString(from) {
+	if from == "" || len(from) > 64 {
 		return malformed, nil
 	}
 	settings := req.GetSettings()
