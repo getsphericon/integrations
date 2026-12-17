@@ -16,6 +16,7 @@ service ExecutorService {
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
   rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
+  rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
@@ -109,6 +110,21 @@ message SendEmailResponse {
   // Stable diagnostic code. Never an upstream reply or message content.
   string code = 3;
   FailureKind failure_kind = 4;
+}
+
+// Check sender access and optionally point the sender's callbacks at the supplied URL.
+message ConfigureSMSCallbackRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  map<string, string> settings = 4;
+  string url = 5;
+}
+
+message ConfigureSMSCallbackResponse {
+  CheckIssue issue = 1;
+  // False with no issue means the caller may need to configure callbacks manually.
+  bool registered = 2;
 }
 
 message SendSMSRequest {
@@ -208,6 +224,8 @@ message DeliveryNotice {
   string destination = 4;
   FailureKind failure_kind = 5;
   EmailDeliveryDetails email = 6;
+  // Safe provider error code without the provider response text.
+  string code = 7;
 }
 
 message EmailDeliveryDetails {

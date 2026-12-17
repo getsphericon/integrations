@@ -32,7 +32,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	}
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
 	sid := form.Get("MessageSid")
-	if !messageSID.MatchString(sid) {
+	if sid == "" || len(sid) > 96 || strings.ContainsFunc(sid, func(r rune) bool { return r <= ' ' || r >= 127 }) {
 		return malformed, nil
 	}
 	if form.Has("MessageStatus") && !form.Has("Body") {
@@ -50,9 +50,13 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 			return malformed, nil
 		}
 		code, _ := strconv.Atoi(form.Get("ErrorCode"))
+		diagnostic := ""
+		if verdict == v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED && code >= 10000 && code <= 99999 {
+			diagnostic = strconv.Itoa(code)
+		}
 		response.Notices = []*v1.DeliveryNotice{{
 			EventId: sid + "/" + status, MessageId: sid, Status: verdict,
-			Destination: form.Get("To"), FailureKind: failure(0, code),
+			Destination: form.Get("To"), FailureKind: Failure(0, code), Code: diagnostic,
 		}}
 		return response, nil
 	}
@@ -60,7 +64,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return response, nil
 	}
 	from := form.Get("From")
-	if !phone.MatchString(from) {
+	if from == "" || len(from) > 64 {
 		return malformed, nil
 	}
 	settings := req.GetSettings()

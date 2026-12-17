@@ -19,18 +19,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecutorService_CheckConnection_FullMethodName   = "/integration.v1.ExecutorService/CheckConnection"
-	ExecutorService_ListOptions_FullMethodName       = "/integration.v1.ExecutorService/ListOptions"
-	ExecutorService_ListProviders_FullMethodName     = "/integration.v1.ExecutorService/ListProviders"
-	ExecutorService_MigrateSettings_FullMethodName   = "/integration.v1.ExecutorService/MigrateSettings"
-	ExecutorService_OAuth_FullMethodName             = "/integration.v1.ExecutorService/OAuth"
-	ExecutorService_ListCustomers_FullMethodName     = "/integration.v1.ExecutorService/ListCustomers"
-	ExecutorService_ListOrders_FullMethodName        = "/integration.v1.ExecutorService/ListOrders"
-	ExecutorService_OrderSubscription_FullMethodName = "/integration.v1.ExecutorService/OrderSubscription"
-	ExecutorService_SendEmail_FullMethodName         = "/integration.v1.ExecutorService/SendEmail"
-	ExecutorService_SendSMS_FullMethodName           = "/integration.v1.ExecutorService/SendSMS"
-	ExecutorService_Telegram_FullMethodName          = "/integration.v1.ExecutorService/Telegram"
-	ExecutorService_VerifyCallback_FullMethodName    = "/integration.v1.ExecutorService/VerifyCallback"
+	ExecutorService_CheckConnection_FullMethodName      = "/integration.v1.ExecutorService/CheckConnection"
+	ExecutorService_ListOptions_FullMethodName          = "/integration.v1.ExecutorService/ListOptions"
+	ExecutorService_ListProviders_FullMethodName        = "/integration.v1.ExecutorService/ListProviders"
+	ExecutorService_MigrateSettings_FullMethodName      = "/integration.v1.ExecutorService/MigrateSettings"
+	ExecutorService_OAuth_FullMethodName                = "/integration.v1.ExecutorService/OAuth"
+	ExecutorService_ListCustomers_FullMethodName        = "/integration.v1.ExecutorService/ListCustomers"
+	ExecutorService_ListOrders_FullMethodName           = "/integration.v1.ExecutorService/ListOrders"
+	ExecutorService_OrderSubscription_FullMethodName    = "/integration.v1.ExecutorService/OrderSubscription"
+	ExecutorService_SendEmail_FullMethodName            = "/integration.v1.ExecutorService/SendEmail"
+	ExecutorService_ConfigureSMSCallback_FullMethodName = "/integration.v1.ExecutorService/ConfigureSMSCallback"
+	ExecutorService_SendSMS_FullMethodName              = "/integration.v1.ExecutorService/SendSMS"
+	ExecutorService_Telegram_FullMethodName             = "/integration.v1.ExecutorService/Telegram"
+	ExecutorService_VerifyCallback_FullMethodName       = "/integration.v1.ExecutorService/VerifyCallback"
 )
 
 // ExecutorServiceClient is the client API for ExecutorService service.
@@ -46,6 +47,7 @@ type ExecutorServiceClient interface {
 	ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error)
 	OrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
+	ConfigureSMSCallback(ctx context.Context, in *ConfigureSMSCallbackRequest, opts ...grpc.CallOption) (*ConfigureSMSCallbackResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
 	VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error)
@@ -149,6 +151,16 @@ func (c *executorServiceClient) SendEmail(ctx context.Context, in *SendEmailRequ
 	return out, nil
 }
 
+func (c *executorServiceClient) ConfigureSMSCallback(ctx context.Context, in *ConfigureSMSCallbackRequest, opts ...grpc.CallOption) (*ConfigureSMSCallbackResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfigureSMSCallbackResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_ConfigureSMSCallback_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorServiceClient) SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendSMSResponse)
@@ -192,6 +204,7 @@ type ExecutorServiceServer interface {
 	ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error)
 	OrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
+	ConfigureSMSCallback(context.Context, *ConfigureSMSCallbackRequest) (*ConfigureSMSCallbackResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
 	VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error)
@@ -231,6 +244,9 @@ func (UnimplementedExecutorServiceServer) OrderSubscription(context.Context, *Or
 }
 func (UnimplementedExecutorServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendEmail not implemented")
+}
+func (UnimplementedExecutorServiceServer) ConfigureSMSCallback(context.Context, *ConfigureSMSCallbackRequest) (*ConfigureSMSCallbackResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfigureSMSCallback not implemented")
 }
 func (UnimplementedExecutorServiceServer) SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendSMS not implemented")
@@ -424,6 +440,24 @@ func _ExecutorService_SendEmail_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorService_ConfigureSMSCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfigureSMSCallbackRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).ConfigureSMSCallback(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_ConfigureSMSCallback_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).ConfigureSMSCallback(ctx, req.(*ConfigureSMSCallbackRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorService_SendSMS_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendSMSRequest)
 	if err := dec(in); err != nil {
@@ -520,6 +554,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendEmail",
 			Handler:    _ExecutorService_SendEmail_Handler,
+		},
+		{
+			MethodName: "ConfigureSMSCallback",
+			Handler:    _ExecutorService_ConfigureSMSCallback_Handler,
 		},
 		{
 			MethodName: "SendSMS",
