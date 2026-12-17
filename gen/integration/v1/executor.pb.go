@@ -753,7 +753,7 @@ type ProviderManifest struct {
 	SettingsMigrationFrom []uint32 `protobuf:"varint,13,rep,packed,name=settings_migration_from,json=settingsMigrationFrom,proto3" json:"settings_migration_from,omitempty"`
 	// Opt in to periodic account checks for changing send limits and account
 	// standing. CheckConnection without a target returns send_quota.
-	PeriodicSendQuota bool `protobuf:"varint,14,opt,name=periodic_send_quota,json=periodicSendQuota,proto3" json:"periodic_send_quota,omitempty"`
+	PeriodicSendQuota bool `protobuf:"varint,16,opt,name=periodic_send_quota,json=periodicSendQuota,proto3" json:"periodic_send_quota,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -4757,7 +4757,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10use_schemas_json\x18\v \x03(\v24.integration.v1.ProviderManifest.UseSchemasJsonEntryR\x0euseSchemasJson\x120\n" +
 	"\x05oauth\x18\f \x01(\v2\x1a.integration.v1.OAuthSetupR\x05oauth\x126\n" +
 	"\x17settings_migration_from\x18\r \x03(\rR\x15settingsMigrationFrom\x12.\n" +
-	"\x13periodic_send_quota\x18\x0e \x01(\bR\x11periodicSendQuota\x1aA\n" +
+	"\x13periodic_send_quota\x18\x10 \x01(\bR\x11periodicSendQuota\x1aA\n" +
 	"\x13UseSchemasJsonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc6\x02\n" +

@@ -49,7 +49,7 @@ message ProviderManifest {
   repeated uint32 settings_migration_from = 13;
   // Opt in to periodic account checks for changing send limits and account
   // standing. CheckConnection without a target returns send_quota.
-  bool periodic_send_quota = 14;
+  bool periodic_send_quota = 16;
 }
 
 // Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
