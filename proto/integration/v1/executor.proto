@@ -5,6 +5,7 @@ package integration.v1;
 option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
 
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
@@ -19,6 +20,7 @@ service ExecutorService {
   rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
+  rpc NormalizeEventSource(NormalizeEventSourceRequest) returns (NormalizeEventSourceResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
@@ -47,6 +49,9 @@ message ProviderManifest {
   OAuthSetup oauth = 12;
   // Explicit source versions accepted by MigrateSettings for this target.
   repeated uint32 settings_migration_from = 13;
+  string icon_url = 14;
+  // Plain-text operator instructions. The caller supplies the actual URL and Key.
+  string setup_instructions = 15;
 }
 
 // Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
@@ -73,6 +78,7 @@ enum Capability {
   CAPABILITY_EMAIL_SEND = 4;
   CAPABILITY_COMMERCE_SYNC = 5;
   CAPABILITY_BUSINESS_EVENTS = 6;
+  CAPABILITY_EVENT_SOURCE = 7;
 }
 
 enum Maturity {
@@ -569,4 +575,69 @@ message ListOrdersResponse {
   CheckIssue issue = 3;
   // Older executors ignore updated bounds. Callers only advance recovery on confirmation.
   bool updated_window_applied = 4;
+}
+
+
+// NormalizeEventSource transforms a delivery after the caller authenticates it.
+// Only the delivery body and routing metadata cross the executor boundary.
+message NormalizeEventSourceRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  bytes body = 3;
+}
+
+message NormalizeEventSourceResponse {
+  CheckIssue issue = 1;
+  // One result per input item, in input order. An invalid envelope has one refusal.
+  repeated EventSourceResult results = 2;
+}
+
+enum EventSourceCall {
+  EVENT_SOURCE_CALL_UNSPECIFIED = 0;
+  EVENT_SOURCE_CALL_TRACK = 1;
+  EVENT_SOURCE_CALL_IDENTIFY = 2;
+  EVENT_SOURCE_CALL_GROUP = 3;
+  EVENT_SOURCE_CALL_ALIAS = 4;
+}
+
+message EventSourceResult {
+  EventSourceCall call = 1;
+  // Required for Track and Identify. Stable across delivery retries.
+  string message_id = 2;
+  string user_id = 3;
+  string anonymous_id = 4;
+  // The effective platform time. Absent means the caller uses the receipt time.
+  google.protobuf.Timestamp occurred_at = 5;
+  // Optional address snapshot for diagnostics and Track. Identify uses its own traits.
+  string email = 10;
+  string phone = 11;
+  oneof operation {
+    EventSourceTrack track = 6;
+    EventSourceIdentify identify = 7;
+    EventSourceIgnore ignore = 8;
+    EventSourceRefusal refusal = 9;
+  }
+}
+
+message EventSourceTrack {
+  string action = 1;
+  // An optional JSON object as bytes, preserving number precision.
+  bytes properties_json = 2;
+}
+
+message EventSourceIdentify {
+  // An optional JSON object as bytes, preserving number precision.
+  bytes traits_json = 1;
+}
+
+message EventSourceIgnore {
+  // Safe diagnostic without values from the request.
+  string reason = 1;
+}
+
+message EventSourceRefusal {
+  // Permanent, safe diagnostic without values from the request.
+  string reason = 1;
+  // The bytes could not be read as a platform message or delivery envelope.
+  bool invalid_body = 2;
 }

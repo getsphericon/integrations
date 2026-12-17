@@ -1,0 +1,35 @@
+// Package segment normalizes deliveries from Segment's webhook destination.
+package segment
+
+import (
+	"context"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/segmentformat"
+)
+
+const ID = "segment"
+
+type Provider struct{}
+
+func New() Provider { return Provider{} }
+
+func (Provider) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId:        ID,
+		DisplayName:       "Segment",
+		SettingsVersion:   1,
+		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EVENT_SOURCE},
+		Maturity:          v1.Maturity_MATURITY_STABLE,
+		DocumentationUrl:  "https://getsphericon.com/docs/integrations/segment/",
+		IconUrl:           "https://cdn.simpleicons.org/segment",
+		SetupInstructions: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token.",
+	}
+}
+
+func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{segmentformat.Normalize(req.GetBody())}}, nil
+}
