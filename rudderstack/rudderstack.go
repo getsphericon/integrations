@@ -1,0 +1,35 @@
+// Package rudderstack normalizes deliveries from RudderStack's webhook destination.
+package rudderstack
+
+import (
+	"context"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/segmentformat"
+)
+
+const ID = "rudderstack"
+
+type Provider struct{}
+
+func New() Provider { return Provider{} }
+
+func (Provider) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId:        ID,
+		DisplayName:       "RudderStack",
+		SettingsVersion:   1,
+		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EVENT_SOURCE},
+		Maturity:          v1.Maturity_MATURITY_STABLE,
+		DocumentationUrl:  "https://getsphericon.com/docs/integrations/rudderstack/",
+		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/rudderstack-icon.svg",
+		SetupInstructions: "In RudderStack, add the Webhook destination. Set its method to POST and its URL to the Event source URL. Add an Authorization header with the Event source Key as a Bearer token.",
+	}
+}
+
+func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{segmentformat.Normalize(req.GetBody())}}, nil
+}
