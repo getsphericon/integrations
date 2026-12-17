@@ -131,6 +131,22 @@ verifies the JWT and payload hash and returns normalized SMS delivery notices. T
 verified facts, correlates each notice to the sender and provider message ID, and answers the
 provider. A remote executor serves this operation over the existing authenticated gRPC connection.
 
+## Plivo SMS
+
+Plivo is included in the standalone daemon catalog. For embedded use, register
+`plivo.New(nil, "")`. Settings version 1 uses the Plivo dashboard's Auth ID and Auth Token
+(`authId` and `authToken`) for the account and an approved number, short code, or alphanumeric
+sender ID (`from`) for the SMS use. Supply one destination in international format per message.
+[Plivo Send Message API](https://docs.plivo.com/docs/messaging/api/message/send-a-message)
+
+Supply the public HTTPS delivery callback URL with each send. Pass the original callback URL,
+HTTP method, form body, `X-Plivo-Signature-V2` and `X-Plivo-Signature-V2-Nonce` headers, and
+the account's Auth Token to `VerifyCallback`. It returns terminal delivery notices keyed by the
+provider message UUID. The caller correlates notices to its outbound messages and deduplicates
+them before acknowledging the callback. Plivo's signature covers the callback URI and nonce,
+so serve callbacks over HTTPS and keep their signature headers out of logs.
+[Plivo SMS callback signatures](https://www.plivo.com/docs/messaging/concepts/signature-validation)
+
 ### SMTP
 
 Register `smtp.New(smtp.Connection{}, false)` to send app-built MIME with

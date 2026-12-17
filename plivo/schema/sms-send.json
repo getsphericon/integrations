@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "title": "SMS sender",
+  "additionalProperties": false,
+  "required": ["from"],
+  "x-i18n": {
+    "es": {"title": "Remitente de SMS"}
+  },
+  "properties": {
+    "from": {
+      "type": "string",
+      "title": "Sender",
+      "description": "Enter a number, short code, or alphanumeric sender ID approved for your Plivo account.",
+      "pattern": "^(\\+?[1-9][0-9]{6,13}|[A-Za-z0-9]{1,11})$",
+      "x-i18n": {
+        "es": {"title": "Remitente", "description": "Indica un número, código corto o identificador alfanumérico autorizado para tu cuenta de Plivo."}
+      }
+    }
+  }
+}
