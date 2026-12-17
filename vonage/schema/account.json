@@ -3,10 +3,12 @@
   "additionalProperties": false,
   "title": "API key and secret",
   "description": "Use the credentials from your Vonage account dashboard.",
+  "x-callback-headers": ["Authorization"],
+  "x-identity": ["apiKey"],
   "required": ["apiKey", "apiSecret"],
   "properties": {
-    "apiKey": {"type": "string", "title": "API key", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true},
+    "apiKey": {"type": "string", "title": "API key", "x-callback": true, "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true},
     "apiSecret": {"type": "string", "title": "API secret", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true},
-    "signatureSecret": {"type": "string", "title": "Signature secret", "description": "To receive delivery reports, enable signed Messages API webhooks in the Vonage dashboard and enter the signature secret. The caller supplies the callback URL when sending.", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true}
+    "signatureSecret": {"type": "string", "title": "Signature secret", "x-callback": true, "x-callback-only": true, "description": "To receive delivery reports, enable signed Messages API webhooks in the Vonage dashboard and enter the signature secret. The caller supplies the callback URL when sending.", "minLength": 1, "maxLength": 4096, "pattern": "\\S", "writeOnly": true}
   }
 }

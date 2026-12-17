@@ -65,6 +65,10 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *integrationv1.VerifyC
 func verifySignature(req *integrationv1.VerifyCallbackRequest) bool {
 	key := req.GetCredentials()["api_key"]
 	secret := req.GetCredentials()["signature_secret"]
+	if key == "" && secret == "" {
+		key = req.GetCredentials()["apiKey"]
+		secret = req.GetCredentials()["signatureSecret"]
+	}
 	if key == "" || secret == "" {
 		return false
 	}
