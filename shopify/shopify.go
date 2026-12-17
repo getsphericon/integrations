@@ -3,6 +3,7 @@ package shopify
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,9 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
+
+//go:embed shopify.png
+var shopifyLogo string
 
 const (
 	ID              = "shopify"
@@ -40,6 +44,7 @@ func New(client *http.Client) *Adapter {
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
+		LogoPng:    []byte(shopifyLogo),
 		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion,
 		Maturity:          v1.Maturity_MATURITY_BETA,
 		Categories:        []v1.Category{v1.Category_CATEGORY_COMMERCE},

@@ -1,10 +1,12 @@
 package integrations_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -47,6 +49,10 @@ func TestExecutorAcceptsSMS(t *testing.T) {
 		if err != nil || len(providers) != 1 || providers[0].GetProviderId() != "vonage" ||
 			!slices.Contains(providers[0].GetCapabilities(), integrationv1.Capability_CAPABILITY_SMS_SEND) {
 			t.Fatalf("expected a Vonage SMS manifest, got %v, %v", providers, err)
+		}
+		logo := providers[0].GetLogoPng()
+		if _, err := png.Decode(bytes.NewReader(logo)); err != nil || len(logo) > 16384 {
+			t.Fatalf("expected a small Vonage PNG, got %d bytes: %v", len(logo), err)
 		}
 		response, err := executor.SendSMS(ctx, testRequest())
 		if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != acceptedID {

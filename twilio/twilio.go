@@ -16,6 +16,9 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
+//go:embed twilio.png
+var twilioLogo string
+
 const ID = "twilio"
 const DefaultAPIURL = "https://api.twilio.com"
 
@@ -56,6 +59,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
+		LogoPng:    []byte(twilioLogo),
 		ProviderId: ID, DisplayName: "Twilio", SettingsVersion: 1,
 		Description:          "Send SMS and receive delivery reports and replies from your Twilio account.",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/twilio",

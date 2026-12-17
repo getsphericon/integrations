@@ -14,6 +14,9 @@ import (
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
+//go:embed vonage.png
+var vonageLogo string
+
 const (
 	ID              = "vonage"
 	defaultEndpoint = "https://api.nexmo.com/v1/messages"
@@ -51,6 +54,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
+		LogoPng:           []byte(vonageLogo),
 		ProviderId:        ID,
 		DisplayName:       "Vonage",
 		Capabilities:      []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},

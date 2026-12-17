@@ -50,6 +50,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name
+		manifest.LogoPng = []byte(feedback.logo)
 		manifest.Description = feedback.instructions
 		manifest.Capabilities = append(manifest.Capabilities, v1.Capability_CAPABILITY_DELIVERY_CALLBACK)
 		manifest.UseSchemasJson["CAPABILITY_DELIVERY_CALLBACK"] = feedback.schema

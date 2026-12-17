@@ -2,11 +2,18 @@ package smtp
 
 import (
 	"context"
+	_ "embed"
 	"regexp"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
+
+//go:embed mailgun.png
+var mailgunLogo string
+
+//go:embed postmark.png
+var postmarkLogo string
 
 const (
 	MailgunID  = "mailgun"
@@ -22,14 +29,16 @@ func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
 }
 
 var feedbackProviders = map[string]struct {
-	name, instructions, schema string
+	name, instructions, schema, logo string
 }{
 	MailgunID: {
+		logo:         mailgunLogo,
 		name:         "Mailgun",
 		instructions: "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
 		schema:       `{"type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
 	},
 	PostmarkID: {
+		logo:         postmarkLogo,
 		name:         "Postmark",
 		instructions: "Send through Postmark SMTP. Add the callback URL to the message stream webhook with HTTP Basic authentication and enable Delivery, Bounce and Spam complaint. Reports cover deliveries, bounces, delays and complaints.",
 		schema:       `{"type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","writeOnly":true}}}`,

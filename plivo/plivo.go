@@ -15,6 +15,9 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
+//go:embed plivo.png
+var plivoLogo string
+
 const ID = "plivo"
 
 //go:embed schema/account.json
@@ -50,6 +53,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
+		LogoPng:    []byte(plivoLogo),
 		ProviderId: ID, DisplayName: "Plivo", SettingsVersion: 1,
 		Description:          "Send SMS and receive delivery reports from your Plivo account.",
 		DocumentationUrl:     "https://docs.plivo.com/docs/messaging/api/message/send-a-message",

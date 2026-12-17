@@ -754,8 +754,10 @@ type ProviderManifest struct {
 	// Opt in to periodic account checks for changing send limits and account
 	// standing. CheckConnection without a target returns send_quota.
 	PeriodicSendQuota bool `protobuf:"varint,16,opt,name=periodic_send_quota,json=periodicSendQuota,proto3" json:"periodic_send_quota,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
+	LogoPng       []byte `protobuf:"bytes,17,opt,name=logo_png,json=logoPng,proto3" json:"logo_png,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProviderManifest) Reset() {
@@ -884,6 +886,13 @@ func (x *ProviderManifest) GetPeriodicSendQuota() bool {
 		return x.PeriodicSendQuota
 	}
 	return false
+}
+
+func (x *ProviderManifest) GetLogoPng() []byte {
+	if x != nil {
+		return x.LogoPng
+	}
+	return nil
 }
 
 // Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
@@ -4738,7 +4747,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1cgoogle/protobuf/struct.proto\"\x16\n" +
 	"\x14ListProvidersRequest\"W\n" +
 	"\x15ListProvidersResponse\x12>\n" +
-	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xbe\x06\n" +
+	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xd9\x06\n" +
 	"\x10ProviderManifest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12!\n" +
@@ -4757,7 +4766,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10use_schemas_json\x18\v \x03(\v24.integration.v1.ProviderManifest.UseSchemasJsonEntryR\x0euseSchemasJson\x120\n" +
 	"\x05oauth\x18\f \x01(\v2\x1a.integration.v1.OAuthSetupR\x05oauth\x126\n" +
 	"\x17settings_migration_from\x18\r \x03(\rR\x15settingsMigrationFrom\x12.\n" +
-	"\x13periodic_send_quota\x18\x10 \x01(\bR\x11periodicSendQuota\x1aA\n" +
+	"\x13periodic_send_quota\x18\x10 \x01(\bR\x11periodicSendQuota\x12\x19\n" +
+	"\blogo_png\x18\x11 \x01(\fR\alogoPng\x1aA\n" +
 	"\x13UseSchemasJsonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc6\x02\n" +

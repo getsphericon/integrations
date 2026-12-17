@@ -3,6 +3,7 @@ package telegram
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"net"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
 )
+
+//go:embed telegram.png
+var telegramLogo string
 
 const (
 	ID            = "telegram"
@@ -42,6 +46,7 @@ func New(client *http.Client, apiURL string) *Adapter {
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
+		LogoPng:    []byte(telegramLogo),
 		ProviderId: ID, DisplayName: "Telegram", SettingsVersion: 1,
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/telegram",
 		Description:          "Send messages and receive replies with your Telegram bot.",

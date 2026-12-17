@@ -50,6 +50,8 @@ message ProviderManifest {
   // Opt in to periodic account checks for changing send limits and account
   // standing. CheckConnection without a target returns send_quota.
   bool periodic_send_quota = 16;
+  // Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
+  bytes logo_png = 17;
 }
 
 // Migration is a stateless, side-effect-free translation. The caller validates and stores the result.

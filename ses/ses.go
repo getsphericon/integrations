@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	_ "embed"
 	"errors"
 	"net"
 	"net/http"
@@ -31,6 +32,9 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
+
+//go:embed ses.png
+var sesLogo string
 
 const ID = "ses"
 
@@ -66,6 +70,7 @@ func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
+		LogoPng:    []byte(sesLogo),
 		ProviderId: ID, SettingsVersion: 1, DisplayName: "Amazon SES",
 		PeriodicSendQuota:    true,
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/ses",
