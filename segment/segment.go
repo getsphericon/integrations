@@ -22,7 +22,7 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EVENT_SOURCE},
 		Maturity:          v1.Maturity_MATURITY_STABLE,
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/segment/",
-		IconUrl:           "https://cdn.simpleicons.org/segment",
+		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/segment-icon.svg",
 		SetupInstructions: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token.",
 	}
 }

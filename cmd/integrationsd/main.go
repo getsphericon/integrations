@@ -17,6 +17,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/plivo"
+	"github.com/getsphericon/integrations/rudderstack"
 	"github.com/getsphericon/integrations/segment"
 	"github.com/getsphericon/integrations/ses"
 	"github.com/getsphericon/integrations/shopify"
@@ -108,6 +109,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 		return err
 	}
 	if err := registry.Register(segment.New()); err != nil {
+		return err
+	}
+	if err := registry.Register(rudderstack.New()); err != nil {
 		return err
 	}
 	server := grpc.NewServer(
