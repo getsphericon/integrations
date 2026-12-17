@@ -1,0 +1,10 @@
+{
+  "type": "identify",
+  "messageId": "fallback",
+  "userId": "user-1",
+  "originalTimestamp": "2026-12-11T11:30:00Z",
+  "traits": {},
+  "context": {
+    "traits": { "email": "example@example.com", "sequence": 9007199254740993 }
+  }
+}
