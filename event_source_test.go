@@ -2,6 +2,7 @@ package integrations_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -148,4 +149,40 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Every body yields one operation or refusal through the embedded executor.
+func FuzzSegmentExecutorNormalization(f *testing.F) {
+	files, err := filepath.Glob("testdata/segment/*.json")
+	if err != nil || len(files) == 0 {
+		f.Fatalf("could not find recorded Segment fixtures: %v", err)
+	}
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(body)
+	}
+	f.Add([]byte(""))
+	f.Add([]byte("null"))
+	f.Add([]byte(`{"type":"track","userId":"u","timestamp":"not a time"}`))
+
+	registry := integrations.NewRegistry()
+	if err := registry.Register(segment.New()); err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		res, err := registry.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+			ProviderId: "segment", SettingsVersion: 1, Body: body,
+		})
+		results := res.GetResults()
+		if err != nil || len(results) != 1 || results[0].GetOperation() == nil {
+			t.Fatalf("expected one normalized operation or refusal, got %d results and error %v", len(results), err)
+		}
+		item := results[0]
+		if item.GetRefusal() == nil && item.GetUserId() == "" && item.GetAnonymousId() == "" {
+			t.Fatal("normalized operation has no identity")
+		}
+	})
 }
