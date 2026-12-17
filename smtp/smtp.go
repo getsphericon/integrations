@@ -63,7 +63,7 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	host := credentials["host"]
 	port, err := strconv.Atoi(credentials["port"])
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 || host == "" ||
-		err != nil || !ValidPort(port, a.allowPrivate) {
+		err != nil || !ValidPort(port, a.allowPrivate || a.connection.Public != nil) {
 		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 || len(req.GetMime()) == 0 {
