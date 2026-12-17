@@ -30,15 +30,21 @@ func TestTelegramIdentifiesBot(t *testing.T) {
 	}
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
-			var executor integrations.TelegramExecutor = registry
+			var executor integrations.Executor = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry).(integrations.TelegramExecutor)
+				executor = newRemoteFixture(t, registry)
 			}
-			out, err := executor.Telegram(context.Background(), &v1.TelegramRequest{
+			out, err := executor.(integrations.TelegramExecutor).Telegram(context.Background(), &v1.TelegramRequest{
 				Token: token, Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
 			})
 			if err != nil || out.GetBotId() != 123 || out.GetUsername() != "fixture_bot" {
 				t.Fatalf("identify returned %v, %v", out, err)
+			}
+			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
+			})
+			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
+				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
 	}

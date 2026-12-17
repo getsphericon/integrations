@@ -49,6 +49,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_CHAT},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT},
+		AccountSchemaJson:    `{"type":"object","required":["token"],"properties":{"token":{"type":"string","title":"Bot token","writeOnly":true,"pattern":"^[0-9]+:[A-Za-z0-9_-]{35}$"}}}`,
 	}
 }
 

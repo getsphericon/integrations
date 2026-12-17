@@ -41,7 +41,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
-		AccountSchemaJson:    `{"type":"object","required":["host","port"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"string","title":"SMTP port","enum":["25","465","587","2525"]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","writeOnly":true}}}`,
+		AccountSchemaJson:    `{"type":"object","required":["host","port"],"x-identity":["host","port","username"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"string","title":"SMTP port","enum":["25","465","587","2525"]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","writeOnly":true}}}`,
 		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
@@ -67,45 +67,18 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if len(req.GetMime()) > integrations.MaxEmailMIMEBytes {
 		return refused("message_too_large", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-	credentials := req.GetCredentials()
-	host := credentials["host"]
-	port, err := strconv.Atoi(credentials["port"])
-	if req.GetProviderId() != a.providerID || req.GetSettingsVersion() != 1 || host == "" ||
-		err != nil || !ValidPort(port, a.allowPrivate || a.connection.Public != nil) {
+	credentials, ok := a.relay(req.GetProviderId(), req.GetSettingsVersion(), req.GetCredentials())
+	if !ok {
 		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 || len(req.GetMime()) == 0 {
 		return refused("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-
-	var dialer *net.Dialer
-	if !a.allowPrivate {
-		dialer = guardedDialer(a.connection.guard())
-	}
-	var stop func() bool
-	opts := a.connection.options(host, port, dialer, func(conn net.Conn) {
-		stop = context.AfterFunc(ctx, func() { _ = conn.Close() })
-	})
-	defer func() {
-		if stop != nil {
-			stop()
-		}
-	}()
-	deadline, _ := ctx.Deadline()
-	opts = append(opts, mail.WithTimeout(time.Until(deadline)))
-	if credentials["username"] != "" || credentials["password"] != "" {
-		opts = append(opts, mail.WithSMTPAuth(mail.SMTPAuthPlain),
-			mail.WithUsername(credentials["username"]), mail.WithPassword(credentials["password"]))
-	}
-	client, err := mail.NewClient(host, opts...)
-	if err != nil {
-		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
-	}
-	conn, err := client.DialToSMTPClientWithContext(ctx)
+	conn, closeConn, err := a.dial(ctx, credentials)
 	if err != nil {
 		return classify(err, "sender_configuration"), nil
 	}
-	defer func() { _ = conn.Close() }()
+	defer closeConn()
 
 	if err := conn.Mail(req.GetEnvelopeFrom()); err != nil {
 		return classify(err, "sender_configuration"), nil
@@ -137,6 +110,52 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
 }
 
+type relayCredentials struct {
+	host, username, password string
+	port                     int
+}
+
+func (a *Adapter) relay(provider string, version uint32, credentials map[string]string) (relayCredentials, bool) {
+	port, err := strconv.Atoi(credentials["port"])
+	c := relayCredentials{host: credentials["host"], port: port, username: credentials["username"], password: credentials["password"]}
+	return c, provider == a.providerID && version == 1 && c.host != "" &&
+		err == nil && ValidPort(port, a.allowPrivate || a.connection.Public != nil)
+}
+
+func (a *Adapter) dial(ctx context.Context, credentials relayCredentials) (*smtpclient.Client, func(), error) {
+	var dialer *net.Dialer
+	if !a.allowPrivate {
+		dialer = guardedDialer(a.connection.guard())
+	}
+	var stop func() bool
+	opts := a.connection.options(credentials.host, credentials.port, dialer, func(conn net.Conn) {
+		stop = context.AfterFunc(ctx, func() { _ = conn.Close() })
+	})
+	deadline, _ := ctx.Deadline()
+	opts = append(opts, mail.WithTimeout(time.Until(deadline)))
+	if credentials.username != "" || credentials.password != "" {
+		opts = append(opts, mail.WithSMTPAuth(mail.SMTPAuthPlain),
+			mail.WithUsername(credentials.username), mail.WithPassword(credentials.password))
+	}
+	client, err := mail.NewClient(credentials.host, opts...)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := client.DialToSMTPClientWithContext(ctx)
+	cleanup := func() {
+		if stop != nil {
+			stop()
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return conn, cleanup, nil
+}
 func refused(code string, kind v1.FailureKind) *v1.SendEmailResponse {
 	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
 }
