@@ -224,6 +224,8 @@ message DeliveryNotice {
   string destination = 4;
   FailureKind failure_kind = 5;
   EmailDeliveryDetails email = 6;
+  // Safe provider error code without the provider response text.
+  string code = 7;
 }
 
 message EmailDeliveryDetails {

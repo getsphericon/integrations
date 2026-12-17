@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -155,10 +156,11 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, ctx.Err()
 	}
 	if status >= 400 && status < 500 {
-		if response.Code == 21606 && kind == "alphanumeric" && status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusTooManyRequests {
-			return refusal("provider_refused", v1.FailureKind_FAILURE_KIND_DESTINATION), nil
+		diagnostic := "provider_refused"
+		if response.Code >= 10000 && response.Code <= 99999 {
+			diagnostic = strconv.Itoa(response.Code)
 		}
-		return refusal("provider_refused", Failure(status, response.Code)), nil
+		return refusal(diagnostic, classify(status, response.Code, kind)), nil
 	}
 	if err != nil || status != http.StatusCreated || !messageSID.MatchString(response.SID) {
 		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Code: "unknown_acceptance", FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}, nil
@@ -168,6 +170,13 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 
 func refusal(code string, kind v1.FailureKind) *v1.SendSMSResponse {
 	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
+}
+
+func classify(status, code int, kind string) v1.FailureKind {
+	if code == 21606 && kind == "alphanumeric" && status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return v1.FailureKind_FAILURE_KIND_DESTINATION
+	}
+	return Failure(status, code)
 }
 
 // Failure classifies a Twilio error code and HTTP status.

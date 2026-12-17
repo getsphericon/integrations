@@ -50,9 +50,13 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 			return malformed, nil
 		}
 		code, _ := strconv.Atoi(form.Get("ErrorCode"))
+		diagnostic := ""
+		if verdict == v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED && code >= 10000 && code <= 99999 {
+			diagnostic = strconv.Itoa(code)
+		}
 		response.Notices = []*v1.DeliveryNotice{{
 			EventId: sid + "/" + status, MessageId: sid, Status: verdict,
-			Destination: form.Get("To"), FailureKind: Failure(0, code),
+			Destination: form.Get("To"), FailureKind: Failure(0, code), Code: diagnostic,
 		}}
 		return response, nil
 	}

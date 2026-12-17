@@ -1790,12 +1790,14 @@ func (x *CallbackChallenge) GetContentType() string {
 type DeliveryNotice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable across retries and scoped to the provider account.
-	EventId       string                `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	MessageId     string                `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	Status        DeliveryStatus        `protobuf:"varint,3,opt,name=status,proto3,enum=integration.v1.DeliveryStatus" json:"status,omitempty"`
-	Destination   string                `protobuf:"bytes,4,opt,name=destination,proto3" json:"destination,omitempty"`
-	FailureKind   FailureKind           `protobuf:"varint,5,opt,name=failure_kind,json=failureKind,proto3,enum=integration.v1.FailureKind" json:"failure_kind,omitempty"`
-	Email         *EmailDeliveryDetails `protobuf:"bytes,6,opt,name=email,proto3" json:"email,omitempty"`
+	EventId     string                `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	MessageId   string                `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	Status      DeliveryStatus        `protobuf:"varint,3,opt,name=status,proto3,enum=integration.v1.DeliveryStatus" json:"status,omitempty"`
+	Destination string                `protobuf:"bytes,4,opt,name=destination,proto3" json:"destination,omitempty"`
+	FailureKind FailureKind           `protobuf:"varint,5,opt,name=failure_kind,json=failureKind,proto3,enum=integration.v1.FailureKind" json:"failure_kind,omitempty"`
+	Email       *EmailDeliveryDetails `protobuf:"bytes,6,opt,name=email,proto3" json:"email,omitempty"`
+	// Safe provider error code without the provider response text.
+	Code          string `protobuf:"bytes,7,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1870,6 +1872,13 @@ func (x *DeliveryNotice) GetEmail() *EmailDeliveryDetails {
 		return x.Email
 	}
 	return nil
+}
+
+func (x *DeliveryNotice) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
 }
 
 type EmailDeliveryDetails struct {
@@ -4856,7 +4865,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x06orders\x18\b \x03(\v2\x15.integration.v1.OrderR\x06orders\"J\n" +
 	"\x11CallbackChallenge\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12!\n" +
-	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\"\xa0\x02\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\"\xb4\x02\n" +
 	"\x0eDeliveryNotice\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -4864,7 +4873,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x06status\x18\x03 \x01(\x0e2\x1e.integration.v1.DeliveryStatusR\x06status\x12 \n" +
 	"\vdestination\x18\x04 \x01(\tR\vdestination\x12>\n" +
 	"\ffailure_kind\x18\x05 \x01(\x0e2\x1b.integration.v1.FailureKindR\vfailureKind\x12:\n" +
-	"\x05email\x18\x06 \x01(\v2$.integration.v1.EmailDeliveryDetailsR\x05email\"\xc5\x01\n" +
+	"\x05email\x18\x06 \x01(\v2$.integration.v1.EmailDeliveryDetailsR\x05email\x12\x12\n" +
+	"\x04code\x18\a \x01(\tR\x04code\"\xc5\x01\n" +
 	"\x14EmailDeliveryDetails\x12\x1f\n" +
 	"\vhard_bounce\x18\x01 \x01(\bR\n" +
 	"hardBounce\x12%\n" +
