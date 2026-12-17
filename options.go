@@ -34,7 +34,7 @@ func (r *Registry) ListOptions(ctx context.Context, req *integrationv1.ListOptio
 	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
 		return unavailableOptions(), nil
 	}
-	result, err := lister.ListOptions(ctx, req)
+	result, err := observeProviderCall(ctx, r, entry, "ListOptions", req, lister.ListOptions)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}

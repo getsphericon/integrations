@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -22,6 +23,10 @@ import (
 	"github.com/getsphericon/integrations/telegram"
 	"github.com/getsphericon/integrations/twilio"
 	"github.com/getsphericon/integrations/vonage"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/contrib/otelconf"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -35,9 +40,26 @@ func main() {
 	telegramAPI := flag.String("telegram-api", "", "Telegram Bot API URL override for controlled fixtures")
 	flag.Parse()
 
-	if err := serve(*address, *certFile, *keyFile, *caFile, *endpoint, *telegramAPI); err != nil {
+	if err := run(*address, *certFile, *keyFile, *caFile, *endpoint, *telegramAPI); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func run(address, certFile, keyFile, caFile, endpoint, telegramAPI string) (err error) {
+	if os.Getenv("OTEL_CONFIG_FILE") != "" {
+		sdk, setupErr := otelconf.NewSDK()
+		if setupErr != nil {
+			return fmt.Errorf("initialize OpenTelemetry SDK: %w", setupErr)
+		}
+		otel.SetTracerProvider(sdk.TracerProvider())
+		otel.SetMeterProvider(sdk.MeterProvider())
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			err = errors.Join(err, sdk.Shutdown(ctx))
+		}()
+	}
+	return serve(address, certFile, keyFile, caFile, endpoint, telegramAPI)
 }
 
 func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) error {
@@ -84,12 +106,14 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	if err := registry.Register(shopify.New(nil)); err != nil {
 		return err
 	}
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
-		Certificates: []tls.Certificate{certificate},
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		ClientCAs:    clientCAs,
-		MinVersion:   tls.VersionTLS12,
-	})))
+	server := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			Certificates: []tls.Certificate{certificate},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    clientCAs,
+			MinVersion:   tls.VersionTLS12,
+		})))
 	integrations.RegisterServer(server, registry)
 
 	listener, err := net.Listen("tcp", address)

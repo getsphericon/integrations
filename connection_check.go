@@ -32,7 +32,7 @@ func (r *Registry) CheckConnection(ctx context.Context, req *integrationv1.Check
 	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
 		return unsupportedConnectionCheck(), nil
 	}
-	report, err := checker.CheckConnection(ctx, req)
+	report, err := observeProviderCall(ctx, r, entry, "CheckConnection", req, checker.CheckConnection)
 	return report, safeOperationError(err)
 }
 

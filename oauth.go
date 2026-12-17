@@ -31,7 +31,7 @@ func (r *Registry) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRe
 	if !ok || entry.manifest.GetOauth() == nil || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
 		return unsupportedOAuth(), nil
 	}
-	result, err := executor.OAuth(ctx, req)
+	result, err := observeProviderCall(ctx, r, entry, "OAuth", req, executor.OAuth)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}

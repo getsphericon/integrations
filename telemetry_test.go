@@ -1,0 +1,148 @@
+package integrations_test
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+const (
+	fixtureCredential = "fixture" + "-secret"
+	unsafeDiagnostic  = fixtureCredential + " person@example.com private-message"
+)
+
+type telemetryProvider struct{}
+
+func (telemetryProvider) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 1,
+		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
+	}
+}
+
+func (telemetryProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
+	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: unsafeDiagnostic}, nil
+}
+
+func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remote=%v", remote), func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			traces := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			t.Cleanup(func() { _ = traces.Shutdown(t.Context()) })
+			reader := sdkmetric.NewManualReader()
+			metrics := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { _ = metrics.Shutdown(t.Context()) })
+			oldTracer, oldMeter := otel.GetTracerProvider(), otel.GetMeterProvider()
+			otel.SetTracerProvider(traces)
+			otel.SetMeterProvider(metrics)
+			t.Cleanup(func() {
+				otel.SetTracerProvider(oldTracer)
+				otel.SetMeterProvider(oldMeter)
+			})
+
+			registry := integrations.NewRegistry()
+			if err := registry.Register(telemetryProvider{}); err != nil {
+				t.Fatal(err)
+			}
+			var executor integrations.Executor = registry
+			if remote {
+				listener := bufconn.Listen(1 << 20)
+				server := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))))
+				integrations.RegisterServer(server, registry)
+				go func() { _ = server.Serve(listener) }()
+				t.Cleanup(server.Stop)
+				conn, err := grpc.NewClient("passthrough:///fixture",
+					grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+					grpc.WithTransportCredentials(insecure.NewCredentials()),
+					grpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = conn.Close() })
+				executor = integrations.NewRemote(conn)
+			}
+
+			ctx, worker := traces.Tracer("test").Start(t.Context(), "send worker")
+			defer worker.End()
+			response, err := executor.SendSMS(ctx, &v1.SendSMSRequest{
+				ProviderId: "fixture", SettingsVersion: 1, To: "person@example.com", Body: "private-message",
+				Credentials: map[string]string{"password": fixtureCredential},
+			})
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
+				t.Fatalf("expected provider refusal, got %v", err)
+			}
+			spans := recorder.Ended()
+			var provider, client, server sdktrace.ReadOnlySpan
+			for _, span := range spans {
+				switch {
+				case span.Name() == "provider.SendSMS":
+					provider = span
+				case span.SpanKind() == trace.SpanKindClient:
+					client = span
+				case span.SpanKind() == trace.SpanKindServer:
+					server = span
+				}
+				assertSafeDiagnostic(t, fmt.Sprint(span.Name(), span.Attributes(), span.Events(), span.Status()))
+			}
+			if provider == nil || provider.SpanContext().TraceID() != worker.SpanContext().TraceID() {
+				t.Fatal("missing provider span in worker trace")
+			}
+			if remote {
+				if client == nil || server == nil || provider.Parent().SpanID() != server.SpanContext().SpanID() ||
+					server.Parent().SpanID() != client.SpanContext().SpanID() || client.Parent().SpanID() != worker.SpanContext().SpanID() {
+					t.Fatal("provider span must descend from server, client, and worker")
+				}
+			} else if provider.Parent().SpanID() != worker.SpanContext().SpanID() {
+				t.Fatal("provider span must descend directly from worker")
+			}
+
+			var collected metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &collected); err != nil {
+				t.Fatal(err)
+			}
+			for _, scope := range collected.ScopeMetrics {
+				for _, instrument := range scope.Metrics {
+					assertSafeDiagnostic(t, fmt.Sprintf("%+v", instrument))
+					if instrument.Name != "sphericon.provider.operation.duration" {
+						continue
+					}
+					points := instrument.Data.(metricdata.Histogram[float64]).DataPoints
+					if len(points) != 1 || points[0].Count != 1 ||
+						points[0].Attributes.Encoded(attribute.DefaultEncoder()) != "operation=SendSMS,result=refused" {
+						t.Fatalf("unexpected provider metrics: %+v", points)
+					}
+					return
+				}
+			}
+			t.Fatal("missing bounded provider operation metric")
+		})
+	}
+}
+
+func assertSafeDiagnostic(t *testing.T, captured string) {
+	t.Helper()
+	for _, value := range strings.Fields(unsafeDiagnostic) {
+		if strings.Contains(captured, value) {
+			t.Fatal("telemetry contains provider call data")
+		}
+	}
+}

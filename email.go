@@ -55,7 +55,7 @@ func (r *Registry) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1
 	if !ok {
 		return refuseEmail("unsupported_provider", v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
 	}
-	result, err := sender.SendEmail(ctx, req)
+	result, err := observeProviderCall(ctx, r, entry, "SendEmail", req, sender.SendEmail)
 	return result, safeOperationError(err)
 }
 

@@ -29,7 +29,7 @@ func (r *Registry) SetOrderSubscription(ctx context.Context, req *v1.OrderSubscr
 	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() {
 		return unsupportedSubscription(), nil
 	}
-	response, err := subscriber.SetOrderSubscription(ctx, req)
+	response, err := observeProviderCall(ctx, r, entry, "SetOrderSubscription", req, subscriber.SetOrderSubscription)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}

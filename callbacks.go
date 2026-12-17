@@ -35,7 +35,7 @@ func (r *Registry) VerifyCallback(ctx context.Context, req *integrationv1.Verify
 	if !ok {
 		return unsupportedCallback(), nil
 	}
-	response, err := provider.VerifyCallback(ctx, req)
+	response, err := observeProviderCall(ctx, r, entry, "VerifyCallback", req, provider.VerifyCallback)
 	return response, safeOperationError(err)
 }
 

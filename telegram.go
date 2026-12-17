@@ -46,7 +46,7 @@ func (r *Registry) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.T
 	if !ok {
 		return telegramUnsupported(), nil
 	}
-	result, err := executor.Telegram(ctx, req)
+	result, err := observeProviderCall(ctx, r, entry, "Telegram", req, executor.Telegram)
 	return result, safeOperationError(err)
 }
 
