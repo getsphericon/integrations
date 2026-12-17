@@ -4,6 +4,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -72,7 +73,7 @@ func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.Te
 		}
 	case *v1.TelegramRequest_Register:
 		hook := op.Register
-		if hook.GetUrl() == "" || hook.GetSecretToken() == "" {
+		if hook.GetUrl() == "" {
 			return refused(400, "invalid_webhook"), nil
 		}
 		err = bot.SetWebhook(ctx, &telego.SetWebhookParams{
@@ -86,8 +87,13 @@ func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.Te
 		}
 		var hook *telego.WebhookInfo
 		hook, err = bot.GetWebhookInfo(ctx)
-		if err == nil && hook != nil && hook.URL == op.Release.GetExpectedUrl() {
-			err = bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{})
+		if err == nil {
+			if hook == nil {
+				return unconfirmed(), nil
+			}
+			if hook.URL == op.Release.GetExpectedUrl() {
+				err = bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{})
+			}
 		}
 	case *v1.TelegramRequest_Send:
 		return send(ctx, bot, op.Send), nil
@@ -114,6 +120,10 @@ func unconfirmed() *v1.TelegramResponse {
 }
 
 func failure(err error) *v1.TelegramResponse {
+	var operation *net.OpError
+	if errors.As(err, &operation) && operation.Op == "dial" {
+		return refused(0, "not_connected")
+	}
 	var api *telegoapi.Error
 	if !errors.As(err, &api) || api.ErrorCode < 400 || api.ErrorCode >= 500 {
 		return unconfirmed()

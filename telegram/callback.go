@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -66,7 +67,7 @@ func parse(body []byte) (object, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, fmt.Errorf("%w: body is not JSON: %w", errMalformed, err)
 	}
-	if dec.More() {
+	if err := dec.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("%w: body has data after the JSON value", errMalformed)
 	}
 	update, ok := v.(object)
