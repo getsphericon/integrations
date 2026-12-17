@@ -41,8 +41,8 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
-		AccountSchemaJson:    `{"type":"object","required":["host","port"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"integer","title":"SMTP port","enum":[25,465,587,2525]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","format":"password"}}}`,
-		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","format":"email","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
+		AccountSchemaJson:    `{"type":"object","required":["host","port"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"string","title":"SMTP port","enum":["25","465","587","2525"]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","writeOnly":true}}}`,
+		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name

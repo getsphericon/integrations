@@ -27,12 +27,12 @@ var feedbackProviders = map[string]struct {
 	MailgunID: {
 		name:         "Mailgun",
 		instructions: "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
-		schema:       `{"type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","format":"password"}}}`,
+		schema:       `{"type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
 	},
 	PostmarkID: {
 		name:         "Postmark",
 		instructions: "Send through Postmark SMTP. Add the callback URL to the message stream webhook with HTTP Basic authentication and enable Delivery, Bounce and Spam complaint. Reports cover deliveries, bounces, delays and complaints.",
-		schema:       `{"type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","format":"password"}}}`,
+		schema:       `{"type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","writeOnly":true}}}`,
 	},
 }
 

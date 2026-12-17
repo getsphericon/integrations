@@ -4,8 +4,10 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -60,6 +62,38 @@ func TestSMTPProviderFeedback(t *testing.T) {
 			reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: "smtp", Method: "POST"})
 			if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
 				t.Fatalf("plain SMTP reports feedback: %v %v", reply, err)
+			}
+		})
+	}
+}
+
+// Authorization values travel as strings across settings storage and both executors.
+func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
+	registry := integrations.NewRegistry()
+	for _, provider := range []*smtp.Adapter{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false)} {
+		if err := registry.Register(provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := registry.ListProviders(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		t.Run(entry.GetProviderId(), func(t *testing.T) {
+			var schema struct {
+				Properties map[string]struct {
+					Type      string
+					Enum      []string
+					WriteOnly bool
+				}
+			}
+			if err := json.Unmarshal([]byte(entry.GetAccountSchemaJson()), &schema); err != nil {
+				t.Fatal(err)
+			}
+			port, password := schema.Properties["port"], schema.Properties["password"]
+			if port.Type != "string" || !slices.Contains(port.Enum, "587") || !password.WriteOnly {
+				t.Fatalf("invalid SMTP setup fields: port %v, password %v", port, password)
 			}
 		})
 	}
