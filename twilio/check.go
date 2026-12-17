@@ -1,0 +1,38 @@
+package twilio
+
+import (
+	"context"
+	"net/http"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+// CheckConnection inspects account and sender access without creating a message.
+func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+	credentials, ok := auth(req.GetCredentials())
+	if !ok {
+		return &v1.CheckConnectionResponse{
+			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+		}, nil
+	}
+	var account struct {
+		SID string `json:"sid"`
+	}
+	status, err := a.call(ctx, credentials, http.MethodGet, a.accountURL(credentials.account)+".json", nil, &account)
+	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
+	if issue := optionsStatus(status, err); issue != nil {
+		report.Issue = issue.GetIssue()
+		if report.Issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.Issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		}
+		return report, nil
+	}
+	if account.SID != credentials.account {
+		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		return report, nil
+	}
+	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
+	report.Features = []*v1.FeatureCheck{{Capability: v1.Capability_CAPABILITY_SMS_SEND, Availability: v1.CheckState_CHECK_STATE_UNKNOWN}}
+	return report, nil
+}

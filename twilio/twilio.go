@@ -43,7 +43,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 	}
 	cfg := *client
 	cfg.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if endpoint != "" {
+	if endpoint != "" && strings.TrimRight(endpoint, "/") != "https://api.twilio.com" {
 		endpoint = strings.TrimRight(endpoint, "/")
 		return &Adapter{client: cfg, api: endpoint, messaging: endpoint}
 	}
