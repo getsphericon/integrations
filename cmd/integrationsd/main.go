@@ -16,6 +16,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/plivo"
+	"github.com/getsphericon/integrations/ses"
 	"github.com/getsphericon/integrations/shopify"
 	"github.com/getsphericon/integrations/smtp"
 	"github.com/getsphericon/integrations/telegram"
@@ -66,6 +67,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 		return err
 	}
 	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
+		return err
+	}
+	if err := registry.Register(ses.New(nil)); err != nil {
 		return err
 	}
 	if err := registry.Register(smtp.New(smtp.Connection{}, false)); err != nil {

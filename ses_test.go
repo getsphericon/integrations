@@ -1,0 +1,99 @@
+package integrations_test
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/ses"
+)
+
+func TestSESRawEmail(t *testing.T) {
+	raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nX-Custom: signed\r\n\r\n\xff\r\n")
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got struct {
+			Content struct {
+				Raw struct{ Data []byte }
+			}
+			ConfigurationSetName string
+		}
+		if r.URL.Path != "/v2/email/outbound-emails" || json.NewDecoder(r.Body).Decode(&got) != nil ||
+			!bytes.Equal(got.Content.Raw.Data, raw) || got.ConfigurationSetName != "verified-set" {
+			t.Error("SES did not receive raw MIME and the configuration set")
+		}
+		_, _ = w.Write([]byte(`{"MessageId":"message-accepted"}`))
+	}))
+	t.Cleanup(endpoint.Close)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.EmailExecutor{
+		"embedded": registry, "remote": newRemoteFixture(t, registry).(integrations.EmailExecutor),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
+				ProviderId: ses.ID, SettingsVersion: 1,
+				Credentials:  map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+				Settings:     map[string]string{"configurationSet": "verified-set"},
+				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
+				Mime: raw,
+			})
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "message-accepted" {
+				t.Fatalf("unexpected acceptance: %v %v", response, err)
+			}
+		})
+	}
+}
+
+func TestSESReports(t *testing.T) {
+	password := rand.Text()
+	requestHeaders := new(http.Request)
+	requestHeaders.Header = make(http.Header)
+	requestHeaders.SetBasicAuth("user", password)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(ses.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.CallbackExecutor{
+		"embedded": registry, "remote": newRemoteFixture(t, registry).(integrations.CallbackExecutor),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			request := &v1.VerifyCallbackRequest{
+				ProviderId: ses.ID, Method: http.MethodPost,
+				Settings:    map[string]string{"form": "eventPublishing"},
+				Credentials: map[string]string{"user": "user", "password": password},
+				Headers:     []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(requestHeaders.Header.Get("Authorization"))}}},
+			}
+			for _, scenario := range []struct {
+				event  string
+				status v1.DeliveryStatus
+				hard   bool
+			}{
+				{`"eventType":"Bounce","bounce":{"bounceType":"Permanent","bouncedRecipients":[{"emailAddress":"Member@example.com","status":"5.1.1"}]}`, v1.DeliveryStatus_DELIVERY_STATUS_BOUNCED, true},
+				{`"eventType":"Complaint","complaint":{"complainedRecipients":[{"emailAddress":"Member@example.com"}]}`, v1.DeliveryStatus_DELIVERY_STATUS_COMPLAINT, false},
+			} {
+				request.Body = []byte(`{"id":"evt","detail":{"mail":{"source":"hi@example.com","messageId":"msg"},` + scenario.event + `}}`)
+				out, err := executor.VerifyCallback(t.Context(), request)
+				if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(out.GetNotices()) != 1 {
+					t.Fatalf("verification failed: %v %v", out, err)
+				}
+				n := out.GetNotices()[0]
+				if n.GetEventId() != "evt" || n.GetMessageId() != "msg" || n.GetDestination() != "member@example.com" ||
+					n.GetStatus() != scenario.status || n.GetEmail().GetHardBounce() != scenario.hard {
+					t.Fatalf("wrong notice: %v", n)
+				}
+			}
+			request.Headers = nil
+			out, err := executor.VerifyCallback(t.Context(), request)
+			if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(out.GetNotices()) != 0 {
+				t.Fatalf("unauthenticated report reached the app: %v %v", out, err)
+			}
+		})
+	}
+}

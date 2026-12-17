@@ -78,6 +78,7 @@ message SendEmailRequest {
   string envelope_from = 4;
   repeated string envelope_to = 5;
   bytes mime = 6;
+  map<string, string> settings = 7;
 }
 
 message SendEmailResponse {
@@ -159,6 +160,8 @@ message VerifyCallbackResponse {
   repeated SMSUpdate sms_updates = 5;
   // An acknowledgement returned after normalized facts are durably accepted.
   CallbackChallenge acknowledgement = 6;
+  // A verified provider subscription confirmation URL. The caller validates it before fetching.
+  string confirmation_url = 7;
 }
 
 enum CallbackOutcome {
@@ -167,6 +170,7 @@ enum CallbackOutcome {
   CALLBACK_OUTCOME_UNAUTHENTIC = 2;
   CALLBACK_OUTCOME_MALFORMED = 3;
   CALLBACK_OUTCOME_UNSUPPORTED = 4;
+  CALLBACK_OUTCOME_UNREADABLE = 5;
 }
 
 message CallbackChallenge {
@@ -181,6 +185,15 @@ message DeliveryNotice {
   DeliveryStatus status = 3;
   string destination = 4;
   FailureKind failure_kind = 5;
+  EmailDeliveryDetails email = 6;
+}
+
+message EmailDeliveryDetails {
+  bool hard_bounce = 1;
+  string sending_domain = 2;
+  string reason = 3;
+  string enhanced_status_code = 4;
+  bool test_send = 5;
 }
 
 message SMSUpdate {
@@ -195,6 +208,10 @@ enum DeliveryStatus {
   DELIVERY_STATUS_UNSPECIFIED = 0;
   DELIVERY_STATUS_DELIVERED = 1;
   DELIVERY_STATUS_UNDELIVERED = 2;
+  DELIVERY_STATUS_BOUNCED = 3;
+  DELIVERY_STATUS_COMPLAINT = 4;
+  DELIVERY_STATUS_DELAYED = 5;
+  DELIVERY_STATUS_DROPPED = 6;
 }
 
 message TelegramRequest {
@@ -268,6 +285,11 @@ message CheckConnectionRequest {
   uint32 settings_version = 2;
   // Only credentials needed by the read-only operation.
   map<string, string> credentials = 3;
+  // Absent for account access, sending availability and quota.
+  oneof email_inspection {
+    string configuration_set = 4;
+    string email_domain = 5;
+  }
 }
 
 message CheckConnectionResponse {
@@ -278,6 +300,24 @@ message CheckConnectionResponse {
   // Names are stable permission identifiers, never upstream messages.
   repeated PermissionCheck permissions = 5;
   repeated string granted_scopes = 6;
+  SendQuota send_quota = 7;
+  optional bool configuration_set_exists = 8;
+  MailFromCheck mail_from = 9;
+}
+
+message SendQuota {
+  optional int64 per_second = 1;
+  optional int64 per_day = 2;
+  bool sandbox = 3;
+  string enforcement = 4;
+}
+
+message MailFromCheck {
+  string region = 1;
+  string domain = 2;
+  string status = 3;
+  string mx_failure_behavior = 4;
+  bool verified_for_sending = 5;
 }
 
 enum CheckState {

@@ -162,3 +162,18 @@ SMTP on port 465 uses implicit TLS. Other public relays require STARTTLS.
 The standalone server allows only public addresses and standard SMTP ports
 (25, 465, 587, 2525). Only an embedded caller under operator control should allow
 a private relay.
+
+### Amazon SES
+
+Register `ses.New(nil)` for embedded execution. The server registers SES by default. The
+Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
+supports compatible services. Private addresses and redirects are blocked. Sending settings
+include the optional configuration set. SES receives raw MIME, including its existing headers
+and signatures. An uncertain result must never be replayed.
+
+Read-only inspection checks account quota and enforcement, configuration-set existence and
+domain identity settings. The executor forwards no upstream error payload. Configure SNS
+signature verification for a specific topic, or configure EventBridge event publishing with
+HTTP Basic authentication. Route the callback through the application so it can persist verified
+delivery, bounce and complaint notices. A verified SNS subscription confirmation asks the caller
+to confirm the subscription.
