@@ -24,17 +24,18 @@ var mailPorts = []uint16{25, 465, 587, 2525}
 
 // Adapter delivers prebuilt MIME. Allow private relays only under operator control.
 type Adapter struct {
+	providerID   string
 	connection   Connection
 	allowPrivate bool
 }
 
 func New(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{connection: conn, allowPrivate: allowPrivate}
+	return &Adapter{providerID: ID, connection: conn, allowPrivate: allowPrivate}
 }
 
-func (*Adapter) Manifest() *v1.ProviderManifest {
-	return &v1.ProviderManifest{
-		ProviderId: ID, DisplayName: "SMTP", SettingsVersion: 1,
+func (a *Adapter) Manifest() *v1.ProviderManifest {
+	manifest := &v1.ProviderManifest{
+		ProviderId: a.providerID, DisplayName: "SMTP", SettingsVersion: 1,
 		Maturity:             v1.Maturity_MATURITY_STABLE,
 		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_EMAIL},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
@@ -43,6 +44,13 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		AccountSchemaJson:    `{"type":"object","required":["host","port"],"properties":{"host":{"type":"string","title":"SMTP host"},"port":{"type":"integer","title":"SMTP port","enum":[25,465,587,2525]},"username":{"type":"string","title":"Username"},"password":{"type":"string","title":"Password","format":"password"}}}`,
 		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"type":"object","required":["from"],"properties":{"from":{"type":"string","format":"email","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
+	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
+		manifest.DisplayName = feedback.name
+		manifest.Description = feedback.instructions
+		manifest.Capabilities = append(manifest.Capabilities, v1.Capability_CAPABILITY_DELIVERY_CALLBACK)
+		manifest.UseSchemasJson["CAPABILITY_DELIVERY_CALLBACK"] = feedback.schema
+	}
+	return manifest
 }
 
 // ValidPort checks the configured port before any network use.
@@ -62,7 +70,7 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	credentials := req.GetCredentials()
 	host := credentials["host"]
 	port, err := strconv.Atoi(credentials["port"])
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 || host == "" ||
+	if req.GetProviderId() != a.providerID || req.GetSettingsVersion() != 1 || host == "" ||
 		err != nil || !ValidPort(port, a.allowPrivate || a.connection.Public != nil) {
 		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

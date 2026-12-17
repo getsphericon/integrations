@@ -72,8 +72,14 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	if err := registry.Register(ses.New(nil)); err != nil {
 		return err
 	}
-	if err := registry.Register(smtp.New(smtp.Connection{}, false)); err != nil {
-		return err
+	for _, provider := range []*smtp.Adapter{
+		smtp.New(smtp.Connection{}, false),
+		smtp.NewMailgun(smtp.Connection{}, false),
+		smtp.NewPostmark(smtp.Connection{}, false),
+	} {
+		if err := registry.Register(provider); err != nil {
+			return err
+		}
 	}
 	if err := registry.Register(shopify.New(nil)); err != nil {
 		return err

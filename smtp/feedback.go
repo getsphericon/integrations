@@ -1,0 +1,78 @@
+package smtp
+
+import (
+	"context"
+	"regexp"
+	"strings"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+const (
+	MailgunID  = "mailgun"
+	PostmarkID = "postmark"
+)
+
+func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: MailgunID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: PostmarkID, connection: conn, allowPrivate: allowPrivate}
+}
+
+var feedbackProviders = map[string]struct {
+	name, instructions, schema string
+}{
+	MailgunID: {
+		name:         "Mailgun",
+		instructions: "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
+		schema:       `{"type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","format":"password"}}}`,
+	},
+	PostmarkID: {
+		name:         "Postmark",
+		instructions: "Send through Postmark SMTP. Add the callback URL to the message stream webhook with HTTP Basic authentication and enable Delivery, Bounce and Spam complaint. Reports cover deliveries, bounces, delays and complaints.",
+		schema:       `{"type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","format":"password"}}}`,
+	},
+}
+
+func (a *Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	if req.GetProviderId() != a.providerID {
+		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
+	}
+	switch a.providerID {
+	case MailgunID:
+		return verifyMailgun(req), nil
+	case PostmarkID:
+		return verifyPostmark(req), nil
+	default:
+		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
+	}
+}
+
+func feedbackOutcome(outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
+	return &v1.VerifyCallbackResponse{Outcome: outcome}
+}
+
+func verifiedFeedback(notice *v1.DeliveryNotice) *v1.VerifyCallbackResponse {
+	out := feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
+	if notice != nil {
+		if notice.GetEventId() == "" {
+			return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
+		}
+		notice.Destination = strings.ToLower(strings.TrimSpace(notice.Destination))
+		reason := []rune(strings.TrimSpace(notice.GetEmail().GetReason()))
+		notice.Email.Reason = string(reason[:min(len(reason), 500)])
+		out.Notices = []*v1.DeliveryNotice{notice}
+	}
+	return out
+}
+
+var fromDomain = regexp.MustCompile(`@([a-z0-9.-]+)>?\s*$`)
+
+func senderDomain(from string) string {
+	if match := fromDomain.FindStringSubmatch(strings.ToLower(from)); match != nil {
+		return match[1]
+	}
+	return ""
+}
