@@ -1,9 +1,7 @@
 package shopify
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -57,17 +55,12 @@ type historicalOrder struct {
 	LineItems     *orderLines
 }
 
-type orderGraphQLResponse struct {
-	Data struct {
-		Orders *struct {
-			Nodes    []historicalOrder
-			PageInfo pageInfo
-		}
-		Order *struct{ LineItems *orderLines }
+type orderGraphQLData struct {
+	Orders *struct {
+		Nodes    []historicalOrder
+		PageInfo pageInfo
 	}
-	Errors []struct {
-		Extensions struct{ Code string }
-	}
+	Order *struct{ LineItems *orderLines }
 }
 
 func (a *Adapter) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v1.ListOrdersResponse, error) {
@@ -89,14 +82,14 @@ func (a *Adapter) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v
 		filter += " updated_at:>='" + after.UTC().Format(time.RFC3339Nano) +
 			"' updated_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
 	}
-	page, issue, err := a.orderGraphQL(ctx, req, ordersQuery, map[string]any{"after": cursorValue(req.GetPageToken()), "filter": filter})
+	page, issue, err := graphql[orderGraphQLData](ctx, a, req, ordersQuery, map[string]any{"after": cursorValue(req.GetPageToken()), "filter": filter})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ListOrdersResponse{Issue: issue}, err
 	}
-	if page.Data.Orders == nil {
+	if page.Orders == nil {
 		return nil, errResponse
 	}
-	list := page.Data.Orders
+	list := page.Orders
 	out := &v1.ListOrdersResponse{UpdatedWindowApplied: reconcile}
 	if list.PageInfo.HasNextPage {
 		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
@@ -145,34 +138,13 @@ func (a *Adapter) normalizeHistoricalOrder(ctx context.Context, req *v1.ListOrde
 			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
 		seen[cursor] = true
-		page, issue, err := a.orderGraphQL(ctx, req, orderLinesQuery, map[string]any{"id": row.ID, "after": cursor})
+		page, issue, err := graphql[orderGraphQLData](ctx, a, req, orderLinesQuery, map[string]any{"id": row.ID, "after": cursor})
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return nil, issue, err
 		}
-		if page.Data.Order == nil || page.Data.Order.LineItems == nil {
+		if page.Order == nil || page.Order.LineItems == nil {
 			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
-		lines = page.Data.Order.LineItems
+		lines = page.Order.LineItems
 	}
-}
-
-func (a *Adapter) orderGraphQL(ctx context.Context, req *v1.ListOrdersRequest, query string, variables map[string]any) (orderGraphQLResponse, v1.CheckIssue, error) {
-	var body orderGraphQLResponse
-	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return body, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
-	}
-	issue, err := a.request(ctx, req.GetAccount(), graphqlPath, "application/json", req.GetAccessToken(), bytes.NewReader(payload), &body)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return body, issue, err
-	}
-	for _, failure := range body.Errors {
-		if failure.Extensions.Code == "ACCESS_DENIED" {
-			return body, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
-		}
-	}
-	if len(body.Errors) != 0 {
-		return body, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
-	}
-	return body, issue, nil
 }

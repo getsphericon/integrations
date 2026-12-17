@@ -1,9 +1,7 @@
 package shopify
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -58,30 +56,25 @@ type customer struct {
 	Metafields                      metafields
 }
 
-type customerGraphQLResponse struct {
-	Data struct {
-		Customers *struct {
-			Nodes    []customer
-			PageInfo pageInfo
-		}
-		Customer *struct {
-			Metafields metafields
-		}
+type customerGraphQLData struct {
+	Customers *struct {
+		Nodes    []customer
+		PageInfo pageInfo
 	}
-	Errors []struct {
-		Extensions struct{ Code string }
+	Customer *struct {
+		Metafields metafields
 	}
 }
 
 func (a *Adapter) ListCustomers(ctx context.Context, req *v1.ListCustomersRequest) (*v1.ListCustomersResponse, error) {
-	page, issue, err := a.customerGraphQL(ctx, req, customerQuery, map[string]any{"after": cursorValue(req.GetPageToken())})
+	page, issue, err := graphql[customerGraphQLData](ctx, a, req, customerQuery, map[string]any{"after": cursorValue(req.GetPageToken())})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ListCustomersResponse{Issue: issue}, err
 	}
-	if page.Data.Customers == nil {
+	if page.Customers == nil {
 		return nil, errResponse
 	}
-	list := page.Data.Customers
+	list := page.Customers
 	out := &v1.ListCustomersResponse{}
 	if list.PageInfo.HasNextPage {
 		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
@@ -122,14 +115,14 @@ func (a *Adapter) customerProperties(ctx context.Context, req *v1.ListCustomersR
 		if cursor == "" || cursor == previous {
 			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
-		page, issue, err := a.customerGraphQL(ctx, req, morePropertiesQuery, map[string]any{"id": row.ID, "after": cursor})
+		page, issue, err := graphql[customerGraphQLData](ctx, a, req, morePropertiesQuery, map[string]any{"id": row.ID, "after": cursor})
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return nil, issue, err
 		}
-		if page.Data.Customer == nil {
+		if page.Customer == nil {
 			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
-		fields, previous = page.Data.Customer.Metafields, cursor
+		fields, previous = page.Customer.Metafields, cursor
 	}
 }
 
@@ -156,27 +149,6 @@ func (f metafield) normalized() *structpb.Value {
 		}
 	}
 	return nil
-}
-
-func (a *Adapter) customerGraphQL(ctx context.Context, req *v1.ListCustomersRequest, query string, variables map[string]any) (customerGraphQLResponse, v1.CheckIssue, error) {
-	var body customerGraphQLResponse
-	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return body, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
-	}
-	issue, err := a.request(ctx, req.GetAccount(), graphqlPath, "application/json", req.GetAccessToken(), bytes.NewReader(payload), &body)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return body, issue, err
-	}
-	for _, failure := range body.Errors {
-		if failure.Extensions.Code == "ACCESS_DENIED" {
-			return body, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
-		}
-	}
-	if len(body.Errors) != 0 {
-		return body, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
-	}
-	return body, issue, nil
 }
 
 func cursorValue(cursor string) any {

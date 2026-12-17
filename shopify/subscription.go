@@ -1,9 +1,7 @@
 package shopify
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -37,24 +35,19 @@ type webhookSubscription struct {
 	ID, URI, Topic string
 }
 
-type subscriptionResult struct {
-	Data struct {
-		WebhookSubscriptions *struct {
-			Nodes    []webhookSubscription
-			PageInfo pageInfo
-		}
-		Create *struct {
-			WebhookSubscription *webhookSubscription
-			UserErrors          []struct{ Field []string }
-		} `json:"webhookSubscriptionCreate"`
-		Delete *struct {
-			DeletedWebhookSubscriptionID string
-			UserErrors                   []struct{ Field []string }
-		} `json:"webhookSubscriptionDelete"`
+type subscriptionData struct {
+	WebhookSubscriptions *struct {
+		Nodes    []webhookSubscription
+		PageInfo pageInfo
 	}
-	Errors []struct {
-		Extensions struct{ Code string }
-	}
+	Create *struct {
+		WebhookSubscription *webhookSubscription
+		UserErrors          []struct{ Field []string }
+	} `json:"webhookSubscriptionCreate"`
+	Delete *struct {
+		DeletedWebhookSubscriptionID string
+		UserErrors                   []struct{ Field []string }
+	} `json:"webhookSubscriptionDelete"`
 }
 
 func (a *Adapter) SetOrderSubscription(ctx context.Context, req *v1.OrderSubscriptionRequest) (*v1.OrderSubscriptionResponse, error) {
@@ -66,28 +59,28 @@ func (a *Adapter) SetOrderSubscription(ctx context.Context, req *v1.OrderSubscri
 		if len(ids) != 0 {
 			return &v1.OrderSubscriptionResponse{}, nil
 		}
-		response, issue, err := a.subscriptionGraphQL(ctx, req, createSubscription, map[string]any{"uri": req.GetUrl()})
+		response, issue, err := graphql[subscriptionData](ctx, a, req, createSubscription, map[string]any{"uri": req.GetUrl()})
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return &v1.OrderSubscriptionResponse{Issue: issue}, err
 		}
-		if response.Data.Create == nil {
+		if response.Create == nil {
 			return nil, errResponse
 		}
-		result := response.Data.Create
+		result := response.Create
 		if len(result.UserErrors) != 0 || result.WebhookSubscription == nil || result.WebhookSubscription.ID == "" {
 			return &v1.OrderSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
 		}
 		return &v1.OrderSubscriptionResponse{}, nil
 	}
 	for _, id := range ids {
-		response, issue, err := a.subscriptionGraphQL(ctx, req, deleteSubscription, map[string]any{"id": id})
+		response, issue, err := graphql[subscriptionData](ctx, a, req, deleteSubscription, map[string]any{"id": id})
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return &v1.OrderSubscriptionResponse{Issue: issue}, err
 		}
-		if response.Data.Delete == nil {
+		if response.Delete == nil {
 			return nil, errResponse
 		}
-		result := response.Data.Delete
+		result := response.Delete
 		if len(result.UserErrors) != 0 || result.DeletedWebhookSubscriptionID != id {
 			return &v1.OrderSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
 		}
@@ -99,11 +92,11 @@ func (a *Adapter) orderSubscriptions(ctx context.Context, req *v1.OrderSubscript
 	var ids []string
 	var after string
 	for {
-		response, issue, err := a.subscriptionGraphQL(ctx, req, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
+		response, issue, err := graphql[subscriptionData](ctx, a, req, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return nil, issue, err
 		}
-		page := response.Data.WebhookSubscriptions
+		page := response.WebhookSubscriptions
 		if page == nil {
 			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
@@ -120,25 +113,4 @@ func (a *Adapter) orderSubscriptions(ctx context.Context, req *v1.OrderSubscript
 		}
 		after = page.PageInfo.EndCursor
 	}
-}
-
-func (a *Adapter) subscriptionGraphQL(ctx context.Context, req *v1.OrderSubscriptionRequest, query string, variables map[string]any) (subscriptionResult, v1.CheckIssue, error) {
-	var out subscriptionResult
-	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return out, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
-	}
-	issue, err := a.request(ctx, req.GetAccount(), graphqlPath, "application/json", req.GetAccessToken(), bytes.NewReader(payload), &out)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return out, issue, err
-	}
-	for _, failure := range out.Errors {
-		if failure.Extensions.Code == "ACCESS_DENIED" {
-			return out, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
-		}
-	}
-	if len(out.Errors) > 0 {
-		return out, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
-	}
-	return out, issue, nil
 }
