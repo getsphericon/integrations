@@ -18,7 +18,14 @@ import (
 
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/plivo"
+	"github.com/getsphericon/integrations/ses"
+	"github.com/getsphericon/integrations/shopify"
+	"github.com/getsphericon/integrations/smtp"
+	"github.com/getsphericon/integrations/telegram"
+	"github.com/getsphericon/integrations/twilio"
 	"github.com/getsphericon/integrations/vonage"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -364,4 +371,24 @@ func newRemoteFixture(t *testing.T, registry *integrations.Registry, options ...
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return integrations.NewRemote(conn)
+}
+
+func TestBundledProviderLogos(t *testing.T) {
+	for _, manifest := range []*integrationv1.ProviderManifest{
+		plivo.New(nil, "").Manifest(), ses.New(nil).Manifest(), shopify.New(nil).Manifest(),
+		smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
+		smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
+		telegram.New(nil, "").Manifest(), twilio.New(nil, "").Manifest(), vonage.New(nil, "").Manifest(),
+	} {
+		t.Run(manifest.GetProviderId(), func(t *testing.T) {
+			data := manifest.GetLogoPng()
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) > 16<<10 || img.Bounds().Dx() > 256 || img.Bounds().Dy() > 256 {
+				t.Fatalf("oversized logo: %d bytes, %v", len(data), img.Bounds())
+			}
+		})
+	}
 }

@@ -213,11 +213,11 @@ Adapters embed PNG files so the catalog can display them offline. Omit the logo 
 Sources for the bundled marks:
 
 - [ses](https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/main/dist/BusinessApplications/SimpleEmailService.png)
-- [mailgun](https://www.mailgun.com/wp-content/themes/simpletexting-theme-blank/assets/favicon/android-chrome-192x192.png)
+- [mailgun](https://www.mailgun.com/wp-content/themes/simpletexting-theme-blank/assets/favicon/android-chrome-192x192.png?format=png)
 - [postmark](https://postmarkapp.com/images/apple-touch-icon.png)
 - [plivo](https://www.plivo.com/favicon/apple-touch-icon.png)
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
-- [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png)
+- [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
 
