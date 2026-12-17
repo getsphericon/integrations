@@ -6,6 +6,7 @@ option go_package = "github.com/getsphericon/integrations/gen/integration/v1;int
 
 service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
+  rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -272,4 +273,30 @@ enum Permission {
 message AccountBalance {
   double amount = 1;
   string currency = 2;
+}
+
+// ListOptions reads account resources without changing provider state.
+message ListOptionsRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  // Stable source declared by the selected use's setup schema.
+  string source = 3;
+  map<string, string> credentials = 4;
+  map<string, string> dependencies = 5;
+  string search = 6;
+  string page_token = 7;
+  // Exact authorization check. This excludes search and pagination.
+  string selected_value = 8;
+}
+
+message ListOptionsResponse {
+  repeated ResourceOption options = 1;
+  string next_page_token = 2;
+  // A failed lookup leaves options empty.
+  CheckIssue issue = 3;
+}
+
+message ResourceOption {
+  string value = 1;
+  string label = 2;
 }
