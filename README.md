@@ -130,3 +130,19 @@ Receive the HTTP request in the caller and pass the original URL, method, header
 verifies the JWT and payload hash and returns normalized SMS delivery notices. The caller persists
 verified facts, correlates each notice to the sender and provider message ID, and answers the
 provider. A remote executor serves this operation over the existing authenticated gRPC connection.
+
+### SMTP
+
+Register `smtp.New(smtp.Connection{}, false)` to send app-built MIME with
+`EmailExecutor.SendEmail` in either execution mode. Supply the SMTP credentials
+(`host`, `port`, and optionally `username` and `password`), the SMTP envelope,
+and MIME bytes with CRLF line endings. The adapter preserves the MIME contents
+and leaves DKIM, tracking, and Message-ID generation to the caller. A message can
+contain up to 3 MiB of MIME, and the whole request must fit within 4 MiB. SMTP
+relays may enforce a lower limit.
+
+SMTP acceptance establishes no delivery, bounce, or complaint reporting.
+SMTP on port 465 uses implicit TLS. Other public relays require STARTTLS.
+The standalone server allows only public addresses and standard SMTP ports
+(25, 465, 587, 2525). Only an embedded caller under operator control should allow
+a private relay.

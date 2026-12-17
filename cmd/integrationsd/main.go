@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/smtp"
 	"github.com/getsphericon/integrations/telegram"
 	"github.com/getsphericon/integrations/vonage"
 	"google.golang.org/grpc"
@@ -56,6 +57,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 		return err
 	}
 	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
+		return err
+	}
+	if err := registry.Register(smtp.New(smtp.Connection{}, false)); err != nil {
 		return err
 	}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{

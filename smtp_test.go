@@ -1,0 +1,90 @@
+package integrations_test
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"strings"
+	"testing"
+
+	gosmtp "github.com/emersion/go-smtp"
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/smtp"
+)
+
+type smtpSession struct {
+	data chan []byte
+}
+
+func (*smtpSession) Reset()                                 {}
+func (*smtpSession) Logout() error                          { return nil }
+func (*smtpSession) Mail(string, *gosmtp.MailOptions) error { return nil }
+func (*smtpSession) Rcpt(string, *gosmtp.RcptOptions) error { return nil }
+func (s *smtpSession) Data(r io.Reader) error {
+	data, err := io.ReadAll(r)
+	if err == nil {
+		s.data <- data
+	}
+	return err
+}
+
+func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
+	for _, mode := range []string{"embedded", "remote"} {
+		t.Run(mode, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := make(chan []byte, 2)
+			relay := gosmtp.NewServer(gosmtp.BackendFunc(func(*gosmtp.Conn) (gosmtp.Session, error) {
+				return &smtpSession{data: data}, nil
+			}))
+			done := make(chan error, 1)
+			go func() { done <- relay.Serve(listener) }()
+			t.Cleanup(func() {
+				_ = relay.Close()
+				<-done
+			})
+			registry := integrations.NewRegistry()
+			if err := registry.Register(smtp.New(smtp.Connection{}, true)); err != nil {
+				t.Fatal(err)
+			}
+			var executor integrations.EmailExecutor = registry
+			if mode == "remote" {
+				executor = newRemoteFixture(t, registry).(integrations.EmailExecutor)
+			}
+			host, port, err := net.SplitHostPort(listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nContent-Transfer-Encoding: 8bit\r\n\r\n\xff\xfe\r\n.dot\r\n")
+			request := &v1.SendEmailRequest{
+				ProviderId: smtp.ID, SettingsVersion: 1,
+				Credentials:  map[string]string{"host": host, "port": port},
+				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
+				Mime: raw,
+			}
+			response, err := executor.SendEmail(t.Context(), request)
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+				t.Fatalf("send failed: %v, %v", response, err)
+			}
+			select {
+			case got := <-data:
+				if !bytes.Equal(got, raw) {
+					t.Fatalf("SMTP DATA changed: %q", got)
+				}
+			default:
+				t.Fatal("no message received")
+			}
+			request.Mime = []byte(strings.Repeat("x", integrations.MaxEmailMIMEBytes+1))
+			response, err = executor.SendEmail(t.Context(), request)
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetCode() != "message_too_large" {
+				t.Fatalf("oversize message was not refused: %v, %v", response, err)
+			}
+			if len(data) != 0 {
+				t.Fatal("oversize MIME reached the relay")
+			}
+		})
+	}
+}

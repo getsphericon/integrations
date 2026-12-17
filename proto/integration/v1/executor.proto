@@ -8,6 +8,7 @@ service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
+  rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
@@ -42,6 +43,7 @@ enum Capability {
   CAPABILITY_SMS_SEND = 1;
   CAPABILITY_DELIVERY_CALLBACK = 2;
   CAPABILITY_TELEGRAM_BOT = 3;
+  CAPABILITY_EMAIL_SEND = 4;
 }
 
 enum Maturity {
@@ -59,6 +61,25 @@ enum Category {
   CATEGORY_EMAIL = 3;
   CATEGORY_CHAT = 4;
   CATEGORY_COMMERCE = 5;
+}
+
+// SendEmail transports app-rendered MIME without rewriting its headers or body.
+message SendEmailRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  string envelope_from = 4;
+  repeated string envelope_to = 5;
+  bytes mime = 6;
+}
+
+message SendEmailResponse {
+  // Acceptance means the relay took responsibility, not that a mailbox received it.
+  SendOutcome outcome = 1;
+  string message_id = 2;
+  // Stable diagnostic code. Never an upstream reply or message content.
+  string code = 3;
+  FailureKind failure_kind = 4;
 }
 
 message SendSMSRequest {
