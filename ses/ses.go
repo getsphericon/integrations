@@ -67,6 +67,7 @@ func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: ID, SettingsVersion: 1, DisplayName: "Amazon SES",
+		PeriodicSendQuota:    true,
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/ses",
 		Description:          "Send email through Amazon SES or a compatible API and receive verified delivery feedback.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,
