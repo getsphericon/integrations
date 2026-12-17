@@ -4,11 +4,14 @@ package integration.v1;
 
 option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
 
+import "google/protobuf/struct.proto";
+
 service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
+  rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -404,4 +407,30 @@ message OAuthSetup {
   bool supports_pkce = 1;
   bool supports_incremental_scopes = 2;
   repeated string required_scopes = 3;
+}
+
+// Account-bound read of a normalized customer page.
+message ListCustomersRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string access_token = 4;
+  string page_token = 5;
+}
+
+message ListCustomersResponse {
+  repeated Customer customers = 1;
+  string next_page_token = 2;
+  CheckIssue issue = 3;
+}
+
+message Customer {
+  string external_id = 1;
+  string email = 2;
+  string phone = 3;
+  string first_name = 4;
+  string last_name = 5;
+  string locale = 6;
+  // Provider-approved business properties only. Names are qualified by provider namespace.
+  map<string, google.protobuf.Value> properties = 7;
 }

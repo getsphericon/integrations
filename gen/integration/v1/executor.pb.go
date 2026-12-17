@@ -9,6 +9,7 @@ package integrationv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -3400,11 +3401,241 @@ func (x *OAuthSetup) GetRequiredScopes() []string {
 	return nil
 }
 
+// Account-bound read of a normalized customer page.
+type ListCustomersRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	SettingsVersion uint32                 `protobuf:"varint,2,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	Account         string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
+	AccessToken     string                 `protobuf:"bytes,4,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
+	PageToken       string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ListCustomersRequest) Reset() {
+	*x = ListCustomersRequest{}
+	mi := &file_integration_v1_executor_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCustomersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCustomersRequest) ProtoMessage() {}
+
+func (x *ListCustomersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCustomersRequest.ProtoReflect.Descriptor instead.
+func (*ListCustomersRequest) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ListCustomersRequest) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *ListCustomersRequest) GetSettingsVersion() uint32 {
+	if x != nil {
+		return x.SettingsVersion
+	}
+	return 0
+}
+
+func (x *ListCustomersRequest) GetAccount() string {
+	if x != nil {
+		return x.Account
+	}
+	return ""
+}
+
+func (x *ListCustomersRequest) GetAccessToken() string {
+	if x != nil {
+		return x.AccessToken
+	}
+	return ""
+}
+
+func (x *ListCustomersRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListCustomersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Customers     []*Customer            `protobuf:"bytes,1,rep,name=customers,proto3" json:"customers,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	Issue         CheckIssue             `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCustomersResponse) Reset() {
+	*x = ListCustomersResponse{}
+	mi := &file_integration_v1_executor_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCustomersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCustomersResponse) ProtoMessage() {}
+
+func (x *ListCustomersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCustomersResponse.ProtoReflect.Descriptor instead.
+func (*ListCustomersResponse) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *ListCustomersResponse) GetCustomers() []*Customer {
+	if x != nil {
+		return x.Customers
+	}
+	return nil
+}
+
+func (x *ListCustomersResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListCustomersResponse) GetIssue() CheckIssue {
+	if x != nil {
+		return x.Issue
+	}
+	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
+}
+
+type Customer struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ExternalId string                 `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
+	Email      string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	Phone      string                 `protobuf:"bytes,3,opt,name=phone,proto3" json:"phone,omitempty"`
+	FirstName  string                 `protobuf:"bytes,4,opt,name=first_name,json=firstName,proto3" json:"first_name,omitempty"`
+	LastName   string                 `protobuf:"bytes,5,opt,name=last_name,json=lastName,proto3" json:"last_name,omitempty"`
+	Locale     string                 `protobuf:"bytes,6,opt,name=locale,proto3" json:"locale,omitempty"`
+	// Provider-approved business properties only. Names are qualified by provider namespace.
+	Properties    map[string]*structpb.Value `protobuf:"bytes,7,rep,name=properties,proto3" json:"properties,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Customer) Reset() {
+	*x = Customer{}
+	mi := &file_integration_v1_executor_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Customer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Customer) ProtoMessage() {}
+
+func (x *Customer) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Customer.ProtoReflect.Descriptor instead.
+func (*Customer) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *Customer) GetExternalId() string {
+	if x != nil {
+		return x.ExternalId
+	}
+	return ""
+}
+
+func (x *Customer) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *Customer) GetPhone() string {
+	if x != nil {
+		return x.Phone
+	}
+	return ""
+}
+
+func (x *Customer) GetFirstName() string {
+	if x != nil {
+		return x.FirstName
+	}
+	return ""
+}
+
+func (x *Customer) GetLastName() string {
+	if x != nil {
+		return x.LastName
+	}
+	return ""
+}
+
+func (x *Customer) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
+func (x *Customer) GetProperties() map[string]*structpb.Value {
+	if x != nil {
+		return x.Properties
+	}
+	return nil
+}
+
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
-	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\"\x16\n" +
+	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1cgoogle/protobuf/struct.proto\"\x16\n" +
 	"\x14ListProvidersRequest\"W\n" +
 	"\x15ListProvidersResponse\x12>\n" +
 	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xd6\x05\n" +
@@ -3664,7 +3895,34 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"OAuthSetup\x12#\n" +
 	"\rsupports_pkce\x18\x01 \x01(\bR\fsupportsPkce\x12>\n" +
 	"\x1bsupports_incremental_scopes\x18\x02 \x01(\bR\x19supportsIncrementalScopes\x12'\n" +
-	"\x0frequired_scopes\x18\x03 \x03(\tR\x0erequiredScopes*\xd9\x01\n" +
+	"\x0frequired_scopes\x18\x03 \x03(\tR\x0erequiredScopes\"\xbe\x01\n" +
+	"\x14ListCustomersRequest\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12)\n" +
+	"\x10settings_version\x18\x02 \x01(\rR\x0fsettingsVersion\x12\x18\n" +
+	"\aaccount\x18\x03 \x01(\tR\aaccount\x12!\n" +
+	"\faccess_token\x18\x04 \x01(\tR\vaccessToken\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\xa9\x01\n" +
+	"\x15ListCustomersResponse\x126\n" +
+	"\tcustomers\x18\x01 \x03(\v2\x18.integration.v1.CustomerR\tcustomers\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x120\n" +
+	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\xcc\x02\n" +
+	"\bCustomer\x12\x1f\n" +
+	"\vexternal_id\x18\x01 \x01(\tR\n" +
+	"externalId\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\x12\x14\n" +
+	"\x05phone\x18\x03 \x01(\tR\x05phone\x12\x1d\n" +
+	"\n" +
+	"first_name\x18\x04 \x01(\tR\tfirstName\x12\x1b\n" +
+	"\tlast_name\x18\x05 \x01(\tR\blastName\x12\x16\n" +
+	"\x06locale\x18\x06 \x01(\tR\x06locale\x12H\n" +
+	"\n" +
+	"properties\x18\a \x03(\v2(.integration.v1.Customer.PropertiesEntryR\n" +
+	"properties\x1aU\n" +
+	"\x0fPropertiesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.google.protobuf.ValueR\x05value:\x028\x01*\xd9\x01\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -3738,12 +3996,13 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"Permission\x12\x1a\n" +
 	"\x16PERMISSION_UNSPECIFIED\x10\x00\x12#\n" +
-	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\xbf\x05\n" +
+	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x012\x9d\x06\n" +
 	"\x0fExecutorService\x12b\n" +
 	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12V\n" +
 	"\vListOptions\x12\".integration.v1.ListOptionsRequest\x1a#.integration.v1.ListOptionsResponse\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12D\n" +
-	"\x05OAuth\x12\x1c.integration.v1.OAuthRequest\x1a\x1d.integration.v1.OAuthResponse\x12P\n" +
+	"\x05OAuth\x12\x1c.integration.v1.OAuthRequest\x1a\x1d.integration.v1.OAuthResponse\x12\\\n" +
+	"\rListCustomers\x12$.integration.v1.ListCustomersRequest\x1a%.integration.v1.ListCustomersResponse\x12P\n" +
 	"\tSendEmail\x12 .integration.v1.SendEmailRequest\x1a!.integration.v1.SendEmailResponse\x12J\n" +
 	"\aSendSMS\x12\x1e.integration.v1.SendSMSRequest\x1a\x1f.integration.v1.SendSMSResponse\x12M\n" +
 	"\bTelegram\x12\x1f.integration.v1.TelegramRequest\x1a .integration.v1.TelegramResponse\x12_\n" +
@@ -3762,7 +4021,7 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(Capability)(0),                 // 0: integration.v1.Capability
 	(Maturity)(0),                   // 1: integration.v1.Maturity
@@ -3813,15 +4072,20 @@ var file_integration_v1_executor_proto_goTypes = []any{
 	(*OAuthResponse)(nil),           // 46: integration.v1.OAuthResponse
 	(*OAuthTokens)(nil),             // 47: integration.v1.OAuthTokens
 	(*OAuthSetup)(nil),              // 48: integration.v1.OAuthSetup
-	nil,                             // 49: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                             // 50: integration.v1.SendEmailRequest.CredentialsEntry
-	nil,                             // 51: integration.v1.SendSMSRequest.CredentialsEntry
-	nil,                             // 52: integration.v1.SendSMSRequest.SettingsEntry
-	nil,                             // 53: integration.v1.VerifyCallbackRequest.CredentialsEntry
-	nil,                             // 54: integration.v1.VerifyCallbackRequest.SettingsEntry
-	nil,                             // 55: integration.v1.CheckConnectionRequest.CredentialsEntry
-	nil,                             // 56: integration.v1.ListOptionsRequest.CredentialsEntry
-	nil,                             // 57: integration.v1.ListOptionsRequest.DependenciesEntry
+	(*ListCustomersRequest)(nil),    // 49: integration.v1.ListCustomersRequest
+	(*ListCustomersResponse)(nil),   // 50: integration.v1.ListCustomersResponse
+	(*Customer)(nil),                // 51: integration.v1.Customer
+	nil,                             // 52: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                             // 53: integration.v1.SendEmailRequest.CredentialsEntry
+	nil,                             // 54: integration.v1.SendSMSRequest.CredentialsEntry
+	nil,                             // 55: integration.v1.SendSMSRequest.SettingsEntry
+	nil,                             // 56: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	nil,                             // 57: integration.v1.VerifyCallbackRequest.SettingsEntry
+	nil,                             // 58: integration.v1.CheckConnectionRequest.CredentialsEntry
+	nil,                             // 59: integration.v1.ListOptionsRequest.CredentialsEntry
+	nil,                             // 60: integration.v1.ListOptionsRequest.DependenciesEntry
+	nil,                             // 61: integration.v1.Customer.PropertiesEntry
+	(*structpb.Value)(nil),          // 62: google.protobuf.Value
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
 	13, // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
@@ -3829,18 +4093,18 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	49, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	52, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
 	48, // 6: integration.v1.ProviderManifest.oauth:type_name -> integration.v1.OAuthSetup
-	50, // 7: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
+	53, // 7: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
 	3,  // 8: integration.v1.SendEmailResponse.outcome:type_name -> integration.v1.SendOutcome
 	4,  // 9: integration.v1.SendEmailResponse.failure_kind:type_name -> integration.v1.FailureKind
-	51, // 10: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
-	52, // 11: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
+	54, // 10: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
+	55, // 11: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
 	3,  // 12: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	4,  // 13: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	53, // 14: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	56, // 14: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
 	19, // 15: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
-	54, // 16: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
+	57, // 16: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
 	5,  // 17: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
 	22, // 18: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
 	21, // 19: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
@@ -3856,7 +4120,7 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	30, // 29: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
 	29, // 30: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
 	3,  // 31: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	55, // 32: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	58, // 32: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
 	7,  // 33: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
 	8,  // 34: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
 	35, // 35: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
@@ -3868,8 +4132,8 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	9,  // 41: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
 	10, // 42: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
 	7,  // 43: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
-	56, // 44: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
-	57, // 45: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
+	59, // 44: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
+	60, // 45: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
 	40, // 46: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
 	8,  // 47: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
 	42, // 48: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
@@ -3878,27 +4142,33 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	45, // 51: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
 	8,  // 52: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
 	47, // 53: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
-	33, // 54: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	38, // 55: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	11, // 56: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	41, // 57: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
-	14, // 58: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
-	16, // 59: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	24, // 60: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
-	18, // 61: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	34, // 62: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	39, // 63: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	12, // 64: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	46, // 65: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
-	15, // 66: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
-	17, // 67: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	31, // 68: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
-	20, // 69: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	62, // [62:70] is the sub-list for method output_type
-	54, // [54:62] is the sub-list for method input_type
-	54, // [54:54] is the sub-list for extension type_name
-	54, // [54:54] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	51, // 54: integration.v1.ListCustomersResponse.customers:type_name -> integration.v1.Customer
+	8,  // 55: integration.v1.ListCustomersResponse.issue:type_name -> integration.v1.CheckIssue
+	61, // 56: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
+	62, // 57: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
+	33, // 58: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	38, // 59: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	11, // 60: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	41, // 61: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
+	49, // 62: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
+	14, // 63: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
+	16, // 64: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	24, // 65: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
+	18, // 66: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	34, // 67: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	39, // 68: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	12, // 69: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	46, // 70: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
+	50, // 71: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
+	15, // 72: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
+	17, // 73: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	31, // 74: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
+	20, // 75: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	67, // [67:76] is the sub-list for method output_type
+	58, // [58:67] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -3926,7 +4196,7 @@ func file_integration_v1_executor_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   47,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
