@@ -12,6 +12,7 @@ service ExecutorService {
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
+  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
   rpc SetOrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
@@ -509,4 +510,21 @@ message OrderLine {
   string sku = 4;
   int64 quantity = 5;
   string unit_price = 6;
+}
+
+// Account-bound read of paid orders that Shopify makes available to this connection.
+message ListOrdersRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string access_token = 4;
+  string page_token = 5;
+  // If supplied, include only orders processed before this RFC3339 timestamp.
+  string before = 6;
+}
+
+message ListOrdersResponse {
+  repeated Order orders = 1;
+  string next_page_token = 2;
+  CheckIssue issue = 3;
 }

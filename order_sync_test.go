@@ -1,0 +1,60 @@
+package integrations_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/shopify"
+)
+
+func TestShopifyOrderPage(t *testing.T) {
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+				var request struct {
+					Query     string
+					Variables map[string]any
+				}
+				if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+					t.Fatal(err)
+				}
+				if req.URL.Host != "sample-store.myshopify.com" || req.Header.Get("X-Shopify-Access-Token") != "fixture-access" ||
+					request.Variables["after"] != "previous-page" || !strings.Contains(request.Variables["filter"].(string), "financial_status:paid") {
+					t.Fatal("unexpected order request")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
+					`{"data":{"orders":{"nodes":[{"id":"gid://shopify/Order/42","processedAt":"2026-12-01T10:00:00-05:00","email":"ada@example.com","totalPriceSet":{"shopMoney":{"amount":"28.50","currencyCode":"USD"}},"lineItems":{"nodes":[{"product":{"id":"gid://shopify/Product/7"},"variant":{"id":"gid://shopify/ProductVariant/8"},"title":"Notebook","sku":"N1","quantity":2,"originalUnitPriceSet":{"shopMoney":{"amount":"12.50","currencyCode":"USD"}}}],"pageInfo":{"hasNextPage":false}}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
+			})}
+			registry := integrations.NewRegistry()
+			if err := registry.Register(shopify.New(client)); err != nil {
+				t.Fatal(err)
+			}
+			var executor integrations.OrderReader = registry
+			if mode == "grpc" {
+				executor = newRemoteFixture(t, registry).(integrations.OrderReader)
+			}
+			page, err := executor.ListOrders(t.Context(), &v1.ListOrdersRequest{
+				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Account: "sample-store.myshopify.com",
+				AccessToken: "fixture-access", PageToken: "previous-page",
+			})
+			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || page.GetNextPageToken() != "next-page" || len(page.GetOrders()) != 1 {
+				t.Fatalf("expected an order and continuation, issue=%v error=%v", page.GetIssue(), err)
+			}
+			order := page.GetOrders()[0]
+			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-01T15:00:00Z" ||
+				order.GetEmail() != "ada@example.com" || order.GetCurrency() != "USD" || order.GetTotal() != "28.50" {
+				t.Fatal("order was not normalized")
+			}
+			if len(order.GetLines()) != 1 || order.GetLines()[0].GetProductId() != "gid://shopify/Product/7" ||
+				order.GetLines()[0].GetVariantId() != "gid://shopify/ProductVariant/8" || order.GetLines()[0].GetName() != "Notebook" ||
+				order.GetLines()[0].GetSku() != "N1" || order.GetLines()[0].GetQuantity() != 2 || order.GetLines()[0].GetUnitPrice() != "12.50" {
+				t.Fatal("order line was not normalized")
+			}
+		})
+	}
+}
