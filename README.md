@@ -24,9 +24,9 @@ if err := registry.Register(vonage.New(nil, "")); err != nil {
 var executor integrations.Executor = registry
 result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
     ProviderId: vonage.ID,
-    ApiKey:     apiKey,
-    ApiSecret:  apiSecret,
-    From:       approvedSender,
+    SettingsVersion: 1,
+    Credentials: map[string]string{"apiKey": apiKey, "apiSecret": apiSecret},
+    Settings: map[string]string{"from": approvedSender},
     To:         recipient,
     Body:       message,
 })
@@ -35,14 +35,14 @@ result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
 ## Standalone use
 
 A release tag versions both the Go module and the Linux `amd64` and `arm64` container image.
-Developers can choose a version with `go get github.com/getsphericon/integrations@v0.1.0`.
-Operators can run the matching `ghcr.io/getsphericon/integrations:v0.1.0` image or install
-`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.1.0`.
+Developers can choose a version with `go get github.com/getsphericon/integrations@v0.2.0`.
+Operators can run the matching `ghcr.io/getsphericon/integrations:v0.2.0` image or install
+`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.2.0`.
 
 ```sh
 docker run --rm --stop-timeout 25 -p 127.0.0.1:8443:8443 \
   --mount type=bind,source="$PWD/tls",target=/tls,readonly \
-  ghcr.io/getsphericon/integrations:v0.1.0 \
+  ghcr.io/getsphericon/integrations:v0.2.0 \
   -tls-cert /tls/server.pem -tls-key /tls/server-key.pem -client-ca /tls/client-ca.pem
 ```
 
@@ -92,10 +92,6 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST and stops at redirects.
 
-After CI pushes the first container image, open the integrations package settings on GitHub and
-change its visibility to **Public** so operators can pull it anonymously.
-[GitHub package visibility settings](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
-
 ## RPC compatibility
 
 The Go module tag, RPC package version and provider settings versions evolve independently.
@@ -126,7 +122,7 @@ credential store. A send can pass the caller's public route URL in `delivery_cal
 uses it for that message's v1 status updates. [Vonage Messages API](https://developer.vonage.com/en/api/messages)
 
 Receive the HTTP request in the caller and pass the original URL, method, headers and bytes to
-`CallbackExecutor.VerifyCallback` with the account's `api_key` and `signature_secret`. The adapter
+`CallbackExecutor.VerifyCallback` with the account's `apiKey` and `signatureSecret`. The adapter
 verifies the JWT and payload hash and returns normalized SMS delivery notices. The caller persists
 verified facts, correlates each notice to the sender and provider message ID, and answers the
 provider. A remote executor serves this operation over the existing authenticated gRPC connection.
@@ -147,7 +143,28 @@ them before acknowledging the callback. Plivo's signature covers the callback UR
 so serve callbacks over HTTPS and keep their signature headers out of logs.
 [Plivo SMS callback signatures](https://www.plivo.com/docs/messaging/concepts/signature-validation)
 
-### SMTP
+## Twilio SMS
+
+Supply the Account SID and Auth Token for callback verification. An optional API key pair
+can authorize API calls. List numbers or Messaging Services before choosing a sender.
+For reply-capable senders, claim the resource before changing the webhook. Forward the
+public URL, form bytes and Twilio signature unchanged. The caller applies consent changes
+only after verification. See [Twilio setup](https://getsphericon.com/docs/integrations/twilio).
+
+## Telegram
+
+Use a dedicated bot. Verify the bot identity on token rotation and check webhook ownership
+before releasing a binding. The caller stores the webhook secret and routes verified updates
+to the correct conversation. See [Telegram setup](https://getsphericon.com/docs/integrations/telegram).
+
+## Shopify
+
+The OAuth application requests `read_customers` and `read_orders` together. Keep authorization
+state, the store identity, encrypted tokens and import checkpoints in the caller. Historical
+reads and live `orders/paid` callbacks may describe the same purchase. Deduplicate by store and
+order ID before applying effects. See [Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).
+
+## SMTP
 
 Register `smtp.New(smtp.Connection{}, false)` to send app-built MIME with
 `EmailExecutor.SendEmail` in either execution mode. Supply the SMTP credentials
@@ -163,7 +180,7 @@ The standalone server allows only public addresses and standard SMTP ports
 (25, 465, 587, 2525). Only an embedded caller under operator control should allow
 a private relay.
 
-### Amazon SES
+## Amazon SES
 
 Register `ses.New(nil)` for embedded execution. The server registers SES by default. The
 Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
@@ -178,7 +195,7 @@ HTTP Basic authentication. Route the callback through the application so it can 
 delivery, bounce and complaint notices. A verified SNS subscription confirmation asks the caller
 to confirm the subscription.
 
-### Executor telemetry
+## Executor telemetry
 
 Set `OTEL_CONFIG_FILE` to an OpenTelemetry declarative SDK configuration
 file in the executor process to export traces and metrics. Configure a
