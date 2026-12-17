@@ -12,6 +12,7 @@ service ExecutorService {
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
+  rpc SetOrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -162,6 +163,7 @@ message VerifyCallbackResponse {
   CallbackChallenge acknowledgement = 6;
   // A verified provider subscription confirmation URL. The caller validates it before fetching.
   string confirmation_url = 7;
+  repeated Order orders = 8;
 }
 
 enum CallbackOutcome {
@@ -473,4 +475,38 @@ message Customer {
   string locale = 6;
   // Provider-approved business properties only. Names are qualified by provider namespace.
   map<string, google.protobuf.Value> properties = 7;
+}
+
+// Set the subscription for paid orders at precisely this callback URL.
+message OrderSubscriptionRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account = 3;
+  string access_token = 4;
+  string url = 5;
+  bool active = 6;
+}
+
+message OrderSubscriptionResponse {
+  CheckIssue issue = 1;
+}
+
+// An account-scoped order. Identifiers are stable across live delivery and backfill.
+message Order {
+  string external_id = 1;
+  string occurred_at = 2;
+  string currency = 3;
+  // Amounts are decimal strings in the shop currency.
+  string total = 4;
+  repeated OrderLine lines = 5;
+  string email = 6;
+}
+
+message OrderLine {
+  string product_id = 1;
+  string variant_id = 2;
+  string name = 3;
+  string sku = 4;
+  int64 quantity = 5;
+  string unit_price = 6;
 }
