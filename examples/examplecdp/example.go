@@ -58,6 +58,15 @@ func normalize(body []byte) *v1.EventSourceResult {
 		result.OccurredAt = timestamppb.New(in.At)
 	}
 
+	// Identify resolves the address from traits. The result's email is diagnostic metadata.
+	if in.Operation == "identify" && in.Email != "" {
+		if in.Data == nil {
+			in.Data = make(map[string]json.RawMessage)
+		}
+		email, _ := json.Marshal(in.Email)
+		in.Data["email"] = email
+	}
+
 	var data []byte
 	if in.Data != nil {
 		var err error

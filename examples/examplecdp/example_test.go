@@ -47,5 +47,5 @@ func Example() {
 	// msg-1 visitor-1 Demo viewed
 	// {"amount":9007199254740993}
 	// msg-2 person-1 person@example.com
-	// {"firstName":"Pat"}
+	// {"email":"person@example.com","firstName":"Pat"}
 }
