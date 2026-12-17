@@ -45,10 +45,11 @@ type registration struct {
 type Registry struct {
 	mu        sync.RWMutex
 	providers map[string]registration
+	telemetry providerTelemetry
 }
 
 func NewRegistry() *Registry {
-	return &Registry{providers: make(map[string]registration)}
+	return &Registry{providers: make(map[string]registration), telemetry: newProviderTelemetry()}
 }
 
 func (r *Registry) Register(provider Provider) error {
@@ -103,7 +104,7 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 			FailureKind: integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED,
 		}, nil
 	}
-	response, err := sender.SendSMS(ctx, req)
+	response, err := observeProviderCall(ctx, r, provider, "SendSMS", req, sender.SendSMS)
 	return response, safeOperationError(err)
 }
 

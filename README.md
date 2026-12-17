@@ -177,3 +177,14 @@ signature verification for a specific topic, or configure EventBridge event publ
 HTTP Basic authentication. Route the callback through the application so it can persist verified
 delivery, bounce and complaint notices. A verified SNS subscription confirmation asks the caller
 to confirm the subscription.
+
+### Executor telemetry
+
+Set `OTEL_CONFIG_FILE` to an OpenTelemetry declarative SDK configuration
+file in the executor process to export traces and metrics. Configure a
+distinct `service.name` resource attribute for each service. gRPC
+propagates W3C Trace Context from instrumented callers. The same
+`provider.<operation>` spans run for embedded and remote provider calls.
+The `sphericon.provider.operation.duration` histogram records seconds
+by operation and bounded result. Call payloads and provider error text
+are excluded.

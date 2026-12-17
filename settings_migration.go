@@ -38,7 +38,7 @@ func (r *Registry) MigrateSettings(ctx context.Context, req *v1.MigrateSettingsR
 			!slices.Contains(entry.manifest.GetCapabilities(), req.GetCapability())) {
 		return unsupportedMigration(), nil
 	}
-	result, err := migrator.MigrateSettings(ctx, req)
+	result, err := observeProviderCall(ctx, r, entry, "MigrateSettings", req, migrator.MigrateSettings)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}

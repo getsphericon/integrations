@@ -31,7 +31,7 @@ func (r *Registry) ListCustomers(ctx context.Context, req *v1.ListCustomersReque
 	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
 		return unsupportedCustomers(), nil
 	}
-	result, err := reader.ListCustomers(ctx, req)
+	result, err := observeProviderCall(ctx, r, entry, "ListCustomers", req, reader.ListCustomers)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}

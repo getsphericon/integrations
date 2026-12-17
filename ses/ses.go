@@ -27,7 +27,6 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/maypok86/otter/v2"
-	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
 	"go.opentelemetry.io/otel"
 )
 
@@ -111,7 +110,8 @@ func (a *Adapter) clientFor(values map[string]string) *sesv2.Client {
 	if endpoint != "" {
 		options.BaseEndpoint = &endpoint
 	}
-	otelaws.AppendMiddlewares(&options.APIOptions)
+	// Registry telemetry records the safe outcome. The SDK tracing middleware
+	// would export raw AWS error messages.
 	return sesv2.New(options)
 }
 
