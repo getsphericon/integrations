@@ -150,6 +150,26 @@ Use a dedicated bot. Verify the bot identity on token rotation and check webhook
 before releasing a binding. The caller stores the webhook secret and routes verified updates
 to the correct conversation. See [Telegram setup](https://getsphericon.com/docs/integrations/telegram).
 
+## WhatsApp
+
+The `meta` provider sends approved WhatsApp templates through Meta's Cloud API and takes the
+account's webhooks. In Meta's app dashboard, create a system user token with the
+`whatsapp_business_messaging` permission, copy the app secret and the sending number's ID, and
+choose a verify token. Then set the callback URL under WhatsApp, Configuration to the caller's
+public route and subscribe to `messages` and `user_preferences`. Answer the subscription request by
+passing the original GET URL to `VerifyCallback`: the adapter returns the challenge bytes.
+
+`WhatsAppExecutor.SendWhatsApp` sends one template to one E.164 number. A marketing template goes to
+the Marketing Messages API and a utility template to the Messages API. Pass the category the
+template was approved under. A transport error leaves acceptance unknown, so never replay it.
+
+Pass the signed POST bytes and `X-Hub-Signature-256` header unchanged to `VerifyCallback`. It returns
+delivery notices (delivered, read, failed) and `WhatsAppUpdate`s for inbound text, quick-reply
+button taps and marketing stop or resume changes. The adapter stores nothing. The caller maps a
+STOP, a stop request in a button or a marketing preference change to consent. A person may be
+identified only by `user_id` when WhatsApp withholds the phone number. Deduplicate by `event_id`.
+[WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api)
+
 ## Shopify
 
 The OAuth application requests `read_customers` and `read_orders` together. Keep authorization
@@ -230,6 +250,7 @@ Sources for the bundled marks:
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
+- whatsapp: a generated green mark, not Meta's logo
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
 - [segment](https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/segment-icon.svg), rendered to PNG
 - [rudderstack](https://avatars.githubusercontent.com/u/52480567?v=4&s=192)

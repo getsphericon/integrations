@@ -19,6 +19,7 @@ service ExecutorService {
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
+  rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
   rpc NormalizeEventSource(NormalizeEventSourceRequest) returns (NormalizeEventSourceResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
@@ -84,6 +85,7 @@ enum Capability {
   CAPABILITY_COMMERCE_SYNC = 5;
   CAPABILITY_BUSINESS_EVENTS = 6;
   CAPABILITY_EVENT_SOURCE = 7;
+  CAPABILITY_WHATSAPP_SEND = 8;
 }
 
 enum Maturity {
@@ -160,6 +162,97 @@ message SendSMSResponse {
   int32 error_code = 5;
 }
 
+// SendWhatsApp sends one approved template message. Outside the 24-hour customer
+// service window a business may send only a template.
+message SendWhatsAppRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  map<string, string> settings = 4;
+  // E.164 with the leading +.
+  string to = 5;
+  WhatsAppTemplate template = 6;
+}
+
+// An approved template and the values that fill its placeholders.
+message WhatsAppTemplate {
+  string name = 1;
+  string language = 2;
+  WhatsAppTemplateCategory category = 3;
+  // Values for the body placeholders, in order.
+  repeated string body_parameters = 4;
+  oneof header {
+    string header_text = 5;
+    WhatsAppMedia header_media = 6;
+  }
+  repeated WhatsAppURLButton url_buttons = 7;
+}
+
+// The category the template was approved under. It decides how the message is billed and routed.
+enum WhatsAppTemplateCategory {
+  WHATS_APP_TEMPLATE_CATEGORY_UNSPECIFIED = 0;
+  WHATS_APP_TEMPLATE_CATEGORY_MARKETING = 1;
+  WHATS_APP_TEMPLATE_CATEGORY_UTILITY = 2;
+}
+
+message WhatsAppMedia {
+  WhatsAppMediaKind kind = 1;
+  // An https URL the provider fetches.
+  string link = 2;
+}
+
+enum WhatsAppMediaKind {
+  WHATS_APP_MEDIA_KIND_UNSPECIFIED = 0;
+  WHATS_APP_MEDIA_KIND_IMAGE = 1;
+  WHATS_APP_MEDIA_KIND_VIDEO = 2;
+  WHATS_APP_MEDIA_KIND_DOCUMENT = 3;
+}
+
+message WhatsAppURLButton {
+  uint32 index = 1;
+  // Appended to the template's URL.
+  string suffix = 2;
+}
+
+message SendWhatsAppResponse {
+  // Acceptance does not establish delivery.
+  SendOutcome outcome = 1;
+  string message_id = 2;
+  Diagnostic diagnostic = 3;
+  FailureKind failure_kind = 4;
+  // The provider's numeric error code of a refusal, when it gave one.
+  int32 error_code = 5;
+}
+
+// A person's message or preference change on WhatsApp. The caller decides what it means for consent.
+message WhatsAppUpdate {
+  // Stable across webhook retries.
+  string event_id = 1;
+  // E.164 with the leading +, empty when WhatsApp withheld it.
+  string phone = 2;
+  // Business-scoped user id, empty when absent.
+  string user_id = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  oneof kind {
+    string text = 5;
+    WhatsAppButtonReply button = 6;
+    WhatsAppMarketingPreference marketing = 7;
+  }
+}
+
+message WhatsAppButtonReply {
+  string payload = 1;
+  string text = 2;
+  // The template message that carried the button (context.id).
+  string message_id = 3;
+}
+
+enum WhatsAppMarketingPreference {
+  WHATS_APP_MARKETING_PREFERENCE_UNSPECIFIED = 0;
+  WHATS_APP_MARKETING_PREFERENCE_STOP = 1;
+  WHATS_APP_MARKETING_PREFERENCE_RESUME = 2;
+}
+
 // Why an executor refused a send or could not confirm its acceptance.
 enum Diagnostic {
   DIAGNOSTIC_UNSPECIFIED = 0;
@@ -205,6 +298,11 @@ enum Diagnostic {
   DIAGNOSTIC_INVALID_CHAT = 35;
   DIAGNOSTIC_INVALID_TOKEN = 36;
   DIAGNOSTIC_INVALID_WEBHOOK = 37;
+  // WhatsApp.
+  DIAGNOSTIC_TEMPLATE_UNAVAILABLE = 38;
+  DIAGNOSTIC_MARKETING_STOPPED = 39;
+  DIAGNOSTIC_RECIPIENT_LIMITED = 40;
+  DIAGNOSTIC_RECIPIENT_UNREACHABLE = 41;
 }
 
 enum SendOutcome {
@@ -258,6 +356,7 @@ message VerifyCallbackResponse {
   // A verified provider subscription confirmation URL. The caller validates it before fetching.
   string confirmation_url = 7;
   repeated Order orders = 8;
+  repeated WhatsAppUpdate whatsapp_updates = 9;
 }
 
 enum CallbackOutcome {
@@ -310,6 +409,7 @@ enum DeliveryStatus {
   DELIVERY_STATUS_COMPLAINT = 4;
   DELIVERY_STATUS_DELAYED = 5;
   DELIVERY_STATUS_DROPPED = 6;
+  DELIVERY_STATUS_READ = 7;
 }
 
 message TelegramRequest {

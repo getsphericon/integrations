@@ -30,6 +30,7 @@ const (
 	ExecutorService_SendEmail_FullMethodName            = "/integration.v1.ExecutorService/SendEmail"
 	ExecutorService_ConfigureSMSCallback_FullMethodName = "/integration.v1.ExecutorService/ConfigureSMSCallback"
 	ExecutorService_SendSMS_FullMethodName              = "/integration.v1.ExecutorService/SendSMS"
+	ExecutorService_SendWhatsApp_FullMethodName         = "/integration.v1.ExecutorService/SendWhatsApp"
 	ExecutorService_Telegram_FullMethodName             = "/integration.v1.ExecutorService/Telegram"
 	ExecutorService_NormalizeEventSource_FullMethodName = "/integration.v1.ExecutorService/NormalizeEventSource"
 	ExecutorService_VerifyCallback_FullMethodName       = "/integration.v1.ExecutorService/VerifyCallback"
@@ -50,6 +51,7 @@ type ExecutorServiceClient interface {
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	ConfigureSMSCallback(ctx context.Context, in *ConfigureSMSCallbackRequest, opts ...grpc.CallOption) (*ConfigureSMSCallbackResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
+	SendWhatsApp(ctx context.Context, in *SendWhatsAppRequest, opts ...grpc.CallOption) (*SendWhatsAppResponse, error)
 	Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error)
 	NormalizeEventSource(ctx context.Context, in *NormalizeEventSourceRequest, opts ...grpc.CallOption) (*NormalizeEventSourceResponse, error)
 	VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error)
@@ -173,6 +175,16 @@ func (c *executorServiceClient) SendSMS(ctx context.Context, in *SendSMSRequest,
 	return out, nil
 }
 
+func (c *executorServiceClient) SendWhatsApp(ctx context.Context, in *SendWhatsAppRequest, opts ...grpc.CallOption) (*SendWhatsAppResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendWhatsAppResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_SendWhatsApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorServiceClient) Telegram(ctx context.Context, in *TelegramRequest, opts ...grpc.CallOption) (*TelegramResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TelegramResponse)
@@ -218,6 +230,7 @@ type ExecutorServiceServer interface {
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	ConfigureSMSCallback(context.Context, *ConfigureSMSCallbackRequest) (*ConfigureSMSCallbackResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
+	SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error)
 	Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error)
 	NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error)
 	VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error)
@@ -263,6 +276,9 @@ func (UnimplementedExecutorServiceServer) ConfigureSMSCallback(context.Context, 
 }
 func (UnimplementedExecutorServiceServer) SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendSMS not implemented")
+}
+func (UnimplementedExecutorServiceServer) SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendWhatsApp not implemented")
 }
 func (UnimplementedExecutorServiceServer) Telegram(context.Context, *TelegramRequest) (*TelegramResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Telegram not implemented")
@@ -492,6 +508,24 @@ func _ExecutorService_SendSMS_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorService_SendWhatsApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendWhatsAppRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).SendWhatsApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_SendWhatsApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).SendWhatsApp(ctx, req.(*SendWhatsAppRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorService_Telegram_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TelegramRequest)
 	if err := dec(in); err != nil {
@@ -596,6 +630,10 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendSMS",
 			Handler:    _ExecutorService_SendSMS_Handler,
+		},
+		{
+			MethodName: "SendWhatsApp",
+			Handler:    _ExecutorService_SendWhatsApp_Handler,
 		},
 		{
 			MethodName: "Telegram",

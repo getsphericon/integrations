@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
@@ -91,6 +92,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 		return err
 	}
 	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
+		return err
+	}
+	if err := registry.Register(meta.New(nil, "")); err != nil {
 		return err
 	}
 	if err := registry.Register(ses.New(nil)); err != nil {

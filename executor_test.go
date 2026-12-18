@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
@@ -335,7 +336,7 @@ func withExecutors(t *testing.T, handler http.Handler, check func(*testing.T, in
 
 func TestBundledProviderLogos(t *testing.T) {
 	for _, manifest := range []*integrationv1.ProviderManifest{
-		plivo.New(nil, "").Manifest(), rudderstack.New().Manifest(), segment.New().Manifest(),
+		meta.New(nil, "").Manifest(), plivo.New(nil, "").Manifest(), rudderstack.New().Manifest(), segment.New().Manifest(),
 		ses.New(nil).Manifest(), shopify.New(nil).Manifest(),
 		smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
 		smtp.NewPostmark(smtp.Connection{}, false).Manifest(),

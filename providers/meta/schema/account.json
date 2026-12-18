@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "title": "WhatsApp account",
+  "additionalProperties": false,
+  "x-callback-headers": ["X-Hub-Signature-256"],
+  "x-identity": ["phoneNumberId"],
+  "required": ["accessToken", "appSecret", "verifyToken", "phoneNumberId"],
+  "properties": {
+    "accessToken": {"type": "string", "title": "Access token", "description": "A system user token with the whatsapp_business_messaging permission. Create it in Meta Business Settings under Users, System users, Generate token.", "maxLength": 4096, "writeOnly": true},
+    "appSecret": {"type": "string", "title": "App secret", "x-callback": true, "description": "Shown in the Meta app dashboard under App settings, Basic. Meta signs every webhook with it, and the signature is checked before an update is accepted.", "maxLength": 4096, "writeOnly": true},
+    "verifyToken": {"type": "string", "title": "Webhook verify token", "x-callback": true, "description": "A string you choose. Enter the same value as the verify token when you add the callback URL in the app dashboard under WhatsApp, Configuration.", "maxLength": 4096, "writeOnly": true},
+    "phoneNumberId": {"type": "string", "title": "Phone number ID", "description": "The ID of the sending number, not the number itself. Find it in the app dashboard under WhatsApp, API Setup.", "pattern": "^[0-9]{1,32}$"}
+  }
+}

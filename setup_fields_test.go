@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -40,7 +41,7 @@ func readSetupSchema(t *testing.T, raw string) setupSchema {
 // where to find it, and each listed choice has a name.
 func TestSetupFieldsExplainThemselves(t *testing.T) {
 	for name, manifest := range map[string]*integrationv1.ProviderManifest{
-		"plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
+		"meta": meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
 		"smtp":         smtp.New(smtp.Connection{}, false).Manifest(),
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),
 		"mailgun":      smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
