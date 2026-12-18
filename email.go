@@ -20,21 +20,21 @@ type EmailExecutor interface {
 	SendEmail(context.Context, *v1.SendEmailRequest) (*v1.SendEmailResponse, error)
 }
 
-func refuseEmail(code string, kind v1.FailureKind) *v1.SendEmailResponse {
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
+func refuseEmail(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {
+	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
 func checkEmail(req *v1.SendEmailRequest) *v1.SendEmailResponse {
 	if len(req.GetMime()) > MaxEmailMIMEBytes || proto.Size(req) > maxEmailRequestBytes {
-		return refuseEmail("message_too_large", v1.FailureKind_FAILURE_KIND_VALIDATION)
+		return refuseEmail(v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE, v1.FailureKind_FAILURE_KIND_VALIDATION)
 	}
 	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 ||
 		len(req.GetMime()) == 0 || req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 {
-		return refuseEmail("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION)
+		return refuseEmail(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
 	}
 	// Protobuf requires UTF-8 for strings but leaves MIME bytes unchanged.
 	if _, err := proto.Marshal(req); err != nil {
-		return refuseEmail("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION)
+		return refuseEmail(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
 	}
 	return nil
 }
@@ -53,7 +53,7 @@ func (r *Registry) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1
 	r.mu.RUnlock()
 	sender, ok := entry.provider.(EmailExecutor)
 	if !ok {
-		return refuseEmail("unsupported_provider", v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
+		return refuseEmail(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "SendEmail", req, sender.SendEmail)
 	return result, safeOperationError(err)
@@ -81,7 +81,7 @@ func (s *server) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.S
 	}
 	sender, ok := s.executor.(EmailExecutor)
 	if !ok {
-		return refuseEmail("unsupported_provider", v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
+		return refuseEmail(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
 	}
 	result, err := sender.SendEmail(ctx, req)
 	if err != nil {

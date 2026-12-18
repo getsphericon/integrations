@@ -90,7 +90,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			}
 			request.Mime = []byte(strings.Repeat("x", integrations.MaxEmailMIMEBytes+1))
 			response, err = sender.SendEmail(t.Context(), request)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetCode() != "message_too_large" {
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE {
 				t.Fatalf("oversize message was not refused: %v, %v", response, err)
 			}
 			if len(data) != 0 {

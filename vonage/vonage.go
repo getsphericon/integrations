@@ -80,11 +80,11 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 		key, secret, from = sms.GetCredentials()["apiKey"], sms.GetCredentials()["apiSecret"], sms.GetSettings()["from"]
 	}
 	if key == "" || secret == "" || from == "" {
-		return refused("missing_settings", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
 	if sms.GetTo() == "" || sms.GetBody() == "" {
-		return refused("missing_send_input", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
 	message := outboundSMS{
@@ -100,11 +100,11 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	}
 	payload, err := json.Marshal(message)
 	if err != nil {
-		return refused("invalid_message", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return refused("invalid_endpoint", integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_ENDPOINT, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -128,7 +128,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 		MessageID string `json:"message_uuid"`
 	}
 	if len(body) > maxResponseBytes || json.Unmarshal(body, &result) != nil || !messageID.MatchString(result.MessageID) {
-		return unconfirmed("invalid_provider_response"), nil
+		return unconfirmed(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE), nil
 	}
 	return &integrationv1.SendSMSResponse{
 		Outcome:   integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED,
@@ -150,38 +150,38 @@ func transportFailure(ctx context.Context) (*integrationv1.SendSMSResponse, erro
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return unconfirmed("provider_transport"), nil
+	return unconfirmed(integrationv1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT), nil
 }
 
 func classifyStatus(status int) *integrationv1.SendSMSResponse {
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return refused("invalid_message", integrationv1.FailureKind_FAILURE_KIND_VALIDATION)
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, integrationv1.FailureKind_FAILURE_KIND_VALIDATION)
 	case http.StatusUnauthorized:
-		return refused("unauthorized", integrationv1.FailureKind_FAILURE_KIND_AUTHENTICATION)
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, integrationv1.FailureKind_FAILURE_KIND_AUTHENTICATION)
 	case http.StatusPaymentRequired:
-		return refused("quota_exhausted", integrationv1.FailureKind_FAILURE_KIND_QUOTA)
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, integrationv1.FailureKind_FAILURE_KIND_QUOTA)
 	case http.StatusForbidden:
-		return refused("forbidden", integrationv1.FailureKind_FAILURE_KIND_PERMISSION)
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_FORBIDDEN, integrationv1.FailureKind_FAILURE_KIND_PERMISSION)
 	case http.StatusTooManyRequests:
-		return refused("rate_limited", integrationv1.FailureKind_FAILURE_KIND_THROTTLED)
+		return refused(integrationv1.Diagnostic_DIAGNOSTIC_THROTTLED, integrationv1.FailureKind_FAILURE_KIND_THROTTLED)
 	default:
-		return unconfirmed("unexpected_provider_status")
+		return unconfirmed(integrationv1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS)
 	}
 }
 
-func refused(code string, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {
+func refused(diagnostic integrationv1.Diagnostic, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {
 	return &integrationv1.SendSMSResponse{
 		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-		Code:        code,
+		Diagnostic:  diagnostic,
 		FailureKind: kind,
 	}
 }
 
-func unconfirmed(code string) *integrationv1.SendSMSResponse {
+func unconfirmed(diagnostic integrationv1.Diagnostic) *integrationv1.SendSMSResponse {
 	return &integrationv1.SendSMSResponse{
 		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Code:        code,
+		Diagnostic:  diagnostic,
 		FailureKind: integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 	}
 }

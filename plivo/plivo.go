@@ -107,8 +107,8 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	if !validCredentials(credentials) || req.GetSettingsVersion() != 1 ||
 		!sender.MatchString(from) || !number.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return &v1.SendSMSResponse{
-			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Code:    "missing_or_invalid_settings", FailureKind: v1.FailureKind_FAILURE_KIND_VALIDATION,
+			Outcome:    v1.SendOutcome_SEND_OUTCOME_REFUSED,
+			Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, FailureKind: v1.FailureKind_FAILURE_KIND_VALIDATION,
 		}, nil
 	}
 	data := map[string]string{"src": from, "dst": req.GetTo(), "text": req.GetBody()}
@@ -126,14 +126,14 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	}
 	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
 		return &v1.SendSMSResponse{
-			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Code:    "provider_refused", FailureKind: refusalKind(status),
+			Outcome:    v1.SendOutcome_SEND_OUTCOME_REFUSED,
+			Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, FailureKind: refusalKind(status),
 		}, nil
 	}
 	if err != nil || status != http.StatusAccepted || len(response.IDs) != 1 || !messageID.MatchString(response.IDs[0]) {
 		return &v1.SendSMSResponse{
-			Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-			Code:    "unknown_acceptance", FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+			Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
+			Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 		}, nil
 	}
 	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: response.IDs[0]}, nil

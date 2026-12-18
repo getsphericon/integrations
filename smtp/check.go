@@ -17,7 +17,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	defer cancel()
 	conn, closeConn, err := a.dial(ctx, credentials)
 	if err != nil {
-		report := classify(err, "sender_configuration")
+		report := classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION)
 		issue := v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
 		switch report.GetFailureKind() {
 		case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:

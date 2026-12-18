@@ -11,7 +11,7 @@ import (
 func send(ctx context.Context, bot *telego.Bot, msg *v1.TelegramMessage) *v1.TelegramResponse {
 	chat, err := strconv.ParseInt(msg.GetChatId(), 10, 64)
 	if err != nil {
-		return refused(400, "invalid_chat")
+		return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_CHAT)
 	}
 	// The markup is the interface itself, nil without buttons: a nil *InlineKeyboardMarkup in it
 	// would be sent as "reply_markup": null, which the Bot API refuses.

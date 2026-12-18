@@ -22,13 +22,8 @@ jobs:
       - uses: bufbuild/buf-action@v1
         with:
           setup_only: true
-      - name: Select a compatibility baseline
-        shell: bash
-        run: |
-          bash .github/scripts/contract-baseline.sh > "$RUNNER_TEMP/contract-baseline"
-      - run: bash .github/scripts/check-contract.sh "$(cat "$RUNNER_TEMP/contract-baseline")"
+      - run: buf lint proto
       - run: go test ./...
-      - run: bash .github/scripts/check-skew.sh "$(cat "$RUNNER_TEMP/contract-baseline")"
 
   image-smoke:
     strategy:

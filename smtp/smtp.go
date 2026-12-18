@@ -67,46 +67,46 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 		return nil, err
 	}
 	if len(req.GetMime()) > integrations.MaxEmailMIMEBytes {
-		return refused("message_too_large", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	credentials, ok := a.relay(req.GetProviderId(), req.GetSettingsVersion(), req.GetCredentials())
 	if !ok {
-		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 || len(req.GetMime()) == 0 {
-		return refused("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	conn, closeConn, err := a.dial(ctx, credentials)
 	if err != nil {
-		return classify(err, "sender_configuration"), nil
+		return classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION), nil
 	}
 	defer closeConn()
 
 	if err := conn.Mail(req.GetEnvelopeFrom()); err != nil {
-		return classify(err, "sender_configuration"), nil
+		return classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION), nil
 	}
 	for _, recipient := range req.GetEnvelopeTo() {
 		if err := conn.Rcpt(recipient); err != nil {
-			return classify(err, "recipient_rejected"), nil
+			return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 		}
 	}
 	data, err := conn.Data()
 	if err != nil {
-		return classify(err, "recipient_rejected"), nil
+		return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 	}
 	if _, err := data.Write(req.GetMime()); err != nil {
-		return refused("transport_failure", v1.FailureKind_FAILURE_KIND_UNSPECIFIED), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED), nil
 	}
 	// The end marker can reach the relay while its answer is lost. A missing answer
 	// at this point never authorizes another delivery attempt.
 	if err := data.Close(); err != nil {
 		if _, isReply := errors.AsType[*textproto.Error](err); !isReply {
 			return &v1.SendEmailResponse{
-				Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Code: "acceptance_unknown",
+				Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN,
 				FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 			}, nil
 		}
-		return classify(err, "recipient_rejected"), nil
+		return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 	}
 	_ = conn.Quit()
 	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
@@ -158,33 +158,33 @@ func (a *Adapter) dial(ctx context.Context, credentials relayCredentials) (*smtp
 	}
 	return conn, cleanup, nil
 }
-func refused(code string, kind v1.FailureKind) *v1.SendEmailResponse {
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
+func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {
+	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
-func classify(err error, permanent string) *v1.SendEmailResponse {
+func classify(err error, permanent v1.Diagnostic) *v1.SendEmailResponse {
 	switch {
 	case errors.Is(err, errNonPublic):
-		return refused("non_public_address", v1.FailureKind_FAILURE_KIND_PERMISSION)
+		return refused(v1.Diagnostic_DIAGNOSTIC_NON_PUBLIC_ADDRESS, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	case strings.Contains(err.Error(), "does not support STARTTLS"):
-		return refused("tls_required", v1.FailureKind_FAILURE_KIND_PERMISSION)
+		return refused(v1.Diagnostic_DIAGNOSTIC_TLS_REQUIRED, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	case strings.HasSuffix(err.Error(), "server does not support SMTP AUTH"),
 		errors.Is(err, mail.ErrPlainAuthNotSupported), errors.Is(err, smtpclient.ErrUnencrypted):
-		return refused("authentication_unavailable", v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
+		return refused(v1.Diagnostic_DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return refused("invalid_certificate", v1.FailureKind_FAILURE_KIND_PERMISSION)
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_CERTIFICATE, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	}
 	if _, ok := errors.AsType[x509.HostnameError](err); ok {
-		return refused("invalid_certificate", v1.FailureKind_FAILURE_KIND_PERMISSION)
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_CERTIFICATE, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	}
 	if reply, ok := errors.AsType[*textproto.Error](err); ok {
 		switch reply.Code {
 		case 530, 534, 535, 538:
-			return refused("sender_configuration", v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
+			return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
 		case 552:
-			if permanent == "recipient_rejected" && strings.Contains(strings.ToLower(reply.Msg), "size") {
-				return refused("message_too_large", v1.FailureKind_FAILURE_KIND_VALIDATION)
+			if permanent == v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED && strings.Contains(strings.ToLower(reply.Msg), "size") {
+				return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE, v1.FailureKind_FAILURE_KIND_VALIDATION)
 			}
 		}
 		switch reply.Code / 100 {
@@ -194,13 +194,13 @@ func classify(err error, permanent string) *v1.SendEmailResponse {
 			text := strings.ToLower(reply.Msg)
 			switch {
 			case strings.Contains(text, "quota") && (strings.Contains(text, "daily") || strings.Contains(text, "24")):
-				return refused("quota_exceeded", v1.FailureKind_FAILURE_KIND_QUOTA)
+				return refused(v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, v1.FailureKind_FAILURE_KIND_QUOTA)
 			case strings.Contains(text, "sending rate"), strings.Contains(text, "rate limit"),
 				strings.Contains(text, "throttl"), strings.Contains(text, "too many messages"),
 				strings.Contains(text, "too fast"):
-				return refused("throttled", v1.FailureKind_FAILURE_KIND_THROTTLED)
+				return refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
 			}
 		}
 	}
-	return refused("transport_failure", v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+	return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 }

@@ -25,7 +25,7 @@ import (
 
 const (
 	fixtureCredential = "fixture" + "-secret"
-	unsafeDiagnostic  = fixtureCredential + " person@example.com private-message"
+	callData          = fixtureCredential + " person@example.com private-message"
 )
 
 type telemetryProvider struct{}
@@ -38,7 +38,7 @@ func (telemetryProvider) Manifest() *v1.ProviderManifest {
 }
 
 func (telemetryProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: unsafeDiagnostic}, nil
+	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED}, nil
 }
 
 func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
@@ -101,7 +101,7 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 				case span.SpanKind() == trace.SpanKindServer:
 					server = span
 				}
-				assertSafeDiagnostic(t, fmt.Sprint(span.Name(), span.Attributes(), span.Events(), span.Status()))
+				assertNoCallData(t, fmt.Sprint(span.Name(), span.Attributes(), span.Events(), span.Status()))
 			}
 			if provider == nil || provider.SpanContext().TraceID() != worker.SpanContext().TraceID() {
 				t.Fatal("missing provider span in worker trace")
@@ -121,7 +121,7 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			}
 			for _, scope := range collected.ScopeMetrics {
 				for _, instrument := range scope.Metrics {
-					assertSafeDiagnostic(t, fmt.Sprintf("%+v", instrument))
+					assertNoCallData(t, fmt.Sprintf("%+v", instrument))
 					if instrument.Name != "sphericon.provider.operation.duration" {
 						continue
 					}
@@ -138,9 +138,9 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 	}
 }
 
-func assertSafeDiagnostic(t *testing.T, captured string) {
+func assertNoCallData(t *testing.T, captured string) {
 	t.Helper()
-	for _, value := range strings.Fields(unsafeDiagnostic) {
+	for _, value := range strings.Fields(callData) {
 		if strings.Contains(captured, value) {
 			t.Fatal("telemetry contains provider call data")
 		}

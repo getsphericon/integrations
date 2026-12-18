@@ -14,7 +14,7 @@ type TelegramExecutor interface {
 }
 
 func telegramUnsupported() *v1.TelegramResponse {
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Reason: "unsupported_provider"}
+	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER}
 }
 
 func validTelegramRequest(req *v1.TelegramRequest) bool {
@@ -27,7 +27,7 @@ func validTelegramRequest(req *v1.TelegramRequest) bool {
 }
 
 func invalidTelegram() *v1.TelegramResponse {
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Reason: "invalid_request"}
+	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST}
 }
 
 func (r *Registry) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.TelegramResponse, error) {

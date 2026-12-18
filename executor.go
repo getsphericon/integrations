@@ -100,7 +100,7 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 	if !exists || !canSend || (req.GetSettingsVersion() != 0 && provider.manifest.GetSettingsVersion() != req.GetSettingsVersion()) {
 		return &integrationv1.SendSMSResponse{
 			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Code:        "unsupported_provider",
+			Diagnostic:  integrationv1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER,
 			FailureKind: integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED,
 		}, nil
 	}
@@ -127,7 +127,7 @@ func refuseInvalidSMSUTF8(req *integrationv1.SendSMSRequest) *integrationv1.Send
 	if _, err := proto.Marshal(req); err != nil {
 		return &integrationv1.SendSMSResponse{
 			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Code:        "invalid_utf8",
+			Diagnostic:  integrationv1.Diagnostic_DIAGNOSTIC_INVALID_UTF8,
 			FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
 		}
 	}

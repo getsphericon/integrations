@@ -60,11 +60,11 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.TelegramResponse, error) {
 	if !ValidToken(req.GetToken()) {
-		return refused(401, "invalid_token"), nil
+		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
 	}
 	bot, err := telego.NewBot(req.GetToken(), telego.WithAPIServer(a.apiURL), telego.WithHTTPClient(a.client), telego.WithDiscardLogger())
 	if err != nil {
-		return refused(401, "invalid_token"), nil
+		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
 	}
 	out := &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
 	switch op := req.GetOperation().(type) {
@@ -80,7 +80,7 @@ func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.Te
 	case *v1.TelegramRequest_Register:
 		hook := op.Register
 		if hook.GetUrl() == "" {
-			return refused(400, "invalid_webhook"), nil
+			return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_WEBHOOK), nil
 		}
 		err = bot.SetWebhook(ctx, &telego.SetWebhookParams{
 			URL: hook.GetUrl(), SecretToken: hook.GetSecretToken(),
@@ -89,7 +89,7 @@ func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.Te
 		})
 	case *v1.TelegramRequest_Release:
 		if op.Release.GetExpectedUrl() == "" {
-			return refused(400, "invalid_webhook"), nil
+			return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_WEBHOOK), nil
 		}
 		var hook *telego.WebhookInfo
 		hook, err = bot.GetWebhookInfo(ctx)
@@ -106,7 +106,7 @@ func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.Te
 	case *v1.TelegramRequest_Acknowledge:
 		err = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: op.Acknowledge.GetCallbackId()})
 	default:
-		return refused(400, "invalid_request"), nil
+		return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST), nil
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -117,38 +117,38 @@ func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.Te
 	return out, nil
 }
 
-func refused(code int32, reason string) *v1.TelegramResponse {
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: code, Reason: reason}
+func refused(code int32, diagnostic v1.Diagnostic) *v1.TelegramResponse {
+	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: code, Diagnostic: diagnostic}
 }
 
 func unconfirmed() *v1.TelegramResponse {
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Reason: "unconfirmed"}
+	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN}
 }
 
 func failure(err error) *v1.TelegramResponse {
 	var operation *net.OpError
 	if errors.As(err, &operation) && operation.Op == "dial" {
-		return refused(0, "not_connected")
+		return refused(0, v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED)
 	}
 	var api *telegoapi.Error
 	if !errors.As(err, &api) || api.ErrorCode < 400 || api.ErrorCode >= 500 {
 		return unconfirmed()
 	}
 	description := strings.ToLower(api.Description)
-	reason := "provider_refused"
+	diagnostic := v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
 	switch {
 	case api.ErrorCode == 403 && strings.Contains(description, "bot was blocked by the user"):
-		reason = "bot was blocked by the user"
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_BOT_BLOCKED
 	case strings.Contains(description, "chat not found"):
-		reason = "chat not found"
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_CHAT_NOT_FOUND
 	case strings.Contains(description, "user is deactivated"):
-		reason = "user is deactivated"
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_USER_DEACTIVATED
 	case strings.Contains(description, "bad webhook"):
-		reason = "bad webhook"
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_BAD_WEBHOOK
 	case strings.Contains(description, "can't parse entities"):
-		reason = "can't parse entities"
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_CANNOT_PARSE_ENTITIES
 	}
-	out := refused(int32(api.ErrorCode), reason)
+	out := refused(int32(api.ErrorCode), diagnostic)
 	if api.Parameters != nil && api.Parameters.RetryAfter > 0 && api.Parameters.RetryAfter <= 1<<31-1 {
 		out.RetryAfterSeconds = int32(api.Parameters.RetryAfter)
 	}

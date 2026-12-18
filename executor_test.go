@@ -77,16 +77,16 @@ func TestExecutorClassifiesProviderOutcomes(t *testing.T) {
 		body    string
 		outcome integrationv1.SendOutcome
 		kind    integrationv1.FailureKind
-		code    string
+		code    integrationv1.Diagnostic
 	}{
-		{"invalid message", 422, "private input", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_VALIDATION, "invalid_message"},
-		{"wrong credentials", 401, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_AUTHENTICATION, "unauthorized"},
-		{"missing permission", 403, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_PERMISSION, "forbidden"},
-		{"throttled", 429, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_THROTTLED, "rate_limited"},
-		{"malformed acceptance", 202, "{", integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, "invalid_provider_response"},
-		{"missing message ID", 202, "{}", integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, "invalid_provider_response"},
-		{"invalid message ID", 202, `{"message_uuid":"private upstream detail"}`, integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, "invalid_provider_response"},
-		{"upstream failure", 503, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, "unexpected_provider_status"},
+		{"invalid message", 422, "private input", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_VALIDATION, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE},
+		{"wrong credentials", 401, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_AUTHENTICATION, integrationv1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED},
+		{"missing permission", 403, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_PERMISSION, integrationv1.Diagnostic_DIAGNOSTIC_FORBIDDEN},
+		{"throttled", 429, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_REFUSED, integrationv1.FailureKind_FAILURE_KIND_THROTTLED, integrationv1.Diagnostic_DIAGNOSTIC_THROTTLED},
+		{"malformed acceptance", 202, "{", integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE},
+		{"missing message ID", 202, "{}", integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE},
+		{"invalid message ID", 202, `{"message_uuid":"private upstream detail"}`, integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE},
+		{"upstream failure", 503, "private upstream detail", integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS, integrationv1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,8 +96,8 @@ func TestExecutorClassifiesProviderOutcomes(t *testing.T) {
 			}), func(t *testing.T, executor integrations.Executor) {
 				response, err := executor.SendSMS(t.Context(), testRequest())
 				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetCode() != tc.code || response.GetMessageId() != "" {
-					t.Fatalf("expected %v/%v with code %q, got %v, %v", tc.outcome, tc.kind, tc.code, response, err)
+					response.GetDiagnostic() != tc.code || response.GetMessageId() != "" {
+					t.Fatalf("expected %v/%v with diagnostic %s, got %v, %v", tc.outcome, tc.kind, tc.code, response, err)
 				}
 			})
 		})
@@ -127,7 +127,7 @@ func TestExecutorRefusesInvalidUTF8BeforeDispatch(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), req)
 				if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
 					response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
-					response.GetCode() != "invalid_utf8" {
+					response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_INVALID_UTF8 {
 					t.Fatalf("expected invalid_utf8 refusal, got %v, %v", response, err)
 				}
 			})
@@ -147,13 +147,13 @@ func TestExecutorDistinguishesMissingSettingsFromMissingInput(t *testing.T) {
 		for _, tc := range []struct {
 			name  string
 			clear func(*integrationv1.SendSMSRequest)
-			code  string
+			code  integrationv1.Diagnostic
 		}{
-			{"api_key", func(req *integrationv1.SendSMSRequest) { req.ApiKey = "" }, "missing_settings"},
-			{"api_secret", func(req *integrationv1.SendSMSRequest) { req.ApiSecret = "" }, "missing_settings"},
-			{"from", func(req *integrationv1.SendSMSRequest) { req.From = "" }, "missing_settings"},
-			{"to", func(req *integrationv1.SendSMSRequest) { req.To = "" }, "missing_send_input"},
-			{"body", func(req *integrationv1.SendSMSRequest) { req.Body = "" }, "missing_send_input"},
+			{"api_key", func(req *integrationv1.SendSMSRequest) { req.ApiKey = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+			{"api_secret", func(req *integrationv1.SendSMSRequest) { req.ApiSecret = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+			{"from", func(req *integrationv1.SendSMSRequest) { req.From = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+			{"to", func(req *integrationv1.SendSMSRequest) { req.To = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST},
+			{"body", func(req *integrationv1.SendSMSRequest) { req.Body = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				req := testRequest()
@@ -161,7 +161,7 @@ func TestExecutorDistinguishesMissingSettingsFromMissingInput(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), req)
 				if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
 					response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
-					response.GetCode() != tc.code {
+					response.GetDiagnostic() != tc.code {
 					t.Fatalf("expected %s refusal, got %v, %v", tc.code, response, err)
 				}
 			})
@@ -235,7 +235,7 @@ func TestExecutorDoesNotReplayWhenProviderResponseIsLost(t *testing.T) {
 		before := attempts.Load()
 		response, err := executor.SendSMS(t.Context(), testRequest())
 		if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
-			response.GetCode() != "provider_transport" {
+			response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT {
 			t.Fatalf("expected unconfirmed after truncated acceptance, got %v, %v", response, err)
 		}
 		if got := attempts.Load() - before; got != 1 {

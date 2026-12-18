@@ -68,12 +68,12 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return malformed, nil
 	}
 	settings := req.GetSettings()
-	switch settings["senderKind"] {
-	case "number":
+	switch Sender(settings["senderKind"]) {
+	case SenderNumber:
 		if form.Get("To") != settings["from"] {
 			return unauthentic, nil
 		}
-	case "service":
+	case SenderService:
 		if form.Get("MessagingServiceSid") != settings["from"] {
 			return unauthentic, nil
 		}

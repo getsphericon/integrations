@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -120,15 +119,24 @@ func (a *Adapter) accountURL(account string) string {
 	return a.api + "/2010-04-01/Accounts/" + account
 }
 
-// SenderKind identifies the Twilio sender type from its value.
-func SenderKind(from string) string {
+// Sender is the kind of a Twilio sender, the value of the account's senderKind setting.
+type Sender string
+
+const (
+	SenderNumber       Sender = "number"
+	SenderService      Sender = "service"
+	SenderAlphanumeric Sender = "alphanumeric"
+)
+
+// SenderKind identifies the Twilio sender type from its value, empty when it names no sender.
+func SenderKind(from string) Sender {
 	switch {
 	case phone.MatchString(from):
-		return "number"
+		return SenderNumber
 	case serviceSID.MatchString(from):
-		return "service"
+		return SenderService
 	case alphanumeric.MatchString(from) && hasLetter.MatchString(from):
-		return "alphanumeric"
+		return SenderAlphanumeric
 	default:
 		return ""
 	}
@@ -137,16 +145,16 @@ func SenderKind(from string) string {
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	credentials, ok := auth(req.GetCredentials())
 	from := req.GetSettings()["from"]
-	kind := req.GetSettings()["senderKind"]
+	kind := Sender(req.GetSettings()["senderKind"])
 	if !ok || req.GetSettingsVersion() != 1 || req.GetTo() == "" || req.GetBody() == "" ||
 		kind == "" || SenderKind(from) != kind {
-		return refusal("missing_or_invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	data := url.Values{"To": {req.GetTo()}, "Body": {req.GetBody()}}
 	if callback := req.GetDeliveryCallbackUrl(); callback != "" {
 		data.Set("StatusCallback", callback)
 	}
-	if kind == "service" {
+	if kind == SenderService {
 		data.Set("MessagingServiceSid", from)
 	} else {
 		data.Set("From", from)
@@ -160,24 +168,24 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, ctx.Err()
 	}
 	if status >= 400 && status < 500 {
-		diagnostic := "provider_refused"
+		out := refusal(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, classify(status, response.Code, kind))
 		if response.Code >= 10000 && response.Code <= 99999 {
-			diagnostic = strconv.Itoa(response.Code)
+			out.ErrorCode = int32(response.Code)
 		}
-		return refusal(diagnostic, classify(status, response.Code, kind)), nil
+		return out, nil
 	}
 	if err != nil || status != http.StatusCreated || !messageSID.MatchString(response.SID) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Code: "unknown_acceptance", FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}, nil
+		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}, nil
 	}
 	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: response.SID}, nil
 }
 
-func refusal(code string, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
+func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
+	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
-func classify(status, code int, kind string) v1.FailureKind {
-	if code == 21606 && kind == "alphanumeric" && status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusTooManyRequests {
+func classify(status, code int, kind Sender) v1.FailureKind {
+	if code == 21606 && kind == SenderAlphanumeric && status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusTooManyRequests {
 		return v1.FailureKind_FAILURE_KIND_DESTINATION
 	}
 	return Failure(status, code)

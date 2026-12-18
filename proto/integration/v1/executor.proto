@@ -118,8 +118,7 @@ message SendEmailResponse {
   // Acceptance means the relay took responsibility, not that a mailbox received it.
   SendOutcome outcome = 1;
   string message_id = 2;
-  // Stable diagnostic code. Never an upstream reply or message content.
-  string code = 3;
+  Diagnostic diagnostic = 3;
   FailureKind failure_kind = 4;
 }
 
@@ -155,9 +154,57 @@ message SendSMSResponse {
   SendOutcome outcome = 1;
   // Set on acceptance. Acceptance does not establish delivery.
   string message_id = 2;
-  // Bounded, safe diagnostic code. Never an upstream response body.
-  string code = 3;
+  Diagnostic diagnostic = 3;
   FailureKind failure_kind = 4;
+  // The provider's numeric error code of a refusal, when it gave one.
+  int32 error_code = 5;
+}
+
+// Why an executor refused a send or could not confirm its acceptance.
+enum Diagnostic {
+  DIAGNOSTIC_UNSPECIFIED = 0;
+  // The executor and the router in front of it.
+  DIAGNOSTIC_UNSUPPORTED_PROVIDER = 1;
+  DIAGNOSTIC_PROVIDER_UNAVAILABLE = 2;
+  DIAGNOSTIC_EXECUTOR_UNAVAILABLE = 3;
+  DIAGNOSTIC_EXECUTOR_SATURATED = 4;
+  DIAGNOSTIC_INVALID_REQUEST = 5;
+  DIAGNOSTIC_INVALID_UTF8 = 6;
+  DIAGNOSTIC_INVALID_SETTINGS = 7;
+  // Acceptance unknown: the provider may have taken the message.
+  DIAGNOSTIC_ACCEPTANCE_UNKNOWN = 8;
+  DIAGNOSTIC_INVALID_PROVIDER_RESPONSE = 9;
+  DIAGNOSTIC_PROVIDER_TRANSPORT = 10;
+  DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS = 11;
+  // The provider refused.
+  DIAGNOSTIC_PROVIDER_REFUSED = 12;
+  DIAGNOSTIC_QUOTA_EXCEEDED = 13;
+  DIAGNOSTIC_THROTTLED = 14;
+  DIAGNOSTIC_UNAUTHORIZED = 15;
+  DIAGNOSTIC_FORBIDDEN = 16;
+  DIAGNOSTIC_INVALID_MESSAGE = 17;
+  DIAGNOSTIC_INVALID_ENDPOINT = 18;
+  // Email.
+  DIAGNOSTIC_MESSAGE_TOO_LARGE = 19;
+  DIAGNOSTIC_SENDER_CONFIGURATION = 20;
+  DIAGNOSTIC_SENDER_REFUSED = 21;
+  DIAGNOSTIC_MESSAGE_REJECTED = 22;
+  DIAGNOSTIC_RECIPIENT_REJECTED = 23;
+  DIAGNOSTIC_TRANSPORT_FAILURE = 24;
+  DIAGNOSTIC_NON_PUBLIC_ADDRESS = 25;
+  DIAGNOSTIC_TLS_REQUIRED = 26;
+  DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE = 27;
+  DIAGNOSTIC_INVALID_CERTIFICATE = 28;
+  // Telegram.
+  DIAGNOSTIC_NOT_CONNECTED = 29;
+  DIAGNOSTIC_BOT_BLOCKED = 30;
+  DIAGNOSTIC_CHAT_NOT_FOUND = 31;
+  DIAGNOSTIC_USER_DEACTIVATED = 32;
+  DIAGNOSTIC_BAD_WEBHOOK = 33;
+  DIAGNOSTIC_CANNOT_PARSE_ENTITIES = 34;
+  DIAGNOSTIC_INVALID_CHAT = 35;
+  DIAGNOSTIC_INVALID_TOKEN = 36;
+  DIAGNOSTIC_INVALID_WEBHOOK = 37;
 }
 
 enum SendOutcome {
@@ -313,7 +360,7 @@ message TelegramResponse {
   string username = 3;
   int64 message_id = 4;
   int32 error_code = 5;
-  string reason = 6;
+  Diagnostic diagnostic = 6;
   int32 retry_after_seconds = 7;
 }
 

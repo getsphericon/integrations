@@ -17,7 +17,7 @@ func (a *Adapter) ConfigureSMSCallback(ctx context.Context, req *v1.ConfigureSMS
 		return &v1.ConfigureSMSCallbackResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
 	}
 	settings := req.GetSettings()
-	from, kind := settings["from"], settings["senderKind"]
+	from, kind := settings["from"], Sender(settings["senderKind"])
 	if req.GetSettingsVersion() != 1 || kind == "" || SenderKind(from) != kind {
 		return &v1.ConfigureSMSCallbackResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
 	}
@@ -37,8 +37,8 @@ func (a *Adapter) ConfigureSMSCallback(ctx context.Context, req *v1.ConfigureSMS
 	return &v1.ConfigureSMSCallbackResponse{Registered: issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, Issue: issue}, nil
 }
 
-func (a *Adapter) callbackConfig(ctx context.Context, auth authorization, from, kind, hook string) (string, url.Values, v1.CheckIssue) {
-	if kind == "service" {
+func (a *Adapter) callbackConfig(ctx context.Context, auth authorization, from string, kind Sender, hook string) (string, url.Values, v1.CheckIssue) {
+	if kind == SenderService {
 		endpoint := a.messaging + "/v1/Services/" + from
 		var svc service
 		status, err := a.call(ctx, auth, http.MethodGet, endpoint, nil, &svc)
@@ -53,7 +53,7 @@ func (a *Adapter) callbackConfig(ctx context.Context, auth authorization, from, 
 	}
 	base := a.accountURL(auth.account) + "/IncomingPhoneNumbers"
 	query := url.Values{"PageSize": {"1"}}
-	if kind == "number" {
+	if kind == SenderNumber {
 		query = url.Values{"PageSize": {"20"}, "PhoneNumber": {from}}
 	}
 	var page struct {
@@ -61,7 +61,7 @@ func (a *Adapter) callbackConfig(ctx context.Context, auth authorization, from, 
 	}
 	status, err := a.call(ctx, auth, http.MethodGet, base+".json?"+query.Encode(), nil, &page)
 	issue := setupIssue(status, err)
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || kind == "alphanumeric" {
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || kind == SenderAlphanumeric {
 		return "", nil, issue
 	}
 	for _, item := range page.Numbers {

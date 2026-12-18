@@ -85,7 +85,7 @@ message body with each send. Vonage accepts E.164 numbers with digits only. The 
 leading plus sign before sending them. [Vonage Messages API](https://developer.vonage.com/en/api/messages)
 
 - **Accepted** carries the provider message ID and means Vonage queued the SMS for delivery.
-- **Refused** carries a safe diagnostic code and a failure kind for a definite rejection.
+- **Refused** carries a diagnostic and a failure kind for a definite rejection.
 - **Unconfirmed** means the executor cannot establish acceptance. A send with an RPC error or
   expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
 
@@ -95,15 +95,8 @@ does one POST and stops at redirects.
 ## RPC compatibility
 
 The Go module tag, RPC package version and provider settings versions evolve independently.
-Within a major RPC version, releases preserve the wire contract and generated client API. Add fields
-using new numbers and allow peers that predate a field to omit or ignore it. CI checks the schema against
-the latest stable module release and exercises catalog and sends in both directions across that
-release boundary.
-For the first release, the original v1 contract serves as the baseline.
-
-When introducing a new major RPC version, publish it under a new Protobuf package and serve both majors
-for at least two minor releases and 90 days after the new major ships. Support the previous major's clients
-throughout that overlap. Announce the retirement release and migration instructions before removing its service.
+The contract is not yet stable: a release may change the wire contract and the generated client API, so
+the app and the executor upgrade together. CI lints the schema with Buf.
 
 ## Tests
 

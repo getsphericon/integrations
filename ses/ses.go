@@ -131,17 +131,17 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 		return nil, err
 	}
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
-		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if len(req.GetMime()) > integrations.MaxEmailMIMEBytes {
-		return refused("message_too_large", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if len(req.GetMime()) == 0 || req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 {
-		return refused("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	client := a.clientFor(req.GetCredentials())
 	if client == nil {
-		return refused("invalid_settings", v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 
 	input := &sesv2.SendEmailInput{
@@ -169,13 +169,13 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: aws.ToString(out.MessageId)}, nil
 }
 
-func refused(code string, kind v1.FailureKind) *v1.SendEmailResponse {
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Code: code, FailureKind: kind}
+func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {
+	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
 func unconfirmed() *v1.SendEmailResponse {
 	return &v1.SendEmailResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Code: "acceptance_unknown", FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 	}
 }
 
@@ -186,32 +186,32 @@ func classify(err error) *v1.SendEmailResponse {
 	if isAPI {
 		text := strings.ToLower(api.ErrorMessage())
 		if strings.Contains(text, "quota") && (strings.Contains(text, "daily") || strings.Contains(text, "24")) {
-			return refused("quota_exceeded", v1.FailureKind_FAILURE_KIND_QUOTA)
+			return refused(v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, v1.FailureKind_FAILURE_KIND_QUOTA)
 		}
 		switch api.ErrorCode() {
 		case "AccessDenied", "AccessDeniedException", "MailFromDomainNotVerifiedException", "NotFoundException":
-			return refused("sender_refused", v1.FailureKind_FAILURE_KIND_PERMISSION)
+			return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION)
 		case "MessageRejected":
-			return refused("message_rejected", v1.FailureKind_FAILURE_KIND_CONTENT)
+			return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_REJECTED, v1.FailureKind_FAILURE_KIND_CONTENT)
 		case "BadRequestException":
-			return refused("invalid_request", v1.FailureKind_FAILURE_KIND_VALIDATION)
+			return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
 		}
 		if invalidCredentials(api.ErrorCode()) {
-			return refused("sender_configuration", v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
+			return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
 		}
 	}
 	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
-		return refused("throttled", v1.FailureKind_FAILURE_KIND_THROTTLED)
+		return refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
 	}
 	// A malformed success response and a missing response both leave the send unknown.
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() >= 300 {
-		return refused("provider_refused", v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+		return refused(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 	}
 	if dial, ok := errors.AsType[*net.OpError](err); ok && dial.Op == "dial" {
-		return refused("transport_failure", v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return refused("invalid_certificate", v1.FailureKind_FAILURE_KIND_PERMISSION)
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_CERTIFICATE, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	}
 	return unconfirmed()
 }

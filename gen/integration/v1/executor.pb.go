@@ -200,6 +200,166 @@ func (Category) EnumDescriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{2}
 }
 
+// Why an executor refused a send or could not confirm its acceptance.
+type Diagnostic int32
+
+const (
+	Diagnostic_DIAGNOSTIC_UNSPECIFIED Diagnostic = 0
+	// The executor and the router in front of it.
+	Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER Diagnostic = 1
+	Diagnostic_DIAGNOSTIC_PROVIDER_UNAVAILABLE Diagnostic = 2
+	Diagnostic_DIAGNOSTIC_EXECUTOR_UNAVAILABLE Diagnostic = 3
+	Diagnostic_DIAGNOSTIC_EXECUTOR_SATURATED   Diagnostic = 4
+	Diagnostic_DIAGNOSTIC_INVALID_REQUEST      Diagnostic = 5
+	Diagnostic_DIAGNOSTIC_INVALID_UTF8         Diagnostic = 6
+	Diagnostic_DIAGNOSTIC_INVALID_SETTINGS     Diagnostic = 7
+	// Acceptance unknown: the provider may have taken the message.
+	Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN         Diagnostic = 8
+	Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE  Diagnostic = 9
+	Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT         Diagnostic = 10
+	Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS Diagnostic = 11
+	// The provider refused.
+	Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED Diagnostic = 12
+	Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED   Diagnostic = 13
+	Diagnostic_DIAGNOSTIC_THROTTLED        Diagnostic = 14
+	Diagnostic_DIAGNOSTIC_UNAUTHORIZED     Diagnostic = 15
+	Diagnostic_DIAGNOSTIC_FORBIDDEN        Diagnostic = 16
+	Diagnostic_DIAGNOSTIC_INVALID_MESSAGE  Diagnostic = 17
+	Diagnostic_DIAGNOSTIC_INVALID_ENDPOINT Diagnostic = 18
+	// Email.
+	Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE          Diagnostic = 19
+	Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION       Diagnostic = 20
+	Diagnostic_DIAGNOSTIC_SENDER_REFUSED             Diagnostic = 21
+	Diagnostic_DIAGNOSTIC_MESSAGE_REJECTED           Diagnostic = 22
+	Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED         Diagnostic = 23
+	Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE          Diagnostic = 24
+	Diagnostic_DIAGNOSTIC_NON_PUBLIC_ADDRESS         Diagnostic = 25
+	Diagnostic_DIAGNOSTIC_TLS_REQUIRED               Diagnostic = 26
+	Diagnostic_DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE Diagnostic = 27
+	Diagnostic_DIAGNOSTIC_INVALID_CERTIFICATE        Diagnostic = 28
+	// Telegram.
+	Diagnostic_DIAGNOSTIC_NOT_CONNECTED         Diagnostic = 29
+	Diagnostic_DIAGNOSTIC_BOT_BLOCKED           Diagnostic = 30
+	Diagnostic_DIAGNOSTIC_CHAT_NOT_FOUND        Diagnostic = 31
+	Diagnostic_DIAGNOSTIC_USER_DEACTIVATED      Diagnostic = 32
+	Diagnostic_DIAGNOSTIC_BAD_WEBHOOK           Diagnostic = 33
+	Diagnostic_DIAGNOSTIC_CANNOT_PARSE_ENTITIES Diagnostic = 34
+	Diagnostic_DIAGNOSTIC_INVALID_CHAT          Diagnostic = 35
+	Diagnostic_DIAGNOSTIC_INVALID_TOKEN         Diagnostic = 36
+	Diagnostic_DIAGNOSTIC_INVALID_WEBHOOK       Diagnostic = 37
+)
+
+// Enum value maps for Diagnostic.
+var (
+	Diagnostic_name = map[int32]string{
+		0:  "DIAGNOSTIC_UNSPECIFIED",
+		1:  "DIAGNOSTIC_UNSUPPORTED_PROVIDER",
+		2:  "DIAGNOSTIC_PROVIDER_UNAVAILABLE",
+		3:  "DIAGNOSTIC_EXECUTOR_UNAVAILABLE",
+		4:  "DIAGNOSTIC_EXECUTOR_SATURATED",
+		5:  "DIAGNOSTIC_INVALID_REQUEST",
+		6:  "DIAGNOSTIC_INVALID_UTF8",
+		7:  "DIAGNOSTIC_INVALID_SETTINGS",
+		8:  "DIAGNOSTIC_ACCEPTANCE_UNKNOWN",
+		9:  "DIAGNOSTIC_INVALID_PROVIDER_RESPONSE",
+		10: "DIAGNOSTIC_PROVIDER_TRANSPORT",
+		11: "DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS",
+		12: "DIAGNOSTIC_PROVIDER_REFUSED",
+		13: "DIAGNOSTIC_QUOTA_EXCEEDED",
+		14: "DIAGNOSTIC_THROTTLED",
+		15: "DIAGNOSTIC_UNAUTHORIZED",
+		16: "DIAGNOSTIC_FORBIDDEN",
+		17: "DIAGNOSTIC_INVALID_MESSAGE",
+		18: "DIAGNOSTIC_INVALID_ENDPOINT",
+		19: "DIAGNOSTIC_MESSAGE_TOO_LARGE",
+		20: "DIAGNOSTIC_SENDER_CONFIGURATION",
+		21: "DIAGNOSTIC_SENDER_REFUSED",
+		22: "DIAGNOSTIC_MESSAGE_REJECTED",
+		23: "DIAGNOSTIC_RECIPIENT_REJECTED",
+		24: "DIAGNOSTIC_TRANSPORT_FAILURE",
+		25: "DIAGNOSTIC_NON_PUBLIC_ADDRESS",
+		26: "DIAGNOSTIC_TLS_REQUIRED",
+		27: "DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE",
+		28: "DIAGNOSTIC_INVALID_CERTIFICATE",
+		29: "DIAGNOSTIC_NOT_CONNECTED",
+		30: "DIAGNOSTIC_BOT_BLOCKED",
+		31: "DIAGNOSTIC_CHAT_NOT_FOUND",
+		32: "DIAGNOSTIC_USER_DEACTIVATED",
+		33: "DIAGNOSTIC_BAD_WEBHOOK",
+		34: "DIAGNOSTIC_CANNOT_PARSE_ENTITIES",
+		35: "DIAGNOSTIC_INVALID_CHAT",
+		36: "DIAGNOSTIC_INVALID_TOKEN",
+		37: "DIAGNOSTIC_INVALID_WEBHOOK",
+	}
+	Diagnostic_value = map[string]int32{
+		"DIAGNOSTIC_UNSPECIFIED":                0,
+		"DIAGNOSTIC_UNSUPPORTED_PROVIDER":       1,
+		"DIAGNOSTIC_PROVIDER_UNAVAILABLE":       2,
+		"DIAGNOSTIC_EXECUTOR_UNAVAILABLE":       3,
+		"DIAGNOSTIC_EXECUTOR_SATURATED":         4,
+		"DIAGNOSTIC_INVALID_REQUEST":            5,
+		"DIAGNOSTIC_INVALID_UTF8":               6,
+		"DIAGNOSTIC_INVALID_SETTINGS":           7,
+		"DIAGNOSTIC_ACCEPTANCE_UNKNOWN":         8,
+		"DIAGNOSTIC_INVALID_PROVIDER_RESPONSE":  9,
+		"DIAGNOSTIC_PROVIDER_TRANSPORT":         10,
+		"DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS": 11,
+		"DIAGNOSTIC_PROVIDER_REFUSED":           12,
+		"DIAGNOSTIC_QUOTA_EXCEEDED":             13,
+		"DIAGNOSTIC_THROTTLED":                  14,
+		"DIAGNOSTIC_UNAUTHORIZED":               15,
+		"DIAGNOSTIC_FORBIDDEN":                  16,
+		"DIAGNOSTIC_INVALID_MESSAGE":            17,
+		"DIAGNOSTIC_INVALID_ENDPOINT":           18,
+		"DIAGNOSTIC_MESSAGE_TOO_LARGE":          19,
+		"DIAGNOSTIC_SENDER_CONFIGURATION":       20,
+		"DIAGNOSTIC_SENDER_REFUSED":             21,
+		"DIAGNOSTIC_MESSAGE_REJECTED":           22,
+		"DIAGNOSTIC_RECIPIENT_REJECTED":         23,
+		"DIAGNOSTIC_TRANSPORT_FAILURE":          24,
+		"DIAGNOSTIC_NON_PUBLIC_ADDRESS":         25,
+		"DIAGNOSTIC_TLS_REQUIRED":               26,
+		"DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE": 27,
+		"DIAGNOSTIC_INVALID_CERTIFICATE":        28,
+		"DIAGNOSTIC_NOT_CONNECTED":              29,
+		"DIAGNOSTIC_BOT_BLOCKED":                30,
+		"DIAGNOSTIC_CHAT_NOT_FOUND":             31,
+		"DIAGNOSTIC_USER_DEACTIVATED":           32,
+		"DIAGNOSTIC_BAD_WEBHOOK":                33,
+		"DIAGNOSTIC_CANNOT_PARSE_ENTITIES":      34,
+		"DIAGNOSTIC_INVALID_CHAT":               35,
+		"DIAGNOSTIC_INVALID_TOKEN":              36,
+		"DIAGNOSTIC_INVALID_WEBHOOK":            37,
+	}
+)
+
+func (x Diagnostic) Enum() *Diagnostic {
+	p := new(Diagnostic)
+	*p = x
+	return p
+}
+
+func (x Diagnostic) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Diagnostic) Descriptor() protoreflect.EnumDescriptor {
+	return file_integration_v1_executor_proto_enumTypes[3].Descriptor()
+}
+
+func (Diagnostic) Type() protoreflect.EnumType {
+	return &file_integration_v1_executor_proto_enumTypes[3]
+}
+
+func (x Diagnostic) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Diagnostic.Descriptor instead.
+func (Diagnostic) EnumDescriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{3}
+}
+
 type SendOutcome int32
 
 const (
@@ -236,11 +396,11 @@ func (x SendOutcome) String() string {
 }
 
 func (SendOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[3].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[4].Descriptor()
 }
 
 func (SendOutcome) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[3]
+	return &file_integration_v1_executor_proto_enumTypes[4]
 }
 
 func (x SendOutcome) Number() protoreflect.EnumNumber {
@@ -249,7 +409,7 @@ func (x SendOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SendOutcome.Descriptor instead.
 func (SendOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{3}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{4}
 }
 
 type FailureKind int32
@@ -312,11 +472,11 @@ func (x FailureKind) String() string {
 }
 
 func (FailureKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[4].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[5].Descriptor()
 }
 
 func (FailureKind) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[4]
+	return &file_integration_v1_executor_proto_enumTypes[5]
 }
 
 func (x FailureKind) Number() protoreflect.EnumNumber {
@@ -325,7 +485,7 @@ func (x FailureKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FailureKind.Descriptor instead.
 func (FailureKind) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{4}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{5}
 }
 
 type CallbackOutcome int32
@@ -370,11 +530,11 @@ func (x CallbackOutcome) String() string {
 }
 
 func (CallbackOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[5].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[6].Descriptor()
 }
 
 func (CallbackOutcome) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[5]
+	return &file_integration_v1_executor_proto_enumTypes[6]
 }
 
 func (x CallbackOutcome) Number() protoreflect.EnumNumber {
@@ -383,7 +543,7 @@ func (x CallbackOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CallbackOutcome.Descriptor instead.
 func (CallbackOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{5}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{6}
 }
 
 type DeliveryStatus int32
@@ -431,11 +591,11 @@ func (x DeliveryStatus) String() string {
 }
 
 func (DeliveryStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[6].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[7].Descriptor()
 }
 
 func (DeliveryStatus) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[6]
+	return &file_integration_v1_executor_proto_enumTypes[7]
 }
 
 func (x DeliveryStatus) Number() protoreflect.EnumNumber {
@@ -444,7 +604,7 @@ func (x DeliveryStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeliveryStatus.Descriptor instead.
 func (DeliveryStatus) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{6}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{7}
 }
 
 type CheckState int32
@@ -483,11 +643,11 @@ func (x CheckState) String() string {
 }
 
 func (CheckState) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[7].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[8].Descriptor()
 }
 
 func (CheckState) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[7]
+	return &file_integration_v1_executor_proto_enumTypes[8]
 }
 
 func (x CheckState) Number() protoreflect.EnumNumber {
@@ -496,7 +656,7 @@ func (x CheckState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CheckState.Descriptor instead.
 func (CheckState) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{7}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{8}
 }
 
 type CheckIssue int32
@@ -541,11 +701,11 @@ func (x CheckIssue) String() string {
 }
 
 func (CheckIssue) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[8].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[9].Descriptor()
 }
 
 func (CheckIssue) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[8]
+	return &file_integration_v1_executor_proto_enumTypes[9]
 }
 
 func (x CheckIssue) Number() protoreflect.EnumNumber {
@@ -554,7 +714,7 @@ func (x CheckIssue) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CheckIssue.Descriptor instead.
 func (CheckIssue) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{8}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{9}
 }
 
 type HookState int32
@@ -593,11 +753,11 @@ func (x HookState) String() string {
 }
 
 func (HookState) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[9].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[10].Descriptor()
 }
 
 func (HookState) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[9]
+	return &file_integration_v1_executor_proto_enumTypes[10]
 }
 
 func (x HookState) Number() protoreflect.EnumNumber {
@@ -606,7 +766,7 @@ func (x HookState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HookState.Descriptor instead.
 func (HookState) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{9}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{10}
 }
 
 type Permission int32
@@ -639,11 +799,11 @@ func (x Permission) String() string {
 }
 
 func (Permission) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[10].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[11].Descriptor()
 }
 
 func (Permission) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[10]
+	return &file_integration_v1_executor_proto_enumTypes[11]
 }
 
 func (x Permission) Number() protoreflect.EnumNumber {
@@ -652,7 +812,7 @@ func (x Permission) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Permission.Descriptor instead.
 func (Permission) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{10}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{11}
 }
 
 type EventSourceCall int32
@@ -694,11 +854,11 @@ func (x EventSourceCall) String() string {
 }
 
 func (EventSourceCall) Descriptor() protoreflect.EnumDescriptor {
-	return file_integration_v1_executor_proto_enumTypes[11].Descriptor()
+	return file_integration_v1_executor_proto_enumTypes[12].Descriptor()
 }
 
 func (EventSourceCall) Type() protoreflect.EnumType {
-	return &file_integration_v1_executor_proto_enumTypes[11]
+	return &file_integration_v1_executor_proto_enumTypes[12]
 }
 
 func (x EventSourceCall) Number() protoreflect.EnumNumber {
@@ -707,7 +867,7 @@ func (x EventSourceCall) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EventSourceCall.Descriptor instead.
 func (EventSourceCall) EnumDescriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{11}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{12}
 }
 
 type ListProvidersRequest struct {
@@ -1198,10 +1358,9 @@ func (x *SendEmailRequest) GetSettings() map[string]string {
 type SendEmailResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Acceptance means the relay took responsibility, not that a mailbox received it.
-	Outcome   SendOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=integration.v1.SendOutcome" json:"outcome,omitempty"`
-	MessageId string      `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	// Stable diagnostic code. Never an upstream reply or message content.
-	Code          string      `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
+	Outcome       SendOutcome `protobuf:"varint,1,opt,name=outcome,proto3,enum=integration.v1.SendOutcome" json:"outcome,omitempty"`
+	MessageId     string      `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	Diagnostic    Diagnostic  `protobuf:"varint,3,opt,name=diagnostic,proto3,enum=integration.v1.Diagnostic" json:"diagnostic,omitempty"`
 	FailureKind   FailureKind `protobuf:"varint,4,opt,name=failure_kind,json=failureKind,proto3,enum=integration.v1.FailureKind" json:"failure_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1251,11 +1410,11 @@ func (x *SendEmailResponse) GetMessageId() string {
 	return ""
 }
 
-func (x *SendEmailResponse) GetCode() string {
+func (x *SendEmailResponse) GetDiagnostic() Diagnostic {
 	if x != nil {
-		return x.Code
+		return x.Diagnostic
 	}
-	return ""
+	return Diagnostic_DIAGNOSTIC_UNSPECIFIED
 }
 
 func (x *SendEmailResponse) GetFailureKind() FailureKind {
@@ -1515,10 +1674,11 @@ type SendSMSResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Outcome SendOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=integration.v1.SendOutcome" json:"outcome,omitempty"`
 	// Set on acceptance. Acceptance does not establish delivery.
-	MessageId string `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	// Bounded, safe diagnostic code. Never an upstream response body.
-	Code          string      `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
-	FailureKind   FailureKind `protobuf:"varint,4,opt,name=failure_kind,json=failureKind,proto3,enum=integration.v1.FailureKind" json:"failure_kind,omitempty"`
+	MessageId   string      `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	Diagnostic  Diagnostic  `protobuf:"varint,3,opt,name=diagnostic,proto3,enum=integration.v1.Diagnostic" json:"diagnostic,omitempty"`
+	FailureKind FailureKind `protobuf:"varint,4,opt,name=failure_kind,json=failureKind,proto3,enum=integration.v1.FailureKind" json:"failure_kind,omitempty"`
+	// The provider's numeric error code of a refusal, when it gave one.
+	ErrorCode     int32 `protobuf:"varint,5,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1567,11 +1727,11 @@ func (x *SendSMSResponse) GetMessageId() string {
 	return ""
 }
 
-func (x *SendSMSResponse) GetCode() string {
+func (x *SendSMSResponse) GetDiagnostic() Diagnostic {
 	if x != nil {
-		return x.Code
+		return x.Diagnostic
 	}
-	return ""
+	return Diagnostic_DIAGNOSTIC_UNSPECIFIED
 }
 
 func (x *SendSMSResponse) GetFailureKind() FailureKind {
@@ -1579,6 +1739,13 @@ func (x *SendSMSResponse) GetFailureKind() FailureKind {
 		return x.FailureKind
 	}
 	return FailureKind_FAILURE_KIND_UNSPECIFIED
+}
+
+func (x *SendSMSResponse) GetErrorCode() int32 {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return 0
 }
 
 type VerifyCallbackRequest struct {
@@ -2594,7 +2761,7 @@ type TelegramResponse struct {
 	Username          string                 `protobuf:"bytes,3,opt,name=username,proto3" json:"username,omitempty"`
 	MessageId         int64                  `protobuf:"varint,4,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	ErrorCode         int32                  `protobuf:"varint,5,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
-	Reason            string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	Diagnostic        Diagnostic             `protobuf:"varint,6,opt,name=diagnostic,proto3,enum=integration.v1.Diagnostic" json:"diagnostic,omitempty"`
 	RetryAfterSeconds int32                  `protobuf:"varint,7,opt,name=retry_after_seconds,json=retryAfterSeconds,proto3" json:"retry_after_seconds,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -2665,11 +2832,11 @@ func (x *TelegramResponse) GetErrorCode() int32 {
 	return 0
 }
 
-func (x *TelegramResponse) GetReason() string {
+func (x *TelegramResponse) GetDiagnostic() Diagnostic {
 	if x != nil {
-		return x.Reason
+		return x.Diagnostic
 	}
-	return ""
+	return Diagnostic_DIAGNOSTIC_UNSPECIFIED
 }
 
 func (x *TelegramResponse) GetRetryAfterSeconds() int32 {
@@ -5368,12 +5535,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe5\x01\n" +
 	"\x11SendEmailResponse\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.integration.v1.SendOutcomeR\aoutcome\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x12\n" +
-	"\x04code\x18\x03 \x01(\tR\x04code\x12>\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x12:\n" +
+	"\n" +
+	"diagnostic\x18\x03 \x01(\x0e2\x1a.integration.v1.DiagnosticR\n" +
+	"diagnostic\x12>\n" +
 	"\ffailure_kind\x18\x04 \x01(\x0e2\x1b.integration.v1.FailureKindR\vfailureKind\"\xaf\x03\n" +
 	"\x1bConfigureSMSCallbackRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
@@ -5412,13 +5581,17 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbb\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x82\x02\n" +
 	"\x0fSendSMSResponse\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.integration.v1.SendOutcomeR\aoutcome\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x12\n" +
-	"\x04code\x18\x03 \x01(\tR\x04code\x12>\n" +
-	"\ffailure_kind\x18\x04 \x01(\x0e2\x1b.integration.v1.FailureKindR\vfailureKind\"\xd8\x03\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x12:\n" +
+	"\n" +
+	"diagnostic\x18\x03 \x01(\x0e2\x1a.integration.v1.DiagnosticR\n" +
+	"diagnostic\x12>\n" +
+	"\ffailure_kind\x18\x04 \x01(\x0e2\x1b.integration.v1.FailureKindR\vfailureKind\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x05 \x01(\x05R\terrorCode\"\xd8\x03\n" +
 	"\x15VerifyCallbackRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12X\n" +
@@ -5500,7 +5673,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x03url\x18\x02 \x01(\tR\x03url\":\n" +
 	"\x17TelegramAcknowledgement\x12\x1f\n" +
 	"\vcallback_id\x18\x01 \x01(\tR\n" +
-	"callbackId\"\x82\x02\n" +
+	"callbackId\"\xa6\x02\n" +
 	"\x10TelegramResponse\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.integration.v1.SendOutcomeR\aoutcome\x12\x15\n" +
 	"\x06bot_id\x18\x02 \x01(\x03R\x05botId\x12\x1a\n" +
@@ -5508,8 +5681,10 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"message_id\x18\x04 \x01(\x03R\tmessageId\x12\x1d\n" +
 	"\n" +
-	"error_code\x18\x05 \x01(\x05R\terrorCode\x12\x16\n" +
-	"\x06reason\x18\x06 \x01(\tR\x06reason\x12.\n" +
+	"error_code\x18\x05 \x01(\x05R\terrorCode\x12:\n" +
+	"\n" +
+	"diagnostic\x18\x06 \x01(\x0e2\x1a.integration.v1.DiagnosticR\n" +
+	"diagnostic\x12.\n" +
 	"\x13retry_after_seconds\x18\a \x01(\x05R\x11retryAfterSeconds\"\xbe\x02\n" +
 	"\x0eTelegramUpdate\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12 \n" +
@@ -5775,7 +5950,48 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\fCATEGORY_SMS\x10\x02\x12\x12\n" +
 	"\x0eCATEGORY_EMAIL\x10\x03\x12\x11\n" +
 	"\rCATEGORY_CHAT\x10\x04\x12\x15\n" +
-	"\x11CATEGORY_COMMERCE\x10\x05*~\n" +
+	"\x11CATEGORY_COMMERCE\x10\x05*\xf7\t\n" +
+	"\n" +
+	"Diagnostic\x12\x1a\n" +
+	"\x16DIAGNOSTIC_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fDIAGNOSTIC_UNSUPPORTED_PROVIDER\x10\x01\x12#\n" +
+	"\x1fDIAGNOSTIC_PROVIDER_UNAVAILABLE\x10\x02\x12#\n" +
+	"\x1fDIAGNOSTIC_EXECUTOR_UNAVAILABLE\x10\x03\x12!\n" +
+	"\x1dDIAGNOSTIC_EXECUTOR_SATURATED\x10\x04\x12\x1e\n" +
+	"\x1aDIAGNOSTIC_INVALID_REQUEST\x10\x05\x12\x1b\n" +
+	"\x17DIAGNOSTIC_INVALID_UTF8\x10\x06\x12\x1f\n" +
+	"\x1bDIAGNOSTIC_INVALID_SETTINGS\x10\a\x12!\n" +
+	"\x1dDIAGNOSTIC_ACCEPTANCE_UNKNOWN\x10\b\x12(\n" +
+	"$DIAGNOSTIC_INVALID_PROVIDER_RESPONSE\x10\t\x12!\n" +
+	"\x1dDIAGNOSTIC_PROVIDER_TRANSPORT\x10\n" +
+	"\x12)\n" +
+	"%DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS\x10\v\x12\x1f\n" +
+	"\x1bDIAGNOSTIC_PROVIDER_REFUSED\x10\f\x12\x1d\n" +
+	"\x19DIAGNOSTIC_QUOTA_EXCEEDED\x10\r\x12\x18\n" +
+	"\x14DIAGNOSTIC_THROTTLED\x10\x0e\x12\x1b\n" +
+	"\x17DIAGNOSTIC_UNAUTHORIZED\x10\x0f\x12\x18\n" +
+	"\x14DIAGNOSTIC_FORBIDDEN\x10\x10\x12\x1e\n" +
+	"\x1aDIAGNOSTIC_INVALID_MESSAGE\x10\x11\x12\x1f\n" +
+	"\x1bDIAGNOSTIC_INVALID_ENDPOINT\x10\x12\x12 \n" +
+	"\x1cDIAGNOSTIC_MESSAGE_TOO_LARGE\x10\x13\x12#\n" +
+	"\x1fDIAGNOSTIC_SENDER_CONFIGURATION\x10\x14\x12\x1d\n" +
+	"\x19DIAGNOSTIC_SENDER_REFUSED\x10\x15\x12\x1f\n" +
+	"\x1bDIAGNOSTIC_MESSAGE_REJECTED\x10\x16\x12!\n" +
+	"\x1dDIAGNOSTIC_RECIPIENT_REJECTED\x10\x17\x12 \n" +
+	"\x1cDIAGNOSTIC_TRANSPORT_FAILURE\x10\x18\x12!\n" +
+	"\x1dDIAGNOSTIC_NON_PUBLIC_ADDRESS\x10\x19\x12\x1b\n" +
+	"\x17DIAGNOSTIC_TLS_REQUIRED\x10\x1a\x12)\n" +
+	"%DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE\x10\x1b\x12\"\n" +
+	"\x1eDIAGNOSTIC_INVALID_CERTIFICATE\x10\x1c\x12\x1c\n" +
+	"\x18DIAGNOSTIC_NOT_CONNECTED\x10\x1d\x12\x1a\n" +
+	"\x16DIAGNOSTIC_BOT_BLOCKED\x10\x1e\x12\x1d\n" +
+	"\x19DIAGNOSTIC_CHAT_NOT_FOUND\x10\x1f\x12\x1f\n" +
+	"\x1bDIAGNOSTIC_USER_DEACTIVATED\x10 \x12\x1a\n" +
+	"\x16DIAGNOSTIC_BAD_WEBHOOK\x10!\x12$\n" +
+	" DIAGNOSTIC_CANNOT_PARSE_ENTITIES\x10\"\x12\x1b\n" +
+	"\x17DIAGNOSTIC_INVALID_CHAT\x10#\x12\x1c\n" +
+	"\x18DIAGNOSTIC_INVALID_TOKEN\x10$\x12\x1e\n" +
+	"\x1aDIAGNOSTIC_INVALID_WEBHOOK\x10%*~\n" +
 	"\vSendOutcome\x12\x1c\n" +
 	"\x18SEND_OUTCOME_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15SEND_OUTCOME_ACCEPTED\x10\x01\x12\x18\n" +
@@ -5869,216 +6085,220 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 	return file_integration_v1_executor_proto_rawDescData
 }
 
-var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
+var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
 var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 76)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(Capability)(0),                      // 0: integration.v1.Capability
 	(Maturity)(0),                        // 1: integration.v1.Maturity
 	(Category)(0),                        // 2: integration.v1.Category
-	(SendOutcome)(0),                     // 3: integration.v1.SendOutcome
-	(FailureKind)(0),                     // 4: integration.v1.FailureKind
-	(CallbackOutcome)(0),                 // 5: integration.v1.CallbackOutcome
-	(DeliveryStatus)(0),                  // 6: integration.v1.DeliveryStatus
-	(CheckState)(0),                      // 7: integration.v1.CheckState
-	(CheckIssue)(0),                      // 8: integration.v1.CheckIssue
-	(HookState)(0),                       // 9: integration.v1.HookState
-	(Permission)(0),                      // 10: integration.v1.Permission
-	(EventSourceCall)(0),                 // 11: integration.v1.EventSourceCall
-	(*ListProvidersRequest)(nil),         // 12: integration.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil),        // 13: integration.v1.ListProvidersResponse
-	(*ProviderManifest)(nil),             // 14: integration.v1.ProviderManifest
-	(*MigrateSettingsRequest)(nil),       // 15: integration.v1.MigrateSettingsRequest
-	(*MigrateSettingsResponse)(nil),      // 16: integration.v1.MigrateSettingsResponse
-	(*SendEmailRequest)(nil),             // 17: integration.v1.SendEmailRequest
-	(*SendEmailResponse)(nil),            // 18: integration.v1.SendEmailResponse
-	(*ConfigureSMSCallbackRequest)(nil),  // 19: integration.v1.ConfigureSMSCallbackRequest
-	(*ConfigureSMSCallbackResponse)(nil), // 20: integration.v1.ConfigureSMSCallbackResponse
-	(*SendSMSRequest)(nil),               // 21: integration.v1.SendSMSRequest
-	(*SendSMSResponse)(nil),              // 22: integration.v1.SendSMSResponse
-	(*VerifyCallbackRequest)(nil),        // 23: integration.v1.VerifyCallbackRequest
-	(*CallbackHeader)(nil),               // 24: integration.v1.CallbackHeader
-	(*VerifyCallbackResponse)(nil),       // 25: integration.v1.VerifyCallbackResponse
-	(*CallbackChallenge)(nil),            // 26: integration.v1.CallbackChallenge
-	(*DeliveryNotice)(nil),               // 27: integration.v1.DeliveryNotice
-	(*EmailDeliveryDetails)(nil),         // 28: integration.v1.EmailDeliveryDetails
-	(*SMSUpdate)(nil),                    // 29: integration.v1.SMSUpdate
-	(*TelegramRequest)(nil),              // 30: integration.v1.TelegramRequest
-	(*TelegramIdentify)(nil),             // 31: integration.v1.TelegramIdentify
-	(*TelegramWebhook)(nil),              // 32: integration.v1.TelegramWebhook
-	(*TelegramRelease)(nil),              // 33: integration.v1.TelegramRelease
-	(*TelegramMessage)(nil),              // 34: integration.v1.TelegramMessage
-	(*TelegramButton)(nil),               // 35: integration.v1.TelegramButton
-	(*TelegramAcknowledgement)(nil),      // 36: integration.v1.TelegramAcknowledgement
-	(*TelegramResponse)(nil),             // 37: integration.v1.TelegramResponse
-	(*TelegramUpdate)(nil),               // 38: integration.v1.TelegramUpdate
-	(*CheckConnectionRequest)(nil),       // 39: integration.v1.CheckConnectionRequest
-	(*CheckConnectionResponse)(nil),      // 40: integration.v1.CheckConnectionResponse
-	(*SendQuota)(nil),                    // 41: integration.v1.SendQuota
-	(*MailFromCheck)(nil),                // 42: integration.v1.MailFromCheck
-	(*FeatureCheck)(nil),                 // 43: integration.v1.FeatureCheck
-	(*PermissionCheck)(nil),              // 44: integration.v1.PermissionCheck
-	(*AccountBalance)(nil),               // 45: integration.v1.AccountBalance
-	(*ListOptionsRequest)(nil),           // 46: integration.v1.ListOptionsRequest
-	(*ListOptionsResponse)(nil),          // 47: integration.v1.ListOptionsResponse
-	(*ResourceOption)(nil),               // 48: integration.v1.ResourceOption
-	(*OAuthRequest)(nil),                 // 49: integration.v1.OAuthRequest
-	(*OAuthBegin)(nil),                   // 50: integration.v1.OAuthBegin
-	(*OAuthExchange)(nil),                // 51: integration.v1.OAuthExchange
-	(*OAuthRefresh)(nil),                 // 52: integration.v1.OAuthRefresh
-	(*OAuthRevoke)(nil),                  // 53: integration.v1.OAuthRevoke
-	(*OAuthResponse)(nil),                // 54: integration.v1.OAuthResponse
-	(*OAuthTokens)(nil),                  // 55: integration.v1.OAuthTokens
-	(*OAuthSetup)(nil),                   // 56: integration.v1.OAuthSetup
-	(*ListCustomersRequest)(nil),         // 57: integration.v1.ListCustomersRequest
-	(*ListCustomersResponse)(nil),        // 58: integration.v1.ListCustomersResponse
-	(*Customer)(nil),                     // 59: integration.v1.Customer
-	(*OrderSubscriptionRequest)(nil),     // 60: integration.v1.OrderSubscriptionRequest
-	(*OrderSubscriptionResponse)(nil),    // 61: integration.v1.OrderSubscriptionResponse
-	(*Order)(nil),                        // 62: integration.v1.Order
-	(*OrderLine)(nil),                    // 63: integration.v1.OrderLine
-	(*ListOrdersRequest)(nil),            // 64: integration.v1.ListOrdersRequest
-	(*ListOrdersResponse)(nil),           // 65: integration.v1.ListOrdersResponse
-	(*NormalizeEventSourceRequest)(nil),  // 66: integration.v1.NormalizeEventSourceRequest
-	(*NormalizeEventSourceResponse)(nil), // 67: integration.v1.NormalizeEventSourceResponse
-	(*EventSourceResult)(nil),            // 68: integration.v1.EventSourceResult
-	(*EventSourceTrack)(nil),             // 69: integration.v1.EventSourceTrack
-	(*EventSourceIdentify)(nil),          // 70: integration.v1.EventSourceIdentify
-	(*EventSourceIgnore)(nil),            // 71: integration.v1.EventSourceIgnore
-	(*EventSourceRefusal)(nil),           // 72: integration.v1.EventSourceRefusal
-	nil,                                  // 73: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                                  // 74: integration.v1.MigrateSettingsRequest.SettingsEntry
-	nil,                                  // 75: integration.v1.MigrateSettingsResponse.SettingsEntry
-	nil,                                  // 76: integration.v1.SendEmailRequest.CredentialsEntry
-	nil,                                  // 77: integration.v1.SendEmailRequest.SettingsEntry
-	nil,                                  // 78: integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
-	nil,                                  // 79: integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
-	nil,                                  // 80: integration.v1.SendSMSRequest.CredentialsEntry
-	nil,                                  // 81: integration.v1.SendSMSRequest.SettingsEntry
-	nil,                                  // 82: integration.v1.VerifyCallbackRequest.CredentialsEntry
-	nil,                                  // 83: integration.v1.VerifyCallbackRequest.SettingsEntry
-	nil,                                  // 84: integration.v1.CheckConnectionRequest.CredentialsEntry
-	nil,                                  // 85: integration.v1.ListOptionsRequest.CredentialsEntry
-	nil,                                  // 86: integration.v1.ListOptionsRequest.DependenciesEntry
-	nil,                                  // 87: integration.v1.Customer.PropertiesEntry
-	(*timestamppb.Timestamp)(nil),        // 88: google.protobuf.Timestamp
-	(*structpb.Value)(nil),               // 89: google.protobuf.Value
+	(Diagnostic)(0),                      // 3: integration.v1.Diagnostic
+	(SendOutcome)(0),                     // 4: integration.v1.SendOutcome
+	(FailureKind)(0),                     // 5: integration.v1.FailureKind
+	(CallbackOutcome)(0),                 // 6: integration.v1.CallbackOutcome
+	(DeliveryStatus)(0),                  // 7: integration.v1.DeliveryStatus
+	(CheckState)(0),                      // 8: integration.v1.CheckState
+	(CheckIssue)(0),                      // 9: integration.v1.CheckIssue
+	(HookState)(0),                       // 10: integration.v1.HookState
+	(Permission)(0),                      // 11: integration.v1.Permission
+	(EventSourceCall)(0),                 // 12: integration.v1.EventSourceCall
+	(*ListProvidersRequest)(nil),         // 13: integration.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),        // 14: integration.v1.ListProvidersResponse
+	(*ProviderManifest)(nil),             // 15: integration.v1.ProviderManifest
+	(*MigrateSettingsRequest)(nil),       // 16: integration.v1.MigrateSettingsRequest
+	(*MigrateSettingsResponse)(nil),      // 17: integration.v1.MigrateSettingsResponse
+	(*SendEmailRequest)(nil),             // 18: integration.v1.SendEmailRequest
+	(*SendEmailResponse)(nil),            // 19: integration.v1.SendEmailResponse
+	(*ConfigureSMSCallbackRequest)(nil),  // 20: integration.v1.ConfigureSMSCallbackRequest
+	(*ConfigureSMSCallbackResponse)(nil), // 21: integration.v1.ConfigureSMSCallbackResponse
+	(*SendSMSRequest)(nil),               // 22: integration.v1.SendSMSRequest
+	(*SendSMSResponse)(nil),              // 23: integration.v1.SendSMSResponse
+	(*VerifyCallbackRequest)(nil),        // 24: integration.v1.VerifyCallbackRequest
+	(*CallbackHeader)(nil),               // 25: integration.v1.CallbackHeader
+	(*VerifyCallbackResponse)(nil),       // 26: integration.v1.VerifyCallbackResponse
+	(*CallbackChallenge)(nil),            // 27: integration.v1.CallbackChallenge
+	(*DeliveryNotice)(nil),               // 28: integration.v1.DeliveryNotice
+	(*EmailDeliveryDetails)(nil),         // 29: integration.v1.EmailDeliveryDetails
+	(*SMSUpdate)(nil),                    // 30: integration.v1.SMSUpdate
+	(*TelegramRequest)(nil),              // 31: integration.v1.TelegramRequest
+	(*TelegramIdentify)(nil),             // 32: integration.v1.TelegramIdentify
+	(*TelegramWebhook)(nil),              // 33: integration.v1.TelegramWebhook
+	(*TelegramRelease)(nil),              // 34: integration.v1.TelegramRelease
+	(*TelegramMessage)(nil),              // 35: integration.v1.TelegramMessage
+	(*TelegramButton)(nil),               // 36: integration.v1.TelegramButton
+	(*TelegramAcknowledgement)(nil),      // 37: integration.v1.TelegramAcknowledgement
+	(*TelegramResponse)(nil),             // 38: integration.v1.TelegramResponse
+	(*TelegramUpdate)(nil),               // 39: integration.v1.TelegramUpdate
+	(*CheckConnectionRequest)(nil),       // 40: integration.v1.CheckConnectionRequest
+	(*CheckConnectionResponse)(nil),      // 41: integration.v1.CheckConnectionResponse
+	(*SendQuota)(nil),                    // 42: integration.v1.SendQuota
+	(*MailFromCheck)(nil),                // 43: integration.v1.MailFromCheck
+	(*FeatureCheck)(nil),                 // 44: integration.v1.FeatureCheck
+	(*PermissionCheck)(nil),              // 45: integration.v1.PermissionCheck
+	(*AccountBalance)(nil),               // 46: integration.v1.AccountBalance
+	(*ListOptionsRequest)(nil),           // 47: integration.v1.ListOptionsRequest
+	(*ListOptionsResponse)(nil),          // 48: integration.v1.ListOptionsResponse
+	(*ResourceOption)(nil),               // 49: integration.v1.ResourceOption
+	(*OAuthRequest)(nil),                 // 50: integration.v1.OAuthRequest
+	(*OAuthBegin)(nil),                   // 51: integration.v1.OAuthBegin
+	(*OAuthExchange)(nil),                // 52: integration.v1.OAuthExchange
+	(*OAuthRefresh)(nil),                 // 53: integration.v1.OAuthRefresh
+	(*OAuthRevoke)(nil),                  // 54: integration.v1.OAuthRevoke
+	(*OAuthResponse)(nil),                // 55: integration.v1.OAuthResponse
+	(*OAuthTokens)(nil),                  // 56: integration.v1.OAuthTokens
+	(*OAuthSetup)(nil),                   // 57: integration.v1.OAuthSetup
+	(*ListCustomersRequest)(nil),         // 58: integration.v1.ListCustomersRequest
+	(*ListCustomersResponse)(nil),        // 59: integration.v1.ListCustomersResponse
+	(*Customer)(nil),                     // 60: integration.v1.Customer
+	(*OrderSubscriptionRequest)(nil),     // 61: integration.v1.OrderSubscriptionRequest
+	(*OrderSubscriptionResponse)(nil),    // 62: integration.v1.OrderSubscriptionResponse
+	(*Order)(nil),                        // 63: integration.v1.Order
+	(*OrderLine)(nil),                    // 64: integration.v1.OrderLine
+	(*ListOrdersRequest)(nil),            // 65: integration.v1.ListOrdersRequest
+	(*ListOrdersResponse)(nil),           // 66: integration.v1.ListOrdersResponse
+	(*NormalizeEventSourceRequest)(nil),  // 67: integration.v1.NormalizeEventSourceRequest
+	(*NormalizeEventSourceResponse)(nil), // 68: integration.v1.NormalizeEventSourceResponse
+	(*EventSourceResult)(nil),            // 69: integration.v1.EventSourceResult
+	(*EventSourceTrack)(nil),             // 70: integration.v1.EventSourceTrack
+	(*EventSourceIdentify)(nil),          // 71: integration.v1.EventSourceIdentify
+	(*EventSourceIgnore)(nil),            // 72: integration.v1.EventSourceIgnore
+	(*EventSourceRefusal)(nil),           // 73: integration.v1.EventSourceRefusal
+	nil,                                  // 74: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                                  // 75: integration.v1.MigrateSettingsRequest.SettingsEntry
+	nil,                                  // 76: integration.v1.MigrateSettingsResponse.SettingsEntry
+	nil,                                  // 77: integration.v1.SendEmailRequest.CredentialsEntry
+	nil,                                  // 78: integration.v1.SendEmailRequest.SettingsEntry
+	nil,                                  // 79: integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
+	nil,                                  // 80: integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
+	nil,                                  // 81: integration.v1.SendSMSRequest.CredentialsEntry
+	nil,                                  // 82: integration.v1.SendSMSRequest.SettingsEntry
+	nil,                                  // 83: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	nil,                                  // 84: integration.v1.VerifyCallbackRequest.SettingsEntry
+	nil,                                  // 85: integration.v1.CheckConnectionRequest.CredentialsEntry
+	nil,                                  // 86: integration.v1.ListOptionsRequest.CredentialsEntry
+	nil,                                  // 87: integration.v1.ListOptionsRequest.DependenciesEntry
+	nil,                                  // 88: integration.v1.Customer.PropertiesEntry
+	(*timestamppb.Timestamp)(nil),        // 89: google.protobuf.Timestamp
+	(*structpb.Value)(nil),               // 90: google.protobuf.Value
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
-	14, // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
+	15, // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
 	0,  // 1: integration.v1.ProviderManifest.capabilities:type_name -> integration.v1.Capability
 	1,  // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	2,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	0,  // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	73, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
-	56, // 6: integration.v1.ProviderManifest.oauth:type_name -> integration.v1.OAuthSetup
+	74, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	57, // 6: integration.v1.ProviderManifest.oauth:type_name -> integration.v1.OAuthSetup
 	0,  // 7: integration.v1.MigrateSettingsRequest.capability:type_name -> integration.v1.Capability
-	74, // 8: integration.v1.MigrateSettingsRequest.settings:type_name -> integration.v1.MigrateSettingsRequest.SettingsEntry
-	8,  // 9: integration.v1.MigrateSettingsResponse.issue:type_name -> integration.v1.CheckIssue
-	75, // 10: integration.v1.MigrateSettingsResponse.settings:type_name -> integration.v1.MigrateSettingsResponse.SettingsEntry
-	76, // 11: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
-	77, // 12: integration.v1.SendEmailRequest.settings:type_name -> integration.v1.SendEmailRequest.SettingsEntry
-	3,  // 13: integration.v1.SendEmailResponse.outcome:type_name -> integration.v1.SendOutcome
-	4,  // 14: integration.v1.SendEmailResponse.failure_kind:type_name -> integration.v1.FailureKind
-	78, // 15: integration.v1.ConfigureSMSCallbackRequest.credentials:type_name -> integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
-	79, // 16: integration.v1.ConfigureSMSCallbackRequest.settings:type_name -> integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
-	8,  // 17: integration.v1.ConfigureSMSCallbackResponse.issue:type_name -> integration.v1.CheckIssue
-	80, // 18: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
-	81, // 19: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
-	3,  // 20: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
-	4,  // 21: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	82, // 22: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
-	24, // 23: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
-	83, // 24: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
-	5,  // 25: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
-	27, // 26: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
-	26, // 27: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
-	38, // 28: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdate
-	29, // 29: integration.v1.VerifyCallbackResponse.sms_updates:type_name -> integration.v1.SMSUpdate
-	26, // 30: integration.v1.VerifyCallbackResponse.acknowledgement:type_name -> integration.v1.CallbackChallenge
-	62, // 31: integration.v1.VerifyCallbackResponse.orders:type_name -> integration.v1.Order
-	6,  // 32: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
-	4,  // 33: integration.v1.DeliveryNotice.failure_kind:type_name -> integration.v1.FailureKind
-	28, // 34: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
-	31, // 35: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
-	32, // 36: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
-	33, // 37: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
-	34, // 38: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
-	36, // 39: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
-	35, // 40: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
-	3,  // 41: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	84, // 42: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
-	7,  // 43: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
-	8,  // 44: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
-	43, // 45: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
-	45, // 46: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
-	44, // 47: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
-	41, // 48: integration.v1.CheckConnectionResponse.send_quota:type_name -> integration.v1.SendQuota
-	42, // 49: integration.v1.CheckConnectionResponse.mail_from:type_name -> integration.v1.MailFromCheck
-	0,  // 50: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
-	7,  // 51: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
-	8,  // 52: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
-	9,  // 53: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
-	10, // 54: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
-	7,  // 55: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
-	85, // 56: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
-	86, // 57: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
-	48, // 58: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
-	8,  // 59: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
-	50, // 60: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
-	51, // 61: integration.v1.OAuthRequest.exchange:type_name -> integration.v1.OAuthExchange
-	52, // 62: integration.v1.OAuthRequest.refresh:type_name -> integration.v1.OAuthRefresh
-	53, // 63: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
-	8,  // 64: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
-	55, // 65: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
-	59, // 66: integration.v1.ListCustomersResponse.customers:type_name -> integration.v1.Customer
-	8,  // 67: integration.v1.ListCustomersResponse.issue:type_name -> integration.v1.CheckIssue
-	87, // 68: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
-	8,  // 69: integration.v1.OrderSubscriptionResponse.issue:type_name -> integration.v1.CheckIssue
-	63, // 70: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
-	62, // 71: integration.v1.ListOrdersResponse.orders:type_name -> integration.v1.Order
-	8,  // 72: integration.v1.ListOrdersResponse.issue:type_name -> integration.v1.CheckIssue
-	8,  // 73: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.CheckIssue
-	68, // 74: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
-	11, // 75: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
-	88, // 76: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
-	69, // 77: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
-	70, // 78: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
-	71, // 79: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
-	72, // 80: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
-	89, // 81: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	39, // 82: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	46, // 83: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	12, // 84: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	15, // 85: integration.v1.ExecutorService.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	49, // 86: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
-	57, // 87: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
-	64, // 88: integration.v1.ExecutorService.ListOrders:input_type -> integration.v1.ListOrdersRequest
-	60, // 89: integration.v1.ExecutorService.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
-	17, // 90: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
-	19, // 91: integration.v1.ExecutorService.ConfigureSMSCallback:input_type -> integration.v1.ConfigureSMSCallbackRequest
-	21, // 92: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	30, // 93: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
-	66, // 94: integration.v1.ExecutorService.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	23, // 95: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	40, // 96: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	47, // 97: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	13, // 98: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	16, // 99: integration.v1.ExecutorService.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	54, // 100: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
-	58, // 101: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
-	65, // 102: integration.v1.ExecutorService.ListOrders:output_type -> integration.v1.ListOrdersResponse
-	61, // 103: integration.v1.ExecutorService.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
-	18, // 104: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
-	20, // 105: integration.v1.ExecutorService.ConfigureSMSCallback:output_type -> integration.v1.ConfigureSMSCallbackResponse
-	22, // 106: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	37, // 107: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
-	67, // 108: integration.v1.ExecutorService.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	25, // 109: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	96, // [96:110] is the sub-list for method output_type
-	82, // [82:96] is the sub-list for method input_type
-	82, // [82:82] is the sub-list for extension type_name
-	82, // [82:82] is the sub-list for extension extendee
-	0,  // [0:82] is the sub-list for field type_name
+	75, // 8: integration.v1.MigrateSettingsRequest.settings:type_name -> integration.v1.MigrateSettingsRequest.SettingsEntry
+	9,  // 9: integration.v1.MigrateSettingsResponse.issue:type_name -> integration.v1.CheckIssue
+	76, // 10: integration.v1.MigrateSettingsResponse.settings:type_name -> integration.v1.MigrateSettingsResponse.SettingsEntry
+	77, // 11: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
+	78, // 12: integration.v1.SendEmailRequest.settings:type_name -> integration.v1.SendEmailRequest.SettingsEntry
+	4,  // 13: integration.v1.SendEmailResponse.outcome:type_name -> integration.v1.SendOutcome
+	3,  // 14: integration.v1.SendEmailResponse.diagnostic:type_name -> integration.v1.Diagnostic
+	5,  // 15: integration.v1.SendEmailResponse.failure_kind:type_name -> integration.v1.FailureKind
+	79, // 16: integration.v1.ConfigureSMSCallbackRequest.credentials:type_name -> integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
+	80, // 17: integration.v1.ConfigureSMSCallbackRequest.settings:type_name -> integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
+	9,  // 18: integration.v1.ConfigureSMSCallbackResponse.issue:type_name -> integration.v1.CheckIssue
+	81, // 19: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
+	82, // 20: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
+	4,  // 21: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
+	3,  // 22: integration.v1.SendSMSResponse.diagnostic:type_name -> integration.v1.Diagnostic
+	5,  // 23: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
+	83, // 24: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	25, // 25: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
+	84, // 26: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
+	6,  // 27: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
+	28, // 28: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotice
+	27, // 29: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
+	39, // 30: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdate
+	30, // 31: integration.v1.VerifyCallbackResponse.sms_updates:type_name -> integration.v1.SMSUpdate
+	27, // 32: integration.v1.VerifyCallbackResponse.acknowledgement:type_name -> integration.v1.CallbackChallenge
+	63, // 33: integration.v1.VerifyCallbackResponse.orders:type_name -> integration.v1.Order
+	7,  // 34: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
+	5,  // 35: integration.v1.DeliveryNotice.failure_kind:type_name -> integration.v1.FailureKind
+	29, // 36: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
+	32, // 37: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
+	33, // 38: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
+	34, // 39: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
+	35, // 40: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
+	37, // 41: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
+	36, // 42: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
+	4,  // 43: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
+	3,  // 44: integration.v1.TelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
+	85, // 45: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	8,  // 46: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
+	9,  // 47: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
+	44, // 48: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
+	46, // 49: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
+	45, // 50: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
+	42, // 51: integration.v1.CheckConnectionResponse.send_quota:type_name -> integration.v1.SendQuota
+	43, // 52: integration.v1.CheckConnectionResponse.mail_from:type_name -> integration.v1.MailFromCheck
+	0,  // 53: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
+	8,  // 54: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
+	9,  // 55: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
+	10, // 56: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
+	11, // 57: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
+	8,  // 58: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
+	86, // 59: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
+	87, // 60: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
+	49, // 61: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
+	9,  // 62: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
+	51, // 63: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
+	52, // 64: integration.v1.OAuthRequest.exchange:type_name -> integration.v1.OAuthExchange
+	53, // 65: integration.v1.OAuthRequest.refresh:type_name -> integration.v1.OAuthRefresh
+	54, // 66: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
+	9,  // 67: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
+	56, // 68: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
+	60, // 69: integration.v1.ListCustomersResponse.customers:type_name -> integration.v1.Customer
+	9,  // 70: integration.v1.ListCustomersResponse.issue:type_name -> integration.v1.CheckIssue
+	88, // 71: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
+	9,  // 72: integration.v1.OrderSubscriptionResponse.issue:type_name -> integration.v1.CheckIssue
+	64, // 73: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
+	63, // 74: integration.v1.ListOrdersResponse.orders:type_name -> integration.v1.Order
+	9,  // 75: integration.v1.ListOrdersResponse.issue:type_name -> integration.v1.CheckIssue
+	9,  // 76: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.CheckIssue
+	69, // 77: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
+	12, // 78: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
+	89, // 79: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
+	70, // 80: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
+	71, // 81: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
+	72, // 82: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
+	73, // 83: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
+	90, // 84: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
+	40, // 85: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	47, // 86: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	13, // 87: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	16, // 88: integration.v1.ExecutorService.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	50, // 89: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
+	58, // 90: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
+	65, // 91: integration.v1.ExecutorService.ListOrders:input_type -> integration.v1.ListOrdersRequest
+	61, // 92: integration.v1.ExecutorService.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
+	18, // 93: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
+	20, // 94: integration.v1.ExecutorService.ConfigureSMSCallback:input_type -> integration.v1.ConfigureSMSCallbackRequest
+	22, // 95: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	31, // 96: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
+	67, // 97: integration.v1.ExecutorService.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	24, // 98: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	41, // 99: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	48, // 100: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	14, // 101: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	17, // 102: integration.v1.ExecutorService.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	55, // 103: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
+	59, // 104: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
+	66, // 105: integration.v1.ExecutorService.ListOrders:output_type -> integration.v1.ListOrdersResponse
+	62, // 106: integration.v1.ExecutorService.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
+	19, // 107: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
+	21, // 108: integration.v1.ExecutorService.ConfigureSMSCallback:output_type -> integration.v1.ConfigureSMSCallbackResponse
+	23, // 109: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	38, // 110: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
+	68, // 111: integration.v1.ExecutorService.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	26, // 112: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	99, // [99:113] is the sub-list for method output_type
+	85, // [85:99] is the sub-list for method input_type
+	85, // [85:85] is the sub-list for extension type_name
+	85, // [85:85] is the sub-list for extension extendee
+	0,  // [0:85] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -6117,7 +6337,7 @@ func file_integration_v1_executor_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
-			NumEnums:      12,
+			NumEnums:      13,
 			NumMessages:   76,
 			NumExtensions: 0,
 			NumServices:   1,
