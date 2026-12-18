@@ -13,6 +13,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/maypok86/otter/v2 v2.4.0
 	github.com/mymmrac/telego v1.14.0
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/twilio/twilio-go v1.34.1
 	github.com/wneessen/go-mail v0.8.2
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0

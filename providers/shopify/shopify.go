@@ -51,7 +51,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_COMMERCE_SYNC, v1.Capability_CAPABILITY_BUSINESS_EVENTS},
 		Description:       "Connect a Shopify store to import customer and order data and receive business events.",
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/shopify",
-		AccountSchemaJson: `{"type":"object","required":["shop"],"properties":{"shop":{"type":"string","title":"Shopify store domain","description":"The address that ends with .myshopify.com, such as example-store.myshopify.com. Find it in the Shopify admin under Settings, Domains."}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["shop"],"properties":{"shop":{"type":"string","title":"Shopify store domain","description":"The address that ends with .myshopify.com, such as example-store.myshopify.com. Find it in the Shopify admin under Settings, Domains."}}}`,
 		Oauth:             &v1.OAuthSetup{RequiredScopes: append([]string(nil), requiredScopes[:]...)},
 	}
 }

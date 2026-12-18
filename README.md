@@ -183,14 +183,17 @@ Each account field of a bundled adapter has a `description` that says what the v
 to find it. Keep it to one or two sentences and put the steps in the guide at `documentation_url`.
 Choose the kind of field by the values it takes:
 
-- A closed list that rarely changes uses `enum`, for example the region of a Mailgun account.
+- A closed list that rarely changes uses `oneOf` of `{"const": ..., "title": ...}`, one per value
+  with the name shown for it, for example the region of a Mailgun account.
 - A known list that can grow uses `examples`, and the caller also accepts any other value. SES
-  regions work this way, since a compatible service may name its own.
+  regions work this way, since a compatible service may name its own. JSON Schema has no names for
+  examples, so `x-labels` maps every value of `examples` to the name shown for it.
 - Choices that depend on the account use `x-options` and `ListOptions`.
 - Anything else is text, with a `pattern` where the format is fixed.
 
-`x-labels` maps every value of `enum` or `examples` to the name shown for it. `default` fills in a
-new form. `TestSetupFieldsExplainThemselves` checks these rules.
+Every schema is JSON Schema 2020-12 and declares it in `$schema`. `default` fills in a new form and
+is one of the offered values. `TestSetupFieldsExplainThemselves` checks these rules and compiles
+each schema with a 2020-12 validator.
 
 ## SMTP
 

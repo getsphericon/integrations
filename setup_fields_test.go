@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/meta"
@@ -18,13 +21,34 @@ import (
 )
 
 type setupSchema struct {
+	Schema     string `json:"$schema"`
 	Required   []string
 	Properties map[string]struct {
 		Description string
 		Default     string
 		Enum        []string
+		OneOf       []struct{ Const, Title string }
 		Examples    []string
 		Labels      map[string]string `json:"x-labels"`
+	}
+}
+
+const draft202012 = "https://json-schema.org/draft/2020-12/schema"
+
+// compileSetupSchema fails the test unless a JSON Schema 2020-12 validator accepts the schema, so a
+// caller can compile it with any standard implementation.
+func compileSetupSchema(t *testing.T, raw string) {
+	t.Helper()
+	document, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("setup.json", document); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compiler.Compile("setup.json"); err != nil {
+		t.Errorf("the schema does not compile as JSON Schema 2020-12: %v", err)
 	}
 }
 
@@ -58,15 +82,29 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 				}
 			}
 			for _, raw := range append(slices.Collect(maps.Values(manifest.GetUseSchemasJson())), manifest.GetAccountSchemaJson()) {
-				for field, definition := range readSetupSchema(t, raw).Properties {
-					choices := slices.Concat(definition.Enum, definition.Examples)
-					for _, choice := range choices {
-						if definition.Labels[choice] == "" {
-							t.Errorf("%s: choice %q has no label", field, choice)
+				schema := readSetupSchema(t, raw)
+				if schema.Schema != draft202012 {
+					t.Errorf("the schema declares %q, not JSON Schema 2020-12", schema.Schema)
+				}
+				compileSetupSchema(t, raw)
+				for field, definition := range schema.Properties {
+					if len(definition.Enum) != 0 {
+						t.Errorf("%s: a closed list names its values with oneOf, not enum", field)
+					}
+					choices := slices.Clone(definition.Examples)
+					for _, choice := range definition.OneOf {
+						if choice.Const == "" || choice.Title == "" {
+							t.Errorf("%s: choice %q has no const or title", field, choice.Const)
+						}
+						choices = append(choices, choice.Const)
+					}
+					for _, example := range definition.Examples {
+						if definition.Labels[example] == "" {
+							t.Errorf("%s: example %q has no label", field, example)
 						}
 					}
-					if len(definition.Labels) != len(choices) {
-						t.Errorf("%s: labels name values that are not offered", field)
+					if len(definition.Labels) != len(definition.Examples) {
+						t.Errorf("%s: labels name values that are not examples", field)
 					}
 					if definition.Default != "" && !slices.Contains(choices, definition.Default) {
 						t.Errorf("%s: default %q is not offered", field, definition.Default)

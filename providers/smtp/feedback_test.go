@@ -74,14 +74,14 @@ func TestPrivateSMTPManifestAcceptsOperatorRelayPorts(t *testing.T) {
 	var schema struct {
 		Properties map[string]struct {
 			Pattern string
-			Enum    []string
+			OneOf   []struct{ Const string }
 		}
 	}
 	if err := json.Unmarshal([]byte(manifest.GetAccountSchemaJson()), &schema); err != nil {
 		t.Fatal(err)
 	}
 	port := schema.Properties["port"]
-	if port.Pattern == "" || len(port.Enum) != 0 {
+	if port.Pattern == "" || len(port.OneOf) != 0 {
 		t.Fatalf("private SMTP relay ports are restricted to the public allowlist: %s", manifest.GetAccountSchemaJson())
 	}
 }
@@ -102,7 +102,7 @@ func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
 			var schema struct {
 				Properties map[string]struct {
 					Type      string
-					Enum      []string
+					OneOf     []struct{ Const string }
 					WriteOnly bool
 				}
 			}
@@ -110,7 +110,8 @@ func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			port, password := schema.Properties["port"], schema.Properties["password"]
-			if port.Type != "string" || !slices.Contains(port.Enum, "587") || !password.WriteOnly {
+			offers587 := slices.ContainsFunc(port.OneOf, func(choice struct{ Const string }) bool { return choice.Const == "587" })
+			if port.Type != "string" || !offers587 || !password.WriteOnly {
 				t.Fatalf("invalid SMTP setup fields: port %v, password %v", port, password)
 			}
 		})
