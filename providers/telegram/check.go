@@ -36,6 +36,26 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE,
 		Features: []*v1.FeatureCheck{{
 			Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Availability: v1.CheckState_CHECK_STATE_AVAILABLE,
+			HookState: a.checkWebhook(ctx, token, req.GetExpectedTelegramWebhookUrl()),
 		}},
 	}, nil
+}
+
+// A failed webhook read does not revoke the access getMe just confirmed.
+func (a *Adapter) checkWebhook(ctx context.Context, token, expected string) v1.HookState {
+	if expected == "" {
+		return v1.HookState_HOOK_STATE_UNSPECIFIED
+	}
+	bot, err := a.bot(token)
+	if err != nil {
+		return v1.HookState_HOOK_STATE_UNSPECIFIED
+	}
+	hook, err := bot.GetWebhookInfo(ctx)
+	if err != nil || hook == nil {
+		return v1.HookState_HOOK_STATE_UNSPECIFIED
+	}
+	if hook.URL != expected {
+		return v1.HookState_HOOK_STATE_SETUP_REQUIRED
+	}
+	return v1.HookState_HOOK_STATE_VERIFIED
 }

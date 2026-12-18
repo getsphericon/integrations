@@ -488,6 +488,8 @@ message CheckConnectionRequest {
     string configuration_set = 4;
     string email_domain = 5;
   }
+  // Compare in the adapter so the registered webhook URL never leaves it.
+  string expected_telegram_webhook_url = 6;
 }
 
 message CheckConnectionResponse {

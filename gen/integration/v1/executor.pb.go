@@ -3737,8 +3737,10 @@ type CheckConnectionRequest struct {
 	//	*CheckConnectionRequest_ConfigurationSet
 	//	*CheckConnectionRequest_EmailDomain
 	EmailInspection isCheckConnectionRequest_EmailInspection `protobuf_oneof:"email_inspection"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Compare in the adapter so the registered webhook URL never leaves it.
+	ExpectedTelegramWebhookUrl string `protobuf:"bytes,6,opt,name=expected_telegram_webhook_url,json=expectedTelegramWebhookUrl,proto3" json:"expected_telegram_webhook_url,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *CheckConnectionRequest) Reset() {
@@ -3813,6 +3815,13 @@ func (x *CheckConnectionRequest) GetEmailDomain() string {
 		if x, ok := x.EmailInspection.(*CheckConnectionRequest_EmailDomain); ok {
 			return x.EmailDomain
 		}
+	}
+	return ""
+}
+
+func (x *CheckConnectionRequest) GetExpectedTelegramWebhookUrl() string {
+	if x != nil {
+		return x.ExpectedTelegramWebhookUrl
 	}
 	return ""
 }
@@ -6525,14 +6534,15 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\treachable\x18\t \x01(\bH\x01R\treachable\x88\x01\x01B\x0f\n" +
 	"\r_unix_secondsB\f\n" +
 	"\n" +
-	"_reachable\"\xe7\x02\n" +
+	"_reachable\"\xaa\x03\n" +
 	"\x16CheckConnectionRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
 	"\x10settings_version\x18\x02 \x01(\rR\x0fsettingsVersion\x12Y\n" +
 	"\vcredentials\x18\x03 \x03(\v27.integration.v1.CheckConnectionRequest.CredentialsEntryR\vcredentials\x12-\n" +
 	"\x11configuration_set\x18\x04 \x01(\tH\x00R\x10configurationSet\x12#\n" +
-	"\femail_domain\x18\x05 \x01(\tH\x00R\vemailDomain\x1a>\n" +
+	"\femail_domain\x18\x05 \x01(\tH\x00R\vemailDomain\x12A\n" +
+	"\x1dexpected_telegram_webhook_url\x18\x06 \x01(\tR\x1aexpectedTelegramWebhookUrl\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x12\n" +

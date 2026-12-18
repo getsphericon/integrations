@@ -106,3 +106,46 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 		})
 	}
 }
+
+func TestTelegramChecksOnlyTheExpectedWebhook(t *testing.T) {
+	const token = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const expected = "https://example.com/our-hook"
+	for _, tc := range []struct {
+		name, result string
+		want         v1.HookState
+	}{
+		{"match", `{"ok":true,"result":{"url":"https://example.com/our-hook"}}`, v1.HookState_HOOK_STATE_VERIFIED},
+		{"other", `{"ok":true,"result":{"url":"https://example.com/other"}}`, v1.HookState_HOOK_STATE_SETUP_REQUIRED},
+		{"missing", `{"ok":true,"result":{"url":""}}`, v1.HookState_HOOK_STATE_SETUP_REQUIRED},
+		{"unknown", `{"ok":false,"error_code":503}`, v1.HookState_HOOK_STATE_UNSPECIFIED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/bot" + token + "/getMe":
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"id":123,"is_bot":true,"username":"fixture_bot"}}`))
+				case "/bot" + token + "/getWebhookInfo":
+					_, _ = w.Write([]byte(tc.result))
+				default:
+					t.Error("unexpected Bot API operation")
+					http.NotFound(w, r)
+				}
+			}))
+			defer fixture.Close()
+			registry := integrations.NewRegistry()
+			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+				t.Fatal(err)
+			}
+			for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+					ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
+					ExpectedTelegramWebhookUrl: expected,
+				})
+				if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetFeatures()) != 1 || report.GetFeatures()[0].GetHookState() != tc.want {
+					t.Fatalf("check returned %v, %v", report, err)
+				}
+			}
+		})
+	}
+}

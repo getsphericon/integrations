@@ -58,11 +58,15 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
+func (a *Adapter) bot(token string) (*telego.Bot, error) {
+	return telego.NewBot(token, telego.WithAPIServer(a.apiURL), telego.WithHTTPClient(a.client), telego.WithDiscardLogger())
+}
+
 func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.TelegramResponse, error) {
 	if !ValidToken(req.GetToken()) {
 		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
 	}
-	bot, err := telego.NewBot(req.GetToken(), telego.WithAPIServer(a.apiURL), telego.WithHTTPClient(a.client), telego.WithDiscardLogger())
+	bot, err := a.bot(req.GetToken())
 	if err != nil {
 		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
 	}
