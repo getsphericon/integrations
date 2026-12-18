@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/vonage"
+	"github.com/getsphericon/integrations/providers/vonage"
 )
 
 func TestManifestDescribesAccountAndSenderSettings(t *testing.T) {

@@ -155,7 +155,7 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if req.GetSettings()["testSend"] == "true" {
 		input.EmailTags = []types.MessageTag{{Name: new("sphericon-origin"), Value: new("test")}}
 	}
-	ctx, span := otel.Tracer("github.com/getsphericon/integrations/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
+	ctx, span := otel.Tracer("github.com/getsphericon/integrations/providers/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 	out, err := client.SendEmail(ctx, input, func(options *sesv2.Options) {
 		options.HTTPClient = tracedSend{client: options.HTTPClient}

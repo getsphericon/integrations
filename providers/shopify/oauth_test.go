@@ -1,4 +1,4 @@
-package integrations_test
+package shopify_test
 
 import (
 	"context"
@@ -14,7 +14,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/shopify"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/shopify"
 )
 
 type oauthTransport func(*http.Request) (*http.Response, error)
@@ -48,7 +49,7 @@ func testShopifyExchange(t *testing.T, mode string) {
 	}
 	var executor integrations.OAuthExecutor = registry
 	if mode == "grpc" {
-		executor = newRemoteFixture(t, registry).(integrations.OAuthExecutor)
+		executor = integrationstest.Remote(t, registry).(integrations.OAuthExecutor)
 	}
 	query := "code=example-code&shop=sample-store.myshopify.com&state=example-state&timestamp=1800000000"
 	mac := hmac.New(sha256.New, []byte("example-app-secret"))

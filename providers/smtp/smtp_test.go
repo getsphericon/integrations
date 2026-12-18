@@ -1,4 +1,4 @@
-package integrations_test
+package smtp_test
 
 import (
 	"bytes"
@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	gosmtp "github.com/emersion/go-smtp"
+
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/smtp"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/smtp"
 )
 
 type smtpSession struct {
@@ -52,7 +54,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			}
 			var executor integrations.Executor = registry
 			if mode == "remote" {
-				executor = newRemoteFixture(t, registry)
+				executor = integrationstest.Remote(t, registry)
 			}
 			host, port, err := net.SplitHostPort(listener.Addr().String())
 			if err != nil {

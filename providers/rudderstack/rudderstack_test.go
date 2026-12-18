@@ -1,15 +1,17 @@
-package integrations_test
+package rudderstack_test
 
 import (
 	"os"
 	"testing"
 	"time"
 
-	"github.com/getsphericon/integrations"
-	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/rudderstack"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/rudderstack"
 )
 
 func TestRudderStackExecutorPreservesRecordedOperations(t *testing.T) {
@@ -41,7 +43,7 @@ func TestRudderStackExecutorPreservesRecordedOperations(t *testing.T) {
 		}},
 	}
 
-	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
+	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 		t.Run(name, func(t *testing.T) {
 			manifests, err := executor.ListProviders(t.Context())
 			if err != nil || len(manifests) != 1 {
@@ -57,7 +59,7 @@ func TestRudderStackExecutorPreservesRecordedOperations(t *testing.T) {
 			normalizer := executor.(integrations.EventSourceNormalizer)
 			for _, test := range tests {
 				t.Run(test.file, func(t *testing.T) {
-					body, err := os.ReadFile("testdata/rudderstack/" + test.file + ".json")
+					body, err := os.ReadFile("testdata/" + test.file + ".json")
 					if err != nil {
 						t.Fatal(err)
 					}

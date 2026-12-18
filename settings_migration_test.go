@@ -6,6 +6,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
 )
 
 type settingsV2 struct{}
@@ -31,7 +32,7 @@ func TestSettingsMigrationInBothExecutors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, executor := range map[string]integrations.Executor{
-		"embedded": registry, "remote": newRemoteFixture(t, registry),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(name, func(t *testing.T) {
 			migrator := executor.(integrations.SettingsMigrator)

@@ -1,0 +1,57 @@
+// Package integrationstest serves a Registry over an in-memory gRPC
+// connection, so a provider's tests run the same calls embedded and remote.
+package integrationstest
+
+import (
+	"context"
+	"net"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+// Remote returns an Executor that reaches registry through a gRPC server
+// stopped when the test ends. SendSMS retries an unavailable connection, as a
+// production client may, so tests can prove the server never replays a send.
+func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.ServerOption) integrations.Executor {
+	t.Helper()
+	listener := bufconn.Listen(1 << 16)
+	server := grpc.NewServer(options...)
+	integrations.RegisterServer(server, registry)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		_ = listener.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+
+	conn, err := grpc.NewClient("passthrough:///fixture",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(`{
+			"methodConfig": [{
+				"name": [{"service": "integration.v1.ExecutorService", "method": "SendSMS"}],
+				"retryPolicy": {
+					"MaxAttempts": 3,
+					"InitialBackoff": "0.001s",
+					"MaxBackoff": "0.001s",
+					"BackoffMultiplier": 1,
+					"RetryableStatusCodes": ["UNAVAILABLE"]
+				}
+			}]
+		}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return integrations.NewRemote(conn)
+}

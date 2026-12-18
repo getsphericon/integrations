@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/plivo"
-	"github.com/getsphericon/integrations/ses"
-	"github.com/getsphericon/integrations/shopify"
-	"github.com/getsphericon/integrations/smtp"
-	"github.com/getsphericon/integrations/telegram"
-	"github.com/getsphericon/integrations/twilio"
-	"github.com/getsphericon/integrations/vonage"
+	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/ses"
+	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/smtp"
+	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/twilio"
+	"github.com/getsphericon/integrations/providers/vonage"
 )
 
 type setupSchema struct {

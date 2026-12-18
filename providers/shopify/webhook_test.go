@@ -1,4 +1,4 @@
-package integrations_test
+package shopify_test
 
 import (
 	"crypto/hmac"
@@ -12,7 +12,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/shopify"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/shopify"
 )
 
 func TestShopifyPaidOrderCallback(t *testing.T) {
@@ -29,7 +30,7 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 			}
 			var executor integrations.CallbackExecutor = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry).(integrations.CallbackExecutor)
+				executor = integrationstest.Remote(t, registry).(integrations.CallbackExecutor)
 			}
 			req := &v1.VerifyCallbackRequest{
 				ProviderId: shopify.ID, Method: http.MethodPost, Body: []byte(original),
@@ -112,7 +113,7 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 			}
 			var executor integrations.OrderSubscriber = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry).(integrations.OrderSubscriber)
+				executor = integrationstest.Remote(t, registry).(integrations.OrderSubscriber)
 			}
 			request := &v1.OrderSubscriptionRequest{
 				ProviderId: shopify.ID, SettingsVersion: 1, Account: "fixture.myshopify.com",

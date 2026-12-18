@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,21 +17,20 @@ import (
 
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/plivo"
-	"github.com/getsphericon/integrations/rudderstack"
-	"github.com/getsphericon/integrations/segment"
-	"github.com/getsphericon/integrations/ses"
-	"github.com/getsphericon/integrations/shopify"
-	"github.com/getsphericon/integrations/smtp"
-	"github.com/getsphericon/integrations/telegram"
-	"github.com/getsphericon/integrations/twilio"
-	"github.com/getsphericon/integrations/vonage"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/rudderstack"
+	"github.com/getsphericon/integrations/providers/segment"
+	"github.com/getsphericon/integrations/providers/ses"
+	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/smtp"
+	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/twilio"
+	"github.com/getsphericon/integrations/providers/vonage"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 )
 
 const acceptedID = "aaaaaaaa-bbbb-4ccc-8ddd-0123456789ab"
@@ -193,7 +191,7 @@ func TestExecutorRedactsProviderErrors(t *testing.T) {
 				executor integrations.Executor
 			}{
 				{"embedded", registry},
-				{"grpc", newRemoteFixture(t, registry)},
+				{"grpc", integrationstest.Remote(t, registry)},
 			} {
 				t.Run(mode.name, func(t *testing.T) {
 					req := testRequest()
@@ -297,7 +295,7 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 		}
 		return response, err
 	})
-	remote := newRemoteFixture(t, registry, registryServer)
+	remote := integrationstest.Remote(t, registry, registryServer)
 	response, err := remote.SendSMS(ctx, testRequest())
 	if response != nil || status.Code(err) != codes.Unavailable {
 		t.Fatalf("expected unknown acceptance after lost RPC response, got %v, %v", response, err)
@@ -330,49 +328,9 @@ func withExecutors(t *testing.T, handler http.Handler, check func(*testing.T, in
 				return
 			}
 
-			check(t, newRemoteFixture(t, registry))
+			check(t, integrationstest.Remote(t, registry))
 		})
 	}
-}
-
-func newRemoteFixture(t *testing.T, registry *integrations.Registry, options ...grpc.ServerOption) integrations.Executor {
-	t.Helper()
-	listener := bufconn.Listen(1 << 16)
-	server := grpc.NewServer(options...)
-	integrations.RegisterServer(server, registry)
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	t.Cleanup(func() {
-		server.Stop()
-		_ = listener.Close()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	})
-
-	conn, err := grpc.NewClient("passthrough:///fixture",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return listener.DialContext(ctx)
-		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultServiceConfig(`{
-			"methodConfig": [{
-				"name": [{"service": "integration.v1.ExecutorService", "method": "SendSMS"}],
-				"retryPolicy": {
-					"MaxAttempts": 3,
-					"InitialBackoff": "0.001s",
-					"MaxBackoff": "0.001s",
-					"BackoffMultiplier": 1,
-					"RetryableStatusCodes": ["UNAVAILABLE"]
-				}
-			}]
-		}`),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return integrations.NewRemote(conn)
 }
 
 func TestBundledProviderLogos(t *testing.T) {

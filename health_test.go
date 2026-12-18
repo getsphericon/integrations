@@ -10,7 +10,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/vonage"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/vonage"
 )
 
 func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.T) {
@@ -40,7 +41,7 @@ func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.
 		t.Run(mode, func(t *testing.T) {
 			var executor integrations.ConnectionChecker = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry).(integrations.ConnectionChecker)
+				executor = integrationstest.Remote(t, registry).(integrations.ConnectionChecker)
 			}
 			result, err := executor.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
 				ProviderId: vonage.ID, SettingsVersion: 1,
@@ -79,7 +80,7 @@ func TestConnectionCheckSeparatesRevokedCredentialsFromDeniedPermission(t *testi
 			if err := registry.Register(vonage.New(&http.Client{Transport: healthTransport{target: fixtureURL}}, "")); err != nil {
 				t.Fatal(err)
 			}
-			checker := newRemoteFixture(t, registry).(integrations.ConnectionChecker)
+			checker := integrationstest.Remote(t, registry).(integrations.ConnectionChecker)
 			report, err := checker.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
 				ProviderId: vonage.ID, SettingsVersion: 1,
 				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},

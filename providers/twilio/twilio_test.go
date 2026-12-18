@@ -1,4 +1,4 @@
-package integrations_test
+package twilio_test
 
 import (
 	"fmt"
@@ -10,7 +10,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/twilio"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/twilio"
 )
 
 var twilioAccount = "AC" + strings.Repeat("01234567", 4)
@@ -37,7 +38,7 @@ func TestTwilioSendsThroughMessagingService(t *testing.T) {
 	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
 				ProviderId: "twilio", SettingsVersion: 1,
@@ -66,7 +67,7 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 	for k, v := range values {
 		form.Set(k, v)
 	}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			verify := executor.(integrations.CallbackExecutor)
 			request := &v1.VerifyCallbackRequest{
@@ -114,7 +115,7 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			setup := executor.(integrations.SMSCallbackConfigurer)
 			response, err := setup.ConfigureSMSCallback(t.Context(), &v1.ConfigureSMSCallbackRequest{

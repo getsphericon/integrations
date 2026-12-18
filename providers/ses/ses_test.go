@@ -1,4 +1,4 @@
-package integrations_test
+package ses_test
 
 import (
 	"bytes"
@@ -10,7 +10,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/ses"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/ses"
 )
 
 func TestSESRawEmail(t *testing.T) {
@@ -34,7 +35,7 @@ func TestSESRawEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.EmailExecutor{
-		"embedded": registry, "remote": newRemoteFixture(t, registry).(integrations.EmailExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.EmailExecutor),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
@@ -61,7 +62,7 @@ func TestSESReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.CallbackExecutor{
-		"embedded": registry, "remote": newRemoteFixture(t, registry).(integrations.CallbackExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			request := &v1.VerifyCallbackRequest{
@@ -104,7 +105,7 @@ func TestSESPeriodicSendQuotaManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.Executor{
-		"embedded": registry, "remote": newRemoteFixture(t, registry),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			manifests, err := executor.ListProviders(t.Context())

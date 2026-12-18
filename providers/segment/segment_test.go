@@ -1,4 +1,4 @@
-package integrations_test
+package segment_test
 
 import (
 	"context"
@@ -6,20 +6,20 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/getsphericon/integrations"
-	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/rudderstack"
-	"github.com/getsphericon/integrations/segment"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/segment"
 )
 
 func TestSegmentExecutorNormalizesTrack(t *testing.T) {
@@ -27,9 +27,9 @@ func TestSegmentExecutorNormalizesTrack(t *testing.T) {
 	if err := registry.Register(segment.New()); err != nil {
 		t.Fatal(err)
 	}
-	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
+	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile("testdata/segment/track_server.json")
+			body, err := os.ReadFile("testdata/track_server.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 	if err := registry.Register(segment.New()); err != nil {
 		t.Fatal(err)
 	}
-	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
+	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 		t.Run(name, func(t *testing.T) {
 			manifests, err := executor.ListProviders(t.Context())
 			if err != nil || len(manifests) != 1 {
@@ -137,7 +137,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 			normalizer := executor.(integrations.EventSourceNormalizer)
 			for _, test := range tests {
 				t.Run(test.file, func(t *testing.T) {
-					body, err := os.ReadFile("testdata/segment/" + test.file + ".json")
+					body, err := os.ReadFile("testdata/" + test.file + ".json")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -160,74 +160,13 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 	}
 }
 
-func TestBatchExecutorContract(t *testing.T) {
-	registry := integrations.NewRegistry()
-	if err := registry.Register(segment.New()); err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.Register(rudderstack.New()); err != nil {
-		t.Fatal(err)
-	}
-	identify := &v1.EventSourceResult{
-		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: "identify", UserId: "u",
-		Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{}},
-	}
-	bad := &v1.EventSourceResult{
-		Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: "the message is not a JSON object"}},
-	}
-	track := &v1.EventSourceResult{
-		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: "track", UserId: "u",
-		Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: "Finished", PropertiesJson: []byte(`{"id":9007199254740993}`)}},
-	}
-	for name, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
-		for _, provider := range []string{segment.ID, rudderstack.ID} {
-			t.Run(name+"/"+provider, func(t *testing.T) {
-				normalize := func(body string) *v1.NormalizeEventSourceResponse {
-					t.Helper()
-					res, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
-						ProviderId: provider, SettingsVersion: 1, Body: []byte(body),
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					return res
-				}
-				got := normalize(`{"batch":[{"type":"identify","messageId":"identify","userId":"u"},null,{"type":"track","messageId":"track","userId":"u","event":"Finished","properties":{"id":9007199254740993}}]}`)
-				want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{identify, bad, track}}
-				if !proto.Equal(want, got) {
-					t.Fatalf("normalized batch differs from expectation: %v", got)
-				}
-				entry := `{"type":"identify","messageId":"identify","userId":"u"}`
-				atLimit := normalize(`{"batch":[` + strings.Repeat(entry+",", 99) + entry + `]}`)
-				wantAtLimit := &v1.NormalizeEventSourceResponse{}
-				for range 100 {
-					wantAtLimit.Results = append(wantAtLimit.Results, identify)
-				}
-				if !proto.Equal(wantAtLimit, atLimit) {
-					t.Fatal("100 items should all normalize")
-				}
-				overLimit := normalize(`{"batch":[` + strings.Repeat(entry+",", 100) + entry + `]}`)
-				wantRefused := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{{
-					Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
-						Reason: "batch exceeds the limit of 100 messages", InvalidBody: true,
-					}},
-				}}}
-				if !proto.Equal(wantRefused, overLimit) {
-					t.Fatalf("oversized batch should yield one envelope refusal: %v", overLimit)
-				}
-
-			})
-		}
-	}
-}
-
 func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testing.T) {
 	registry := integrations.NewRegistry()
 	if err := registry.Register(segment.New()); err != nil {
 		t.Fatal(err)
 	}
 	request := &v1.NormalizeEventSourceRequest{ProviderId: segment.ID, SettingsVersion: 1, Body: []byte(`{"private-field":`)}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": newRemoteFixture(t, registry)} {
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			res, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), request)
 			if err != nil || len(res.GetResults()) != 1 {
@@ -256,7 +195,7 @@ func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testi
 
 // Every delivery yields a bounded sequence of operations or refusals.
 func FuzzSegmentExecutorNormalization(f *testing.F) {
-	files, err := filepath.Glob("testdata/segment/*.json")
+	files, err := filepath.Glob("testdata/*.json")
 	if err != nil || len(files) == 0 {
 		f.Fatalf("could not find recorded Segment fixtures: %v", err)
 	}

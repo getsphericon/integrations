@@ -8,6 +8,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
 )
 
 type resourceFixture struct{}
@@ -43,7 +44,7 @@ func TestListOptionsUsesAccountDependenciesSearchAndPageAcrossExecutors(t *testi
 	for _, executor := range []struct {
 		mode string
 		exec integrations.Executor
-	}{{"embedded", registry}, {"grpc", newRemoteFixture(t, registry)}} {
+	}{{"embedded", registry}, {"grpc", integrationstest.Remote(t, registry)}} {
 		t.Run(executor.mode, func(t *testing.T) {
 			lister := executor.exec.(integrations.OptionLister)
 			req := &integrationv1.ListOptionsRequest{ProviderId: "example", SettingsVersion: 1, Source: "senders",

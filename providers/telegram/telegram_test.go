@@ -1,4 +1,4 @@
-package integrations_test
+package telegram_test
 
 import (
 	"context"
@@ -9,7 +9,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/telegram"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/telegram"
 )
 
 func TestTelegramIdentifiesBot(t *testing.T) {
@@ -32,7 +33,7 @@ func TestTelegramIdentifiesBot(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry)
+				executor = integrationstest.Remote(t, registry)
 			}
 			out, err := executor.(integrations.TelegramExecutor).Telegram(context.Background(), &v1.TelegramRequest{
 				Token: token, Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
@@ -71,7 +72,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 			}
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry)
+				executor = integrationstest.Remote(t, registry)
 			}
 			ops := executor.(integrations.TelegramExecutor)
 			released, err := ops.Telegram(t.Context(), &v1.TelegramRequest{

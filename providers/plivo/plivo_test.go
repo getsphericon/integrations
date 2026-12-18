@@ -1,4 +1,4 @@
-package integrations_test
+package plivo_test
 
 import (
 	"encoding/json"
@@ -9,7 +9,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/plivo"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/plivo"
 )
 
 const (
@@ -56,7 +57,7 @@ func TestPlivoSendContract(t *testing.T) {
 			if err := registry.Register(plivo.New(fixture.Client(), fixture.URL)); err != nil {
 				t.Fatal(err)
 			}
-			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 				t.Run(mode, func(t *testing.T) {
 					response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
 						ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),
@@ -77,7 +78,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 	if err := registry.Register(plivo.New(nil, "")); err != nil {
 		t.Fatal(err)
 	}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			verify := executor.(integrations.CallbackExecutor)
 			req := &v1.VerifyCallbackRequest{
@@ -132,7 +133,7 @@ func TestPlivoChecksAccountWithoutSending(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": newRemoteFixture(t, registry)} {
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),

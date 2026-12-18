@@ -13,7 +13,7 @@ and sends.
 import (
     "github.com/getsphericon/integrations"
     integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-    "github.com/getsphericon/integrations/vonage"
+    "github.com/getsphericon/integrations/providers/vonage"
 )
 
 registry := integrations.NewRegistry()
@@ -104,7 +104,7 @@ the app and the executor upgrade together. CI lints the schema with Buf.
 other channels. Its SMS path uses the real endpoint and the account may be charged. To send
 one real test SMS to a number you control, set `VONAGE_API_KEY`, `VONAGE_API_SECRET`,
 `VONAGE_SMS_FROM` and `VONAGE_SMS_TO`, then explicitly run
-`go test -tags live . -run '^TestLiveVonageSMS$' -count=1`. [Vonage Messages API Sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
+`go test -tags live ./providers/vonage -run '^TestLiveVonageSMS$' -count=1`. [Vonage Messages API Sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
 
 Licensed under the [Elastic License 2.0](LICENSE).
 

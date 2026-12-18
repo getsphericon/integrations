@@ -1,4 +1,4 @@
-package integrations_test
+package shopify_test
 
 import (
 	"encoding/json"
@@ -9,7 +9,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/shopify"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/shopify"
 )
 
 func TestShopifyOrderPage(t *testing.T) {
@@ -37,7 +38,7 @@ func TestShopifyOrderPage(t *testing.T) {
 			}
 			var executor integrations.OrderReader = registry
 			if mode == "grpc" {
-				executor = newRemoteFixture(t, registry).(integrations.OrderReader)
+				executor = integrationstest.Remote(t, registry).(integrations.OrderReader)
 			}
 			page, err := executor.ListOrders(t.Context(), &v1.ListOrdersRequest{
 				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Account: "sample-store.myshopify.com",

@@ -1,4 +1,4 @@
-package integrations_test
+package smtp_test
 
 import (
 	"crypto/hmac"
@@ -12,7 +12,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/smtp"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/smtp"
 )
 
 func TestSMTPProviderFeedback(t *testing.T) {
@@ -30,7 +31,7 @@ func TestSMTPProviderFeedback(t *testing.T) {
 	_, _ = sign.Write([]byte("1730000000token"))
 	mailgunBody := fmt.Sprintf(`{"signature":{"timestamp":"1730000000","token":"token","signature":"%x"},"event-data":{"event":"failed","severity":"permanent","id":"mailgun-event","recipient":"Member@example.com","message":{"headers":{"message-id":"sent@example.com"}}}}`, sign.Sum(nil))
 	for mode, executor := range map[string]integrations.CallbackExecutor{
-		"embedded": registry, "remote": newRemoteFixture(t, registry).(integrations.CallbackExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			for _, scenario := range []struct {
