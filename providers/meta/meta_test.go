@@ -322,7 +322,7 @@ func TestNormalizesDeliveryStatuses(t *testing.T) {
 			kind                              v1.FailureKind
 		}
 		var got []notice
-		for _, n := range response.GetNotices() {
+		for _, n := range response.GetWhatsapp().GetNotices() {
 			got = append(got, notice{n.GetEventId(), n.GetMessageId(), n.GetDestination(), n.GetCode(), n.GetStatus(), n.GetFailureKind()})
 		}
 		want := []notice{
@@ -331,7 +331,7 @@ func TestNormalizesDeliveryStatuses(t *testing.T) {
 			{"wamid.B:failed", "wamid.B", "+12025550102", "131050", v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, v1.FailureKind_FAILURE_KIND_OPTED_OUT},
 			{"wamid.C:failed", "wamid.C", "", "777", v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 		}
-		if fmt.Sprint(got) != fmt.Sprint(want) || len(response.GetWhatsappUpdates()) != 0 {
+		if fmt.Sprint(got) != fmt.Sprint(want) || len(response.GetWhatsapp().GetUpdates()) != 0 {
 			t.Fatalf("want %v, got %v", want, got)
 		}
 	})
@@ -344,7 +344,7 @@ func TestNormalizesInboundMessages(t *testing.T) {
 			{"from":"12025550101","id":"wamid.IN2","timestamp":"1700000001","type":"button","button":{"payload":"unsubscribe","text":"Stop promotions"},"context":{"id":"wamid.OUT"}},
 			{"from_user_id":"US.13491208655302741918","id":"wamid.IN3","timestamp":"1700000002","type":"text","text":{"body":"hello"}},
 			{"from":"12025550101","id":"wamid.IN4","timestamp":"1700000003","type":"image","image":{"id":"1"}}]}`))
-		updates := response.GetWhatsappUpdates()
+		updates := response.GetWhatsapp().GetUpdates()
 		if len(updates) != 3 {
 			t.Fatalf("want 3 updates, got %v", updates)
 		}
@@ -369,7 +369,7 @@ func TestNormalizesMarketingPreferences(t *testing.T) {
 			{"wa_id":"12025550101","user_id":"US.1","category":"marketing_messages","value":"resume","timestamp":1700000100},
 			{"user_id":"US.2","category":"marketing_messages","value":"stop","timestamp":1700000200},
 			{"wa_id":"12025550103","category":"something_else","value":"stop","timestamp":1700000300}]}`)
-		updates := webhook(t, executor, body).GetWhatsappUpdates()
+		updates := webhook(t, executor, body).GetWhatsapp().GetUpdates()
 		if len(updates) != 3 {
 			t.Fatalf("want 3 updates, got %v", updates)
 		}
@@ -381,7 +381,7 @@ func TestNormalizesMarketingPreferences(t *testing.T) {
 		if updates[0].GetEventId() == updates[1].GetEventId() || updates[0].GetEventId() == "" {
 			t.Errorf("distinct changes must have distinct event ids: %v", updates)
 		}
-		again := webhook(t, executor, body).GetWhatsappUpdates()
+		again := webhook(t, executor, body).GetWhatsapp().GetUpdates()
 		for i := range updates {
 			if again[i].GetEventId() != updates[i].GetEventId() {
 				t.Errorf("a retry changed event id %q to %q", updates[i].GetEventId(), again[i].GetEventId())
@@ -398,7 +398,7 @@ func TestIgnoresUnknownWebhookContent(t *testing.T) {
 			`{"object":"page","entry":[]}`,
 		} {
 			response := webhook(t, executor, body)
-			if len(response.GetNotices())+len(response.GetWhatsappUpdates()) != 0 {
+			if response.GetResult() != nil {
 				t.Errorf("unexpected facts from %s: %v", body, response)
 			}
 		}
@@ -468,4 +468,16 @@ func TestManifestDeclaresTheChannel(t *testing.T) {
 	if len(manifest.GetRequiredCapabilities()) != 1 || manifest.GetRequiredCapabilities()[0] != v1.Capability_CAPABILITY_WHATSAPP_SEND {
 		t.Errorf("unexpected required capabilities %v", manifest.GetRequiredCapabilities())
 	}
+}
+
+func TestOneWebhookCarriesNoticesAndUpdatesInOneCase(t *testing.T) {
+	each(t, http.NotFoundHandler(), func(t *testing.T, executor integrations.Executor) {
+		response := webhook(t, executor, change("messages", `{
+			"statuses":[{"id":"wamid.A","status":"delivered","timestamp":"1700000001","recipient_id":"12025550101"}],
+			"messages":[{"from":"12025550101","id":"wamid.IN1","timestamp":"1700000000","type":"text","text":{"body":"hi"}}]}`))
+		events, ok := response.GetResult().(*v1.VerifyCallbackResponse_Whatsapp)
+		if !ok || len(events.Whatsapp.GetNotices()) != 1 || len(events.Whatsapp.GetUpdates()) != 1 || response.GetChallenge() != nil {
+			t.Fatalf("want one whatsapp case with a notice and an update, got %v", response)
+		}
+	})
 }

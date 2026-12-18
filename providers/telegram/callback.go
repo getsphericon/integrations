@@ -48,12 +48,16 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 	if err != nil {
 		return reply, nil
 	}
+	var facts []*v1.TelegramUpdate
 	for _, normalize := range []func(string, object) (*v1.TelegramUpdate, bool){message, button, membership} {
 		if fact, ok := normalize(id, update); ok {
-			reply.TelegramUpdates = append(reply.TelegramUpdates, fact)
+			facts = append(facts, fact)
 		}
 	}
 	reply.Outcome = v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED
+	if len(facts) != 0 {
+		reply.Result = &v1.VerifyCallbackResponse_TelegramUpdates{TelegramUpdates: &v1.TelegramUpdates{Updates: facts}}
+	}
 	return reply, nil
 }
 

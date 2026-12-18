@@ -72,7 +72,7 @@ func verifiedFeedback(notice *v1.DeliveryNotice) *v1.VerifyCallbackResponse {
 		notice.Destination = strings.ToLower(strings.TrimSpace(notice.Destination))
 		reason := []rune(strings.TrimSpace(notice.GetEmail().GetReason()))
 		notice.Email.Reason = string(reason[:min(len(reason), 500)])
-		out.Notices = []*v1.DeliveryNotice{notice}
+		out.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{notice}}}
 	}
 	return out
 }

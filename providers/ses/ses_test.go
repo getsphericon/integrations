@@ -81,10 +81,10 @@ func TestSESReports(t *testing.T) {
 			} {
 				request.Body = []byte(`{"id":"evt","detail":{"mail":{"source":"hi@example.com","messageId":"msg"},` + scenario.event + `}}`)
 				out, err := executor.VerifyCallback(t.Context(), request)
-				if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(out.GetNotices()) != 1 {
+				if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(out.GetNotices().GetNotices()) != 1 {
 					t.Fatalf("verification failed: %v %v", out, err)
 				}
-				n := out.GetNotices()[0]
+				n := out.GetNotices().GetNotices()[0]
 				if n.GetEventId() != "evt" || n.GetMessageId() != "msg" || n.GetDestination() != "member@example.com" ||
 					n.GetStatus() != scenario.status || n.GetEmail().GetHardBounce() != scenario.hard {
 					t.Fatalf("wrong notice: %v", n)
@@ -92,7 +92,7 @@ func TestSESReports(t *testing.T) {
 			}
 			request.Headers = nil
 			out, err := executor.VerifyCallback(t.Context(), request)
-			if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(out.GetNotices()) != 0 {
+			if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(out.GetNotices().GetNotices()) != 0 {
 				t.Fatalf("unauthenticated report reached the app: %v %v", out, err)
 			}
 		})

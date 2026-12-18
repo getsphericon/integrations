@@ -61,7 +61,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	notice.MessageId = id
 	notice.EventId = id + "/" + status
 	notice.Destination = "+" + strings.TrimPrefix(destination, "+")
-	response.Notices = []*v1.DeliveryNotice{notice}
+	response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{notice}}}
 	return response, nil
 }
 

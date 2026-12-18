@@ -78,14 +78,15 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 				Headers:     []*v1.CallbackHeader{{Name: "X-Twilio-Signature", Values: [][]byte{[]byte("0G8hXyjRTl4VmNBPw6fa1z/Cubw=")}}},
 			}
 			response, err := verify.VerifyCallback(t.Context(), request)
-			updates := response.GetSmsUpdates()
+			updates := response.GetSmsUpdates().GetUpdates()
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(updates) != 1 ||
-				updates[0].GetDestination() != "+12025550101" || updates[0].GetText() != "STOP" {
+				updates[0].GetDestination() != "+12025550101" || updates[0].GetText() != "STOP" ||
+				response.GetSmsUpdates() == nil || string(response.GetAcknowledgement().GetBody()) != "<Response/>" {
 				t.Fatalf("want normalized reply, got %v, %v", response, err)
 			}
 			request.Url = "https://example.com/hooks/rotated-key"
 			response, err = verify.VerifyCallback(t.Context(), request)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetSmsUpdates()) != 0 {
+			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetSmsUpdates().GetUpdates()) != 0 {
 				t.Fatalf("want rejection after changing the URL, got %v, %v", response, err)
 			}
 		})

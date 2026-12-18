@@ -54,11 +54,11 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *integrationv1.VerifyC
 	if !messageID.MatchString(event.MessageID) {
 		return &integrationv1.VerifyCallbackResponse{Outcome: integrationv1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED}, nil
 	}
-	response.Notices = []*integrationv1.DeliveryNotice{{
+	response.Result = &integrationv1.VerifyCallbackResponse_Notices{Notices: &integrationv1.DeliveryNotices{Notices: []*integrationv1.DeliveryNotice{{
 		EventId:   event.MessageID + ":" + event.Status,
 		MessageId: event.MessageID,
 		Status:    status,
-	}}
+	}}}}
 	return response, nil
 }
 

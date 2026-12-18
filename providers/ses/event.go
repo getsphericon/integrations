@@ -128,7 +128,11 @@ func readEvent(eventID string, raw []byte) (*v1.VerifyCallbackResponse, error) {
 	if err := e.collect(base, add, b); err != nil {
 		return nil, err
 	}
-	return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, Notices: b.notices}, nil
+	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
+	if len(b.notices) != 0 {
+		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: b.notices}}
+	}
+	return response, nil
 }
 
 func deref(s *string) string {

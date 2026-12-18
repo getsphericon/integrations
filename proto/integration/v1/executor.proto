@@ -345,18 +345,44 @@ message CallbackHeader {
 
 message VerifyCallbackResponse {
   CallbackOutcome outcome = 1;
-  repeated DeliveryNotice notices = 2;
-  // A byte-for-byte response to a verification challenge.
-  // Mutually exclusive with normalized facts.
-  CallbackChallenge challenge = 3;
-  repeated TelegramUpdate telegram_updates = 4;
-  repeated SMSUpdate sms_updates = 5;
-  // An acknowledgement returned after normalized facts are durably accepted.
+  // What the verified callback carries. At most one case is set, and none when the outcome is
+  // not VERIFIED or the callback holds nothing to act on.
+  oneof result {
+    DeliveryNotices notices = 2;
+    // A byte-for-byte response to a verification challenge.
+    CallbackChallenge challenge = 3;
+    TelegramUpdates telegram_updates = 4;
+    SMSUpdates sms_updates = 5;
+    // A verified provider subscription confirmation URL. The caller validates it before fetching.
+    string confirmation_url = 7;
+    Orders orders = 8;
+    // Delivery notices and inbound updates from one WhatsApp webhook, which can carry both.
+    WhatsAppEvents whatsapp = 9;
+  }
+  // The response the provider expects once the normalized facts of the result are durably
+  // accepted. It accompanies a result instead of replacing it, so it is not part of the oneof.
   CallbackChallenge acknowledgement = 6;
-  // A verified provider subscription confirmation URL. The caller validates it before fetching.
-  string confirmation_url = 7;
-  repeated Order orders = 8;
-  repeated WhatsAppUpdate whatsapp_updates = 9;
+}
+
+message DeliveryNotices {
+  repeated DeliveryNotice notices = 1;
+}
+
+message TelegramUpdates {
+  repeated TelegramUpdate updates = 1;
+}
+
+message SMSUpdates {
+  repeated SMSUpdate updates = 1;
+}
+
+message Orders {
+  repeated Order orders = 1;
+}
+
+message WhatsAppEvents {
+  repeated DeliveryNotice notices = 1;
+  repeated WhatsAppUpdate updates = 2;
 }
 
 enum CallbackOutcome {
