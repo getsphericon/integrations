@@ -1,0 +1,31 @@
+[tools]
+buf = "1.76.0"
+go = "1.27.5"
+golangci-lint = "2"
+hk = "2.17.0"
+"github:mokevnin/heavy" = "0.1.2"
+
+[hooks]
+postinstall = "hk install --mise"
+
+[tasks.gen]
+description = "Regenerate gen/ from proto/ (protoc plugins are the tool directives in go.mod)"
+run = "heavy -- buf generate proto"
+
+[tasks.lint]
+description = "golangci-lint over the module"
+run = "heavy -- golangci-lint run ./..."
+
+[tasks.test]
+description = "go test"
+run = "heavy -- go test ./..."
+
+[tasks.check]
+description = "go vet (compiles the tests), golangci-lint, buf lint and a check that gen/ matches proto/"
+run = [
+  "heavy -- go vet ./...",
+  "mise run lint",
+  "buf lint proto",
+  "mise run gen",
+  "git diff --exit-code gen/",
+]

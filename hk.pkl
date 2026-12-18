@@ -1,0 +1,25 @@
+amends "package://github.com/jdx/hk/releases/download/v2.17.0/hk@2.17.0#/Config.pkl"
+
+// Local git hooks. A hook runs what is fast on the staged files. The module's own checks
+// (golangci-lint, the gen/ drift check, go test) are `mise run check` and `mise run test`, and
+// CI runs them too.
+local linters = new Mapping {
+    // `go vet` compiles the test files too, which `go build ./...` skips: a commit whose tests
+    // do not compile never reaches CI.
+    ["go_vet"] {
+        glob = List("**/*.go", "go.mod", "go.sum")
+        check = "heavy -- go vet ./..."
+        exclusive = true
+    }
+    ["golangci_lint"] {
+        glob = List("**/*.go")
+        check = "heavy -- golangci-lint run --allow-serial-runners ./..."
+        exclusive = true
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        steps = linters
+    }
+}
