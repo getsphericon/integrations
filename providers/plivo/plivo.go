@@ -86,7 +86,10 @@ func (a *Adapter) request(ctx context.Context, credentials map[string]string, me
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// The body is read-only; a failed Close loses nothing.
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode >= http.StatusBadRequest {
 		return resp.StatusCode, nil
 	}

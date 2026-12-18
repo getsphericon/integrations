@@ -25,7 +25,9 @@ func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		fmt.Fprint(w, `{"value":12.34,"autoReload":false}`)
+		if _, err := fmt.Fprint(w, `{"value":12.34,"autoReload":false}`); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	t.Cleanup(fixture.Close)
 	fixtureURL, err := url.Parse(fixture.URL)

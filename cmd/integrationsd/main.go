@@ -132,7 +132,10 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	defer listener.Close()
+	defer func() {
+		// Serve closes the listener on shutdown; a second Close has nothing left to report.
+		_ = listener.Close()
+	}()
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)

@@ -114,7 +114,10 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	if err != nil {
 		return transportFailure(ctx)
 	}
-	defer response.Body.Close()
+	defer func() {
+		// The body is read-only; a failed Close loses nothing.
+		_ = response.Body.Close()
+	}()
 	if response.StatusCode != http.StatusAccepted {
 		return classifyStatus(response.StatusCode), nil
 	}

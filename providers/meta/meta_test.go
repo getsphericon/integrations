@@ -83,7 +83,9 @@ func TestSendsTemplatesToTheRightEndpoint(t *testing.T) {
 					return
 				}
 				w.WriteHeader(http.StatusOK)
-				fmt.Fprint(w, `{"messaging_product":"whatsapp","contacts":[{"input":"12025550101","wa_id":"12025550101"}],"messages":[{"id":"wamid.ACCEPTED"}]}`)
+				if _, err := fmt.Fprint(w, `{"messaging_product":"whatsapp","contacts":[{"input":"12025550101","wa_id":"12025550101"}],"messages":[{"id":"wamid.ACCEPTED"}]}`); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}), func(t *testing.T, executor integrations.Executor) {
 				response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), sendRequest(tc.category))
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "wamid.ACCEPTED" {
@@ -102,7 +104,9 @@ func TestSendsTextHeaderAndOmitsEmptyComponents(t *testing.T) {
 		if string(body) != want {
 			t.Errorf("unexpected body %s", body)
 		}
-		fmt.Fprint(w, `{"messages":[{"id":"wamid.X"}]}`)
+		if _, err := fmt.Fprint(w, `{"messages":[{"id":"wamid.X"}]}`); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}), func(t *testing.T, executor integrations.Executor) {
 		request := &v1.SendWhatsAppRequest{
 			ProviderId: "meta", SettingsVersion: 1, Credentials: credentials, To: "+12025550101",
@@ -155,7 +159,9 @@ func TestSendClassifiesProviderErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, strings.Replace(tc.body, `{"code"`, `{"message":"leaks `+token+` and the recipient","code"`, 1))
+				if _, err := fmt.Fprint(w, strings.Replace(tc.body, `{"code"`, `{"message":"leaks `+token+` and the recipient","code"`, 1)); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}), func(t *testing.T, executor integrations.Executor) {
 				response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(),
 					sendRequest(v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY))
@@ -427,7 +433,9 @@ func TestChecksTheConnection(t *testing.T) {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 				}
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, tc.body)
+				if _, err := fmt.Fprint(w, tc.body); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}), func(t *testing.T, executor integrations.Executor) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "meta", SettingsVersion: 1, Credentials: credentials,

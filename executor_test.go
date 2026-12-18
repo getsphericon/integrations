@@ -48,7 +48,9 @@ func TestExecutorAcceptsSMS(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
-		fmt.Fprintf(w, `{"message_uuid":%q}`, acceptedID)
+		if _, err := fmt.Fprintf(w, `{"message_uuid":%q}`, acceptedID); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}), func(t *testing.T, executor integrations.Executor) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
@@ -91,7 +93,9 @@ func TestExecutorClassifiesProviderOutcomes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			withExecutors(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, tc.body)
+				if _, err := fmt.Fprint(w, tc.body); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}), func(t *testing.T, executor integrations.Executor) {
 				response, err := executor.SendSMS(t.Context(), testRequest())
 				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
@@ -229,7 +233,9 @@ func TestExecutorDoesNotReplayWhenProviderResponseIsLost(t *testing.T) {
 		attempts.Add(1)
 		w.Header().Set("Content-Length", "100")
 		w.WriteHeader(http.StatusAccepted)
-		fmt.Fprint(w, `{"message_uuid":`)
+		if _, err := fmt.Fprint(w, `{"message_uuid":`); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}), func(t *testing.T, executor integrations.Executor) {
 		before := attempts.Load()
 		response, err := executor.SendSMS(t.Context(), testRequest())
@@ -278,7 +284,9 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
 		w.WriteHeader(http.StatusAccepted)
-		fmt.Fprintf(w, `{"message_uuid":%q}`, acceptedID)
+		if _, err := fmt.Fprintf(w, `{"message_uuid":%q}`, acceptedID); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	t.Cleanup(provider.Close)
 	registry := integrations.NewRegistry()

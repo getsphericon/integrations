@@ -38,7 +38,9 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
-		fmt.Fprintf(w, `{"message_uuid":%q}`, messageID)
+		if _, err := fmt.Fprintf(w, `{"message_uuid":%q}`, messageID); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	defer provider.Close()
 

@@ -31,7 +31,9 @@ func TestTwilioSendsThroughMessagingService(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		fmt.Fprintf(w, `{"sid":%q}`, twilioMessage)
+		if _, err := fmt.Fprintf(w, `{"sid":%q}`, twilioMessage); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	defer fixture.Close()
 	registry := integrations.NewRegistry()
@@ -109,7 +111,9 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		fmt.Fprintf(w, `{"sid":%q}`, twilioService)
+		if _, err := fmt.Fprintf(w, `{"sid":%q}`, twilioService); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	defer fixture.Close()
 	registry := integrations.NewRegistry()

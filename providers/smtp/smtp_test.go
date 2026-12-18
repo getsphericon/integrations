@@ -2,6 +2,7 @@ package smtp_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -46,7 +47,9 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			go func() { done <- relay.Serve(listener) }()
 			t.Cleanup(func() {
 				_ = relay.Close()
-				<-done
+				if err := <-done; err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
+					t.Errorf("relay: %v", err)
+				}
 			})
 			registry := integrations.NewRegistry()
 			if err := registry.Register(smtp.New(smtp.Connection{}, true)); err != nil {

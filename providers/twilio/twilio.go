@@ -103,7 +103,10 @@ func (a *Adapter) call(ctx context.Context, auth authorization, method, endpoint
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// The body is read-only; a failed Close loses nothing.
+		_ = resp.Body.Close()
+	}()
 	const limit = 512 << 10
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(body) > limit {

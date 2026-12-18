@@ -38,7 +38,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.Chec
 	if err != nil {
 		return report, ctx.Err()
 	}
-	defer res.Body.Close()
+	defer func() {
+		// The body is read-only; a failed Close loses nothing.
+		_ = res.Body.Close()
+	}()
 
 	switch res.StatusCode {
 	case http.StatusUnauthorized:

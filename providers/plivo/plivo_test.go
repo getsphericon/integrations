@@ -50,7 +50,9 @@ func TestPlivoSendContract(t *testing.T) {
 					t.Error("unexpected Plivo send request")
 				}
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, tc.body)
+				if _, err := fmt.Fprint(w, tc.body); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}))
 			defer fixture.Close()
 			registry := integrations.NewRegistry()
@@ -125,7 +127,9 @@ func TestPlivoChecksAccountWithoutSending(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		fmt.Fprintf(w, `{"auth_id":%q}`, plivoAccount)
+		if _, err := fmt.Fprintf(w, `{"auth_id":%q}`, plivoAccount); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	defer fixture.Close()
 	registry := integrations.NewRegistry()
