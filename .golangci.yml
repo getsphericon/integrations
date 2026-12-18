@@ -1,0 +1,5 @@
+version: '2'
+run:
+  # A second run (an editor's, another agent's) waits for the lock instead of exiting with
+  # "parallel golangci-lint is running".
+  allow-serial-runners: true
