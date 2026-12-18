@@ -45,17 +45,17 @@ func TestSMTPProviderFeedback(t *testing.T) {
 				t.Run(scenario.request.ProviderId, func(t *testing.T) {
 					for range 2 {
 						reply, err := executor.VerifyCallback(t.Context(), scenario.request)
-						if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(reply.GetNotices()) != 1 {
+						if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(reply.GetNotices().GetNotices()) != 1 {
 							t.Fatalf("verify: %v %v", reply, err)
 						}
-						notice := reply.GetNotices()[0]
+						notice := reply.GetNotices().GetNotices()[0]
 						if notice.GetEventId() != scenario.eventID || notice.GetMessageId() != scenario.messageID || notice.GetDestination() != "member@example.com" || notice.GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_BOUNCED || !notice.GetEmail().GetHardBounce() {
 							t.Fatalf("unexpected notice: %v", notice)
 						}
 					}
 					scenario.request.Credentials = nil
 					reply, err := executor.VerifyCallback(t.Context(), scenario.request)
-					if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(reply.GetNotices()) != 0 {
+					if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(reply.GetNotices().GetNotices()) != 0 {
 						t.Fatalf("unverified result: %v %v", reply, err)
 					}
 				})

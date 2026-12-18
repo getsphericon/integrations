@@ -91,15 +91,15 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 				Headers:     []*v1.CallbackHeader{{Name: telegram.SecretHeader, Values: [][]byte{[]byte("other-secret")}}},
 			}
 			denied, err := callbacks.VerifyCallback(t.Context(), req)
-			if err != nil || denied.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(denied.GetTelegramUpdates()) != 0 {
-				t.Fatalf("wrong hook credentials produced outcome %v and %d facts, %v", denied.GetOutcome(), len(denied.GetTelegramUpdates()), err)
+			if err != nil || denied.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(denied.GetTelegramUpdates().GetUpdates()) != 0 {
+				t.Fatalf("wrong hook credentials produced outcome %v and %d facts, %v", denied.GetOutcome(), len(denied.GetTelegramUpdates().GetUpdates()), err)
 			}
 			req.Headers[0].Values[0] = []byte(secret)
 			verified, err := callbacks.VerifyCallback(t.Context(), req)
-			if err != nil || verified.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(verified.GetTelegramUpdates()) != 1 {
-				t.Fatalf("valid hook produced outcome %v and %d facts, %v", verified.GetOutcome(), len(verified.GetTelegramUpdates()), err)
+			if err != nil || verified.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(verified.GetTelegramUpdates().GetUpdates()) != 1 {
+				t.Fatalf("valid hook produced outcome %v and %d facts, %v", verified.GetOutcome(), len(verified.GetTelegramUpdates().GetUpdates()), err)
 			}
-			fact := verified.GetTelegramUpdates()[0]
+			fact := verified.GetTelegramUpdates().GetUpdates()[0]
 			if fact.GetEventId() != "103" || fact.GetDestination() != "21" || fact.GetChatId() != "42" || fact.GetText() != "reply" {
 				t.Error("verified update did not preserve the reply and destination")
 			}

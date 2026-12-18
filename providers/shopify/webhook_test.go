@@ -44,10 +44,10 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				},
 			}
 			response, err := executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetOrders()) != 1 {
+			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetOrders().GetOrders()) != 1 {
 				t.Fatalf("expected verified normalized order, outcome=%v error=%v", response.GetOutcome(), err)
 			}
-			order := response.GetOrders()[0]
+			order := response.GetOrders().GetOrders()[0]
 			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-16T15:00:00Z" ||
 				order.GetTotal() != "7.50" || order.GetCurrency() != "USD" || order.GetEmail() != "buyer@example.com" ||
 				len(order.GetLines()) != 1 || order.GetLines()[0].GetProductId() != "gid://shopify/Product/23" {

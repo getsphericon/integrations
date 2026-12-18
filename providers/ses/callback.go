@@ -57,7 +57,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		case "Notification":
 			return checkedEvent(msg.MessageID, []byte(msg.Message)), nil
 		case "SubscriptionConfirmation":
-			return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, ConfirmationUrl: msg.SubscribeURL}, nil
+			return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, Result: &v1.VerifyCallbackResponse_ConfirmationUrl{ConfirmationUrl: msg.SubscribeURL}}, nil
 		default:
 			return callback(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED), nil
 		}

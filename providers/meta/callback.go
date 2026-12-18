@@ -124,7 +124,7 @@ func challenge(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
 	response := outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
-	response.Challenge = &v1.CallbackChallenge{Body: []byte(query.Get("hub.challenge")), ContentType: "text/plain"}
+	response.Result = &v1.VerifyCallbackResponse_Challenge{Challenge: &v1.CallbackChallenge{Body: []byte(query.Get("hub.challenge")), ContentType: "text/plain"}}
 	return response
 }
 
@@ -161,14 +161,15 @@ func events(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	if payload.Object != "whatsapp_business_account" {
 		return response
 	}
+	events := &v1.WhatsAppEvents{}
 	for _, entry := range payload.Entry {
 		for _, change := range entry.Changes {
 			var ok bool
 			switch change.Field {
 			case "messages":
-				ok = readMessages(response, change.Value)
+				ok = readMessages(events, change.Value)
 			case "user_preferences":
-				ok = readPreferences(response, change.Value)
+				ok = readPreferences(events, change.Value)
 			default:
 				ok = true
 			}
@@ -176,6 +177,9 @@ func events(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 				return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 			}
 		}
+	}
+	if len(events.Notices)+len(events.Updates) != 0 {
+		response.Result = &v1.VerifyCallbackResponse_Whatsapp{Whatsapp: events}
 	}
 	return response
 }
@@ -187,7 +191,7 @@ func plus(number string) string {
 	return "+" + number
 }
 
-func readMessages(response *v1.VerifyCallbackResponse, raw json.RawMessage) bool {
+func readMessages(events *v1.WhatsAppEvents, raw json.RawMessage) bool {
 	var value messagesValue
 	if json.Unmarshal(raw, &value) != nil {
 		return false
@@ -218,7 +222,7 @@ func readMessages(response *v1.VerifyCallbackResponse, raw json.RawMessage) bool
 				notice.Code = strconv.Itoa(status.Errors[0].Code)
 			}
 		}
-		response.Notices = append(response.Notices, notice)
+		events.Notices = append(events.Notices, notice)
 	}
 	for _, message := range value.Messages {
 		update := &v1.WhatsAppUpdate{
@@ -237,12 +241,12 @@ func readMessages(response *v1.VerifyCallbackResponse, raw json.RawMessage) bool
 		if message.ID == "" {
 			return false
 		}
-		response.WhatsappUpdates = append(response.WhatsappUpdates, update)
+		events.Updates = append(events.Updates, update)
 	}
 	return true
 }
 
-func readPreferences(response *v1.VerifyCallbackResponse, raw json.RawMessage) bool {
+func readPreferences(events *v1.WhatsAppEvents, raw json.RawMessage) bool {
 	var value preferencesValue
 	if json.Unmarshal(raw, &value) != nil {
 		return false
@@ -266,7 +270,7 @@ func readPreferences(response *v1.VerifyCallbackResponse, raw json.RawMessage) b
 		if subject == "" {
 			return false
 		}
-		response.WhatsappUpdates = append(response.WhatsappUpdates, &v1.WhatsAppUpdate{
+		events.Updates = append(events.Updates, &v1.WhatsAppUpdate{
 			EventId: "marketing:" + subject + ":" + preference.Value + ":" + strconv.FormatInt(int64(preference.Timestamp), 10),
 			Phone:   plus(preference.WaID), UserId: preference.UserID, OccurredAt: preference.Timestamp.proto(),
 			Kind: &v1.WhatsAppUpdate_Marketing{Marketing: kind},

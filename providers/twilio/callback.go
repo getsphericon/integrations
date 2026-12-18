@@ -54,10 +54,10 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		if verdict == v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED && code >= 10000 && code <= 99999 {
 			diagnostic = strconv.Itoa(code)
 		}
-		response.Notices = []*v1.DeliveryNotice{{
+		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{{
 			EventId: sid + "/" + status, MessageId: sid, Status: verdict,
 			Destination: form.Get("To"), FailureKind: Failure(0, code), Code: diagnostic,
-		}}
+		}}}}
 		return response, nil
 	}
 	if !form.Has("Body") {
@@ -80,9 +80,9 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	default:
 		return malformed, nil
 	}
-	response.SmsUpdates = []*v1.SMSUpdate{{
+	response.Result = &v1.VerifyCallbackResponse_SmsUpdates{SmsUpdates: &v1.SMSUpdates{Updates: []*v1.SMSUpdate{{
 		EventId: sid, MessageId: sid, Destination: from, Country: form.Get("FromCountry"), Text: form.Get("Body"),
-	}}
+	}}}}
 	response.Acknowledgement = &v1.CallbackChallenge{Body: []byte("<Response/>"), ContentType: "text/xml"}
 	return response, nil
 }

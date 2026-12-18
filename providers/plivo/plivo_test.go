@@ -91,7 +91,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 				Body: []byte("MessageUUID=" + plivoMessage + "&Status=delivered&Type=sms&To=12025550101"),
 			}
 			result, err := verify.VerifyCallback(t.Context(), req)
-			notices := result.GetNotices()
+			notices := result.GetNotices().GetNotices()
 			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(notices) != 1 ||
 				notices[0].GetMessageId() != plivoMessage || notices[0].GetDestination() != "+12025550101" ||
 				notices[0].GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED {
@@ -100,7 +100,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 
 			req.Body = []byte("MessageUUID=" + plivoMessage + "&Status=failed&Type=sms&To=12025550101&ErrorCode=200")
 			result, err = verify.VerifyCallback(t.Context(), req)
-			notices = result.GetNotices()
+			notices = result.GetNotices().GetNotices()
 			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(notices) != 1 ||
 				notices[0].GetEventId() != plivoMessage+"/failed" ||
 				notices[0].GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED ||
@@ -110,7 +110,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 
 			req.Url = "https://example.com/hooks/another-key"
 			result, err = verify.VerifyCallback(t.Context(), req)
-			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(result.GetNotices()) != 0 {
+			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(result.GetNotices().GetNotices()) != 0 {
 				t.Fatalf("expected rejection for a different callback URL: %v, %v", result, err)
 			}
 		})
