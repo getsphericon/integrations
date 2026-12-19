@@ -29,16 +29,18 @@ func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
 }
 
 var feedbackProviders = map[string]struct {
-	name, instructions, schema, logo string
+	name, instructions, schema, logo, signing string
 }{
 	MailgunID: {
 		logo:         mailgunLogo,
+		signing:      "hmac-sha256",
 		name:         "Mailgun",
 		instructions: "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
 		schema:       `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
 	},
 	PostmarkID: {
 		logo:         postmarkLogo,
+		signing:      "basic-auth",
 		name:         "Postmark",
 		instructions: "Send through Postmark SMTP. Add the callback URL to the message stream webhook with HTTP Basic authentication and enable Delivery, Bounce and Spam complaint. Reports cover deliveries, bounces, delays and complaints.",
 		schema:       `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","writeOnly":true}}}`,

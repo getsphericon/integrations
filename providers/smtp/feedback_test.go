@@ -117,3 +117,15 @@ func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
+	for id, adapter := range map[string]*smtp.Adapter{smtp.PostmarkID: smtp.NewPostmark(smtp.Connection{}, false), smtp.MailgunID: smtp.NewMailgun(smtp.Connection{}, false)} {
+		listed := adapter.Manifest().GetInboundAdapters()
+		if len(listed) != 1 || listed[0].GetName() != id || listed[0].GetSigningScheme() == "" || listed[0].GetSecretSchemaJson() == "" {
+			t.Fatalf("%s lists %v", id, listed)
+		}
+	}
+	if listed := smtp.New(smtp.Connection{}, false).Manifest().GetInboundAdapters(); len(listed) != 0 {
+		t.Fatalf("plain SMTP lists %v", listed)
+	}
+}

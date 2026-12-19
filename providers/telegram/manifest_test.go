@@ -36,3 +36,10 @@ func TestManifestInboundAdaptersSurviveTheWire(t *testing.T) {
 		t.Fatalf("round trip differs: %v", out)
 	}
 }
+
+func TestManifestListsItsInboundAdapter(t *testing.T) {
+	adapters := telegram.New(nil, "").Manifest().GetInboundAdapters()
+	if len(adapters) != 1 || adapters[0].GetName() != "telegram" || adapters[0].GetSecretSchemaJson() == "" {
+		t.Fatalf("unexpected inbound adapters: %v", adapters)
+	}
+}

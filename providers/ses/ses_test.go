@@ -67,7 +67,7 @@ func TestSESReports(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			request := &v1.VerifyCallbackRequest{
 				ProviderId: ses.ID, Method: http.MethodPost,
-				Settings:    map[string]string{"form": "eventPublishing"},
+				Settings:    map[string]string{"adapter": "eventPublishing"},
 				Credentials: map[string]string{"user": "user", "password": password},
 				Headers:     []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(requestHeaders.Header.Get("Authorization"))}}},
 			}

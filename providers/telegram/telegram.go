@@ -56,7 +56,11 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT},
 		SendersPerAccount:    v1.SendersPerAccount_SENDERS_PER_ACCOUNT_ONE,
 		AccountNoun:          "bot", AccountNounPlural: "bots",
-		AccountSchemaJson:    `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["token"],"properties":{"token":{"type":"string","title":"Bot token","description":"Send /newbot to @BotFather in Telegram and copy the whole token from its reply, including the digits before the colon.","writeOnly":true,"pattern":"^[0-9]+:[A-Za-z0-9_-]{35}$"}}}`,
+		InboundAdapters: []*v1.InboundAdapter{{
+			Name: "telegram", SigningScheme: "secret-token",
+			SecretSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["secret"],"properties":{"secret":{"type":"string","title":"Webhook secret token","writeOnly":true}}}`,
+		}},
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["token"],"properties":{"token":{"type":"string","title":"Bot token","description":"Send /newbot to @BotFather in Telegram and copy the whole token from its reply, including the digits before the colon.","writeOnly":true,"pattern":"^[0-9]+:[A-Za-z0-9_-]{35}$"}}}`,
 	}
 }
 

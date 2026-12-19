@@ -37,7 +37,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if len(req.GetBody()) > 1<<20 {
 		return callback(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}
-	switch req.GetSettings()["form"] {
+	// The Inbound adapter the sender reads with is named by the setting `adapter`.
+	switch req.GetSettings()["adapter"] {
 	case "sns":
 		var msg SNSMessage
 		if err := json.Unmarshal(req.GetBody(), &msg); err != nil {

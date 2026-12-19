@@ -87,7 +87,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 			callbacks := executor.(integrations.CallbackExecutor)
 			req := &v1.VerifyCallbackRequest{
 				ProviderId: telegram.ID, Method: http.MethodPost, Body: []byte(body),
-				Credentials: map[string]string{"current_secret": secret},
+				Credentials: map[string]string{"secret": secret},
 				Headers:     []*v1.CallbackHeader{{Name: telegram.SecretHeader, Values: [][]byte{[]byte("other-secret")}}},
 			}
 			denied, err := callbacks.VerifyCallback(t.Context(), req)

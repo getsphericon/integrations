@@ -71,6 +71,14 @@ func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
 	return a
 }
 
+// The settings of the Inbound adapters. Their names are the `adapter` setting VerifyCallback reads;
+// a field marked `writeOnly` is a secret, and VerifyCallback reads it from the credentials under
+// its name, with the value being retired under "previous" and the name capitalized.
+const (
+	snsAdapterSchema             = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["topic"],"properties":{"topic":{"type":"string","title":"SNS topic ARN","description":"The Amazon SNS topic your SES events are published to, in the form arn:aws:sns:<region>:<account>:<name>.","pattern":"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\\d+:[A-Za-z0-9_-]+$"}}}`
+	eventPublishingAdapterSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["user","password"],"properties":{"user":{"type":"string","title":"User name","description":"The user name the events are posted with by HTTP basic auth.","minLength":1},"password":{"type":"string","title":"Password","description":"The password the events are posted with by HTTP basic auth.","writeOnly":true}}}`
+)
+
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(sesLogo),
@@ -85,6 +93,10 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		AccountSchemaJson:    accountSchema,
 		UseSchemasJson: map[string]string{
 			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
+		},
+		InboundAdapters: []*v1.InboundAdapter{
+			{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: snsAdapterSchema},
+			{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: eventPublishingAdapterSchema},
 		},
 	}
 }

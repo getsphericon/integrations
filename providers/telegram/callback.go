@@ -31,8 +31,8 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 		return reply, nil
 	}
 	secrets := req.GetCredentials()
-	current := subtle.ConstantTimeCompare(values[0], []byte(secrets["current_secret"]))
-	previous := subtle.ConstantTimeCompare(values[0], []byte(secrets["previous_secret"]))
+	current := subtle.ConstantTimeCompare(values[0], []byte(secrets["secret"]))
+	previous := subtle.ConstantTimeCompare(values[0], []byte(secrets["previousSecret"]))
 	if current|previous != 1 {
 		return reply, nil
 	}
