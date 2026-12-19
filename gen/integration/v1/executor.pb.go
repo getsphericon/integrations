@@ -1683,7 +1683,9 @@ type ConfigureSMSCallbackResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Issue CheckIssue             `protobuf:"varint,1,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
 	// False with no issue means the caller may need to configure callbacks manually.
-	Registered    bool `protobuf:"varint,2,opt,name=registered,proto3" json:"registered,omitempty"`
+	Registered bool `protobuf:"varint,2,opt,name=registered,proto3" json:"registered,omitempty"`
+	// The provider's numeric error code of a refusal, when it gave one.
+	ErrorCode     int32 `protobuf:"varint,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1730,6 +1732,13 @@ func (x *ConfigureSMSCallbackResponse) GetRegistered() bool {
 		return x.Registered
 	}
 	return false
+}
+
+func (x *ConfigureSMSCallbackResponse) GetErrorCode() int32 {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return 0
 }
 
 // ReadSMSCallback reads where a sender's callbacks point and changes nothing at the provider.
@@ -1810,6 +1819,8 @@ type ReadSMSCallbackResponse struct {
 	// a service above a number, a fallback URL or a method other than POST. The caller decides
 	// whether the sender is its own, free or held.
 	HeldElsewhere bool `protobuf:"varint,3,opt,name=held_elsewhere,json=heldElsewhere,proto3" json:"held_elsewhere,omitempty"`
+	// The provider's numeric error code of a refusal, when it gave one.
+	ErrorCode     int32 `protobuf:"varint,4,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1863,6 +1874,13 @@ func (x *ReadSMSCallbackResponse) GetHeldElsewhere() bool {
 		return x.HeldElsewhere
 	}
 	return false
+}
+
+func (x *ReadSMSCallbackResponse) GetErrorCode() int32 {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return 0
 }
 
 type SendSMSRequest struct {
@@ -6776,12 +6794,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"p\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8f\x01\n" +
 	"\x1cConfigureSMSCallbackResponse\x120\n" +
 	"\x05issue\x18\x01 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x12\x1e\n" +
 	"\n" +
 	"registered\x18\x02 \x01(\bR\n" +
-	"registered\"\x8e\x03\n" +
+	"registered\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x03 \x01(\x05R\terrorCode\"\x8e\x03\n" +
 	"\x16ReadSMSCallbackRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -6793,11 +6813,13 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x84\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa3\x01\n" +
 	"\x17ReadSMSCallbackResponse\x120\n" +
 	"\x05issue\x18\x01 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12%\n" +
-	"\x0eheld_elsewhere\x18\x03 \x01(\bR\rheldElsewhere\"\x9a\x04\n" +
+	"\x0eheld_elsewhere\x18\x03 \x01(\bR\rheldElsewhere\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x04 \x01(\x05R\terrorCode\"\x9a\x04\n" +
 	"\x0eSendSMSRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x17\n" +

@@ -92,9 +92,16 @@ func auth(credentials map[string]string) (authorization, bool) {
 }
 
 func (a *Adapter) call(ctx context.Context, auth authorization, method, endpoint string, data url.Values, result any) (int, error) {
+	status, _, err := a.callCode(ctx, auth, method, endpoint, data, result)
+	return status, err
+}
+
+// callCode is call that also answers the numeric error code Twilio gave with a refusal, zero when
+// the status is not a refusal or Twilio gave none.
+func (a *Adapter) callCode(ctx context.Context, auth authorization, method, endpoint string, data url.Values, result any) (int, int32, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, strings.NewReader(data.Encode()))
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	req.SetBasicAuth(auth.user, auth.secret)
 	req.Header.Set("Accept", "application/json")
@@ -103,7 +110,7 @@ func (a *Adapter) call(ctx context.Context, auth authorization, method, endpoint
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer func() {
 		// The body is read-only; a failed Close loses nothing.
@@ -112,12 +119,19 @@ func (a *Adapter) call(ctx context.Context, auth authorization, method, endpoint
 	const limit = 512 << 10
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(body) > limit {
-		return resp.StatusCode, errors.New("cannot read provider response")
+		return resp.StatusCode, 0, errors.New("cannot read provider response")
+	}
+	var refusal struct {
+		Code int `json:"code"`
+	}
+	var code int32
+	if resp.StatusCode >= 400 && json.Unmarshal(body, &refusal) == nil && refusal.Code >= 10000 && refusal.Code <= 99999 {
+		code = int32(refusal.Code)
 	}
 	if err := json.Unmarshal(body, result); err != nil {
-		return resp.StatusCode, errors.New("cannot decode provider response")
+		return resp.StatusCode, code, errors.New("cannot decode provider response")
 	}
-	return resp.StatusCode, nil
+	return resp.StatusCode, code, nil
 }
 
 func (a *Adapter) accountURL(account string) string {

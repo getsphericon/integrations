@@ -290,3 +290,58 @@ func TestTwilioAnswersUnsupportedForAnAlphanumericSenderInBothModes(t *testing.T
 		})
 	}
 }
+
+func TestTwilioCarriesItsErrorCodeOfARefusedCallbackCallInBothModes(t *testing.T) {
+	const hook = "https://example.com/hooks/fixture"
+	credentials := map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}
+	settings := map[string]string{"senderKind": "service", "from": twilioService}
+	// refuseOn is the method Twilio refuses: the write refuses the POST after its lookup, the read its GET.
+	serve := func(t *testing.T, refuseOn, body string) *integrations.Registry {
+		fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != refuseOn {
+				if _, err := fmt.Fprintf(w, `{"sid":%q}`, twilioService); err != nil {
+					t.Errorf("write response: %v", err)
+				}
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			if _, err := fmt.Fprint(w, body); err != nil {
+				t.Errorf("write response: %v", err)
+			}
+		}))
+		t.Cleanup(fixture.Close)
+		registry := integrations.NewRegistry()
+		if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
+			t.Fatal(err)
+		}
+		return registry
+	}
+	for name, tc := range map[string]struct {
+		body string
+		want int32
+	}{"with a code": {`{"code":20003}`, 20003}, "without a code": {`{"message":"denied"}`, 0}} {
+		for _, mode := range []string{"embedded", "remote"} {
+			executor := func(t *testing.T, refuseOn string) integrations.SMSCallbackConfigurer {
+				registry := serve(t, refuseOn, tc.body)
+				if mode == "remote" {
+					return integrationstest.Remote(t, registry).(integrations.SMSCallbackConfigurer)
+				}
+				return registry
+			}
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				written, err := executor(t, http.MethodPost).ConfigureSMSCallback(t.Context(), &v1.ConfigureSMSCallbackRequest{
+					ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: hook,
+				})
+				if err != nil || written.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || written.GetErrorCode() != tc.want {
+					t.Fatalf("want refused write with code %d, got %v, %v", tc.want, written, err)
+				}
+				read, err := executor(t, http.MethodGet).ReadSMSCallback(t.Context(), &v1.ReadSMSCallbackRequest{
+					ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
+				})
+				if err != nil || read.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || read.GetErrorCode() != tc.want {
+					t.Fatalf("want refused read with code %d, got %v, %v", tc.want, read, err)
+				}
+			})
+		}
+	}
+}

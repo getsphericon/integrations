@@ -80,6 +80,8 @@ for client-owned controls when present. A use schema is keyed by its Protobuf ca
 `ConfigureSMSCallback` registers the caller's callback URL for a sender at the provider, and
 `ReadSMSCallback` changes nothing and answers where the callbacks point (`url`, empty when none) and
 whether something `ConfigureSMSCallback` does not set holds the sender's route (`held_elsewhere`).
+A response that carries an issue after the provider refused the call also carries the provider's numeric
+`error_code`, when it gave one, never its response text.
 The caller keeps the verdict. The registry refuses an adapter that declares the capability without
 implementing both methods, or implements them without declaring it. An adapter without it answers
 `UNSUPPORTED`, and the operator sets the URL by hand, as after a response that is not registered.

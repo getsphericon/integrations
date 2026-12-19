@@ -144,6 +144,8 @@ message ConfigureSMSCallbackResponse {
   CheckIssue issue = 1;
   // False with no issue means the caller may need to configure callbacks manually.
   bool registered = 2;
+  // The provider's numeric error code of a refusal, when it gave one.
+  int32 error_code = 3;
 }
 
 // ReadSMSCallback reads where a sender's callbacks point and changes nothing at the provider.
@@ -162,6 +164,8 @@ message ReadSMSCallbackResponse {
   // a service above a number, a fallback URL or a method other than POST. The caller decides
   // whether the sender is its own, free or held.
   bool held_elsewhere = 3;
+  // The provider's numeric error code of a refusal, when it gave one.
+  int32 error_code = 4;
 }
 
 message SendSMSRequest {
