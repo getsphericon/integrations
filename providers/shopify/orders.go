@@ -63,7 +63,9 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 		return response, nil
 	}
 	response.Outcome = v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED
-	response.Result = &v1.VerifyCallbackResponse_Orders{Orders: &v1.Orders{Orders: []*v1.Order{order}}}
+	response.Result = &v1.VerifyCallbackResponse_Orders{Orders: &v1.Orders{
+		Orders: []*v1.Order{order}, DeliveryId: callbackHeader(req, "X-Shopify-Event-Id"),
+	}}
 	return response, nil
 }
 

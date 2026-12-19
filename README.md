@@ -76,6 +76,18 @@ A manifest can also declare its description, maturity and multiple categories fo
 Clients may ignore unknown categories and optional capabilities. A client must block setup when it
 does not understand a required capability. Account and per-use JSON Schemas describe settings
 for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
+
+Use `setup_instructions` for an introduction and `setup_sections` for ordered steps. Render each
+title and body as plain text. Choose controls from the capabilities and schemas independently of
+that text. An HTTP workflow can advertise only `CAPABILITY_HTTP_API_GUIDE`. It needs no account,
+authorization or executable operation. See `providers/workflows` for examples.
+
+A store using OAuth declares its account identifier as one required string in the account schema.
+The property name identifies that account in check credentials and callback settings. Declare
+the headers needed for verification in `x-callback-headers`. Return the optional delivery identifier
+in `Orders.delivery_id` after verifying the callback. Callers still compare the order facts since
+a delivery identifier can come from an unsigned header.
+
 `CAPABILITY_SMS_CALLBACK_SETUP` says that the adapter both writes and reads a sender's callback:
 `ConfigureSMSCallback` registers the caller's callback URL for a sender at the provider, and
 `ReadSMSCallback` changes nothing and answers where the callbacks point (`url`, empty when none) and
