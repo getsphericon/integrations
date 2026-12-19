@@ -27,6 +27,7 @@ func TestManifestShowsASenderByItsFromAddress(t *testing.T) {
 	var schema struct {
 		Required   []string                   `json:"required"`
 		Identity   []string                   `json:"x-identity"`
+		Checked    []string                   `json:"x-checked"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
@@ -34,6 +35,9 @@ func TestManifestShowsASenderByItsFromAddress(t *testing.T) {
 	}
 	if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) {
 		t.Fatalf("the email use schema is %s", raw)
+	}
+	if !slices.Equal(schema.Checked, []string{"configurationSet"}) {
+		t.Fatalf("the email use schema names no setting the account check reads: %s", raw)
 	}
 	if _, ok := schema.Properties["configurationSet"]; !ok {
 		t.Fatalf("the email use schema has no configuration set: %s", raw)

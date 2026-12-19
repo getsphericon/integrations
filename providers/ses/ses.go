@@ -92,7 +92,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		AccountSchemaJson:    accountSchema,
 		UseSchemasJson: map[string]string{
-			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
+			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-checked":["configurationSet"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
 		},
 		InboundAdapters: []*v1.InboundAdapter{
 			{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: snsAdapterSchema},
