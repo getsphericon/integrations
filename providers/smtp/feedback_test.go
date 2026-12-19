@@ -129,3 +129,22 @@ func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
 		t.Fatalf("plain SMTP lists %v", listed)
 	}
 }
+
+func TestEmailUseSchemasShowASenderByItsFromAddress(t *testing.T) {
+	for id, adapter := range map[string]*smtp.Adapter{
+		smtp.ID: smtp.New(smtp.Connection{}, false), smtp.PostmarkID: smtp.NewPostmark(smtp.Connection{}, false),
+		smtp.MailgunID: smtp.NewMailgun(smtp.Connection{}, false),
+	} {
+		raw := adapter.Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
+		var schema struct {
+			Required []string `json:"required"`
+			Identity []string `json:"x-identity"`
+		}
+		if err := json.Unmarshal([]byte(raw), &schema); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) {
+			t.Fatalf("%s: the email use schema is %s", id, raw)
+		}
+	}
+}

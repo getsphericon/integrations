@@ -43,7 +43,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
 		AccountSchemaJson:    a.accountSchema(),
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/" + a.providerID,
-		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
+		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name
