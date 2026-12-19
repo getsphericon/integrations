@@ -84,6 +84,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		LogoPng:    []byte(sesLogo),
 		ProviderId: ID, SettingsVersion: 1, DisplayName: "Amazon SES",
 		PeriodicSendQuota:    true,
+		ReadsMailFrom:        true,
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/ses",
 		Description:          "Send email through Amazon SES or a compatible API and receive verified delivery feedback.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,

@@ -71,6 +71,9 @@ message ProviderManifest {
   bool built_in = 22;
   // The inbound callback adapters the Provider accepts.
   repeated InboundAdapter inbound_adapters = 23;
+  // CheckConnection with an email domain returns mail_from: the Provider keeps a Sending domain's
+  // envelope (its MAIL FROM) as a setting of its own, which the caller reads.
+  bool reads_mail_from = 24;
 }
 
 enum SendersPerAccount {

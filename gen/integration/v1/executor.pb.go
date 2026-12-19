@@ -1269,8 +1269,11 @@ type ProviderManifest struct {
 	BuiltIn bool `protobuf:"varint,22,opt,name=built_in,json=builtIn,proto3" json:"built_in,omitempty"`
 	// The inbound callback adapters the Provider accepts.
 	InboundAdapters []*InboundAdapter `protobuf:"bytes,23,rep,name=inbound_adapters,json=inboundAdapters,proto3" json:"inbound_adapters,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// CheckConnection with an email domain returns mail_from: the Provider keeps a Sending domain's
+	// envelope (its MAIL FROM) as a setting of its own, which the caller reads.
+	ReadsMailFrom bool `protobuf:"varint,24,opt,name=reads_mail_from,json=readsMailFrom,proto3" json:"reads_mail_from,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProviderManifest) Reset() {
@@ -1462,6 +1465,13 @@ func (x *ProviderManifest) GetInboundAdapters() []*InboundAdapter {
 		return x.InboundAdapters
 	}
 	return nil
+}
+
+func (x *ProviderManifest) GetReadsMailFrom() bool {
+	if x != nil {
+		return x.ReadsMailFrom
+	}
+	return false
 }
 
 type InboundAdapter struct {
@@ -7027,7 +7037,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x16\n" +
 	"\x14ListProvidersRequest\"W\n" +
 	"\x15ListProvidersResponse\x12>\n" +
-	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xf4\t\n" +
+	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\x9c\n" +
+	"\n" +
 	"\x10ProviderManifest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12!\n" +
@@ -7055,7 +7066,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\faccount_noun\x18\x14 \x01(\tR\vaccountNoun\x12.\n" +
 	"\x13account_noun_plural\x18\x15 \x01(\tR\x11accountNounPlural\x12\x19\n" +
 	"\bbuilt_in\x18\x16 \x01(\bR\abuiltIn\x12I\n" +
-	"\x10inbound_adapters\x18\x17 \x03(\v2\x1e.integration.v1.InboundAdapterR\x0finboundAdapters\x1aA\n" +
+	"\x10inbound_adapters\x18\x17 \x03(\v2\x1e.integration.v1.InboundAdapterR\x0finboundAdapters\x12&\n" +
+	"\x0freads_mail_from\x18\x18 \x01(\bR\rreadsMailFrom\x1aA\n" +
 	"\x13UseSchemasJsonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"y\n" +

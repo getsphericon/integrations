@@ -43,3 +43,9 @@ func TestManifestShowsASenderByItsFromAddress(t *testing.T) {
 		t.Fatalf("the email use schema has no configuration set: %s", raw)
 	}
 }
+
+func TestManifestReadsMailFrom(t *testing.T) {
+	if !ses.New(nil).Manifest().GetReadsMailFrom() {
+		t.Fatal("SES keeps the envelope of a Sending domain, and its manifest says so")
+	}
+}
