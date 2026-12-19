@@ -2,12 +2,15 @@ package shopify
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 )
+
+var customerID = regexp.MustCompile(`^gid://shopify/Customer/([0-9]+)$`)
 
 const customerFields = `{
   id firstName lastName locale
@@ -75,7 +78,7 @@ func (a *Adapter) ListCustomers(ctx context.Context, req *v1.ListCustomersReques
 		return nil, errResponse
 	}
 	list := page.Customers
-	out := &v1.ListCustomersResponse{}
+	out := &v1.ListCustomersResponse{AccountKey: strings.TrimSuffix(req.GetAccount(), ".myshopify.com")}
 	if list.PageInfo.HasNextPage {
 		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
 			return nil, errResponse
@@ -83,7 +86,8 @@ func (a *Adapter) ListCustomers(ctx context.Context, req *v1.ListCustomersReques
 		out.NextPageToken = list.PageInfo.EndCursor
 	}
 	for _, row := range list.Nodes {
-		if !strings.HasPrefix(row.ID, "gid://shopify/Customer/") {
+		match := customerID.FindStringSubmatch(row.ID)
+		if match == nil {
 			return nil, errResponse
 		}
 		props, issue, err := a.customerProperties(ctx, req, row)
@@ -91,7 +95,7 @@ func (a *Adapter) ListCustomers(ctx context.Context, req *v1.ListCustomersReques
 			return &v1.ListCustomersResponse{Issue: issue}, err
 		}
 		out.Customers = append(out.Customers, &v1.Customer{
-			ExternalId: row.ID, Email: row.DefaultEmailAddress.EmailAddress, Phone: row.DefaultPhoneNumber.PhoneNumber,
+			ExternalId: match[1], Email: row.DefaultEmailAddress.EmailAddress, Phone: row.DefaultPhoneNumber.PhoneNumber,
 			FirstName: row.FirstName, LastName: row.LastName, Locale: row.Locale, Properties: props,
 		})
 	}

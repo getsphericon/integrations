@@ -727,12 +727,16 @@ message ListCustomersRequest {
 }
 
 message ListCustomersResponse {
+  // Stable store identifier when the authorization account is a qualified address.
+  // Otherwise the request account itself scopes customer IDs.
+  string account_key = 4;
   repeated Customer customers = 1;
   string next_page_token = 2;
   CheckIssue issue = 3;
 }
 
 message Customer {
+  // Stable identifier within this store, normalized by the adapter.
   string external_id = 1;
   string email = 2;
   string phone = 3;

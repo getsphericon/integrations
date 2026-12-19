@@ -5674,10 +5674,13 @@ func (x *ListCustomersRequest) GetPageToken() string {
 }
 
 type ListCustomersResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Customers     []*Customer            `protobuf:"bytes,1,rep,name=customers,proto3" json:"customers,omitempty"`
-	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	Issue         CheckIssue             `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable store identifier when the authorization account is a qualified address.
+	// Otherwise the request account itself scopes customer IDs.
+	AccountKey    string      `protobuf:"bytes,4,opt,name=account_key,json=accountKey,proto3" json:"account_key,omitempty"`
+	Customers     []*Customer `protobuf:"bytes,1,rep,name=customers,proto3" json:"customers,omitempty"`
+	NextPageToken string      `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	Issue         CheckIssue  `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5712,6 +5715,13 @@ func (*ListCustomersResponse) Descriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{61}
 }
 
+func (x *ListCustomersResponse) GetAccountKey() string {
+	if x != nil {
+		return x.AccountKey
+	}
+	return ""
+}
+
 func (x *ListCustomersResponse) GetCustomers() []*Customer {
 	if x != nil {
 		return x.Customers
@@ -5734,13 +5744,14 @@ func (x *ListCustomersResponse) GetIssue() CheckIssue {
 }
 
 type Customer struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	ExternalId string                 `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	Email      string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
-	Phone      string                 `protobuf:"bytes,3,opt,name=phone,proto3" json:"phone,omitempty"`
-	FirstName  string                 `protobuf:"bytes,4,opt,name=first_name,json=firstName,proto3" json:"first_name,omitempty"`
-	LastName   string                 `protobuf:"bytes,5,opt,name=last_name,json=lastName,proto3" json:"last_name,omitempty"`
-	Locale     string                 `protobuf:"bytes,6,opt,name=locale,proto3" json:"locale,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable identifier within this store, normalized by the adapter.
+	ExternalId string `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
+	Email      string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	Phone      string `protobuf:"bytes,3,opt,name=phone,proto3" json:"phone,omitempty"`
+	FirstName  string `protobuf:"bytes,4,opt,name=first_name,json=firstName,proto3" json:"first_name,omitempty"`
+	LastName   string `protobuf:"bytes,5,opt,name=last_name,json=lastName,proto3" json:"last_name,omitempty"`
+	Locale     string `protobuf:"bytes,6,opt,name=locale,proto3" json:"locale,omitempty"`
 	// Provider-approved business properties only. Names are qualified by provider namespace.
 	Properties    map[string]*structpb.Value `protobuf:"bytes,7,rep,name=properties,proto3" json:"properties,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
@@ -7239,8 +7250,10 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\aaccount\x18\x03 \x01(\tR\aaccount\x12!\n" +
 	"\faccess_token\x18\x04 \x01(\tR\vaccessToken\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"\xa9\x01\n" +
-	"\x15ListCustomersResponse\x126\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\xca\x01\n" +
+	"\x15ListCustomersResponse\x12\x1f\n" +
+	"\vaccount_key\x18\x04 \x01(\tR\n" +
+	"accountKey\x126\n" +
 	"\tcustomers\x18\x01 \x03(\v2\x18.integration.v1.CustomerR\tcustomers\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x120\n" +
 	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\xcc\x02\n" +
