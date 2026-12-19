@@ -60,11 +60,13 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(twilioLogo),
 		ProviderId: ID, DisplayName: "Twilio", SettingsVersion: 1,
-		Description:          "Send SMS and receive delivery reports and replies from your Twilio account.",
-		DocumentationUrl:     "https://getsphericon.com/docs/integrations/twilio",
-		Maturity:             v1.Maturity_MATURITY_BETA,
-		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
-		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		Description:      "Send SMS and receive delivery reports and replies from your Twilio account.",
+		DocumentationUrl: "https://getsphericon.com/docs/integrations/twilio",
+		Maturity:         v1.Maturity_MATURITY_BETA,
+		Categories:       []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
+		Capabilities: []v1.Capability{
+			v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK, v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP,
+		},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		AccountSchemaJson:    accountSchema,
 		UseSchemasJson:       map[string]string{v1.Capability_CAPABILITY_SMS_SEND.String(): smsSchema},

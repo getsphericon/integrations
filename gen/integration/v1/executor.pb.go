@@ -35,6 +35,10 @@ const (
 	Capability_CAPABILITY_BUSINESS_EVENTS   Capability = 6
 	Capability_CAPABILITY_EVENT_SOURCE      Capability = 7
 	Capability_CAPABILITY_WHATSAPP_SEND     Capability = 8
+	// ConfigureSMSCallback registers the caller's URL at the provider for a sender's inbound messages,
+	// and for its delivery reports where the sender has its own status URL. Without it, or when a
+	// response is not registered, the caller shows the operator where to set the URL by hand.
+	Capability_CAPABILITY_SMS_CALLBACK_SETUP Capability = 9
 )
 
 // Enum value maps for Capability.
@@ -49,17 +53,19 @@ var (
 		6: "CAPABILITY_BUSINESS_EVENTS",
 		7: "CAPABILITY_EVENT_SOURCE",
 		8: "CAPABILITY_WHATSAPP_SEND",
+		9: "CAPABILITY_SMS_CALLBACK_SETUP",
 	}
 	Capability_value = map[string]int32{
-		"CAPABILITY_UNSPECIFIED":       0,
-		"CAPABILITY_SMS_SEND":          1,
-		"CAPABILITY_DELIVERY_CALLBACK": 2,
-		"CAPABILITY_TELEGRAM_BOT":      3,
-		"CAPABILITY_EMAIL_SEND":        4,
-		"CAPABILITY_COMMERCE_SYNC":     5,
-		"CAPABILITY_BUSINESS_EVENTS":   6,
-		"CAPABILITY_EVENT_SOURCE":      7,
-		"CAPABILITY_WHATSAPP_SEND":     8,
+		"CAPABILITY_UNSPECIFIED":        0,
+		"CAPABILITY_SMS_SEND":           1,
+		"CAPABILITY_DELIVERY_CALLBACK":  2,
+		"CAPABILITY_TELEGRAM_BOT":       3,
+		"CAPABILITY_EMAIL_SEND":         4,
+		"CAPABILITY_COMMERCE_SYNC":      5,
+		"CAPABILITY_BUSINESS_EVENTS":    6,
+		"CAPABILITY_EVENT_SOURCE":       7,
+		"CAPABILITY_WHATSAPP_SEND":      8,
+		"CAPABILITY_SMS_CALLBACK_SETUP": 9,
 	}
 )
 
@@ -7077,7 +7083,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"O\n" +
 	"\x12EventSourceRefusal\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12!\n" +
-	"\finvalid_body\x18\x02 \x01(\bR\vinvalidBody*\x94\x02\n" +
+	"\finvalid_body\x18\x02 \x01(\bR\vinvalidBody*\xb7\x02\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -7088,7 +7094,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x18CAPABILITY_COMMERCE_SYNC\x10\x05\x12\x1e\n" +
 	"\x1aCAPABILITY_BUSINESS_EVENTS\x10\x06\x12\x1b\n" +
 	"\x17CAPABILITY_EVENT_SOURCE\x10\a\x12\x1c\n" +
-	"\x18CAPABILITY_WHATSAPP_SEND\x10\b*\x80\x01\n" +
+	"\x18CAPABILITY_WHATSAPP_SEND\x10\b\x12!\n" +
+	"\x1dCAPABILITY_SMS_CALLBACK_SETUP\x10\t*\x80\x01\n" +
 	"\bMaturity\x12\x18\n" +
 	"\x14MATURITY_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fMATURITY_STABLE\x10\x01\x12\x11\n" +

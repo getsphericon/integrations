@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,26 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 			response, err = verify.VerifyCallback(t.Context(), request)
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetSmsUpdates().GetUpdates()) != 0 {
 				t.Fatalf("want rejection after changing the URL, got %v, %v", response, err)
+			}
+		})
+	}
+}
+
+func TestTwilioAdvertisesThatItRegistersSMSCallbacks(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(twilio.New(nil, "")); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+		t.Run(mode, func(t *testing.T) {
+			providers, err := executor.ListProviders(t.Context())
+			if err != nil || len(providers) != 1 {
+				t.Fatalf("want the Twilio manifest, got %d providers, %v", len(providers), err)
+			}
+			advertised, required := providers[0].GetCapabilities(), providers[0].GetRequiredCapabilities()
+			if !slices.Contains(advertised, v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP) ||
+				slices.Contains(required, v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP) {
+				t.Fatalf("want callback setup advertised and not required, got %v, required %v", advertised, required)
 			}
 		})
 	}

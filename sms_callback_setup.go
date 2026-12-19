@@ -3,13 +3,15 @@ package integrations
 import (
 	"context"
 	"net/url"
+	"slices"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
 
-// SMSCallbackConfigurer checks sender access and configures callbacks.
+// SMSCallbackConfigurer checks sender access and configures callbacks. The registry calls it
+// only for a provider whose manifest advertises CAPABILITY_SMS_CALLBACK_SETUP.
 type SMSCallbackConfigurer interface {
 	ConfigureSMSCallback(context.Context, *v1.ConfigureSMSCallbackRequest) (*v1.ConfigureSMSCallbackResponse, error)
 }
@@ -26,7 +28,8 @@ func (r *Registry) ConfigureSMSCallback(ctx context.Context, req *v1.ConfigureSM
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	configurer, ok := entry.provider.(SMSCallbackConfigurer)
-	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() {
+	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() ||
+		!slices.Contains(entry.manifest.GetCapabilities(), v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP) {
 		return unsupportedSMSCallbackSetup(), nil
 	}
 	response, err := observeProviderCall(ctx, r, entry, "ConfigureSMSCallback", req, configurer.ConfigureSMSCallback)

@@ -76,6 +76,9 @@ A manifest can also declare its description, maturity and multiple categories fo
 Clients may ignore unknown categories and optional capabilities. A client must block setup when it
 does not understand a required capability. Account and per-use JSON Schemas describe settings
 for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
+`CAPABILITY_SMS_CALLBACK_SETUP` says that `ConfigureSMSCallback` registers the caller's callback URL
+for a sender at the provider. An adapter without it answers `UNSUPPORTED`, and the operator sets
+the URL by hand, as after a response that is not registered.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
@@ -140,7 +143,9 @@ so serve callbacks over HTTPS and keep their signature headers out of logs.
 
 Supply the Account SID and Auth Token for callback verification. An optional API key pair
 can authorize API calls. List numbers or Messaging Services before choosing a sender.
-For reply-capable senders, claim the resource before changing the webhook. Forward the
+For reply-capable senders, claim the resource before changing the webhook. The manifest
+advertises `CAPABILITY_SMS_CALLBACK_SETUP`: `ConfigureSMSCallback` points a number's incoming
+webhook, or a Messaging Service's incoming webhook and status callback, at the caller's URL. Forward the
 public URL, form bytes and Twilio signature unchanged. The caller applies consent changes
 only after verification. See [Twilio setup](https://getsphericon.com/docs/integrations/twilio).
 

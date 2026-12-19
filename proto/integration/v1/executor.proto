@@ -86,6 +86,10 @@ enum Capability {
   CAPABILITY_BUSINESS_EVENTS = 6;
   CAPABILITY_EVENT_SOURCE = 7;
   CAPABILITY_WHATSAPP_SEND = 8;
+  // ConfigureSMSCallback registers the caller's URL at the provider for a sender's inbound messages,
+  // and for its delivery reports where the sender has its own status URL. Without it, or when a
+  // response is not registered, the caller shows the operator where to set the URL by hand.
+  CAPABILITY_SMS_CALLBACK_SETUP = 9;
 }
 
 enum Maturity {
