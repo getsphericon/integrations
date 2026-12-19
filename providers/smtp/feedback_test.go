@@ -125,8 +125,12 @@ func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
 			t.Fatalf("%s lists %v", id, listed)
 		}
 	}
-	if listed := smtp.New(smtp.Connection{}, false).Manifest().GetInboundAdapters(); len(listed) != 0 {
-		t.Fatalf("plain SMTP lists %v", listed)
+	var relay []string
+	for _, a := range smtp.New(smtp.Connection{}, false).Manifest().GetInboundAdapters() {
+		relay = append(relay, a.GetName())
+	}
+	if len(relay) != 4 {
+		t.Fatalf("plain SMTP lists %v", relay)
 	}
 }
 
@@ -146,5 +150,19 @@ func TestEmailUseSchemasShowASenderByItsFromAddress(t *testing.T) {
 		if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) {
 			t.Fatalf("%s: the email use schema is %s", id, raw)
 		}
+	}
+}
+
+func TestARelayReadsAdapterCallbacksByTheAdapterSetting(t *testing.T) {
+	relay := smtp.New(smtp.Connection{}, false)
+	out, err := relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+		ProviderId: smtp.ID, Settings: map[string]string{"adapter": "eventPublishing"}, Method: "POST", Body: []byte(`{}`),
+	})
+	if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
+		t.Fatalf("an event without credentials: %v %v", out, err)
+	}
+	out, _ = relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: smtp.ID, Settings: map[string]string{"adapter": "other"}})
+	if out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
+		t.Fatalf("an unknown adapter: %v", out)
 	}
 }

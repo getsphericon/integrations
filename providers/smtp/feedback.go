@@ -5,8 +5,11 @@ import (
 	_ "embed"
 	"regexp"
 	"strings"
+	"sync"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/ses"
+	"google.golang.org/protobuf/proto"
 )
 
 //go:embed mailgun.png
@@ -47,9 +50,12 @@ var feedbackProviders = map[string]struct {
 	},
 }
 
-func (a *Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	if req.GetProviderId() != a.providerID {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
+	}
+	if a.providerID == ID {
+		return a.relayCallback(ctx, req)
 	}
 	switch a.providerID {
 	case MailgunID:
@@ -86,4 +92,33 @@ func senderDomain(from string) string {
 		return match[1]
 	}
 	return ""
+}
+
+var sesCallbacks = sync.OnceValue(func() *ses.Adapter { return ses.New(nil) })
+
+// relayCallbacks are the adapters a plain SMTP relay lists: the callbacks of the services that
+// relay mail and report on it, read as those services' own adapters read them.
+func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	switch req.GetSettings()["adapter"] {
+	case PostmarkID:
+		return verifyPostmark(req), nil
+	case MailgunID:
+		return verifyMailgun(req), nil
+	case "sns", "eventPublishing":
+		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
+		delegated.ProviderId = ses.ID
+		return sesCallbacks().VerifyCallback(ctx, delegated)
+	default:
+		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
+	}
+}
+
+// relayAdapters are what the manifest of a plain SMTP relay lists.
+func relayAdapters() []*v1.InboundAdapter {
+	return []*v1.InboundAdapter{
+		{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: ses.SNSAdapterSchema},
+		{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: ses.EventPublishingAdapterSchema},
+		{Name: PostmarkID, SigningScheme: feedbackProviders[PostmarkID].signing, SecretSchemaJson: feedbackProviders[PostmarkID].schema},
+		{Name: MailgunID, SigningScheme: feedbackProviders[MailgunID].signing, SecretSchemaJson: feedbackProviders[MailgunID].schema},
+	}
 }

@@ -75,8 +75,10 @@ func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
 // a field marked `writeOnly` is a secret, and VerifyCallback reads it from the credentials under
 // its name, with the value being retired under "previous" and the name capitalized.
 const (
-	snsAdapterSchema             = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["topic"],"properties":{"topic":{"type":"string","title":"SNS topic ARN","description":"The Amazon SNS topic your SES events are published to, in the form arn:aws:sns:<region>:<account>:<name>.","pattern":"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\\d+:[A-Za-z0-9_-]+$"}}}`
-	eventPublishingAdapterSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["user","password"],"properties":{"user":{"type":"string","title":"User name","description":"The user name the events are posted with by HTTP basic auth.","minLength":1},"password":{"type":"string","title":"Password","description":"The password the events are posted with by HTTP basic auth.","writeOnly":true}}}`
+	// SNSAdapterSchema and EventPublishingAdapterSchema are the fields of the two adapters, which a
+	// plain SMTP relay lists too.
+	SNSAdapterSchema             = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["topic"],"properties":{"topic":{"type":"string","title":"SNS topic ARN","description":"The Amazon SNS topic your SES events are published to, in the form arn:aws:sns:<region>:<account>:<name>.","pattern":"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\\d+:[A-Za-z0-9_-]+$"}}}`
+	EventPublishingAdapterSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["user","password"],"properties":{"user":{"type":"string","title":"User name","description":"The user name the events are posted with by HTTP basic auth.","minLength":1},"password":{"type":"string","title":"Password","description":"The password the events are posted with by HTTP basic auth.","writeOnly":true}}}`
 )
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -96,8 +98,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-checked":["configurationSet"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
 		},
 		InboundAdapters: []*v1.InboundAdapter{
-			{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: snsAdapterSchema},
-			{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: eventPublishingAdapterSchema},
+			{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: SNSAdapterSchema},
+			{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: EventPublishingAdapterSchema},
 		},
 	}
 }

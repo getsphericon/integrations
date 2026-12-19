@@ -45,6 +45,9 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/" + a.providerID,
 		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
+	if a.providerID == ID {
+		manifest.InboundAdapters = relayAdapters()
+	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name
 		manifest.LogoPng = []byte(feedback.logo)
