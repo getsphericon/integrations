@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -20,6 +21,9 @@ func (a *Adapter) ConfigureSMSCallback(ctx context.Context, req *v1.ConfigureSMS
 	from, kind := settings["from"], Sender(settings["senderKind"])
 	if req.GetSettingsVersion() != 1 || kind == "" || SenderKind(from) != kind {
 		return &v1.ConfigureSMSCallbackResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+	}
+	if kind == SenderAlphanumeric {
+		return &v1.ConfigureSMSCallbackResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
 	hook := req.GetUrl()
 	endpoint, data, issue := a.callbackConfig(ctx, credentials, from, kind, hook)
@@ -61,7 +65,7 @@ func (a *Adapter) callbackConfig(ctx context.Context, auth authorization, from s
 	}
 	status, err := a.call(ctx, auth, http.MethodGet, base+".json?"+query.Encode(), nil, &page)
 	issue := setupIssue(status, err)
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || kind == SenderAlphanumeric {
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return "", nil, issue
 	}
 	for _, item := range page.Numbers {
@@ -70,6 +74,104 @@ func (a *Adapter) callbackConfig(ctx context.Context, auth authorization, from s
 		}
 	}
 	return "", nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+}
+
+// ReadSMSCallback reads the incoming webhook that ConfigureSMSCallback sets and changes nothing.
+// It reports the sender as held when something else answers its inbound messages.
+func (a *Adapter) ReadSMSCallback(ctx context.Context, req *v1.ReadSMSCallbackRequest) (*v1.ReadSMSCallbackResponse, error) {
+	reply := func(issue v1.CheckIssue) (*v1.ReadSMSCallbackResponse, error) {
+		return &v1.ReadSMSCallbackResponse{Issue: issue}, nil
+	}
+	credentials, ok := auth(req.GetCredentials())
+	if !ok {
+		return reply(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+	}
+	settings := req.GetSettings()
+	from, kind := settings["from"], Sender(settings["senderKind"])
+	if req.GetSettingsVersion() != 1 || kind == "" || SenderKind(from) != kind {
+		return reply(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+	}
+	switch kind {
+	case SenderAlphanumeric:
+		return reply(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+	case SenderService:
+		var svc service
+		status, err := a.call(ctx, credentials, http.MethodGet, a.messaging+"/v1/Services/"+from, nil, &svc)
+		if issue := setupIssue(status, err); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return reply(issue)
+		}
+		if svc.SID != from {
+			return reply(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		}
+		return &v1.ReadSMSCallbackResponse{Url: svc.InboundRequestURL, HeldElsewhere: svc.UseInboundWebhookOnNumber}, nil
+	}
+	base := a.accountURL(credentials.account) + "/IncomingPhoneNumbers"
+	var page struct {
+		Numbers []number `json:"incoming_phone_numbers"`
+	}
+	status, err := a.call(ctx, credentials, http.MethodGet, base+".json?"+url.Values{"PageSize": {"20"}, "PhoneNumber": {from}}.Encode(), nil, &page)
+	if issue := setupIssue(status, err); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return reply(issue)
+	}
+	for _, item := range page.Numbers {
+		if item.PhoneNumber != from || !numberSID.MatchString(item.SID) {
+			continue
+		}
+		held := item.SMSApplicationSID != "" || item.SMSFallbackURL != "" ||
+			(item.SMSURL != "" && !strings.EqualFold(item.SMSMethod, http.MethodPost))
+		if !held {
+			var issue v1.CheckIssue
+			if held, issue = a.inMessagingService(ctx, credentials, item.SID); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				return reply(issue)
+			}
+		}
+		return &v1.ReadSMSCallbackResponse{Url: item.SMSURL, HeldElsewhere: held}, nil
+	}
+	return reply(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+}
+
+// inMessagingService reports whether a Messaging Service answers the number's inbound messages
+// instead of the number's own webhook. A listing it cannot read in full counts as held.
+func (a *Adapter) inMessagingService(ctx context.Context, auth authorization, numberSID string) (bool, v1.CheckIssue) {
+	const pageSize = "1000"
+	var services struct {
+		Services []service `json:"services"`
+		Meta     struct {
+			Next string `json:"next_page_url"`
+		} `json:"meta"`
+	}
+	endpoint := a.messaging + "/v1/Services"
+	status, err := a.call(ctx, auth, http.MethodGet, endpoint+"?PageSize="+pageSize, nil, &services)
+	if issue := setupIssue(status, err); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return false, issue
+	}
+	held := services.Meta.Next != ""
+	for _, svc := range services.Services {
+		if !serviceSID.MatchString(svc.SID) {
+			continue
+		}
+		var members struct {
+			Numbers []struct {
+				SID string `json:"sid"`
+			} `json:"phone_numbers"`
+			Meta struct {
+				Next string `json:"next_page_url"`
+			} `json:"meta"`
+		}
+		status, err := a.call(ctx, auth, http.MethodGet, endpoint+"/"+svc.SID+"/PhoneNumbers?PageSize="+pageSize, nil, &members)
+		if issue := setupIssue(status, err); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return false, issue
+		}
+		if members.Meta.Next != "" && !svc.UseInboundWebhookOnNumber {
+			held = true
+		}
+		for _, member := range members.Numbers {
+			if member.SID == numberSID && !svc.UseInboundWebhookOnNumber {
+				held = true
+			}
+		}
+	}
+	return held, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
 }
 
 func setupIssue(status int, err error) v1.CheckIssue {

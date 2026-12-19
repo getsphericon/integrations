@@ -17,11 +17,19 @@ type number struct {
 	SID          string          `json:"sid"`
 	PhoneNumber  string          `json:"phone_number"`
 	Capabilities map[string]bool `json:"capabilities"`
+	// The incoming webhook of a number, read by ReadSMSCallback.
+	SMSURL            string `json:"sms_url"`
+	SMSMethod         string `json:"sms_method"`
+	SMSFallbackURL    string `json:"sms_fallback_url"`
+	SMSApplicationSID string `json:"sms_application_sid"`
 }
 
 type service struct {
 	SID  string `json:"sid"`
 	Name string `json:"friendly_name"`
+	// The incoming webhook of a Messaging Service, read by ReadSMSCallback.
+	InboundRequestURL         string `json:"inbound_request_url"`
+	UseInboundWebhookOnNumber bool   `json:"use_inbound_webhook_on_number"`
 }
 
 func (a *Adapter) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {

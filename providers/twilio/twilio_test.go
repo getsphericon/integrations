@@ -1,6 +1,7 @@
 package twilio_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -152,6 +153,139 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 			})
 			if err != nil || !response.GetRegistered() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 				t.Fatalf("want registered callback, got %v, %v", response, err)
+			}
+		})
+	}
+}
+
+const readHook = "https://example.com/hooks/fixture"
+
+var twilioNumberSID = "PN" + strings.Repeat("01234567", 4)
+
+// readFixture serves a Twilio account holding one number and the services above it.
+func readFixture(t *testing.T, number map[string]any, services []map[string]any, memberOf map[string]bool) *httptest.Server {
+	t.Helper()
+	number["sid"], number["phone_number"] = twilioNumberSID, "+12025550101"
+	writeJSON := func(w http.ResponseWriter, body any) {
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("a read must not write, got %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/IncomingPhoneNumbers.json"):
+			writeJSON(w, map[string]any{"incoming_phone_numbers": []any{number}})
+		case r.URL.Path == "/v1/Services":
+			writeJSON(w, map[string]any{"services": services})
+		case r.URL.Path == "/v1/Services/"+twilioService+"/PhoneNumbers":
+			members := []any{}
+			if memberOf[twilioService] {
+				members = append(members, map[string]any{"sid": twilioNumberSID})
+			}
+			writeJSON(w, map[string]any{"phone_numbers": members})
+		case r.URL.Path == "/v1/Services/"+twilioService:
+			writeJSON(w, services[0])
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fixture.Close)
+	return fixture
+}
+
+func TestTwilioReadsSMSCallbackInBothModes(t *testing.T) {
+	number := func(fields map[string]any) map[string]any {
+		for key, value := range map[string]any{"sms_url": readHook, "sms_method": "POST", "sms_application_sid": "", "sms_fallback_url": ""} {
+			if _, ok := fields[key]; !ok {
+				fields[key] = value
+			}
+		}
+		return fields
+	}
+	idleService := map[string]any{"sid": twilioService, "inbound_request_url": "", "use_inbound_webhook_on_number": false}
+	cases := map[string]struct {
+		number   map[string]any
+		services []map[string]any
+		member   bool
+		sender   map[string]string
+		service  map[string]any
+		url      string
+		held     bool
+	}{
+		"a number with our address":               {number: number(map[string]any{}), services: []map[string]any{idleService}, url: readHook},
+		"a number with none":                      {number: map[string]any{"sms_url": "", "sms_method": "POST", "sms_application_sid": "", "sms_fallback_url": ""}, services: []map[string]any{idleService}},
+		"a number held by an application":         {number: number(map[string]any{"sms_application_sid": "AP" + strings.Repeat("0", 32)}), services: []map[string]any{idleService}, url: readHook, held: true},
+		"a number held by a fallback URL":         {number: number(map[string]any{"sms_fallback_url": "https://other.example.com/fallback"}), services: []map[string]any{idleService}, url: readHook, held: true},
+		"a number answered with GET":              {number: number(map[string]any{"sms_method": "GET"}), services: []map[string]any{idleService}, url: readHook, held: true},
+		"a number in a service":                   {number: number(map[string]any{}), services: []map[string]any{idleService}, member: true, url: readHook, held: true},
+		"a number in a service that defers to it": {number: number(map[string]any{}), services: []map[string]any{{"sid": twilioService, "use_inbound_webhook_on_number": true}}, member: true, url: readHook},
+		"a service with our address": {sender: map[string]string{"senderKind": "service", "from": twilioService}, number: map[string]any{},
+			services: []map[string]any{{"sid": twilioService, "inbound_request_url": readHook, "use_inbound_webhook_on_number": false}}, url: readHook},
+		"a service whose numbers take inbound": {sender: map[string]string{"senderKind": "service", "from": twilioService}, number: map[string]any{},
+			services: []map[string]any{{"sid": twilioService, "inbound_request_url": readHook, "use_inbound_webhook_on_number": true}}, url: readHook, held: true},
+		"a service with none": {sender: map[string]string{"senderKind": "service", "from": twilioService}, number: map[string]any{},
+			services: []map[string]any{{"sid": twilioService, "inbound_request_url": "", "use_inbound_webhook_on_number": false}}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			fixture := readFixture(t, tc.number, tc.services, map[string]bool{twilioService: tc.member})
+			registry := integrations.NewRegistry()
+			if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
+				t.Fatal(err)
+			}
+			settings := tc.sender
+			if settings == nil {
+				settings = map[string]string{"senderKind": "number", "from": "+12025550101"}
+			}
+			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+				t.Run(mode, func(t *testing.T) {
+					response, err := executor.(integrations.SMSCallbackConfigurer).ReadSMSCallback(t.Context(), &v1.ReadSMSCallbackRequest{
+						ProviderId: "twilio", SettingsVersion: 1,
+						Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
+						Settings:    settings,
+					})
+					if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED ||
+						response.GetUrl() != tc.url || response.GetHeldElsewhere() != tc.held {
+						t.Fatalf("want url %q held %v, got %v, %v", tc.url, tc.held, response, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestTwilioAnswersUnsupportedForAnAlphanumericSenderInBothModes(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("an alphanumeric sender has no callback, got %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer fixture.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	credentials := map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}
+	settings := map[string]string{"senderKind": "alphanumeric", "from": "Example"}
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+		t.Run(mode, func(t *testing.T) {
+			setup := executor.(integrations.SMSCallbackConfigurer)
+			written, err := setup.ConfigureSMSCallback(t.Context(), &v1.ConfigureSMSCallbackRequest{
+				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: readHook,
+			})
+			if err != nil || written.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED || written.GetRegistered() {
+				t.Fatalf("want unsupported write, got %v, %v", written, err)
+			}
+			read, err := setup.ReadSMSCallback(t.Context(), &v1.ReadSMSCallbackRequest{
+				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
+			})
+			if err != nil || read.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+				t.Fatalf("want unsupported read, got %v, %v", read, err)
 			}
 		})
 	}

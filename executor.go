@@ -58,6 +58,9 @@ func (r *Registry) Register(provider Provider) error {
 		len(manifest.GetCapabilities()) == 0 {
 		return errors.New("invalid provider manifest")
 	}
+	if !callbackSetupPaired(provider) {
+		return errors.New("provider must declare callback setup exactly when it implements ConfigureSMSCallback and ReadSMSCallback")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id := manifest.GetProviderId()

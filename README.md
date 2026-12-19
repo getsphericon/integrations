@@ -76,9 +76,14 @@ A manifest can also declare its description, maturity and multiple categories fo
 Clients may ignore unknown categories and optional capabilities. A client must block setup when it
 does not understand a required capability. Account and per-use JSON Schemas describe settings
 for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
-`CAPABILITY_SMS_CALLBACK_SETUP` says that `ConfigureSMSCallback` registers the caller's callback URL
-for a sender at the provider. An adapter without it answers `UNSUPPORTED`, and the operator sets
-the URL by hand, as after a response that is not registered.
+`CAPABILITY_SMS_CALLBACK_SETUP` says that the adapter both writes and reads a sender's callback:
+`ConfigureSMSCallback` registers the caller's callback URL for a sender at the provider, and
+`ReadSMSCallback` changes nothing and answers where the callbacks point (`url`, empty when none) and
+whether something `ConfigureSMSCallback` does not set holds the sender's route (`held_elsewhere`).
+The caller keeps the verdict. The registry refuses an adapter that declares the capability without
+implementing both methods, or implements them without declaring it. An adapter without it answers
+`UNSUPPORTED`, and the operator sets the URL by hand, as after a response that is not registered.
+`UNSUPPORTED` from an adapter that declares it, on either RPC, means this sender has no callback to set.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
@@ -145,7 +150,11 @@ Supply the Account SID and Auth Token for callback verification. An optional API
 can authorize API calls. List numbers or Messaging Services before choosing a sender.
 For reply-capable senders, claim the resource before changing the webhook. The manifest
 advertises `CAPABILITY_SMS_CALLBACK_SETUP`: `ConfigureSMSCallback` points a number's incoming
-webhook, or a Messaging Service's incoming webhook and status callback, at the caller's URL. Forward the
+webhook, or a Messaging Service's incoming webhook and status callback, at the caller's URL, and
+`ReadSMSCallback` reads the number's `SmsUrl` or the service's `InboundRequestUrl`, held when an
+application, a Messaging Service, a fallback URL or a method other than POST answers a number, or
+when a service's numbers take inbound. An alphanumeric sender has no callback and answers
+`UNSUPPORTED` to both. Forward the
 public URL, form bytes and Twilio signature unchanged. The caller applies consent changes
 only after verification. See [Twilio setup](https://getsphericon.com/docs/integrations/twilio).
 

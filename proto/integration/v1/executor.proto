@@ -18,6 +18,7 @@ service ExecutorService {
   rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
+  rpc ReadSMSCallback(ReadSMSCallbackRequest) returns (ReadSMSCallbackResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -87,8 +88,10 @@ enum Capability {
   CAPABILITY_EVENT_SOURCE = 7;
   CAPABILITY_WHATSAPP_SEND = 8;
   // ConfigureSMSCallback registers the caller's URL at the provider for a sender's inbound messages,
-  // and for its delivery reports where the sender has its own status URL. Without it, or when a
-  // response is not registered, the caller shows the operator where to set the URL by hand.
+  // and for its delivery reports where the sender has its own status URL, and ReadSMSCallback reads
+  // where the sender's callbacks point. The capability covers both. Without it, or when a response
+  // is not registered, the caller shows the operator where to set the URL by hand. UNSUPPORTED from
+  // an adapter that has it, on either RPC, means this sender has no callback to set.
   CAPABILITY_SMS_CALLBACK_SETUP = 9;
 }
 
@@ -141,6 +144,24 @@ message ConfigureSMSCallbackResponse {
   CheckIssue issue = 1;
   // False with no issue means the caller may need to configure callbacks manually.
   bool registered = 2;
+}
+
+// ReadSMSCallback reads where a sender's callbacks point and changes nothing at the provider.
+message ReadSMSCallbackRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  map<string, string> settings = 4;
+}
+
+message ReadSMSCallbackResponse {
+  CheckIssue issue = 1;
+  // The URL ConfigureSMSCallback sets, empty when none is set.
+  string url = 2;
+  // True when something ConfigureSMSCallback does not set holds the sender's route: an application,
+  // a service above a number, a fallback URL or a method other than POST. The caller decides
+  // whether the sender is its own, free or held.
+  bool held_elsewhere = 3;
 }
 
 message SendSMSRequest {
