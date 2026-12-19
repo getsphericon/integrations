@@ -28,7 +28,11 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/segment/",
 		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/segment-icon.svg",
 		LogoPng:           []byte(segmentLogo),
-		SetupInstructions: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token.",
+		SetupInstructions: "Forward events from Segment using a Webhook (Actions) destination.",
+		SetupSections: []*v1.SetupSection{
+			{Title: "Webhook (Actions)", Body: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token."},
+			{Title: "Verify delivery", Body: "POST a sample payload with the same Authorization header to the test delivery URL. Check the result in Live Events before using the live URL."},
+		},
 	}
 }
 

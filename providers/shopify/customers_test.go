@@ -47,7 +47,7 @@ func TestShopifyCustomerPage(t *testing.T) {
 				t.Fatalf("expected a customer and continuation, issue=%v error=%v", page.GetIssue(), err)
 			}
 			customer := page.GetCustomers()[0]
-			if customer.GetExternalId() != "gid://shopify/Customer/42" || customer.GetFirstName() != "Ada" || customer.GetLastName() != "Lovelace" ||
+			if page.GetAccountKey() != "sample-store" || customer.GetExternalId() != "42" || customer.GetFirstName() != "Ada" || customer.GetLastName() != "Lovelace" ||
 				customer.GetEmail() != "ada@example.com" || customer.GetPhone() != "+12025550144" ||
 				len(customer.GetProperties()) != 1 || customer.GetProperties()["custom.loyalty_tier"].GetStringValue() != "gold" {
 				t.Fatal("customer data was not normalized to the expected safe fields")

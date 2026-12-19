@@ -28,7 +28,11 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/rudderstack/",
 		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/rudderstack-icon.svg",
 		LogoPng:           []byte(rudderstackLogo),
-		SetupInstructions: "In RudderStack, add the Webhook destination. Set its method to POST and its URL to the Event source URL. Add an Authorization header with the Event source Key as a Bearer token.",
+		SetupInstructions: "Forward events from RudderStack using a Webhook destination.",
+		SetupSections: []*v1.SetupSection{
+			{Title: "Webhook destination", Body: "In RudderStack, add the Webhook destination. Set its method to POST and its URL to the Event source URL. Add an Authorization header with the Event source Key as a Bearer token."},
+			{Title: "Verify delivery", Body: "POST a sample payload with the same Authorization header to the test delivery URL. Check the result in Live Events before using the live URL."},
+		},
 	}
 }
 

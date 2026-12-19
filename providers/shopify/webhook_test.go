@@ -40,12 +40,16 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				Headers: []*v1.CallbackHeader{
 					{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(sig)}},
 					{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},
+					{Name: "x-shopify-event-id", Values: [][]byte{[]byte("delivery-42")}},
 					{Name: "x-shopify-topic", Values: [][]byte{[]byte("orders/paid")}},
 				},
 			}
 			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetOrders().GetOrders()) != 1 {
 				t.Fatalf("expected verified normalized order, outcome=%v error=%v", response.GetOutcome(), err)
+			}
+			if response.GetOrders().GetDeliveryId() != "delivery-42" {
+				t.Fatal("missing delivery ID")
 			}
 			order := response.GetOrders().GetOrders()[0]
 			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-16T15:00:00Z" ||
