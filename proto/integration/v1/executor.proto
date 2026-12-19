@@ -59,6 +59,14 @@ message ProviderManifest {
   bool periodic_send_quota = 16;
   // Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
   bytes logo_png = 17;
+  // Ordered, service-wide guidance following setup_instructions. Titles and
+  // bodies are plain text for display only. Capabilities select the controls.
+  repeated SetupSection setup_sections = 18;
+}
+
+message SetupSection {
+  string title = 1;
+  string body = 2;
 }
 
 // Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
@@ -93,6 +101,9 @@ enum Capability {
   // is not registered, the caller shows the operator where to set the URL by hand. UNSUPPORTED from
   // an adapter that has it, on either RPC, means this sender has no callback to set.
   CAPABILITY_SMS_CALLBACK_SETUP = 9;
+  // Setup instructions for an external workflow that calls the HTTP API.
+  // A guide alone grants no account access and has no connection status.
+  CAPABILITY_HTTP_API_GUIDE = 10;
 }
 
 enum Maturity {
@@ -407,6 +418,8 @@ message SMSUpdates {
 
 message Orders {
   repeated Order orders = 1;
+  // Optional delivery identifier. It may be unsigned, so compare order facts too.
+  string delivery_id = 2;
 }
 
 message WhatsAppEvents {
@@ -764,7 +777,7 @@ message OrderLine {
   string unit_price = 6;
 }
 
-// Account-bound read of paid orders that Shopify makes available to this connection.
+// Account-bound read of paid orders that the provider makes available to this connection.
 message ListOrdersRequest {
   string provider_id = 1;
   uint32 settings_version = 2;

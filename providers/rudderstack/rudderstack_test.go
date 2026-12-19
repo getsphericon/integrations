@@ -56,6 +56,11 @@ func TestRudderStackExecutorPreservesRecordedOperations(t *testing.T) {
 				len(manifest.GetCapabilities()) != 1 || manifest.GetCapabilities()[0] != v1.Capability_CAPABILITY_EVENT_SOURCE {
 				t.Fatal("expected RudderStack's Event source manifest")
 			}
+			sections := manifest.GetSetupSections()
+			if len(sections) != 2 || sections[0].GetTitle() == "" || sections[0].GetBody() == "" ||
+				sections[1].GetTitle() != "Verify delivery" || sections[1].GetBody() == "" {
+				t.Fatalf("missing setup or verification guide: %v", sections)
+			}
 			normalizer := executor.(integrations.EventSourceNormalizer)
 			for _, test := range tests {
 				t.Run(test.file, func(t *testing.T) {

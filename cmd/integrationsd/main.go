@@ -26,6 +26,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/workflows"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/otelconf"
 	"go.opentelemetry.io/otel"
@@ -117,6 +118,11 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	}
 	if err := registry.Register(rudderstack.New()); err != nil {
 		return err
+	}
+	for _, guide := range workflows.Providers() {
+		if err := registry.Register(guide); err != nil {
+			return err
+		}
 	}
 	server := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),

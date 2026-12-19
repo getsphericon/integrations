@@ -108,6 +108,12 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}) {
 		t.Fatalf("expected Plivo SMS from catalog: %v", providers)
 	}
+	if !slices.ContainsFunc(providers, func(provider *integrationv1.ProviderManifest) bool {
+		return provider.GetProviderId() == "n8n" && len(provider.GetSetupSections()) > 0 &&
+			slices.Contains(provider.GetCapabilities(), integrationv1.Capability_CAPABILITY_HTTP_API_GUIDE)
+	}) {
+		t.Fatal("expected n8n guide from catalog")
+	}
 	response, err := remote.SendSMS(ctx, &integrationv1.SendSMSRequest{
 		ProviderId: "vonage", ApiKey: "fixture-key", ApiSecret: "fixture-secret",
 		From: "Example", To: "+447700900000", Body: "Fixture message",
