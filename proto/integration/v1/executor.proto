@@ -62,6 +62,29 @@ message ProviderManifest {
   // Ordered, service-wide guidance following setup_instructions. Titles and
   // bodies are plain text for display only. Capabilities select the controls.
   repeated SetupSection setup_sections = 18;
+  // How many senders one account takes. UNSPECIFIED means many.
+  SendersPerAccount senders_per_account = 19;
+  // The Provider's words for an account, for example "bot". Empty means "account" and "accounts".
+  string account_noun = 20;
+  string account_noun_plural = 21;
+  // The app implements the Provider itself, so it has no account and no Connection.
+  bool built_in = 22;
+  // The inbound callback adapters the Provider accepts.
+  repeated InboundAdapter inbound_adapters = 23;
+}
+
+enum SendersPerAccount {
+  SENDERS_PER_ACCOUNT_UNSPECIFIED = 0;
+  SENDERS_PER_ACCOUNT_ONE = 1;
+  SENDERS_PER_ACCOUNT_MANY = 2;
+}
+
+message InboundAdapter {
+  string name = 1;
+  // How the callback is signed, for example "hmac-sha256" or "basic-auth".
+  string signing_scheme = 2;
+  // JSON Schema document for the adapter's secret fields, under the rules of use schemas.
+  string secret_schema_json = 3;
 }
 
 message SetupSection {
