@@ -574,13 +574,15 @@ message CheckConnectionRequest {
   uint32 settings_version = 2;
   // Only credentials needed by the read-only operation.
   map<string, string> credentials = 3;
+  reserved 4;
+  reserved "configuration_set";
   // Absent for account access, sending availability and quota.
-  oneof email_inspection {
-    string configuration_set = 4;
-    string email_domain = 5;
-  }
-  // Compare in the adapter so the registered webhook URL never leaves it.
-  string expected_telegram_webhook_url = 6;
+  string email_domain = 5;
+  // The URL the Provider's callbacks are expected to reach, when the caller knows one. Compare in
+  // the adapter so a URL registered on the Provider's side never leaves it.
+  string expected_hook_url = 6;
+  // The values of the sender use the account is checked for, keyed by its use schema's properties.
+  map<string, string> use_settings = 7;
 }
 
 message CheckConnectionResponse {
@@ -592,8 +594,23 @@ message CheckConnectionResponse {
   repeated PermissionCheck permissions = 5;
   repeated string granted_scopes = 6;
   SendQuota send_quota = 7;
-  optional bool configuration_set_exists = 8;
+  reserved 8;
+  reserved "configuration_set_exists";
   MailFromCheck mail_from = 9;
+  // What the check found wrong with a sender's setting, never an upstream message.
+  repeated CheckWarning warnings = 10;
+}
+
+// CheckWarning is a code from a closed set and the use schema property it concerns.
+message CheckWarning {
+  CheckWarningCode code = 1;
+  string property = 2;
+}
+
+enum CheckWarningCode {
+  CHECK_WARNING_CODE_UNSPECIFIED = 0;
+  // The Provider has no resource of the name the property holds.
+  CHECK_WARNING_CODE_SETTING_NOT_FOUND = 1;
 }
 
 message SendQuota {

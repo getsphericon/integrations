@@ -18,18 +18,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return checkFailure(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
 	}
 	result := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE}
-	switch inspect := req.GetEmailInspection().(type) {
-	case *v1.CheckConnectionRequest_ConfigurationSet:
-		_, err := client.GetConfigurationSet(ctx, &sesv2.GetConfigurationSetInput{ConfigurationSetName: new(inspect.ConfigurationSet)})
-		if _, missing := errors.AsType[*types.NotFoundException](err); missing {
-			result.ConfigurationSetExists = new(false)
-		} else if err != nil {
-			return checkError(err), nil
-		} else {
-			result.ConfigurationSetExists = new(true)
-		}
-	case *v1.CheckConnectionRequest_EmailDomain:
-		out, err := client.GetEmailIdentity(ctx, &sesv2.GetEmailIdentityInput{EmailIdentity: new(inspect.EmailDomain)})
+	switch domain := req.GetEmailDomain(); {
+	case domain != "":
+		out, err := client.GetEmailIdentity(ctx, &sesv2.GetEmailIdentityInput{EmailIdentity: new(domain)})
 		if err != nil {
 			return checkError(err), nil
 		}
@@ -40,6 +31,17 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			result.MailFrom.Domain = aws.ToString(attr.MailFromDomain)
 			result.MailFrom.Status = string(attr.MailFromDomainStatus)
 			result.MailFrom.MxFailureBehavior = string(attr.BehaviorOnMxFailure)
+		}
+	case req.GetUseSettings()["configurationSet"] != "":
+		// A sender's setting is inspected alone: it needs its own permission, and an
+		// SES-compatible service may answer it without the account calls.
+		_, err := client.GetConfigurationSet(ctx, &sesv2.GetConfigurationSetInput{ConfigurationSetName: new(req.GetUseSettings()["configurationSet"])})
+		if _, missing := errors.AsType[*types.NotFoundException](err); missing {
+			result.Warnings = append(result.Warnings, &v1.CheckWarning{
+				Code: v1.CheckWarningCode_CHECK_WARNING_CODE_SETTING_NOT_FOUND, Property: "configurationSet",
+			})
+		} else if err != nil {
+			return checkError(err), nil
 		}
 	default:
 		out, err := client.GetAccount(ctx, &sesv2.GetAccountInput{})

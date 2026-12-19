@@ -118,3 +118,48 @@ func TestSESPeriodicSendQuotaManifest(t *testing.T) {
 		})
 	}
 }
+
+func TestSESCheckWarnsOfAMissingConfigurationSet(t *testing.T) {
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/email/configuration-sets/missing-set":
+			w.Header().Set("X-Amzn-Errortype", "NotFoundException")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"not found"}`))
+		case "/v2/email/configuration-sets/known-set":
+			_, _ = w.Write([]byte(`{"ConfigurationSetName":"known-set"}`))
+		default:
+			t.Errorf("unexpected SES operation %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(endpoint.Close)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.ConnectionChecker{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			for set, want := range map[string][]*v1.CheckWarning{
+				"missing-set": {{Code: v1.CheckWarningCode_CHECK_WARNING_CODE_SETTING_NOT_FOUND, Property: "configurationSet"}},
+				"known-set":   nil,
+			} {
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+					ProviderId: ses.ID, SettingsVersion: 1,
+					Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+					UseSettings: map[string]string{"configurationSet": set},
+				})
+				if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetWarnings()) != len(want) {
+					t.Fatalf("set %q: check returned %v, %v", set, report, err)
+				}
+				for i, w := range want {
+					if report.GetWarnings()[i].GetCode() != w.GetCode() || report.GetWarnings()[i].GetProperty() != w.GetProperty() {
+						t.Fatalf("set %q: warning %v, want %v", set, report.GetWarnings()[i], w)
+					}
+				}
+			}
+		})
+	}
+}

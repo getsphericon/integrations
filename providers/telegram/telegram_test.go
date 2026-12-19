@@ -140,7 +140,7 @@ func TestTelegramChecksOnlyTheExpectedWebhook(t *testing.T) {
 			for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
-					ExpectedTelegramWebhookUrl: expected,
+					ExpectedHookUrl: expected,
 				})
 				if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetFeatures()) != 1 || report.GetFeatures()[0].GetHookState() != tc.want {
 					t.Fatalf("check returned %v, %v", report, err)

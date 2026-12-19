@@ -36,7 +36,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE,
 		Features: []*v1.FeatureCheck{{
 			Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Availability: v1.CheckState_CHECK_STATE_AVAILABLE,
-			HookState: a.checkWebhook(ctx, token, req.GetExpectedTelegramWebhookUrl()),
+			HookState: a.checkWebhook(ctx, token, req.GetExpectedHookUrl()),
 		}},
 	}, nil
 }
