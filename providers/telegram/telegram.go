@@ -59,7 +59,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		// Telegram's bulk limit of a bot: about 30 messages a second.
 		SendPerSecond: 30,
 		UseSchemasJson: map[string]string{
-			v1.Capability_CAPABILITY_TELEGRAM_BOT.String(): `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{}}`,
+			v1.Capability_CAPABILITY_TELEGRAM_BOT.String(): `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["username"],"x-identity":["username"],"properties":{"username":{"type":"string","title":"Bot username","description":"The username BotFather gave the bot, without the @. People start the bot at t.me/<username>.","pattern":"^[A-Za-z][A-Za-z0-9_]{4,31}$"}}}`,
 		},
 		InboundAdapters: []*v1.InboundAdapter{{
 			Name: "telegram", SigningScheme: "secret-token",
