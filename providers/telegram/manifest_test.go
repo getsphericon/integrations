@@ -70,3 +70,20 @@ func TestManifestDescribesItsUseAndTheIdentityOfABot(t *testing.T) {
 		t.Fatal("want the hook setup capability")
 	}
 }
+
+// The bot's username is what Telegram reports for its token, so its use schema never asks for it.
+func TestManifestTakesTheBotUsernameFromTelegram(t *testing.T) {
+	raw := telegram.New(nil, "").Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()]
+	var schema struct {
+		Identity   []string `json:"x-identity"`
+		Properties map[string]struct {
+			ReadOnly bool `json:"readOnly"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if len(schema.Identity) != 1 || !schema.Properties[schema.Identity[0]].ReadOnly {
+		t.Fatalf("the identity of a bot is typed: %s", raw)
+	}
+}

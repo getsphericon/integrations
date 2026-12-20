@@ -106,7 +106,7 @@
       "type": "string",
       "title": "Compatible API endpoint",
       "description": "Leave blank for Amazon SES. For a service with an SES-compatible API, enter its https:// address.",
-      "pattern": "^https://"
+      "pattern": "^https://[^/?#@\\s]+(/[^?#\\s]*)?$"
     }
   }
 }

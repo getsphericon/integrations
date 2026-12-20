@@ -2,6 +2,7 @@ package ses_test
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -59,6 +60,29 @@ func TestManifestNamesTheMailFromPermissionAndEchoesOrigin(t *testing.T) {
 		headers := adapter.GetOriginHeaders()
 		if len(headers) != 1 || headers[0].GetName() != "X-SES-MESSAGE-TAGS" || headers[0].GetValue() != "sphericon-origin={origin}" {
 			t.Fatalf("adapter %s echoes origin as %v", adapter.GetName(), headers)
+		}
+	}
+}
+
+// The account schema holds the endpoint to what ValidEndpoint accepts, so the app checks it from the
+// manifest and names no Provider.
+func TestAccountSchemaPatternMatchesValidEndpoint(t *testing.T) {
+	var schema struct {
+		Properties map[string]struct {
+			Pattern string `json:"pattern"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(ses.New(nil).Manifest().GetAccountSchemaJson()), &schema); err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(schema.Properties["endpoint"].Pattern)
+	for _, endpoint := range []string{
+		"https://email.example.com", "https://email.example.com/v2", "https://email.example.com:8443",
+		"http://email.example.com", "https://", "https://user@email.example.com", "https://email.example.com?x=1",
+		"https://email.example.com#frag", "ftp://email.example.com", "https://email example.com",
+	} {
+		if got, want := pattern.MatchString(endpoint), ses.ValidEndpoint(endpoint); got != want {
+			t.Errorf("endpoint %q: the schema says %v, ValidEndpoint %v", endpoint, got, want)
 		}
 	}
 }
