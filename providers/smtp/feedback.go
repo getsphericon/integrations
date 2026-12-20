@@ -31,22 +31,38 @@ func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: PostmarkID, connection: conn, allowPrivate: allowPrivate}
 }
 
+// feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
+// its callbacks echo a message's origin from.
+func feedbackAdapter(id string) *v1.InboundAdapter {
+	feedback := feedbackProviders[id]
+	return &v1.InboundAdapter{
+		Name: id, SigningScheme: feedback.signing, SecretSchemaJson: feedback.schema,
+		MessageIdHeaders: feedback.messageIDHeaders, OriginHeaders: feedback.originHeaders,
+	}
+}
+
 var feedbackProviders = map[string]struct {
 	name, instructions, schema, logo, signing string
+	// messageIDHeaders and originHeaders are what the Provider's callbacks echo (InboundAdapter).
+	messageIDHeaders, originHeaders []*v1.EchoHeader
 }{
 	MailgunID: {
-		logo:         mailgunLogo,
-		signing:      "hmac-sha256",
-		name:         "Mailgun",
-		instructions: "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
-		schema:       `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
+		logo:          mailgunLogo,
+		signing:       "hmac-sha256",
+		originHeaders: []*v1.EchoHeader{{Name: "X-Mailgun-Variables", Value: `{"sphericon-origin":"{origin}"}`}},
+		name:          "Mailgun",
+		instructions:  "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
+		schema:        `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
 	},
 	PostmarkID: {
-		logo:         postmarkLogo,
-		signing:      "basic-auth",
-		name:         "Postmark",
-		instructions: "Send through Postmark SMTP. Add the callback URL to the message stream webhook with HTTP Basic authentication and enable Delivery, Bounce and Spam complaint. Reports cover deliveries, bounces, delays and complaints.",
-		schema:       `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","writeOnly":true}}}`,
+		logo:    postmarkLogo,
+		signing: "basic-auth",
+		// Postmark assigns its own message id, so its webhook echoes the SMTP Message-ID from metadata.
+		messageIDHeaders: []*v1.EchoHeader{{Name: "X-PM-Metadata-Sphericon-Message-Id", Value: "{message_id}"}},
+		originHeaders:    []*v1.EchoHeader{{Name: "X-PM-Metadata-Sphericon-Origin", Value: "{origin}"}},
+		name:             "Postmark",
+		instructions:     "Send through Postmark SMTP. Add the callback URL to the message stream webhook with HTTP Basic authentication and enable Delivery, Bounce and Spam complaint. Reports cover deliveries, bounces, delays and complaints.",
+		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username"},"password":{"type":"string","title":"Webhook password","writeOnly":true}}}`,
 	},
 }
 
@@ -116,9 +132,9 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 // relayAdapters are what the manifest of a plain SMTP relay lists.
 func relayAdapters() []*v1.InboundAdapter {
 	return []*v1.InboundAdapter{
-		{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: ses.SNSAdapterSchema},
-		{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: ses.EventPublishingAdapterSchema},
-		{Name: PostmarkID, SigningScheme: feedbackProviders[PostmarkID].signing, SecretSchemaJson: feedbackProviders[PostmarkID].schema},
-		{Name: MailgunID, SigningScheme: feedbackProviders[MailgunID].signing, SecretSchemaJson: feedbackProviders[MailgunID].schema},
+		ses.SNSInboundAdapter(),
+		ses.EventPublishingInboundAdapter(),
+		feedbackAdapter(PostmarkID),
+		feedbackAdapter(MailgunID),
 	}
 }

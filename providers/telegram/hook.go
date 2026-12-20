@@ -12,7 +12,7 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
 		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
-	call := &v1.TelegramRequest{Token: req.GetCredentials()["token"]}
+	call := &v1.TelegramRequest{ProviderId: ID, Credentials: req.GetCredentials()}
 	switch req.GetAction() {
 	case v1.HookAction_HOOK_ACTION_REGISTER:
 		call.Operation = &v1.TelegramRequest_Register{Register: &v1.TelegramWebhook{

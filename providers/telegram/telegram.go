@@ -74,10 +74,11 @@ func (a *Adapter) bot(token string) (*telego.Bot, error) {
 }
 
 func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.TelegramResponse, error) {
-	if !ValidToken(req.GetToken()) {
+	token := req.GetCredentials()["token"]
+	if !ValidToken(token) {
 		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
 	}
-	bot, err := a.bot(req.GetToken())
+	bot, err := a.bot(token)
 	if err != nil {
 		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
 	}

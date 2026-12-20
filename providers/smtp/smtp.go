@@ -56,7 +56,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		manifest.UseSchemasJson["CAPABILITY_DELIVERY_CALLBACK"] = feedback.schema
 		// The Provider's callbacks are read by its one adapter, named as the Provider is. Its secret
 		// fields are the delivery callback's.
-		manifest.InboundAdapters = []*v1.InboundAdapter{{Name: a.providerID, SigningScheme: feedback.signing, SecretSchemaJson: feedback.schema}}
+		manifest.InboundAdapters = []*v1.InboundAdapter{feedbackAdapter(a.providerID)}
 	}
 	return manifest
 }

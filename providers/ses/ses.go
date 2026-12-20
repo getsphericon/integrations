@@ -87,6 +87,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		ProviderId: ID, SettingsVersion: 1, DisplayName: "Amazon SES",
 		PeriodicSendQuota:    true,
 		ReadsMailFrom:        true,
+		MailFromPermission:   "ses:GetEmailIdentity",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/ses",
 		Description:          "Send email through Amazon SES or a compatible API and receive verified delivery feedback.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,
@@ -98,10 +99,23 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-checked":["configurationSet"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
 		},
 		InboundAdapters: []*v1.InboundAdapter{
-			{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: SNSAdapterSchema},
-			{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: EventPublishingAdapterSchema},
+			SNSInboundAdapter(),
+			EventPublishingInboundAdapter(),
 		},
 	}
+}
+
+// sesOriginHeaders are the headers SES echoes in its event, where a Test send's origin is read from.
+var sesOriginHeaders = []*v1.EchoHeader{{Name: "X-SES-MESSAGE-TAGS", Value: "sphericon-origin={origin}"}}
+
+// SNSInboundAdapter is SES's events in an SNS notification, as an SMTP relay to SES lists it too.
+func SNSInboundAdapter() *v1.InboundAdapter {
+	return &v1.InboundAdapter{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: SNSAdapterSchema, OriginHeaders: sesOriginHeaders}
+}
+
+// EventPublishingInboundAdapter is SES's event publishing posted over HTTP.
+func EventPublishingInboundAdapter() *v1.InboundAdapter {
+	return &v1.InboundAdapter{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: EventPublishingAdapterSchema, OriginHeaders: sesOriginHeaders}
 }
 
 func ValidEndpoint(raw string) bool {

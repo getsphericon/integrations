@@ -37,7 +37,7 @@ func TestTelegramIdentifiesBot(t *testing.T) {
 				executor = integrationstest.Remote(t, registry)
 			}
 			out, err := executor.(integrations.TelegramExecutor).Telegram(context.Background(), &v1.TelegramRequest{
-				Token: token, Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
+				ProviderId: telegram.ID, Credentials: map[string]string{"token": token}, Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
 			})
 			if err != nil || out.GetBotId() != 123 || out.GetUsername() != "fixture_bot" {
 				t.Fatalf("identify returned %v, %v", out, err)
@@ -77,7 +77,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 			}
 			ops := executor.(integrations.TelegramExecutor)
 			released, err := ops.Telegram(t.Context(), &v1.TelegramRequest{
-				Token: "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+				ProviderId: telegram.ID, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 				Operation: &v1.TelegramRequest_Release{Release: &v1.TelegramRelease{
 					ExpectedUrl: "https://example.com/our-hook",
 				}},
@@ -221,5 +221,19 @@ func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
 	})
 	if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || reply.GetRegistered() {
 		t.Fatalf("want invalid credentials, got %v, %v", reply, err)
+	}
+}
+
+func TestTelegramOperationIsRoutedByProviderID(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(telegram.New(http.DefaultClient, "http://127.0.0.1:1")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := registry.Telegram(t.Context(), &v1.TelegramRequest{
+		ProviderId: "other", Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+		Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
+	})
+	if err != nil || out.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER {
+		t.Fatalf("a request naming another Provider returned %v, %v", out, err)
 	}
 }

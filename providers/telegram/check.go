@@ -16,7 +16,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	token := req.GetCredentials()["token"]
 	botID, _, _ := strings.Cut(token, ":")
 	bot, err := a.Telegram(ctx, &v1.TelegramRequest{
-		Token: token, Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
+		ProviderId: ID, Credentials: req.GetCredentials(), Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
 	})
 	if err != nil {
 		return nil, err

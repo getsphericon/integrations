@@ -166,3 +166,28 @@ func TestARelayReadsAdapterCallbacksByTheAdapterSetting(t *testing.T) {
 		t.Fatalf("an unknown adapter: %v", out)
 	}
 }
+
+func TestInboundAdaptersNameTheHeadersTheirCallbacksEcho(t *testing.T) {
+	headers := func(m *v1.ProviderManifest, name string) (ids, origin []*v1.EchoHeader) {
+		for _, a := range m.GetInboundAdapters() {
+			if a.GetName() == name {
+				return a.GetMessageIdHeaders(), a.GetOriginHeaders()
+			}
+		}
+		t.Fatalf("no adapter %s", name)
+		return nil, nil
+	}
+	ids, origin := headers(smtp.NewPostmark(smtp.Connection{}, false).Manifest(), smtp.PostmarkID)
+	if len(ids) != 1 || ids[0].GetName() != "X-PM-Metadata-Sphericon-Message-Id" || ids[0].GetValue() != "{message_id}" ||
+		len(origin) != 1 || origin[0].GetName() != "X-PM-Metadata-Sphericon-Origin" {
+		t.Fatalf("Postmark echoes %v and %v", ids, origin)
+	}
+	ids, origin = headers(smtp.NewMailgun(smtp.Connection{}, false).Manifest(), smtp.MailgunID)
+	if len(ids) != 0 || len(origin) != 1 || origin[0].GetName() != "X-Mailgun-Variables" {
+		t.Fatalf("Mailgun echoes %v and %v", ids, origin)
+	}
+	_, origin = headers(smtp.New(smtp.Connection{}, false).Manifest(), "sns")
+	if len(origin) != 1 || origin[0].GetName() != "X-SES-MESSAGE-TAGS" {
+		t.Fatalf("a relay's sns adapter echoes %v", origin)
+	}
+}

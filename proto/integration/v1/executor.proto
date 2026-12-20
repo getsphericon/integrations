@@ -78,6 +78,9 @@ message ProviderManifest {
   // The Provider's own send rate for one sender, messages per second; 0 names none. The caller stores
   // it as the Provider's side of the sender's limit.
   int32 send_per_second = 25;
+  // The permission the Provider's account needs to read a Sending domain's MAIL FROM (reads_mail_from),
+  // named as the Provider's own console does; the caller shows it when the read has no answer.
+  string mail_from_permission = 26;
 }
 
 enum SendersPerAccount {
@@ -92,6 +95,17 @@ message InboundAdapter {
   string signing_scheme = 2;
   // JSON Schema document for the adapter's secret fields, under the rules of use schemas.
   string secret_schema_json = 3;
+  // Headers the caller adds to an email it sends through an account that reads its callbacks with
+  // this adapter, so that the callbacks echo what the message came from. A value may hold
+  // `{message_id}` (the message's Message-ID) in message_id_headers, and `{origin}` (the message's
+  // origin surface, "test") in origin_headers, which the caller sets only on a Test send.
+  repeated EchoHeader message_id_headers = 4;
+  repeated EchoHeader origin_headers = 5;
+}
+
+message EchoHeader {
+  string name = 1;
+  string value = 2;
 }
 
 message SetupSection {
@@ -552,7 +566,11 @@ enum DeliveryStatus {
 }
 
 message TelegramRequest {
-  string token = 1;
+  reserved 1;
+  reserved "token";
+  // The Provider whose adapter performs the operation, and the credentials of its account.
+  string provider_id = 7;
+  map<string, string> credentials = 8;
   oneof operation {
     TelegramIdentify identify = 2;
     TelegramWebhook register = 3;

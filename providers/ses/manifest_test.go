@@ -49,3 +49,16 @@ func TestManifestReadsMailFrom(t *testing.T) {
 		t.Fatal("SES keeps the envelope of a Sending domain, and its manifest says so")
 	}
 }
+
+func TestManifestNamesTheMailFromPermissionAndEchoesOrigin(t *testing.T) {
+	manifest := ses.New(nil).Manifest()
+	if manifest.GetMailFromPermission() != "ses:GetEmailIdentity" {
+		t.Fatalf("the permission to read MAIL FROM is %q", manifest.GetMailFromPermission())
+	}
+	for _, adapter := range manifest.GetInboundAdapters() {
+		headers := adapter.GetOriginHeaders()
+		if len(headers) != 1 || headers[0].GetName() != "X-SES-MESSAGE-TAGS" || headers[0].GetValue() != "sphericon-origin={origin}" {
+			t.Fatalf("adapter %s echoes origin as %v", adapter.GetName(), headers)
+		}
+	}
+}

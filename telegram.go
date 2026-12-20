@@ -40,7 +40,7 @@ func (r *Registry) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.T
 		return invalidTelegram(), nil
 	}
 	r.mu.RLock()
-	entry := r.providers["telegram"]
+	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	executor, ok := entry.provider.(TelegramExecutor)
 	if !ok {
