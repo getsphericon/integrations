@@ -61,6 +61,9 @@ func (r *Registry) Register(provider Provider) error {
 	if !callbackSetupPaired(provider) {
 		return errors.New("provider must declare callback setup exactly when it implements ConfigureSMSCallback and ReadSMSCallback")
 	}
+	if !hookSetupPaired(provider) {
+		return errors.New("provider must declare hook setup exactly when it implements ConfigureHook")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id := manifest.GetProviderId()

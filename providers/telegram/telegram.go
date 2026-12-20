@@ -52,15 +52,20 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send messages and receive replies with your Telegram bot.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,
 		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_CHAT},
-		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT},
+		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT, v1.Capability_CAPABILITY_HOOK_SETUP},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT},
 		SendersPerAccount:    v1.SendersPerAccount_SENDERS_PER_ACCOUNT_ONE,
 		AccountNoun:          "bot", AccountNounPlural: "bots",
+		// Telegram's bulk limit of a bot: about 30 messages a second.
+		SendPerSecond: 30,
+		UseSchemasJson: map[string]string{
+			v1.Capability_CAPABILITY_TELEGRAM_BOT.String(): `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{}}`,
+		},
 		InboundAdapters: []*v1.InboundAdapter{{
 			Name: "telegram", SigningScheme: "secret-token",
 			SecretSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["secret"],"properties":{"secret":{"type":"string","title":"Webhook secret token","writeOnly":true}}}`,
 		}},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["token"],"properties":{"token":{"type":"string","title":"Bot token","description":"Send /newbot to @BotFather in Telegram and copy the whole token from its reply, including the digits before the colon.","writeOnly":true,"pattern":"^[0-9]+:[A-Za-z0-9_-]{35}$"}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["token"],"x-identity":["token"],"properties":{"token":{"type":"string","title":"Bot token","x-identity-until":":","description":"Send /newbot to @BotFather in Telegram and copy the whole token from its reply, including the digits before the colon.","writeOnly":true,"pattern":"^[0-9]+:[A-Za-z0-9_-]{35}$"}}}`,
 	}
 }
 

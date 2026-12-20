@@ -19,6 +19,7 @@ service ExecutorService {
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
   rpc ReadSMSCallback(ReadSMSCallbackRequest) returns (ReadSMSCallbackResponse);
+  rpc ConfigureHook(ConfigureHookRequest) returns (ConfigureHookResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
   rpc Telegram(TelegramRequest) returns (TelegramResponse);
@@ -74,6 +75,9 @@ message ProviderManifest {
   // CheckConnection with an email domain returns mail_from: the Provider keeps a Sending domain's
   // envelope (its MAIL FROM) as a setting of its own, which the caller reads.
   bool reads_mail_from = 24;
+  // The Provider's own send rate for one sender, messages per second; 0 names none. The caller stores
+  // it as the Provider's side of the sender's limit.
+  int32 send_per_second = 25;
 }
 
 enum SendersPerAccount {
@@ -130,6 +134,11 @@ enum Capability {
   // Setup instructions for an external workflow that calls the HTTP API.
   // A guide alone grants no account access and has no connection status.
   CAPABILITY_HTTP_API_GUIDE = 10;
+  // ConfigureHook registers the caller's hook URL at the provider for one sender, and releases it,
+  // so the provider posts the sender's callbacks to the caller (a Telegram bot's webhook). The
+  // caller calls it when a sender is enabled, disabled or its hook key changes. A provider that
+  // declares CAPABILITY_SMS_CALLBACK_SETUP answers a registration through it as well.
+  CAPABILITY_HOOK_SETUP = 11;
 }
 
 enum Maturity {
@@ -180,6 +189,42 @@ message ConfigureSMSCallbackRequest {
 message ConfigureSMSCallbackResponse {
   CheckIssue issue = 1;
   // False with no issue means the caller may need to configure callbacks manually.
+  bool registered = 2;
+  // The provider's numeric error code of a refusal, when it gave one.
+  int32 error_code = 3;
+}
+
+enum HookAction {
+  HOOK_ACTION_UNSPECIFIED = 0;
+  // Point the sender's callbacks at the URL.
+  HOOK_ACTION_REGISTER = 1;
+  // Stop the provider posting to the URL, only while the provider still points at it.
+  HOOK_ACTION_RELEASE = 2;
+}
+
+// ConfigureHook registers or releases the caller's hook URL for one sender.
+message ConfigureHookRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  // The account's authorization.
+  map<string, string> credentials = 3;
+  // The sender's values, as the use schema of the capability describes them.
+  map<string, string> settings = 4;
+  Capability capability = 5;
+  HookAction action = 6;
+  string url = 7;
+  // What the provider sends back with each callback, for the caller to tell it is the provider's.
+  // Empty when the provider takes none.
+  string secret = 8;
+  // Register only: drop what the provider queued for the sender before, which the first connect
+  // of a sender does.
+  bool discard_pending = 9;
+}
+
+message ConfigureHookResponse {
+  CheckIssue issue = 1;
+  // A registration took effect. A release answers false with no issue when it is done or the
+  // provider no longer pointed at the URL.
   bool registered = 2;
   // The provider's numeric error code of a refusal, when it gave one.
   int32 error_code = 3;

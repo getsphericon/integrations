@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -41,5 +42,31 @@ func TestManifestListsItsInboundAdapter(t *testing.T) {
 	adapters := telegram.New(nil, "").Manifest().GetInboundAdapters()
 	if len(adapters) != 1 || adapters[0].GetName() != "telegram" || adapters[0].GetSecretSchemaJson() == "" {
 		t.Fatalf("unexpected inbound adapters: %v", adapters)
+	}
+}
+
+func TestManifestDescribesItsUseAndTheIdentityOfABot(t *testing.T) {
+	manifest := telegram.New(nil, "").Manifest()
+	if manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()] == "" || manifest.GetSendPerSecond() != 30 {
+		t.Fatalf("want a use schema and the bot's send rate: %v", manifest)
+	}
+	var account struct {
+		Identity   []string `json:"x-identity"`
+		Properties map[string]struct {
+			Until string `json:"x-identity-until"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(manifest.GetAccountSchemaJson()), &account); err != nil {
+		t.Fatal(err)
+	}
+	if len(account.Identity) != 1 || account.Identity[0] != "token" || account.Properties["token"].Until != ":" {
+		t.Fatalf("want a bot identified by its token's id: %+v", account)
+	}
+	hasHook := false
+	for _, capability := range manifest.GetCapabilities() {
+		hasHook = hasHook || capability == v1.Capability_CAPABILITY_HOOK_SETUP
+	}
+	if !hasHook {
+		t.Fatal("want the hook setup capability")
 	}
 }
