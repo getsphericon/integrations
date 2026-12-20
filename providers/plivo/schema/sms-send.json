@@ -4,6 +4,7 @@
   "title": "SMS sender",
   "additionalProperties": false,
   "required": ["from"],
+  "x-identity": ["from"],
   "x-i18n": {
     "es": {"title": "Remitente de SMS"}
   },

@@ -2,6 +2,7 @@ package vonage_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -29,4 +30,17 @@ func TestManifestDescribesAccountAndSenderSettings(t *testing.T) {
 	}
 	check(manifest.GetAccountSchemaJson(), map[string]bool{"apiKey": true, "apiSecret": true, "signatureSecret": true})
 	check(manifest.GetUseSchemasJson()[integrationv1.Capability_CAPABILITY_SMS_SEND.String()], map[string]bool{"from": false})
+}
+
+func TestManifestShowsASenderByItsFromField(t *testing.T) {
+	raw := vonage.New(nil, "").Manifest().GetUseSchemasJson()[integrationv1.Capability_CAPABILITY_SMS_SEND.String()]
+	var schema struct {
+		Identity []string `json:"x-identity"`
+	}
+	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(schema.Identity, []string{"from"}) {
+		t.Fatalf("the SMS use schema names no sender identity: %s", raw)
+	}
 }

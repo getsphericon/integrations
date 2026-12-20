@@ -3,6 +3,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["senderKind", "from"],
+  "x-identity": ["from"],
   "properties": {
     "senderKind": {"type": "string", "title": "Sender type", "oneOf": [{"const": "number", "title": "Phone number"}, {"const": "service", "title": "Messaging Service"}]},
     "from": {"type": "string", "title": "Sender", "pattern": "^(\\+[1-9][0-9]{6,14}|MG[0-9a-fA-F]{32})$", "description": "In Twilio, set the selected sender's incoming messaging webhook to the Sending integration's callback URL using HTTP POST. For a Messaging Service, choose Send a webhook.", "x-options": {"source": "senders", "exclusive": true, "dependsOn": ["senderKind"]}}
