@@ -188,6 +188,8 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	defer span.End()
 	out, err := client.SendEmail(ctx, input, func(options *sesv2.Options) {
 		options.HTTPClient = tracedSend{client: options.HTTPClient}
+		// Only the caller decides whether a definite refusal may be retried.
+		options.Retryer = aws.NopRetryer{}
 	})
 	if err != nil {
 		return classify(err), nil
@@ -224,6 +226,8 @@ func classify(err error) *v1.SendEmailResponse {
 			return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_REJECTED, v1.FailureKind_FAILURE_KIND_CONTENT)
 		case "BadRequestException":
 			return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
+		case "InternalFailure", "ServiceUnavailable", "ServiceUnavailableException":
+			return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 		}
 		if invalidCredentials(api.ErrorCode()) {
 			return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
@@ -232,9 +236,12 @@ func classify(err error) *v1.SendEmailResponse {
 	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
 		return refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
 	}
-	// A malformed success response and a missing response both leave the send unknown.
-	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() >= 300 {
-		return refused(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+	// A client refusal is definite. A gateway error, timeout or malformed success
+	// response may arrive after the Provider accepted the message.
+	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
+		if status := response.HTTPStatusCode(); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+			return refused(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
+		}
 	}
 	if dial, ok := errors.AsType[*net.OpError](err); ok && dial.Op == "dial" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
