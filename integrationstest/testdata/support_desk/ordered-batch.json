@@ -1,0 +1,72 @@
+{
+  "request": {
+    "providerId": "fixture-support-desk",
+    "method": "POST",
+    "url": "https://example.com/receive",
+    "headers": [
+      {
+        "name": "X-Desk-Signature",
+        "values": [
+          "NWFmOTg0MzRhOWRjY2ExMGNiM2Y4ZjMzNTEzMThjZTJiZjlhZGYyY2VhNmE4NWIzNmU5ZTRmNjVkZThjNGYwYg=="
+        ]
+      }
+    ],
+    "settings": {
+      "secret": "desk-secret"
+    },
+    "body": "eyJkZWxpdmVyeV9pZCI6ImJhdGNoLTQyIiwicGVyc29uIjoicGVyc29uLTciLCJ0aWNrZXQiOiI0MiIsImJhdGNoIjp0cnVlfQ=="
+  },
+  "response": {
+    "outcome": "CALLBACK_OUTCOME_VERIFIED",
+    "businessEvents": {
+      "deliveryId": "batch-42",
+      "operations": [
+        {
+          "call": "EVENT_SOURCE_CALL_IDENTIFY",
+          "messageId": "batch-42",
+          "userId": "person-7",
+          "identify": {}
+        },
+        {
+          "call": "EVENT_SOURCE_CALL_TRACK",
+          "messageId": "batch-42",
+          "track": {
+            "action": "Ticket Closed",
+            "propertiesJson": "eyJ0aWNrZXQiOiI0MiJ9"
+          }
+        },
+        {
+          "ignore": {
+            "reason": "unsupported change"
+          }
+        },
+        {
+          "refusal": {
+            "reason": "incomplete change"
+          }
+        },
+        {
+          "call": "EVENT_SOURCE_CALL_TRACK",
+          "messageId": "batch-42",
+          "track": {
+            "action": "Order Completed"
+          }
+        },
+        {
+          "call": "EVENT_SOURCE_CALL_TRACK",
+          "messageId": "batch-42",
+          "track": {
+            "action": "Ticket Reopened",
+            "propertiesJson": "eyJ0aWNrZXQiOiI0MiJ9"
+          }
+        },
+        {
+          "order": {}
+        }
+      ]
+    },
+    "acknowledgement": {
+      "statusCode": 204
+    }
+  }
+}

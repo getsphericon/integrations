@@ -1,0 +1,22 @@
+{
+  "request": {
+    "providerId": "fixture-support-desk",
+    "method": "POST",
+    "url": "https://example.com/receive",
+    "headers": [
+      {
+        "name": "X-Desk-Signature",
+        "values": [
+          "ZTNlMzJhOTdiZjNkZDVkYWVkNzEwZWU3YTdhNDgzYjFhMDNmMmY0YzBiZGRlYzk4ZjY4N2QwNWY4N2Y2MTg3MQ=="
+        ]
+      }
+    ],
+    "settings": {
+      "secret": "desk-secret"
+    },
+    "body": "eyJkZWxpdmVyeV9pZCI6ImNsb3NlLTQyIiwicGVyc29uIjoicGVyc29uLTciLCJ0aWNrZXQiOjQyfQ=="
+  },
+  "response": {
+    "outcome": "CALLBACK_OUTCOME_MALFORMED"
+  }
+}
