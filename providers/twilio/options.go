@@ -17,7 +17,7 @@ type number struct {
 	SID          string          `json:"sid"`
 	PhoneNumber  string          `json:"phone_number"`
 	Capabilities map[string]bool `json:"capabilities"`
-	// The incoming webhook of a number, read by ReadSMSCallback.
+	// The incoming webhook of a number, read by InspectHook.
 	SMSURL            string `json:"sms_url"`
 	SMSMethod         string `json:"sms_method"`
 	SMSFallbackURL    string `json:"sms_fallback_url"`
@@ -27,7 +27,10 @@ type number struct {
 type service struct {
 	SID  string `json:"sid"`
 	Name string `json:"friendly_name"`
-	// The incoming webhook of a Messaging Service, read by ReadSMSCallback.
+	// The incoming webhook of a Messaging Service, read by InspectHook.
+	StatusCallback            string `json:"status_callback"`
+	InboundMethod             string `json:"inbound_method"`
+	FallbackURL               string `json:"fallback_url"`
 	InboundRequestURL         string `json:"inbound_request_url"`
 	UseInboundWebhookOnNumber bool   `json:"use_inbound_webhook_on_number"`
 }

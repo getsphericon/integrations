@@ -19,8 +19,21 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 	if req.GetUrl() == "" {
 		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, ErrorCode: 400}, nil
 	}
+	hook, err := bot.GetWebhookInfo(ctx)
+	if err != nil {
+		return hookFailure(ctx, err)
+	}
+	if hook == nil {
+		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+	}
 	switch req.GetAction() {
 	case v1.HookAction_HOOK_ACTION_REGISTER:
+		if hook.URL == req.GetUrl() {
+			return &v1.ConfigureHookResponse{Registered: true}, nil
+		}
+		if hook.URL != "" && hook.URL != req.GetPreviousUrl() {
+			return &v1.ConfigureHookResponse{HeldElsewhere: true}, nil
+		}
 		err := bot.SetWebhook(ctx, &telego.SetWebhookParams{
 			URL: req.GetUrl(), SecretToken: req.GetSecret(),
 			AllowedUpdates:     []string{"message", "callback_query", "my_chat_member"},
@@ -31,22 +44,35 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 		}
 		return &v1.ConfigureHookResponse{Registered: true}, nil
 	case v1.HookAction_HOOK_ACTION_RELEASE:
-		hook, err := bot.GetWebhookInfo(ctx)
-		if err != nil {
+		if hook.URL != req.GetUrl() {
+			return &v1.ConfigureHookResponse{HeldElsewhere: hook.URL != ""}, nil
+		}
+		if err := bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{}); err != nil {
 			return hookFailure(ctx, err)
-		}
-		if hook == nil {
-			return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
-		}
-		if hook.URL == req.GetUrl() {
-			if err := bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{}); err != nil {
-				return hookFailure(ctx, err)
-			}
 		}
 		return &v1.ConfigureHookResponse{}, nil
 	default:
 		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
+}
+
+func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
+	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	if !ok {
+		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, ErrorCode: 401}, nil
+	}
+	hook, err := bot.GetWebhookInfo(ctx)
+	if err != nil {
+		result, err := hookFailure(ctx, err)
+		return &v1.InspectHookResponse{Issue: result.GetIssue(), ErrorCode: result.GetErrorCode()}, err
+	}
+	if hook == nil {
+		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+	}
+	return &v1.InspectHookResponse{Url: hook.URL}, nil
 }
 
 func hookFailure(ctx context.Context, err error) (*v1.ConfigureHookResponse, error) {
