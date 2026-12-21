@@ -105,6 +105,8 @@ enum EventReceptionMode {
 message EventReception {
   EventReceptionMode mode = 1;
   string settings_schema_json = 2;
+  // Headers required by a signed direct callback. Values are passed unmodified.
+  repeated string request_headers = 3;
 }
 
 message SubscriptionTopic {
@@ -505,7 +507,7 @@ message VerifyCallbackResponse {
     SMSUpdates sms_updates = 5;
     // A verified provider subscription confirmation URL. The caller validates it before fetching.
     string confirmation_url = 7;
-    Orders orders = 8;
+    BusinessEvents business_events = 8;
     // Delivery notices and inbound updates from one WhatsApp webhook, which can carry both.
     WhatsAppEvents whatsapp = 9;
   }
@@ -526,9 +528,11 @@ message SMSUpdates {
   repeated SMSUpdate updates = 1;
 }
 
-message Orders {
-  repeated Order orders = 1;
-  // Optional delivery identifier. It may be unsigned, so compare order facts too.
+message BusinessEvents {
+  // Verified operations in application order.
+  repeated EventSourceResult operations = 1;
+  // Stable across retries of this delivery. Use only authenticated identifiers,
+  // except for typed Order facts whose content additionally participates in deduplication.
   string delivery_id = 2;
 }
 
@@ -549,6 +553,8 @@ enum CallbackOutcome {
 message CallbackChallenge {
   bytes body = 1;
   string content_type = 2;
+  // A successful HTTP response status. Zero uses 200.
+  uint32 status_code = 3;
 }
 
 message DeliveryNotice {
@@ -1004,6 +1010,8 @@ message EventSourceResult {
     EventSourceIdentify identify = 7;
     EventSourceIgnore ignore = 8;
     EventSourceRefusal refusal = 9;
+    // Typed business fact. Forwarded Event source inputs do not accept this operation.
+    Order order = 12;
   }
 }
 

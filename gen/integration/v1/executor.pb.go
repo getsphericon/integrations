@@ -1825,8 +1825,10 @@ type EventReception struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Mode               EventReceptionMode     `protobuf:"varint,1,opt,name=mode,proto3,enum=integration.v1.EventReceptionMode" json:"mode,omitempty"`
 	SettingsSchemaJson string                 `protobuf:"bytes,2,opt,name=settings_schema_json,json=settingsSchemaJson,proto3" json:"settings_schema_json,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Headers required by a signed direct callback. Values are passed unmodified.
+	RequestHeaders []string `protobuf:"bytes,3,rep,name=request_headers,json=requestHeaders,proto3" json:"request_headers,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *EventReception) Reset() {
@@ -1871,6 +1873,13 @@ func (x *EventReception) GetSettingsSchemaJson() string {
 		return x.SettingsSchemaJson
 	}
 	return ""
+}
+
+func (x *EventReception) GetRequestHeaders() []string {
+	if x != nil {
+		return x.RequestHeaders
+	}
+	return nil
 }
 
 type SubscriptionTopic struct {
@@ -3842,7 +3851,7 @@ type VerifyCallbackResponse struct {
 	//	*VerifyCallbackResponse_TelegramUpdates
 	//	*VerifyCallbackResponse_SmsUpdates
 	//	*VerifyCallbackResponse_ConfirmationUrl
-	//	*VerifyCallbackResponse_Orders
+	//	*VerifyCallbackResponse_BusinessEvents
 	//	*VerifyCallbackResponse_Whatsapp
 	Result isVerifyCallbackResponse_Result `protobuf_oneof:"result"`
 	// The response the provider expects once the normalized facts of the result are durably
@@ -3941,10 +3950,10 @@ func (x *VerifyCallbackResponse) GetConfirmationUrl() string {
 	return ""
 }
 
-func (x *VerifyCallbackResponse) GetOrders() *Orders {
+func (x *VerifyCallbackResponse) GetBusinessEvents() *BusinessEvents {
 	if x != nil {
-		if x, ok := x.Result.(*VerifyCallbackResponse_Orders); ok {
-			return x.Orders
+		if x, ok := x.Result.(*VerifyCallbackResponse_BusinessEvents); ok {
+			return x.BusinessEvents
 		}
 	}
 	return nil
@@ -3992,8 +4001,8 @@ type VerifyCallbackResponse_ConfirmationUrl struct {
 	ConfirmationUrl string `protobuf:"bytes,7,opt,name=confirmation_url,json=confirmationUrl,proto3,oneof"`
 }
 
-type VerifyCallbackResponse_Orders struct {
-	Orders *Orders `protobuf:"bytes,8,opt,name=orders,proto3,oneof"`
+type VerifyCallbackResponse_BusinessEvents struct {
+	BusinessEvents *BusinessEvents `protobuf:"bytes,8,opt,name=business_events,json=businessEvents,proto3,oneof"`
 }
 
 type VerifyCallbackResponse_Whatsapp struct {
@@ -4011,7 +4020,7 @@ func (*VerifyCallbackResponse_SmsUpdates) isVerifyCallbackResponse_Result() {}
 
 func (*VerifyCallbackResponse_ConfirmationUrl) isVerifyCallbackResponse_Result() {}
 
-func (*VerifyCallbackResponse_Orders) isVerifyCallbackResponse_Result() {}
+func (*VerifyCallbackResponse_BusinessEvents) isVerifyCallbackResponse_Result() {}
 
 func (*VerifyCallbackResponse_Whatsapp) isVerifyCallbackResponse_Result() {}
 
@@ -4147,29 +4156,31 @@ func (x *SMSUpdates) GetUpdates() []*SMSUpdate {
 	return nil
 }
 
-type Orders struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Orders []*Order               `protobuf:"bytes,1,rep,name=orders,proto3" json:"orders,omitempty"`
-	// Optional delivery identifier. It may be unsigned, so compare order facts too.
+type BusinessEvents struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Verified operations in application order.
+	Operations []*EventSourceResult `protobuf:"bytes,1,rep,name=operations,proto3" json:"operations,omitempty"`
+	// Stable across retries of this delivery. Use only authenticated identifiers,
+	// except for typed Order facts whose content additionally participates in deduplication.
 	DeliveryId    string `protobuf:"bytes,2,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Orders) Reset() {
-	*x = Orders{}
+func (x *BusinessEvents) Reset() {
+	*x = BusinessEvents{}
 	mi := &file_integration_v1_executor_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Orders) String() string {
+func (x *BusinessEvents) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Orders) ProtoMessage() {}
+func (*BusinessEvents) ProtoMessage() {}
 
-func (x *Orders) ProtoReflect() protoreflect.Message {
+func (x *BusinessEvents) ProtoReflect() protoreflect.Message {
 	mi := &file_integration_v1_executor_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4181,19 +4192,19 @@ func (x *Orders) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Orders.ProtoReflect.Descriptor instead.
-func (*Orders) Descriptor() ([]byte, []int) {
+// Deprecated: Use BusinessEvents.ProtoReflect.Descriptor instead.
+func (*BusinessEvents) Descriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{34}
 }
 
-func (x *Orders) GetOrders() []*Order {
+func (x *BusinessEvents) GetOperations() []*EventSourceResult {
 	if x != nil {
-		return x.Orders
+		return x.Operations
 	}
 	return nil
 }
 
-func (x *Orders) GetDeliveryId() string {
+func (x *BusinessEvents) GetDeliveryId() string {
 	if x != nil {
 		return x.DeliveryId
 	}
@@ -4253,9 +4264,11 @@ func (x *WhatsAppEvents) GetUpdates() []*WhatsAppUpdate {
 }
 
 type CallbackChallenge struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Body          []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
-	ContentType   string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Body        []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
+	ContentType string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	// A successful HTTP response status. Zero uses 200.
+	StatusCode    uint32 `protobuf:"varint,3,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4302,6 +4315,13 @@ func (x *CallbackChallenge) GetContentType() string {
 		return x.ContentType
 	}
 	return ""
+}
+
+func (x *CallbackChallenge) GetStatusCode() uint32 {
+	if x != nil {
+		return x.StatusCode
+	}
+	return 0
 }
 
 type DeliveryNotice struct {
@@ -7432,6 +7452,7 @@ type EventSourceResult struct {
 	//	*EventSourceResult_Identify
 	//	*EventSourceResult_Ignore
 	//	*EventSourceResult_Refusal
+	//	*EventSourceResult_Order
 	Operation     isEventSourceResult_Operation `protobuf_oneof:"operation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7559,6 +7580,15 @@ func (x *EventSourceResult) GetRefusal() *EventSourceRefusal {
 	return nil
 }
 
+func (x *EventSourceResult) GetOrder() *Order {
+	if x != nil {
+		if x, ok := x.Operation.(*EventSourceResult_Order); ok {
+			return x.Order
+		}
+	}
+	return nil
+}
+
 type isEventSourceResult_Operation interface {
 	isEventSourceResult_Operation()
 }
@@ -7579,6 +7609,11 @@ type EventSourceResult_Refusal struct {
 	Refusal *EventSourceRefusal `protobuf:"bytes,9,opt,name=refusal,proto3,oneof"`
 }
 
+type EventSourceResult_Order struct {
+	// Typed business fact. Forwarded Event source inputs do not accept this operation.
+	Order *Order `protobuf:"bytes,12,opt,name=order,proto3,oneof"`
+}
+
 func (*EventSourceResult_Track) isEventSourceResult_Operation() {}
 
 func (*EventSourceResult_Identify) isEventSourceResult_Operation() {}
@@ -7586,6 +7621,8 @@ func (*EventSourceResult_Identify) isEventSourceResult_Operation() {}
 func (*EventSourceResult_Ignore) isEventSourceResult_Operation() {}
 
 func (*EventSourceResult_Refusal) isEventSourceResult_Operation() {}
+
+func (*EventSourceResult_Order) isEventSourceResult_Operation() {}
 
 type EventSourceTrack struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -7833,10 +7870,11 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x14DataSourceDefinition\x12E\n" +
 	"\x0ereceive_events\x18\x01 \x01(\v2\x1e.integration.v1.EventReceptionR\rreceiveEvents\x12R\n" +
 	"\x13subscription_topics\x18\x02 \x03(\v2!.integration.v1.SubscriptionTopicR\x12subscriptionTopics\x12C\n" +
-	"\x0eimport_streams\x18\x03 \x03(\v2\x1c.integration.v1.ImportStreamR\rimportStreams\"z\n" +
+	"\x0eimport_streams\x18\x03 \x03(\v2\x1c.integration.v1.ImportStreamR\rimportStreams\"\xa3\x01\n" +
 	"\x0eEventReception\x126\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\".integration.v1.EventReceptionModeR\x04mode\x120\n" +
-	"\x14settings_schema_json\x18\x02 \x01(\tR\x12settingsSchemaJson\"|\n" +
+	"\x14settings_schema_json\x18\x02 \x01(\tR\x12settingsSchemaJson\x12'\n" +
+	"\x0frequest_headers\x18\x03 \x03(\tR\x0erequestHeaders\"|\n" +
 	"\x11SubscriptionTopic\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x124\n" +
@@ -8062,7 +8100,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\fexpected_url\x18\x03 \x01(\tR\vexpectedUrl\"<\n" +
 	"\x0eCallbackHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\fR\x06values\"\xd4\x04\n" +
+	"\x06values\x18\x02 \x03(\fR\x06values\"\xed\x04\n" +
 	"\x16VerifyCallbackResponse\x129\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1f.integration.v1.CallbackOutcomeR\aoutcome\x12;\n" +
 	"\anotices\x18\x02 \x01(\v2\x1f.integration.v1.DeliveryNoticesH\x00R\anotices\x12A\n" +
@@ -8070,8 +8108,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10telegram_updates\x18\x04 \x01(\v2\x1f.integration.v1.TelegramUpdatesH\x00R\x0ftelegramUpdates\x12=\n" +
 	"\vsms_updates\x18\x05 \x01(\v2\x1a.integration.v1.SMSUpdatesH\x00R\n" +
 	"smsUpdates\x12+\n" +
-	"\x10confirmation_url\x18\a \x01(\tH\x00R\x0fconfirmationUrl\x120\n" +
-	"\x06orders\x18\b \x01(\v2\x16.integration.v1.OrdersH\x00R\x06orders\x12<\n" +
+	"\x10confirmation_url\x18\a \x01(\tH\x00R\x0fconfirmationUrl\x12I\n" +
+	"\x0fbusiness_events\x18\b \x01(\v2\x1e.integration.v1.BusinessEventsH\x00R\x0ebusinessEvents\x12<\n" +
 	"\bwhatsapp\x18\t \x01(\v2\x1e.integration.v1.WhatsAppEventsH\x00R\bwhatsapp\x12K\n" +
 	"\x0facknowledgement\x18\x06 \x01(\v2!.integration.v1.CallbackChallengeR\x0facknowledgementB\b\n" +
 	"\x06result\"K\n" +
@@ -8081,17 +8119,21 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\aupdates\x18\x01 \x03(\v2\x1e.integration.v1.TelegramUpdateR\aupdates\"A\n" +
 	"\n" +
 	"SMSUpdates\x123\n" +
-	"\aupdates\x18\x01 \x03(\v2\x19.integration.v1.SMSUpdateR\aupdates\"X\n" +
-	"\x06Orders\x12-\n" +
-	"\x06orders\x18\x01 \x03(\v2\x15.integration.v1.OrderR\x06orders\x12\x1f\n" +
+	"\aupdates\x18\x01 \x03(\v2\x19.integration.v1.SMSUpdateR\aupdates\"t\n" +
+	"\x0eBusinessEvents\x12A\n" +
+	"\n" +
+	"operations\x18\x01 \x03(\v2!.integration.v1.EventSourceResultR\n" +
+	"operations\x12\x1f\n" +
 	"\vdelivery_id\x18\x02 \x01(\tR\n" +
 	"deliveryId\"\x84\x01\n" +
 	"\x0eWhatsAppEvents\x128\n" +
 	"\anotices\x18\x01 \x03(\v2\x1e.integration.v1.DeliveryNoticeR\anotices\x128\n" +
-	"\aupdates\x18\x02 \x03(\v2\x1e.integration.v1.WhatsAppUpdateR\aupdates\"J\n" +
+	"\aupdates\x18\x02 \x03(\v2\x1e.integration.v1.WhatsAppUpdateR\aupdates\"k\n" +
 	"\x11CallbackChallenge\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12!\n" +
-	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\"\xb4\x02\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x1f\n" +
+	"\vstatus_code\x18\x03 \x01(\rR\n" +
+	"statusCode\"\xb4\x02\n" +
 	"\x0eDeliveryNotice\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -8411,7 +8453,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x04body\x18\x03 \x01(\fR\x04body\"\x8d\x01\n" +
 	"\x1cNormalizeEventSourceResponse\x120\n" +
 	"\x05issue\x18\x01 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x12;\n" +
-	"\aresults\x18\x02 \x03(\v2!.integration.v1.EventSourceResultR\aresults\"\x93\x04\n" +
+	"\aresults\x18\x02 \x03(\v2!.integration.v1.EventSourceResultR\aresults\"\xc2\x04\n" +
 	"\x11EventSourceResult\x123\n" +
 	"\x04call\x18\x01 \x01(\x0e2\x1f.integration.v1.EventSourceCallR\x04call\x12\x1d\n" +
 	"\n" +
@@ -8426,7 +8468,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05track\x18\x06 \x01(\v2 .integration.v1.EventSourceTrackH\x00R\x05track\x12A\n" +
 	"\bidentify\x18\a \x01(\v2#.integration.v1.EventSourceIdentifyH\x00R\bidentify\x12;\n" +
 	"\x06ignore\x18\b \x01(\v2!.integration.v1.EventSourceIgnoreH\x00R\x06ignore\x12>\n" +
-	"\arefusal\x18\t \x01(\v2\".integration.v1.EventSourceRefusalH\x00R\arefusalB\v\n" +
+	"\arefusal\x18\t \x01(\v2\".integration.v1.EventSourceRefusalH\x00R\arefusal\x12-\n" +
+	"\x05order\x18\f \x01(\v2\x15.integration.v1.OrderH\x00R\x05orderB\v\n" +
 	"\toperation\"S\n" +
 	"\x10EventSourceTrack\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12'\n" +
@@ -8709,7 +8752,7 @@ var file_integration_v1_executor_proto_goTypes = []any{
 	(*DeliveryNotices)(nil),              // 54: integration.v1.DeliveryNotices
 	(*TelegramUpdates)(nil),              // 55: integration.v1.TelegramUpdates
 	(*SMSUpdates)(nil),                   // 56: integration.v1.SMSUpdates
-	(*Orders)(nil),                       // 57: integration.v1.Orders
+	(*BusinessEvents)(nil),               // 57: integration.v1.BusinessEvents
 	(*WhatsAppEvents)(nil),               // 58: integration.v1.WhatsAppEvents
 	(*CallbackChallenge)(nil),            // 59: integration.v1.CallbackChallenge
 	(*DeliveryNotice)(nil),               // 60: integration.v1.DeliveryNotice
@@ -8850,13 +8893,13 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	59,  // 60: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
 	55,  // 61: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdates
 	56,  // 62: integration.v1.VerifyCallbackResponse.sms_updates:type_name -> integration.v1.SMSUpdates
-	57,  // 63: integration.v1.VerifyCallbackResponse.orders:type_name -> integration.v1.Orders
+	57,  // 63: integration.v1.VerifyCallbackResponse.business_events:type_name -> integration.v1.BusinessEvents
 	58,  // 64: integration.v1.VerifyCallbackResponse.whatsapp:type_name -> integration.v1.WhatsAppEvents
 	59,  // 65: integration.v1.VerifyCallbackResponse.acknowledgement:type_name -> integration.v1.CallbackChallenge
 	60,  // 66: integration.v1.DeliveryNotices.notices:type_name -> integration.v1.DeliveryNotice
 	68,  // 67: integration.v1.TelegramUpdates.updates:type_name -> integration.v1.TelegramUpdate
 	62,  // 68: integration.v1.SMSUpdates.updates:type_name -> integration.v1.SMSUpdate
-	95,  // 69: integration.v1.Orders.orders:type_name -> integration.v1.Order
+	101, // 69: integration.v1.BusinessEvents.operations:type_name -> integration.v1.EventSourceResult
 	60,  // 70: integration.v1.WhatsAppEvents.notices:type_name -> integration.v1.DeliveryNotice
 	48,  // 71: integration.v1.WhatsAppEvents.updates:type_name -> integration.v1.WhatsAppUpdate
 	14,  // 72: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
@@ -8921,46 +8964,47 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	103, // 131: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
 	104, // 132: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
 	105, // 133: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
-	132, // 134: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	69,  // 135: integration.v1.ExecutorV3Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	79,  // 136: integration.v1.ExecutorV3Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	23,  // 137: integration.v1.ExecutorV3Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	33,  // 138: integration.v1.ExecutorV3Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	82,  // 139: integration.v1.ExecutorV3Service.OAuth:input_type -> integration.v1.OAuthRequest
-	90,  // 140: integration.v1.ExecutorV3Service.ListCustomers:input_type -> integration.v1.ListCustomersRequest
-	97,  // 141: integration.v1.ExecutorV3Service.ListOrders:input_type -> integration.v1.ListOrdersRequest
-	93,  // 142: integration.v1.ExecutorV3Service.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
-	35,  // 143: integration.v1.ExecutorV3Service.SendEmail:input_type -> integration.v1.SendEmailRequest
-	39,  // 144: integration.v1.ExecutorV3Service.InspectHook:input_type -> integration.v1.InspectHookRequest
-	37,  // 145: integration.v1.ExecutorV3Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
-	41,  // 146: integration.v1.ExecutorV3Service.SendSMS:input_type -> integration.v1.SendSMSRequest
-	43,  // 147: integration.v1.ExecutorV3Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
-	63,  // 148: integration.v1.ExecutorV3Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
-	66,  // 149: integration.v1.ExecutorV3Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
-	99,  // 150: integration.v1.ExecutorV3Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	50,  // 151: integration.v1.ExecutorV3Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	71,  // 152: integration.v1.ExecutorV3Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	80,  // 153: integration.v1.ExecutorV3Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	24,  // 154: integration.v1.ExecutorV3Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	34,  // 155: integration.v1.ExecutorV3Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	87,  // 156: integration.v1.ExecutorV3Service.OAuth:output_type -> integration.v1.OAuthResponse
-	91,  // 157: integration.v1.ExecutorV3Service.ListCustomers:output_type -> integration.v1.ListCustomersResponse
-	98,  // 158: integration.v1.ExecutorV3Service.ListOrders:output_type -> integration.v1.ListOrdersResponse
-	94,  // 159: integration.v1.ExecutorV3Service.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
-	36,  // 160: integration.v1.ExecutorV3Service.SendEmail:output_type -> integration.v1.SendEmailResponse
-	40,  // 161: integration.v1.ExecutorV3Service.InspectHook:output_type -> integration.v1.InspectHookResponse
-	38,  // 162: integration.v1.ExecutorV3Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
-	42,  // 163: integration.v1.ExecutorV3Service.SendSMS:output_type -> integration.v1.SendSMSResponse
-	47,  // 164: integration.v1.ExecutorV3Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
-	65,  // 165: integration.v1.ExecutorV3Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
-	67,  // 166: integration.v1.ExecutorV3Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
-	100, // 167: integration.v1.ExecutorV3Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	53,  // 168: integration.v1.ExecutorV3Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	152, // [152:169] is the sub-list for method output_type
-	135, // [135:152] is the sub-list for method input_type
-	135, // [135:135] is the sub-list for extension type_name
-	135, // [135:135] is the sub-list for extension extendee
-	0,   // [0:135] is the sub-list for field type_name
+	95,  // 134: integration.v1.EventSourceResult.order:type_name -> integration.v1.Order
+	132, // 135: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
+	69,  // 136: integration.v1.ExecutorV3Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	79,  // 137: integration.v1.ExecutorV3Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	23,  // 138: integration.v1.ExecutorV3Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	33,  // 139: integration.v1.ExecutorV3Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	82,  // 140: integration.v1.ExecutorV3Service.OAuth:input_type -> integration.v1.OAuthRequest
+	90,  // 141: integration.v1.ExecutorV3Service.ListCustomers:input_type -> integration.v1.ListCustomersRequest
+	97,  // 142: integration.v1.ExecutorV3Service.ListOrders:input_type -> integration.v1.ListOrdersRequest
+	93,  // 143: integration.v1.ExecutorV3Service.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
+	35,  // 144: integration.v1.ExecutorV3Service.SendEmail:input_type -> integration.v1.SendEmailRequest
+	39,  // 145: integration.v1.ExecutorV3Service.InspectHook:input_type -> integration.v1.InspectHookRequest
+	37,  // 146: integration.v1.ExecutorV3Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
+	41,  // 147: integration.v1.ExecutorV3Service.SendSMS:input_type -> integration.v1.SendSMSRequest
+	43,  // 148: integration.v1.ExecutorV3Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
+	63,  // 149: integration.v1.ExecutorV3Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
+	66,  // 150: integration.v1.ExecutorV3Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
+	99,  // 151: integration.v1.ExecutorV3Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	50,  // 152: integration.v1.ExecutorV3Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	71,  // 153: integration.v1.ExecutorV3Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	80,  // 154: integration.v1.ExecutorV3Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	24,  // 155: integration.v1.ExecutorV3Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	34,  // 156: integration.v1.ExecutorV3Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	87,  // 157: integration.v1.ExecutorV3Service.OAuth:output_type -> integration.v1.OAuthResponse
+	91,  // 158: integration.v1.ExecutorV3Service.ListCustomers:output_type -> integration.v1.ListCustomersResponse
+	98,  // 159: integration.v1.ExecutorV3Service.ListOrders:output_type -> integration.v1.ListOrdersResponse
+	94,  // 160: integration.v1.ExecutorV3Service.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
+	36,  // 161: integration.v1.ExecutorV3Service.SendEmail:output_type -> integration.v1.SendEmailResponse
+	40,  // 162: integration.v1.ExecutorV3Service.InspectHook:output_type -> integration.v1.InspectHookResponse
+	38,  // 163: integration.v1.ExecutorV3Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
+	42,  // 164: integration.v1.ExecutorV3Service.SendSMS:output_type -> integration.v1.SendSMSResponse
+	47,  // 165: integration.v1.ExecutorV3Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
+	65,  // 166: integration.v1.ExecutorV3Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
+	67,  // 167: integration.v1.ExecutorV3Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
+	100, // 168: integration.v1.ExecutorV3Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	53,  // 169: integration.v1.ExecutorV3Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	153, // [153:170] is the sub-list for method output_type
+	136, // [136:153] is the sub-list for method input_type
+	136, // [136:136] is the sub-list for extension type_name
+	136, // [136:136] is the sub-list for extension extendee
+	0,   // [0:136] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -8983,7 +9027,7 @@ func file_integration_v1_executor_proto_init() {
 		(*VerifyCallbackResponse_TelegramUpdates)(nil),
 		(*VerifyCallbackResponse_SmsUpdates)(nil),
 		(*VerifyCallbackResponse_ConfirmationUrl)(nil),
-		(*VerifyCallbackResponse_Orders)(nil),
+		(*VerifyCallbackResponse_BusinessEvents)(nil),
 		(*VerifyCallbackResponse_Whatsapp)(nil),
 	}
 	file_integration_v1_executor_proto_msgTypes[45].OneofWrappers = []any{}
@@ -8999,6 +9043,7 @@ func file_integration_v1_executor_proto_init() {
 		(*EventSourceResult_Identify)(nil),
 		(*EventSourceResult_Ignore)(nil),
 		(*EventSourceResult_Refusal)(nil),
+		(*EventSourceResult_Order)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
