@@ -1312,9 +1312,10 @@ func (EventSourceCall) EnumDescriptor() ([]byte, []int) {
 }
 
 type ListProvidersRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProtocolVersion uint32                 `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListProvidersRequest) Reset() {
@@ -1347,11 +1348,19 @@ func (*ListProvidersRequest) Descriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{0}
 }
 
+func (x *ListProvidersRequest) GetProtocolVersion() uint32 {
+	if x != nil {
+		return x.ProtocolVersion
+	}
+	return 0
+}
+
 type ListProvidersResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Providers     []*ProviderManifest    `protobuf:"bytes,1,rep,name=providers,proto3" json:"providers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Providers       []*ProviderManifest    `protobuf:"bytes,1,rep,name=providers,proto3" json:"providers,omitempty"`
+	ProtocolVersion uint32                 `protobuf:"varint,2,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ListProvidersResponse) Reset() {
@@ -1389,6 +1398,13 @@ func (x *ListProvidersResponse) GetProviders() []*ProviderManifest {
 		return x.Providers
 	}
 	return nil
+}
+
+func (x *ListProvidersResponse) GetProtocolVersion() uint32 {
+	if x != nil {
+		return x.ProtocolVersion
+	}
+	return 0
 }
 
 type ProviderManifest struct {
@@ -7455,10 +7471,12 @@ var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
-	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x16\n" +
-	"\x14ListProvidersRequest\"W\n" +
+	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"A\n" +
+	"\x14ListProvidersRequest\x12)\n" +
+	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\"\x82\x01\n" +
 	"\x15ListProvidersResponse\x12>\n" +
-	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\"\xf6\n" +
+	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\x12)\n" +
+	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\"\xf6\n" +
 	"\n" +
 	"\x10ProviderManifest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
@@ -8255,8 +8273,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x17EVENT_SOURCE_CALL_TRACK\x10\x01\x12\x1e\n" +
 	"\x1aEVENT_SOURCE_CALL_IDENTIFY\x10\x02\x12\x1b\n" +
 	"\x17EVENT_SOURCE_CALL_GROUP\x10\x03\x12\x1b\n" +
-	"\x17EVENT_SOURCE_CALL_ALIAS\x10\x042\xbf\r\n" +
-	"\x0fExecutorService\x12b\n" +
+	"\x17EVENT_SOURCE_CALL_ALIAS\x10\x042\xc1\r\n" +
+	"\x11ExecutorV2Service\x12b\n" +
 	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12V\n" +
 	"\vListOptions\x12\".integration.v1.ListOptionsRequest\x1a#.integration.v1.ListOptionsResponse\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12b\n" +
@@ -8547,42 +8565,42 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	99,  // 122: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
 	100, // 123: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
 	127, // 124: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	65,  // 125: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	74,  // 126: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	21,  // 127: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	27,  // 128: integration.v1.ExecutorService.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	77,  // 129: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
-	85,  // 130: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
-	92,  // 131: integration.v1.ExecutorService.ListOrders:input_type -> integration.v1.ListOrdersRequest
-	88,  // 132: integration.v1.ExecutorService.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
-	29,  // 133: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
-	31,  // 134: integration.v1.ExecutorService.ConfigureSMSCallback:input_type -> integration.v1.ConfigureSMSCallbackRequest
-	35,  // 135: integration.v1.ExecutorService.ReadSMSCallback:input_type -> integration.v1.ReadSMSCallbackRequest
-	33,  // 136: integration.v1.ExecutorService.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
-	37,  // 137: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	39,  // 138: integration.v1.ExecutorService.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
-	59,  // 139: integration.v1.ExecutorService.SendTelegram:input_type -> integration.v1.SendTelegramRequest
-	62,  // 140: integration.v1.ExecutorService.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
-	94,  // 141: integration.v1.ExecutorService.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	46,  // 142: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	67,  // 143: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	75,  // 144: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	22,  // 145: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	28,  // 146: integration.v1.ExecutorService.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	82,  // 147: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
-	86,  // 148: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
-	93,  // 149: integration.v1.ExecutorService.ListOrders:output_type -> integration.v1.ListOrdersResponse
-	89,  // 150: integration.v1.ExecutorService.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
-	30,  // 151: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
-	32,  // 152: integration.v1.ExecutorService.ConfigureSMSCallback:output_type -> integration.v1.ConfigureSMSCallbackResponse
-	36,  // 153: integration.v1.ExecutorService.ReadSMSCallback:output_type -> integration.v1.ReadSMSCallbackResponse
-	34,  // 154: integration.v1.ExecutorService.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
-	38,  // 155: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	43,  // 156: integration.v1.ExecutorService.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
-	61,  // 157: integration.v1.ExecutorService.SendTelegram:output_type -> integration.v1.SendTelegramResponse
-	63,  // 158: integration.v1.ExecutorService.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
-	95,  // 159: integration.v1.ExecutorService.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	49,  // 160: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	65,  // 125: integration.v1.ExecutorV2Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	74,  // 126: integration.v1.ExecutorV2Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	21,  // 127: integration.v1.ExecutorV2Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	27,  // 128: integration.v1.ExecutorV2Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	77,  // 129: integration.v1.ExecutorV2Service.OAuth:input_type -> integration.v1.OAuthRequest
+	85,  // 130: integration.v1.ExecutorV2Service.ListCustomers:input_type -> integration.v1.ListCustomersRequest
+	92,  // 131: integration.v1.ExecutorV2Service.ListOrders:input_type -> integration.v1.ListOrdersRequest
+	88,  // 132: integration.v1.ExecutorV2Service.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
+	29,  // 133: integration.v1.ExecutorV2Service.SendEmail:input_type -> integration.v1.SendEmailRequest
+	31,  // 134: integration.v1.ExecutorV2Service.ConfigureSMSCallback:input_type -> integration.v1.ConfigureSMSCallbackRequest
+	35,  // 135: integration.v1.ExecutorV2Service.ReadSMSCallback:input_type -> integration.v1.ReadSMSCallbackRequest
+	33,  // 136: integration.v1.ExecutorV2Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
+	37,  // 137: integration.v1.ExecutorV2Service.SendSMS:input_type -> integration.v1.SendSMSRequest
+	39,  // 138: integration.v1.ExecutorV2Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
+	59,  // 139: integration.v1.ExecutorV2Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
+	62,  // 140: integration.v1.ExecutorV2Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
+	94,  // 141: integration.v1.ExecutorV2Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	46,  // 142: integration.v1.ExecutorV2Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	67,  // 143: integration.v1.ExecutorV2Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	75,  // 144: integration.v1.ExecutorV2Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	22,  // 145: integration.v1.ExecutorV2Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	28,  // 146: integration.v1.ExecutorV2Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	82,  // 147: integration.v1.ExecutorV2Service.OAuth:output_type -> integration.v1.OAuthResponse
+	86,  // 148: integration.v1.ExecutorV2Service.ListCustomers:output_type -> integration.v1.ListCustomersResponse
+	93,  // 149: integration.v1.ExecutorV2Service.ListOrders:output_type -> integration.v1.ListOrdersResponse
+	89,  // 150: integration.v1.ExecutorV2Service.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
+	30,  // 151: integration.v1.ExecutorV2Service.SendEmail:output_type -> integration.v1.SendEmailResponse
+	32,  // 152: integration.v1.ExecutorV2Service.ConfigureSMSCallback:output_type -> integration.v1.ConfigureSMSCallbackResponse
+	36,  // 153: integration.v1.ExecutorV2Service.ReadSMSCallback:output_type -> integration.v1.ReadSMSCallbackResponse
+	34,  // 154: integration.v1.ExecutorV2Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
+	38,  // 155: integration.v1.ExecutorV2Service.SendSMS:output_type -> integration.v1.SendSMSResponse
+	43,  // 156: integration.v1.ExecutorV2Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
+	61,  // 157: integration.v1.ExecutorV2Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
+	63,  // 158: integration.v1.ExecutorV2Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
+	95,  // 159: integration.v1.ExecutorV2Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	49,  // 160: integration.v1.ExecutorV2Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
 	143, // [143:161] is the sub-list for method output_type
 	125, // [125:143] is the sub-list for method input_type
 	125, // [125:125] is the sub-list for extension type_name

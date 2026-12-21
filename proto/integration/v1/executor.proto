@@ -7,7 +7,8 @@ option go_package = "github.com/getsphericon/integrations/gen/integration/v1;int
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
-service ExecutorService {
+// The service name gates every operation, including calls on a reconnected transport.
+service ExecutorV2Service {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
@@ -28,10 +29,13 @@ service ExecutorService {
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
-message ListProvidersRequest {}
+message ListProvidersRequest {
+  uint32 protocol_version = 1;
+}
 
 message ListProvidersResponse {
   repeated ProviderManifest providers = 1;
+  uint32 protocol_version = 2;
 }
 
 message ProviderManifest {

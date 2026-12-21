@@ -38,7 +38,7 @@ func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.Serve
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(`{
 			"methodConfig": [{
-				"name": [{"service": "integration.v1.ExecutorService", "method": "SendSMS"}],
+				"name": [{"service": "integration.v1.ExecutorV2Service", "method": "SendSMS"}],
 				"retryPolicy": {
 					"MaxAttempts": 3,
 					"InitialBackoff": "0.001s",

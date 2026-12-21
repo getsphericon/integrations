@@ -10,22 +10,34 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const protocolVersion = 2
+
+// ErrIncompatibleProtocol means the remote executor and caller use different RPC contracts.
+var ErrIncompatibleProtocol = errors.New("incompatible executor RPC protocol")
+
 type remote struct {
-	client integrationv1.ExecutorServiceClient
+	client integrationv1.ExecutorV2ServiceClient
 }
 
 // NewRemote wraps an existing gRPC connection. Configure transport security and
 // authentication on that connection.
 func NewRemote(conn grpc.ClientConnInterface) Executor {
-	return &remote{client: integrationv1.NewExecutorServiceClient(conn)}
+	return &remote{client: integrationv1.NewExecutorV2ServiceClient(conn)}
 }
 
 func (r *remote) ListProviders(ctx context.Context) ([]*integrationv1.ProviderManifest, error) {
-	response, err := r.client.ListProviders(ctx, &integrationv1.ListProvidersRequest{})
-	if err != nil {
+	response, err := r.client.ListProviders(ctx, &integrationv1.ListProvidersRequest{ProtocolVersion: protocolVersion})
+	switch status.Code(err) {
+	case codes.Unimplemented, codes.FailedPrecondition:
+		return nil, ErrIncompatibleProtocol
+	case codes.OK:
+		if response.GetProtocolVersion() != protocolVersion {
+			return nil, ErrIncompatibleProtocol
+		}
+		return response.GetProviders(), nil
+	default:
 		return nil, safeRPCError(err)
 	}
-	return response.GetProviders(), nil
 }
 
 func (r *remote) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
@@ -61,22 +73,25 @@ func safeRPCError(err error) error {
 }
 
 type server struct {
-	integrationv1.UnimplementedExecutorServiceServer
+	integrationv1.UnimplementedExecutorV2ServiceServer
 	executor Executor
 }
 
 // RegisterServer attaches the reusable executor service to a gRPC server.
 // Configure transport security and authentication on that server.
 func RegisterServer(registrar grpc.ServiceRegistrar, executor Executor) {
-	integrationv1.RegisterExecutorServiceServer(registrar, &server{executor: executor})
+	integrationv1.RegisterExecutorV2ServiceServer(registrar, &server{executor: executor})
 }
 
-func (s *server) ListProviders(ctx context.Context, _ *integrationv1.ListProvidersRequest) (*integrationv1.ListProvidersResponse, error) {
+func (s *server) ListProviders(ctx context.Context, req *integrationv1.ListProvidersRequest) (*integrationv1.ListProvidersResponse, error) {
+	if req.GetProtocolVersion() != protocolVersion {
+		return nil, status.Error(codes.FailedPrecondition, ErrIncompatibleProtocol.Error())
+	}
 	providers, err := s.executor.ListProviders(ctx)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &integrationv1.ListProvidersResponse{Providers: providers}, nil
+	return &integrationv1.ListProvidersResponse{Providers: providers, ProtocolVersion: protocolVersion}, nil
 }
 
 func (s *server) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {

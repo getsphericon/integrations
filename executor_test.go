@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -31,7 +32,9 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 )
 
 const acceptedID = "aaaaaaaa-bbbb-4ccc-8ddd-0123456789ab"
@@ -276,6 +279,42 @@ func TestExecutorPropagatesDeadline(t *testing.T) {
 	})
 }
 
+func TestRemoteRejectsPreviousExecutorProtocol(t *testing.T) {
+	listener := bufconn.Listen(1 << 16)
+	server := grpc.NewServer()
+	oldService := integrationv1.ExecutorV2Service_ServiceDesc
+	oldService.ServiceName = "integration.v1.ExecutorService"
+	var sends atomic.Int32
+	oldService.Methods = []grpc.MethodDesc{
+		{MethodName: "ListProviders", Handler: func(_ any, _ context.Context, _ func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+			return &integrationv1.ListProvidersResponse{Providers: []*integrationv1.ProviderManifest{{ProviderId: "example"}}}, nil
+		}},
+		{MethodName: "SendSMS", Handler: func(_ any, _ context.Context, _ func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+			sends.Add(1)
+			return &integrationv1.SendSMSResponse{Outcome: integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
+		}},
+	}
+	server.RegisterService(&oldService, &integrationv1.UnimplementedExecutorV2ServiceServer{})
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///previous", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	remote := integrations.NewRemote(conn)
+	if manifests, err := remote.ListProviders(ctx); !errors.Is(err, integrations.ErrIncompatibleProtocol) || len(manifests) != 0 {
+		t.Errorf("incompatible executor returned a catalog: %v, %v", manifests, err)
+	}
+	if _, err := remote.SendSMS(ctx, testRequest()); err == nil || sends.Load() != 0 {
+		t.Errorf("incompatible executor attempted sends: %d, %v", sends.Load(), err)
+	}
+}
+
 func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -296,7 +335,7 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 
 	registryServer := grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		response, err := handler(ctx, req)
-		if info.FullMethod == integrationv1.ExecutorService_SendSMS_FullMethodName && err == nil {
+		if info.FullMethod == integrationv1.ExecutorV2Service_SendSMS_FullMethodName && err == nil {
 			if response.(*integrationv1.SendSMSResponse).GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				return nil, status.Error(codes.Internal, "fixture provider did not accept the message")
 			}
