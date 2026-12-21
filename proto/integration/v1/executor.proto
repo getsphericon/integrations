@@ -686,12 +686,33 @@ message SendQuota {
   string enforcement = 4;
 }
 
+// A Provider's custom envelope and the records it expects. An empty domain indicates
+// the Provider's default envelope; the records then describe a recommended custom setup.
 message MailFromCheck {
-  string region = 1;
+  reserved 1, 3, 4, 5;
+  reserved "region", "verified_for_sending";
+
   string domain = 2;
-  string status = 3;
-  string mx_failure_behavior = 4;
-  bool verified_for_sending = 5;
+  MailFromStatus status = 6;
+  MxFailureBehavior mx_failure_behavior = 7;
+  string mx_target = 8;
+  uint32 mx_preference = 9;
+  string spf_include = 10;
+  string recommended_txt = 11;
+}
+
+enum MailFromStatus {
+  MAIL_FROM_STATUS_UNSPECIFIED = 0;
+  MAIL_FROM_STATUS_PENDING = 1;
+  MAIL_FROM_STATUS_SUCCESS = 2;
+  MAIL_FROM_STATUS_FAILED = 3;
+  MAIL_FROM_STATUS_TEMPORARY_FAILURE = 4;
+}
+
+enum MxFailureBehavior {
+  MX_FAILURE_BEHAVIOR_UNSPECIFIED = 0;
+  MX_FAILURE_BEHAVIOR_FALL_BACK = 1;
+  MX_FAILURE_BEHAVIOR_REJECT = 2;
 }
 
 enum CheckState {

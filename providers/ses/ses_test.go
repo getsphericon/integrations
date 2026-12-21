@@ -12,6 +12,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/ses"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestSESRawEmail(t *testing.T) {
@@ -159,6 +160,72 @@ func TestSESCheckWarnsOfAMissingConfigurationSet(t *testing.T) {
 						t.Fatalf("set %q: warning %v, want %v", set, report.GetWarnings()[i], w)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/email/identities/reject.example.com":
+			_, _ = w.Write([]byte(`{"MailFromAttributes":{"MailFromDomain":"bounce.reject.example.com","MailFromDomainStatus":"FAILED","BehaviorOnMxFailure":"REJECT_MESSAGE"}}`))
+		case "/v2/email/identities/fallback.example.com":
+			_, _ = w.Write([]byte(`{"MailFromAttributes":{"MailFromDomain":"bounce.fallback.example.com","MailFromDomainStatus":"SUCCESS","BehaviorOnMxFailure":"USE_DEFAULT_VALUE"}}`))
+		case "/v2/email/identities/default.example.com":
+			_, _ = w.Write([]byte(`{}`))
+		case "/v2/email/identities/denied.example.com":
+			w.Header().Set("X-Amzn-Errortype", "AccessDeniedException")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"denied"}`))
+		default:
+			t.Errorf("unexpected SES operation %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(endpoint.Close)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.ConnectionChecker{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			for _, scenario := range []struct {
+				domain   string
+				owner    string
+				status   v1.MailFromStatus
+				behavior v1.MxFailureBehavior
+			}{
+				{"reject.example.com", "bounce.reject.example.com", v1.MailFromStatus_MAIL_FROM_STATUS_FAILED, v1.MxFailureBehavior_MX_FAILURE_BEHAVIOR_REJECT},
+				{"fallback.example.com", "bounce.fallback.example.com", v1.MailFromStatus_MAIL_FROM_STATUS_SUCCESS, v1.MxFailureBehavior_MX_FAILURE_BEHAVIOR_FALL_BACK},
+				{domain: "default.example.com"},
+				{domain: "denied.example.com"},
+			} {
+				t.Run(scenario.domain, func(t *testing.T) {
+					report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+						ProviderId: ses.ID, SettingsVersion: 1, EmailDomain: scenario.domain,
+						Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if scenario.domain == "denied.example.com" {
+						if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || report.GetMailFrom() != nil {
+							t.Fatalf("expected permission denied and no requirements, got %v", report)
+						}
+						return
+					}
+					want := &v1.MailFromCheck{
+						Domain: scenario.owner, Status: scenario.status, MxFailureBehavior: scenario.behavior,
+						MxTarget: "feedback-smtp.eu-west-1.amazonses.com", MxPreference: 10,
+						SpfInclude: "amazonses.com", RecommendedTxt: "v=spf1 include:amazonses.com ~all",
+					}
+					if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || !proto.Equal(want, report.GetMailFrom()) {
+						t.Fatalf("MAIL FROM = %v, want %v", report.GetMailFrom(), want)
+					}
+				})
 			}
 		})
 	}
