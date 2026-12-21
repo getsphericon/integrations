@@ -114,6 +114,8 @@ func TestRelayTransportAndAcceptance(t *testing.T) {
 				go func() { done <- relay.Serve(listener) }()
 				t.Cleanup(func() {
 					_ = relay.Close()
+					// A refused request can finish before Serve registers its listener.
+					_ = listener.Close()
 					if err := <-done; err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
 						t.Errorf("relay: %v", err)
 					}
