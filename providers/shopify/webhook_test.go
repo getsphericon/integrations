@@ -47,13 +47,13 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				},
 			}
 			response, err := executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetOrders().GetOrders()) != 1 {
+			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetBusinessEvents().GetOperations()) != 1 {
 				t.Fatalf("expected verified normalized order, outcome=%v error=%v", response.GetOutcome(), err)
 			}
-			if response.GetOrders().GetDeliveryId() != "delivery-42" {
+			if response.GetBusinessEvents().GetDeliveryId() != "delivery-42" {
 				t.Fatal("missing delivery ID")
 			}
-			order := response.GetOrders().GetOrders()[0]
+			order := response.GetBusinessEvents().GetOperations()[0].GetOrder()
 			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-16T15:00:00Z" ||
 				order.GetTotal() != "7.50" || order.GetCurrency() != "USD" || order.GetEmail() != "buyer@example.com" ||
 				len(order.GetLines()) != 1 || order.GetLines()[0].GetProductId() != "gid://shopify/Product/23" {
