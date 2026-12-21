@@ -23,9 +23,11 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/catalog"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
@@ -114,12 +116,21 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}) {
 		t.Fatal("expected n8n guide from catalog")
 	}
-	response, err := remote.SendSMS(ctx, &integrationv1.SendSMSRequest{
+	embedded, err := catalog.New(catalog.Options{HTTPClient: provider.Client(), VonageEndpoint: provider.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &integrationv1.SendSMSRequest{
 		ProviderId: "vonage", ApiKey: "fixture-key", ApiSecret: "fixture-secret",
 		From: "Example", To: "+447700900000", Body: "Fixture message",
-	})
+	}
+	response, err := remote.SendSMS(ctx, request)
 	if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != messageID {
 		t.Fatalf("expected fixture acceptance: %v, %v", response, err)
+	}
+	localResponse, err := embedded.SendSMS(ctx, request)
+	if err != nil || !proto.Equal(localResponse, response) {
+		t.Fatalf("embedded fixture response differs from daemon: %v, %v", localResponse, err)
 	}
 }
 

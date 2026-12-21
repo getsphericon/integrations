@@ -6,24 +6,24 @@ receives only the configuration and message necessary for the operation.
 
 ## Embedded use
 
-Register the providers your process should expose. Use the same executor interface for discovery
-and sends.
+Use the bundled catalog for the same providers as the standalone executor. The executor
+interface serves discovery and sends.
 
 ```go
 import (
     "github.com/getsphericon/integrations"
+    "github.com/getsphericon/integrations/catalog"
     integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-    "github.com/getsphericon/integrations/providers/vonage"
 )
 
-registry := integrations.NewRegistry()
-if err := registry.Register(vonage.New(nil, "")); err != nil {
+registry, err := catalog.New(catalog.Options{})
+if err != nil {
     return err
 }
 
 var executor integrations.Executor = registry
 result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
-    ProviderId: vonage.ID,
+    ProviderId: "vonage",
     SettingsVersion: 1,
     Credentials: map[string]string{"apiKey": apiKey, "apiSecret": apiSecret},
     Settings: map[string]string{"from": approvedSender},
@@ -31,6 +31,16 @@ result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
     Body:       message,
 })
 ```
+
+Use `catalog.Options` for transport policy and endpoint overrides. Its zero value keeps the
+adapters' defaults. A custom executor can assemble a different set with
+`integrations.NewRegistry` and the individual adapter constructors.
+
+To add a bundled provider, create a package under `providers/` with its adapter, manifest,
+fixtures and contract tests. Add its constructor once in `catalog.New` so embedded callers
+and the daemon serve it. Custom deployments can supply additional external providers to
+`catalog.New`. The factory rejects duplicate provider IDs and advertised capabilities whose
+operations the adapter lacks.
 
 ## Standalone use
 
@@ -53,9 +63,9 @@ certificate from the configured CA. Keep the listener on a trusted operator netw
 different address. The `-vonage-endpoint` override supports controlled fixtures. Leave it unset to use the
 production endpoint.
 
-To host the service in your own Go server, register the same providers with a `*tls.Config` with a server
-certificate, a client CA and `ClientAuth: tls.RequireAndVerifyClientCert`, register the reusable
-service and serve it.
+To host the service in your own Go server, build the registry with `catalog.New`. Set up
+`serverTLS` with a server certificate, a client CA and
+`ClientAuth: tls.RequireAndVerifyClientCert`, then serve the executor.
 
 ```go
 server := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS)))
@@ -144,8 +154,7 @@ provider. A remote executor serves this operation over the existing authenticate
 
 ## Plivo SMS
 
-Plivo is included in the standalone daemon catalog. For embedded use, register
-`plivo.New(nil, "")`. Settings version 1 uses the Plivo dashboard's Auth ID and Auth Token
+Settings version 1 uses the Plivo dashboard's Auth ID and Auth Token
 (`authId` and `authToken`) for the account and an approved number, short code, or alphanumeric
 sender ID (`from`) for the SMS use. Supply one destination in international format per message.
 [Plivo Send Message API](https://docs.plivo.com/docs/messaging/api/message/send-a-message)
@@ -244,8 +253,7 @@ a private relay.
 
 ## Amazon SES
 
-Register `ses.New(nil)` for embedded execution. The server registers SES by default. The
-Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
+The Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
 supports compatible services. Private addresses and redirects are blocked. Sending settings
 include the optional configuration set. SES receives raw MIME, including its existing headers
 and signatures. An uncertain result must never be replayed.

@@ -5,6 +5,7 @@ package integrations
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -68,7 +69,7 @@ func (r *Registry) Register(provider Provider) error {
 	defer r.mu.Unlock()
 	id := manifest.GetProviderId()
 	if _, exists := r.providers[id]; exists {
-		return errors.New("provider already registered")
+		return fmt.Errorf("provider %q is already registered", id)
 	}
 	r.providers[id] = registration{manifest: proto.CloneOf(manifest), provider: provider}
 	return nil

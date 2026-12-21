@@ -16,17 +16,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
-	"github.com/getsphericon/integrations/providers/meta"
-	"github.com/getsphericon/integrations/providers/plivo"
-	"github.com/getsphericon/integrations/providers/rudderstack"
-	"github.com/getsphericon/integrations/providers/segment"
-	"github.com/getsphericon/integrations/providers/ses"
-	"github.com/getsphericon/integrations/providers/shopify"
-	"github.com/getsphericon/integrations/providers/smtp"
-	"github.com/getsphericon/integrations/providers/telegram"
-	"github.com/getsphericon/integrations/providers/twilio"
-	"github.com/getsphericon/integrations/providers/vonage"
-	"github.com/getsphericon/integrations/providers/workflows"
+	"github.com/getsphericon/integrations/catalog"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/otelconf"
 	"go.opentelemetry.io/otel"
@@ -82,47 +72,9 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	if !clientCAs.AppendCertsFromPEM(caPEM) {
 		return errors.New("client CA bundle contains no valid certificates")
 	}
-	registry := integrations.NewRegistry()
-	if err := registry.Register(vonage.New(nil, endpoint)); err != nil {
+	registry, err := catalog.New(catalog.Options{VonageEndpoint: endpoint, TelegramAPIURL: telegramAPI})
+	if err != nil {
 		return err
-	}
-	if err := registry.Register(twilio.New(nil, "")); err != nil {
-		log.Fatal(err)
-	}
-	if err := registry.Register(plivo.New(nil, "")); err != nil {
-		return err
-	}
-	if err := registry.Register(telegram.New(nil, telegramAPI)); err != nil {
-		return err
-	}
-	if err := registry.Register(meta.New(nil, "")); err != nil {
-		return err
-	}
-	if err := registry.Register(ses.New(nil)); err != nil {
-		return err
-	}
-	for _, provider := range []*smtp.Adapter{
-		smtp.New(smtp.Connection{}, false),
-		smtp.NewMailgun(smtp.Connection{}, false),
-		smtp.NewPostmark(smtp.Connection{}, false),
-	} {
-		if err := registry.Register(provider); err != nil {
-			return err
-		}
-	}
-	if err := registry.Register(shopify.New(nil)); err != nil {
-		return err
-	}
-	if err := registry.Register(segment.New()); err != nil {
-		return err
-	}
-	if err := registry.Register(rudderstack.New()); err != nil {
-		return err
-	}
-	for _, guide := range workflows.Providers() {
-		if err := registry.Register(guide); err != nil {
-			return err
-		}
 	}
 	server := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
