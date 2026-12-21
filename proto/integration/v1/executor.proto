@@ -461,6 +461,14 @@ message VerifyCallbackRequest {
   repeated CallbackHeader headers = 5;
   bytes body = 6;
   map<string, string> settings = 7;
+  // For OAuth-managed accounts, in place of credentials and settings.
+  OAuthCallback oauth = 8;
+}
+
+message OAuthCallback {
+  string account = 1;
+  string client_secret = 2;
+  string expected_url = 3;
 }
 
 message CallbackHeader {
@@ -649,6 +657,13 @@ message CheckConnectionRequest {
   string expected_hook_url = 6;
   // The values of the sender use the account is checked for, keyed by its use schema's properties.
   map<string, string> use_settings = 7;
+  // For OAuth-managed accounts, in place of credentials.
+  OAuthConnection oauth = 8;
+}
+
+message OAuthConnection {
+  string account = 1;
+  string access_token = 2;
 }
 
 message CheckConnectionResponse {

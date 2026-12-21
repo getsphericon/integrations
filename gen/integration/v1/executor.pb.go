@@ -3382,12 +3382,14 @@ type VerifyCallbackRequest struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
 	// Only the credentials needed to verify the callback.
-	Credentials   map[string]string `protobuf:"bytes,2,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Url           string            `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
-	Method        string            `protobuf:"bytes,4,opt,name=method,proto3" json:"method,omitempty"`
-	Headers       []*CallbackHeader `protobuf:"bytes,5,rep,name=headers,proto3" json:"headers,omitempty"`
-	Body          []byte            `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
-	Settings      map[string]string `protobuf:"bytes,7,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Credentials map[string]string `protobuf:"bytes,2,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Url         string            `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	Method      string            `protobuf:"bytes,4,opt,name=method,proto3" json:"method,omitempty"`
+	Headers     []*CallbackHeader `protobuf:"bytes,5,rep,name=headers,proto3" json:"headers,omitempty"`
+	Body        []byte            `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
+	Settings    map[string]string `protobuf:"bytes,7,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// For OAuth-managed accounts, in place of credentials and settings.
+	Oauth         *OAuthCallback `protobuf:"bytes,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3471,6 +3473,73 @@ func (x *VerifyCallbackRequest) GetSettings() map[string]string {
 	return nil
 }
 
+func (x *VerifyCallbackRequest) GetOauth() *OAuthCallback {
+	if x != nil {
+		return x.Oauth
+	}
+	return nil
+}
+
+type OAuthCallback struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Account       string                 `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
+	ClientSecret  string                 `protobuf:"bytes,2,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	ExpectedUrl   string                 `protobuf:"bytes,3,opt,name=expected_url,json=expectedUrl,proto3" json:"expected_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OAuthCallback) Reset() {
+	*x = OAuthCallback{}
+	mi := &file_integration_v1_executor_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OAuthCallback) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OAuthCallback) ProtoMessage() {}
+
+func (x *OAuthCallback) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OAuthCallback.ProtoReflect.Descriptor instead.
+func (*OAuthCallback) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *OAuthCallback) GetAccount() string {
+	if x != nil {
+		return x.Account
+	}
+	return ""
+}
+
+func (x *OAuthCallback) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
+	}
+	return ""
+}
+
+func (x *OAuthCallback) GetExpectedUrl() string {
+	if x != nil {
+		return x.ExpectedUrl
+	}
+	return ""
+}
+
 type CallbackHeader struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -3481,7 +3550,7 @@ type CallbackHeader struct {
 
 func (x *CallbackHeader) Reset() {
 	*x = CallbackHeader{}
-	mi := &file_integration_v1_executor_proto_msgTypes[26]
+	mi := &file_integration_v1_executor_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3493,7 +3562,7 @@ func (x *CallbackHeader) String() string {
 func (*CallbackHeader) ProtoMessage() {}
 
 func (x *CallbackHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[26]
+	mi := &file_integration_v1_executor_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3506,7 +3575,7 @@ func (x *CallbackHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallbackHeader.ProtoReflect.Descriptor instead.
 func (*CallbackHeader) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{26}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CallbackHeader) GetName() string {
@@ -3548,7 +3617,7 @@ type VerifyCallbackResponse struct {
 
 func (x *VerifyCallbackResponse) Reset() {
 	*x = VerifyCallbackResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[27]
+	mi := &file_integration_v1_executor_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3560,7 +3629,7 @@ func (x *VerifyCallbackResponse) String() string {
 func (*VerifyCallbackResponse) ProtoMessage() {}
 
 func (x *VerifyCallbackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[27]
+	mi := &file_integration_v1_executor_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3573,7 +3642,7 @@ func (x *VerifyCallbackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyCallbackResponse.ProtoReflect.Descriptor instead.
 func (*VerifyCallbackResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{27}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *VerifyCallbackResponse) GetOutcome() CallbackOutcome {
@@ -3718,7 +3787,7 @@ type DeliveryNotices struct {
 
 func (x *DeliveryNotices) Reset() {
 	*x = DeliveryNotices{}
-	mi := &file_integration_v1_executor_proto_msgTypes[28]
+	mi := &file_integration_v1_executor_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3730,7 +3799,7 @@ func (x *DeliveryNotices) String() string {
 func (*DeliveryNotices) ProtoMessage() {}
 
 func (x *DeliveryNotices) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[28]
+	mi := &file_integration_v1_executor_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3743,7 +3812,7 @@ func (x *DeliveryNotices) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliveryNotices.ProtoReflect.Descriptor instead.
 func (*DeliveryNotices) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{28}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *DeliveryNotices) GetNotices() []*DeliveryNotice {
@@ -3762,7 +3831,7 @@ type TelegramUpdates struct {
 
 func (x *TelegramUpdates) Reset() {
 	*x = TelegramUpdates{}
-	mi := &file_integration_v1_executor_proto_msgTypes[29]
+	mi := &file_integration_v1_executor_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3774,7 +3843,7 @@ func (x *TelegramUpdates) String() string {
 func (*TelegramUpdates) ProtoMessage() {}
 
 func (x *TelegramUpdates) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[29]
+	mi := &file_integration_v1_executor_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3787,7 +3856,7 @@ func (x *TelegramUpdates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramUpdates.ProtoReflect.Descriptor instead.
 func (*TelegramUpdates) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{29}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *TelegramUpdates) GetUpdates() []*TelegramUpdate {
@@ -3806,7 +3875,7 @@ type SMSUpdates struct {
 
 func (x *SMSUpdates) Reset() {
 	*x = SMSUpdates{}
-	mi := &file_integration_v1_executor_proto_msgTypes[30]
+	mi := &file_integration_v1_executor_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3818,7 +3887,7 @@ func (x *SMSUpdates) String() string {
 func (*SMSUpdates) ProtoMessage() {}
 
 func (x *SMSUpdates) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[30]
+	mi := &file_integration_v1_executor_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3831,7 +3900,7 @@ func (x *SMSUpdates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SMSUpdates.ProtoReflect.Descriptor instead.
 func (*SMSUpdates) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{30}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SMSUpdates) GetUpdates() []*SMSUpdate {
@@ -3852,7 +3921,7 @@ type Orders struct {
 
 func (x *Orders) Reset() {
 	*x = Orders{}
-	mi := &file_integration_v1_executor_proto_msgTypes[31]
+	mi := &file_integration_v1_executor_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3864,7 +3933,7 @@ func (x *Orders) String() string {
 func (*Orders) ProtoMessage() {}
 
 func (x *Orders) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[31]
+	mi := &file_integration_v1_executor_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3877,7 +3946,7 @@ func (x *Orders) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Orders.ProtoReflect.Descriptor instead.
 func (*Orders) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{31}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Orders) GetOrders() []*Order {
@@ -3904,7 +3973,7 @@ type WhatsAppEvents struct {
 
 func (x *WhatsAppEvents) Reset() {
 	*x = WhatsAppEvents{}
-	mi := &file_integration_v1_executor_proto_msgTypes[32]
+	mi := &file_integration_v1_executor_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3916,7 +3985,7 @@ func (x *WhatsAppEvents) String() string {
 func (*WhatsAppEvents) ProtoMessage() {}
 
 func (x *WhatsAppEvents) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[32]
+	mi := &file_integration_v1_executor_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3929,7 +3998,7 @@ func (x *WhatsAppEvents) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WhatsAppEvents.ProtoReflect.Descriptor instead.
 func (*WhatsAppEvents) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{32}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *WhatsAppEvents) GetNotices() []*DeliveryNotice {
@@ -3956,7 +4025,7 @@ type CallbackChallenge struct {
 
 func (x *CallbackChallenge) Reset() {
 	*x = CallbackChallenge{}
-	mi := &file_integration_v1_executor_proto_msgTypes[33]
+	mi := &file_integration_v1_executor_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3968,7 +4037,7 @@ func (x *CallbackChallenge) String() string {
 func (*CallbackChallenge) ProtoMessage() {}
 
 func (x *CallbackChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[33]
+	mi := &file_integration_v1_executor_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3981,7 +4050,7 @@ func (x *CallbackChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallbackChallenge.ProtoReflect.Descriptor instead.
 func (*CallbackChallenge) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{33}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CallbackChallenge) GetBody() []byte {
@@ -4015,7 +4084,7 @@ type DeliveryNotice struct {
 
 func (x *DeliveryNotice) Reset() {
 	*x = DeliveryNotice{}
-	mi := &file_integration_v1_executor_proto_msgTypes[34]
+	mi := &file_integration_v1_executor_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4027,7 +4096,7 @@ func (x *DeliveryNotice) String() string {
 func (*DeliveryNotice) ProtoMessage() {}
 
 func (x *DeliveryNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[34]
+	mi := &file_integration_v1_executor_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4040,7 +4109,7 @@ func (x *DeliveryNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliveryNotice.ProtoReflect.Descriptor instead.
 func (*DeliveryNotice) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{34}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DeliveryNotice) GetEventId() string {
@@ -4105,7 +4174,7 @@ type EmailDeliveryDetails struct {
 
 func (x *EmailDeliveryDetails) Reset() {
 	*x = EmailDeliveryDetails{}
-	mi := &file_integration_v1_executor_proto_msgTypes[35]
+	mi := &file_integration_v1_executor_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4117,7 +4186,7 @@ func (x *EmailDeliveryDetails) String() string {
 func (*EmailDeliveryDetails) ProtoMessage() {}
 
 func (x *EmailDeliveryDetails) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[35]
+	mi := &file_integration_v1_executor_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4130,7 +4199,7 @@ func (x *EmailDeliveryDetails) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EmailDeliveryDetails.ProtoReflect.Descriptor instead.
 func (*EmailDeliveryDetails) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{35}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *EmailDeliveryDetails) GetHardBounce() bool {
@@ -4181,7 +4250,7 @@ type SMSUpdate struct {
 
 func (x *SMSUpdate) Reset() {
 	*x = SMSUpdate{}
-	mi := &file_integration_v1_executor_proto_msgTypes[36]
+	mi := &file_integration_v1_executor_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4193,7 +4262,7 @@ func (x *SMSUpdate) String() string {
 func (*SMSUpdate) ProtoMessage() {}
 
 func (x *SMSUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[36]
+	mi := &file_integration_v1_executor_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4206,7 +4275,7 @@ func (x *SMSUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SMSUpdate.ProtoReflect.Descriptor instead.
 func (*SMSUpdate) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{36}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SMSUpdate) GetEventId() string {
@@ -4263,7 +4332,7 @@ type TelegramRequest struct {
 
 func (x *TelegramRequest) Reset() {
 	*x = TelegramRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[37]
+	mi := &file_integration_v1_executor_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4275,7 +4344,7 @@ func (x *TelegramRequest) String() string {
 func (*TelegramRequest) ProtoMessage() {}
 
 func (x *TelegramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[37]
+	mi := &file_integration_v1_executor_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4288,7 +4357,7 @@ func (x *TelegramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramRequest.ProtoReflect.Descriptor instead.
 func (*TelegramRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{37}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *TelegramRequest) GetProviderId() string {
@@ -4399,7 +4468,7 @@ type TelegramIdentify struct {
 
 func (x *TelegramIdentify) Reset() {
 	*x = TelegramIdentify{}
-	mi := &file_integration_v1_executor_proto_msgTypes[38]
+	mi := &file_integration_v1_executor_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4411,7 +4480,7 @@ func (x *TelegramIdentify) String() string {
 func (*TelegramIdentify) ProtoMessage() {}
 
 func (x *TelegramIdentify) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[38]
+	mi := &file_integration_v1_executor_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4424,7 +4493,7 @@ func (x *TelegramIdentify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramIdentify.ProtoReflect.Descriptor instead.
 func (*TelegramIdentify) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{38}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{39}
 }
 
 type TelegramWebhook struct {
@@ -4438,7 +4507,7 @@ type TelegramWebhook struct {
 
 func (x *TelegramWebhook) Reset() {
 	*x = TelegramWebhook{}
-	mi := &file_integration_v1_executor_proto_msgTypes[39]
+	mi := &file_integration_v1_executor_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4450,7 +4519,7 @@ func (x *TelegramWebhook) String() string {
 func (*TelegramWebhook) ProtoMessage() {}
 
 func (x *TelegramWebhook) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[39]
+	mi := &file_integration_v1_executor_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4463,7 +4532,7 @@ func (x *TelegramWebhook) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramWebhook.ProtoReflect.Descriptor instead.
 func (*TelegramWebhook) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{39}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *TelegramWebhook) GetUrl() string {
@@ -4497,7 +4566,7 @@ type TelegramRelease struct {
 
 func (x *TelegramRelease) Reset() {
 	*x = TelegramRelease{}
-	mi := &file_integration_v1_executor_proto_msgTypes[40]
+	mi := &file_integration_v1_executor_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4509,7 +4578,7 @@ func (x *TelegramRelease) String() string {
 func (*TelegramRelease) ProtoMessage() {}
 
 func (x *TelegramRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[40]
+	mi := &file_integration_v1_executor_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4522,7 +4591,7 @@ func (x *TelegramRelease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramRelease.ProtoReflect.Descriptor instead.
 func (*TelegramRelease) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{40}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *TelegramRelease) GetExpectedUrl() string {
@@ -4546,7 +4615,7 @@ type TelegramMessage struct {
 
 func (x *TelegramMessage) Reset() {
 	*x = TelegramMessage{}
-	mi := &file_integration_v1_executor_proto_msgTypes[41]
+	mi := &file_integration_v1_executor_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4558,7 +4627,7 @@ func (x *TelegramMessage) String() string {
 func (*TelegramMessage) ProtoMessage() {}
 
 func (x *TelegramMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[41]
+	mi := &file_integration_v1_executor_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4571,7 +4640,7 @@ func (x *TelegramMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramMessage.ProtoReflect.Descriptor instead.
 func (*TelegramMessage) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{41}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *TelegramMessage) GetChatId() string {
@@ -4626,7 +4695,7 @@ type TelegramButton struct {
 
 func (x *TelegramButton) Reset() {
 	*x = TelegramButton{}
-	mi := &file_integration_v1_executor_proto_msgTypes[42]
+	mi := &file_integration_v1_executor_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4638,7 +4707,7 @@ func (x *TelegramButton) String() string {
 func (*TelegramButton) ProtoMessage() {}
 
 func (x *TelegramButton) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[42]
+	mi := &file_integration_v1_executor_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4651,7 +4720,7 @@ func (x *TelegramButton) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramButton.ProtoReflect.Descriptor instead.
 func (*TelegramButton) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{42}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *TelegramButton) GetLabel() string {
@@ -4677,7 +4746,7 @@ type TelegramAcknowledgement struct {
 
 func (x *TelegramAcknowledgement) Reset() {
 	*x = TelegramAcknowledgement{}
-	mi := &file_integration_v1_executor_proto_msgTypes[43]
+	mi := &file_integration_v1_executor_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4689,7 +4758,7 @@ func (x *TelegramAcknowledgement) String() string {
 func (*TelegramAcknowledgement) ProtoMessage() {}
 
 func (x *TelegramAcknowledgement) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[43]
+	mi := &file_integration_v1_executor_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4702,7 +4771,7 @@ func (x *TelegramAcknowledgement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramAcknowledgement.ProtoReflect.Descriptor instead.
 func (*TelegramAcknowledgement) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{43}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *TelegramAcknowledgement) GetCallbackId() string {
@@ -4727,7 +4796,7 @@ type TelegramResponse struct {
 
 func (x *TelegramResponse) Reset() {
 	*x = TelegramResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[44]
+	mi := &file_integration_v1_executor_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4739,7 +4808,7 @@ func (x *TelegramResponse) String() string {
 func (*TelegramResponse) ProtoMessage() {}
 
 func (x *TelegramResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[44]
+	mi := &file_integration_v1_executor_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4752,7 +4821,7 @@ func (x *TelegramResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramResponse.ProtoReflect.Descriptor instead.
 func (*TelegramResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{44}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *TelegramResponse) GetOutcome() SendOutcome {
@@ -4821,7 +4890,7 @@ type TelegramUpdate struct {
 
 func (x *TelegramUpdate) Reset() {
 	*x = TelegramUpdate{}
-	mi := &file_integration_v1_executor_proto_msgTypes[45]
+	mi := &file_integration_v1_executor_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4833,7 +4902,7 @@ func (x *TelegramUpdate) String() string {
 func (*TelegramUpdate) ProtoMessage() {}
 
 func (x *TelegramUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[45]
+	mi := &file_integration_v1_executor_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4846,7 +4915,7 @@ func (x *TelegramUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramUpdate.ProtoReflect.Descriptor instead.
 func (*TelegramUpdate) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{45}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *TelegramUpdate) GetEventId() string {
@@ -4926,14 +4995,16 @@ type CheckConnectionRequest struct {
 	// the adapter so a URL registered on the Provider's side never leaves it.
 	ExpectedHookUrl string `protobuf:"bytes,6,opt,name=expected_hook_url,json=expectedHookUrl,proto3" json:"expected_hook_url,omitempty"`
 	// The values of the sender use the account is checked for, keyed by its use schema's properties.
-	UseSettings   map[string]string `protobuf:"bytes,7,rep,name=use_settings,json=useSettings,proto3" json:"use_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	UseSettings map[string]string `protobuf:"bytes,7,rep,name=use_settings,json=useSettings,proto3" json:"use_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// For OAuth-managed accounts, in place of credentials.
+	Oauth         *OAuthConnection `protobuf:"bytes,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckConnectionRequest) Reset() {
 	*x = CheckConnectionRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[46]
+	mi := &file_integration_v1_executor_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4945,7 +5016,7 @@ func (x *CheckConnectionRequest) String() string {
 func (*CheckConnectionRequest) ProtoMessage() {}
 
 func (x *CheckConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[46]
+	mi := &file_integration_v1_executor_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4958,7 +5029,7 @@ func (x *CheckConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckConnectionRequest.ProtoReflect.Descriptor instead.
 func (*CheckConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{46}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *CheckConnectionRequest) GetProviderId() string {
@@ -5003,6 +5074,65 @@ func (x *CheckConnectionRequest) GetUseSettings() map[string]string {
 	return nil
 }
 
+func (x *CheckConnectionRequest) GetOauth() *OAuthConnection {
+	if x != nil {
+		return x.Oauth
+	}
+	return nil
+}
+
+type OAuthConnection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Account       string                 `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
+	AccessToken   string                 `protobuf:"bytes,2,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OAuthConnection) Reset() {
+	*x = OAuthConnection{}
+	mi := &file_integration_v1_executor_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OAuthConnection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OAuthConnection) ProtoMessage() {}
+
+func (x *OAuthConnection) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OAuthConnection.ProtoReflect.Descriptor instead.
+func (*OAuthConnection) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *OAuthConnection) GetAccount() string {
+	if x != nil {
+		return x.Account
+	}
+	return ""
+}
+
+func (x *OAuthConnection) GetAccessToken() string {
+	if x != nil {
+		return x.AccessToken
+	}
+	return ""
+}
+
 type CheckConnectionResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Access         CheckState             `protobuf:"varint,1,opt,name=access,proto3,enum=integration.v1.CheckState" json:"access,omitempty"`
@@ -5022,7 +5152,7 @@ type CheckConnectionResponse struct {
 
 func (x *CheckConnectionResponse) Reset() {
 	*x = CheckConnectionResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[47]
+	mi := &file_integration_v1_executor_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5034,7 +5164,7 @@ func (x *CheckConnectionResponse) String() string {
 func (*CheckConnectionResponse) ProtoMessage() {}
 
 func (x *CheckConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[47]
+	mi := &file_integration_v1_executor_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5047,7 +5177,7 @@ func (x *CheckConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckConnectionResponse.ProtoReflect.Descriptor instead.
 func (*CheckConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{47}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *CheckConnectionResponse) GetAccess() CheckState {
@@ -5124,7 +5254,7 @@ type CheckWarning struct {
 
 func (x *CheckWarning) Reset() {
 	*x = CheckWarning{}
-	mi := &file_integration_v1_executor_proto_msgTypes[48]
+	mi := &file_integration_v1_executor_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5136,7 +5266,7 @@ func (x *CheckWarning) String() string {
 func (*CheckWarning) ProtoMessage() {}
 
 func (x *CheckWarning) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[48]
+	mi := &file_integration_v1_executor_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5149,7 +5279,7 @@ func (x *CheckWarning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckWarning.ProtoReflect.Descriptor instead.
 func (*CheckWarning) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{48}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CheckWarning) GetCode() CheckWarningCode {
@@ -5178,7 +5308,7 @@ type SendQuota struct {
 
 func (x *SendQuota) Reset() {
 	*x = SendQuota{}
-	mi := &file_integration_v1_executor_proto_msgTypes[49]
+	mi := &file_integration_v1_executor_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5190,7 +5320,7 @@ func (x *SendQuota) String() string {
 func (*SendQuota) ProtoMessage() {}
 
 func (x *SendQuota) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[49]
+	mi := &file_integration_v1_executor_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5203,7 +5333,7 @@ func (x *SendQuota) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendQuota.ProtoReflect.Descriptor instead.
 func (*SendQuota) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{49}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SendQuota) GetPerSecond() int64 {
@@ -5251,7 +5381,7 @@ type MailFromCheck struct {
 
 func (x *MailFromCheck) Reset() {
 	*x = MailFromCheck{}
-	mi := &file_integration_v1_executor_proto_msgTypes[50]
+	mi := &file_integration_v1_executor_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5263,7 +5393,7 @@ func (x *MailFromCheck) String() string {
 func (*MailFromCheck) ProtoMessage() {}
 
 func (x *MailFromCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[50]
+	mi := &file_integration_v1_executor_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5276,7 +5406,7 @@ func (x *MailFromCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailFromCheck.ProtoReflect.Descriptor instead.
 func (*MailFromCheck) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{50}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *MailFromCheck) GetDomain() string {
@@ -5340,7 +5470,7 @@ type FeatureCheck struct {
 
 func (x *FeatureCheck) Reset() {
 	*x = FeatureCheck{}
-	mi := &file_integration_v1_executor_proto_msgTypes[51]
+	mi := &file_integration_v1_executor_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5352,7 +5482,7 @@ func (x *FeatureCheck) String() string {
 func (*FeatureCheck) ProtoMessage() {}
 
 func (x *FeatureCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[51]
+	mi := &file_integration_v1_executor_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5365,7 +5495,7 @@ func (x *FeatureCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeatureCheck.ProtoReflect.Descriptor instead.
 func (*FeatureCheck) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{51}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *FeatureCheck) GetCapability() Capability {
@@ -5406,7 +5536,7 @@ type PermissionCheck struct {
 
 func (x *PermissionCheck) Reset() {
 	*x = PermissionCheck{}
-	mi := &file_integration_v1_executor_proto_msgTypes[52]
+	mi := &file_integration_v1_executor_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5418,7 +5548,7 @@ func (x *PermissionCheck) String() string {
 func (*PermissionCheck) ProtoMessage() {}
 
 func (x *PermissionCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[52]
+	mi := &file_integration_v1_executor_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5431,7 +5561,7 @@ func (x *PermissionCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionCheck.ProtoReflect.Descriptor instead.
 func (*PermissionCheck) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{52}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *PermissionCheck) GetPermission() Permission {
@@ -5458,7 +5588,7 @@ type AccountBalance struct {
 
 func (x *AccountBalance) Reset() {
 	*x = AccountBalance{}
-	mi := &file_integration_v1_executor_proto_msgTypes[53]
+	mi := &file_integration_v1_executor_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5470,7 +5600,7 @@ func (x *AccountBalance) String() string {
 func (*AccountBalance) ProtoMessage() {}
 
 func (x *AccountBalance) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[53]
+	mi := &file_integration_v1_executor_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5483,7 +5613,7 @@ func (x *AccountBalance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountBalance.ProtoReflect.Descriptor instead.
 func (*AccountBalance) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{53}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *AccountBalance) GetAmount() float64 {
@@ -5519,7 +5649,7 @@ type ListOptionsRequest struct {
 
 func (x *ListOptionsRequest) Reset() {
 	*x = ListOptionsRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[54]
+	mi := &file_integration_v1_executor_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5531,7 +5661,7 @@ func (x *ListOptionsRequest) String() string {
 func (*ListOptionsRequest) ProtoMessage() {}
 
 func (x *ListOptionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[54]
+	mi := &file_integration_v1_executor_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5544,7 +5674,7 @@ func (x *ListOptionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOptionsRequest.ProtoReflect.Descriptor instead.
 func (*ListOptionsRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{54}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ListOptionsRequest) GetProviderId() string {
@@ -5615,7 +5745,7 @@ type ListOptionsResponse struct {
 
 func (x *ListOptionsResponse) Reset() {
 	*x = ListOptionsResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[55]
+	mi := &file_integration_v1_executor_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5627,7 +5757,7 @@ func (x *ListOptionsResponse) String() string {
 func (*ListOptionsResponse) ProtoMessage() {}
 
 func (x *ListOptionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[55]
+	mi := &file_integration_v1_executor_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5640,7 +5770,7 @@ func (x *ListOptionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOptionsResponse.ProtoReflect.Descriptor instead.
 func (*ListOptionsResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{55}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ListOptionsResponse) GetOptions() []*ResourceOption {
@@ -5674,7 +5804,7 @@ type ResourceOption struct {
 
 func (x *ResourceOption) Reset() {
 	*x = ResourceOption{}
-	mi := &file_integration_v1_executor_proto_msgTypes[56]
+	mi := &file_integration_v1_executor_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5686,7 +5816,7 @@ func (x *ResourceOption) String() string {
 func (*ResourceOption) ProtoMessage() {}
 
 func (x *ResourceOption) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[56]
+	mi := &file_integration_v1_executor_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5699,7 +5829,7 @@ func (x *ResourceOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceOption.ProtoReflect.Descriptor instead.
 func (*ResourceOption) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{56}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ResourceOption) GetValue() string {
@@ -5737,7 +5867,7 @@ type OAuthRequest struct {
 
 func (x *OAuthRequest) Reset() {
 	*x = OAuthRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[57]
+	mi := &file_integration_v1_executor_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5749,7 +5879,7 @@ func (x *OAuthRequest) String() string {
 func (*OAuthRequest) ProtoMessage() {}
 
 func (x *OAuthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[57]
+	mi := &file_integration_v1_executor_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5762,7 +5892,7 @@ func (x *OAuthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthRequest.ProtoReflect.Descriptor instead.
 func (*OAuthRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{57}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *OAuthRequest) GetProviderId() string {
@@ -5883,7 +6013,7 @@ type OAuthBegin struct {
 
 func (x *OAuthBegin) Reset() {
 	*x = OAuthBegin{}
-	mi := &file_integration_v1_executor_proto_msgTypes[58]
+	mi := &file_integration_v1_executor_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5895,7 +6025,7 @@ func (x *OAuthBegin) String() string {
 func (*OAuthBegin) ProtoMessage() {}
 
 func (x *OAuthBegin) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[58]
+	mi := &file_integration_v1_executor_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5908,7 +6038,7 @@ func (x *OAuthBegin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthBegin.ProtoReflect.Descriptor instead.
 func (*OAuthBegin) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{58}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *OAuthBegin) GetRedirectUri() string {
@@ -5952,7 +6082,7 @@ type OAuthExchange struct {
 
 func (x *OAuthExchange) Reset() {
 	*x = OAuthExchange{}
-	mi := &file_integration_v1_executor_proto_msgTypes[59]
+	mi := &file_integration_v1_executor_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5964,7 +6094,7 @@ func (x *OAuthExchange) String() string {
 func (*OAuthExchange) ProtoMessage() {}
 
 func (x *OAuthExchange) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[59]
+	mi := &file_integration_v1_executor_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5977,7 +6107,7 @@ func (x *OAuthExchange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthExchange.ProtoReflect.Descriptor instead.
 func (*OAuthExchange) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{59}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *OAuthExchange) GetRedirectUri() string {
@@ -6017,7 +6147,7 @@ type OAuthRefresh struct {
 
 func (x *OAuthRefresh) Reset() {
 	*x = OAuthRefresh{}
-	mi := &file_integration_v1_executor_proto_msgTypes[60]
+	mi := &file_integration_v1_executor_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6029,7 +6159,7 @@ func (x *OAuthRefresh) String() string {
 func (*OAuthRefresh) ProtoMessage() {}
 
 func (x *OAuthRefresh) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[60]
+	mi := &file_integration_v1_executor_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6042,7 +6172,7 @@ func (x *OAuthRefresh) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthRefresh.ProtoReflect.Descriptor instead.
 func (*OAuthRefresh) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{60}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *OAuthRefresh) GetRefreshToken() string {
@@ -6061,7 +6191,7 @@ type OAuthRevoke struct {
 
 func (x *OAuthRevoke) Reset() {
 	*x = OAuthRevoke{}
-	mi := &file_integration_v1_executor_proto_msgTypes[61]
+	mi := &file_integration_v1_executor_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6073,7 +6203,7 @@ func (x *OAuthRevoke) String() string {
 func (*OAuthRevoke) ProtoMessage() {}
 
 func (x *OAuthRevoke) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[61]
+	mi := &file_integration_v1_executor_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6086,7 +6216,7 @@ func (x *OAuthRevoke) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthRevoke.ProtoReflect.Descriptor instead.
 func (*OAuthRevoke) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{61}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *OAuthRevoke) GetAccessToken() string {
@@ -6107,7 +6237,7 @@ type OAuthResponse struct {
 
 func (x *OAuthResponse) Reset() {
 	*x = OAuthResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[62]
+	mi := &file_integration_v1_executor_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6119,7 +6249,7 @@ func (x *OAuthResponse) String() string {
 func (*OAuthResponse) ProtoMessage() {}
 
 func (x *OAuthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[62]
+	mi := &file_integration_v1_executor_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6132,7 +6262,7 @@ func (x *OAuthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthResponse.ProtoReflect.Descriptor instead.
 func (*OAuthResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{62}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *OAuthResponse) GetIssue() CheckIssue {
@@ -6169,7 +6299,7 @@ type OAuthTokens struct {
 
 func (x *OAuthTokens) Reset() {
 	*x = OAuthTokens{}
-	mi := &file_integration_v1_executor_proto_msgTypes[63]
+	mi := &file_integration_v1_executor_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6181,7 +6311,7 @@ func (x *OAuthTokens) String() string {
 func (*OAuthTokens) ProtoMessage() {}
 
 func (x *OAuthTokens) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[63]
+	mi := &file_integration_v1_executor_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6194,7 +6324,7 @@ func (x *OAuthTokens) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthTokens.ProtoReflect.Descriptor instead.
 func (*OAuthTokens) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{63}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *OAuthTokens) GetAccessToken() string {
@@ -6243,7 +6373,7 @@ type OAuthSetup struct {
 
 func (x *OAuthSetup) Reset() {
 	*x = OAuthSetup{}
-	mi := &file_integration_v1_executor_proto_msgTypes[64]
+	mi := &file_integration_v1_executor_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6255,7 +6385,7 @@ func (x *OAuthSetup) String() string {
 func (*OAuthSetup) ProtoMessage() {}
 
 func (x *OAuthSetup) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[64]
+	mi := &file_integration_v1_executor_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6268,7 +6398,7 @@ func (x *OAuthSetup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthSetup.ProtoReflect.Descriptor instead.
 func (*OAuthSetup) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{64}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *OAuthSetup) GetSupportsPkce() bool {
@@ -6306,7 +6436,7 @@ type ListCustomersRequest struct {
 
 func (x *ListCustomersRequest) Reset() {
 	*x = ListCustomersRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[65]
+	mi := &file_integration_v1_executor_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6318,7 +6448,7 @@ func (x *ListCustomersRequest) String() string {
 func (*ListCustomersRequest) ProtoMessage() {}
 
 func (x *ListCustomersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[65]
+	mi := &file_integration_v1_executor_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6331,7 +6461,7 @@ func (x *ListCustomersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCustomersRequest.ProtoReflect.Descriptor instead.
 func (*ListCustomersRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{65}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ListCustomersRequest) GetProviderId() string {
@@ -6383,7 +6513,7 @@ type ListCustomersResponse struct {
 
 func (x *ListCustomersResponse) Reset() {
 	*x = ListCustomersResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[66]
+	mi := &file_integration_v1_executor_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6395,7 +6525,7 @@ func (x *ListCustomersResponse) String() string {
 func (*ListCustomersResponse) ProtoMessage() {}
 
 func (x *ListCustomersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[66]
+	mi := &file_integration_v1_executor_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6408,7 +6538,7 @@ func (x *ListCustomersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCustomersResponse.ProtoReflect.Descriptor instead.
 func (*ListCustomersResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{66}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ListCustomersResponse) GetAccountKey() string {
@@ -6456,7 +6586,7 @@ type Customer struct {
 
 func (x *Customer) Reset() {
 	*x = Customer{}
-	mi := &file_integration_v1_executor_proto_msgTypes[67]
+	mi := &file_integration_v1_executor_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6468,7 +6598,7 @@ func (x *Customer) String() string {
 func (*Customer) ProtoMessage() {}
 
 func (x *Customer) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[67]
+	mi := &file_integration_v1_executor_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6481,7 +6611,7 @@ func (x *Customer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Customer.ProtoReflect.Descriptor instead.
 func (*Customer) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{67}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *Customer) GetExternalId() string {
@@ -6548,7 +6678,7 @@ type OrderSubscriptionRequest struct {
 
 func (x *OrderSubscriptionRequest) Reset() {
 	*x = OrderSubscriptionRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[68]
+	mi := &file_integration_v1_executor_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6560,7 +6690,7 @@ func (x *OrderSubscriptionRequest) String() string {
 func (*OrderSubscriptionRequest) ProtoMessage() {}
 
 func (x *OrderSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[68]
+	mi := &file_integration_v1_executor_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6573,7 +6703,7 @@ func (x *OrderSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*OrderSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{68}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *OrderSubscriptionRequest) GetProviderId() string {
@@ -6627,7 +6757,7 @@ type OrderSubscriptionResponse struct {
 
 func (x *OrderSubscriptionResponse) Reset() {
 	*x = OrderSubscriptionResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[69]
+	mi := &file_integration_v1_executor_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6639,7 +6769,7 @@ func (x *OrderSubscriptionResponse) String() string {
 func (*OrderSubscriptionResponse) ProtoMessage() {}
 
 func (x *OrderSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[69]
+	mi := &file_integration_v1_executor_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6652,7 +6782,7 @@ func (x *OrderSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*OrderSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{69}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *OrderSubscriptionResponse) GetIssue() CheckIssue {
@@ -6678,7 +6808,7 @@ type Order struct {
 
 func (x *Order) Reset() {
 	*x = Order{}
-	mi := &file_integration_v1_executor_proto_msgTypes[70]
+	mi := &file_integration_v1_executor_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6690,7 +6820,7 @@ func (x *Order) String() string {
 func (*Order) ProtoMessage() {}
 
 func (x *Order) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[70]
+	mi := &file_integration_v1_executor_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6703,7 +6833,7 @@ func (x *Order) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Order.ProtoReflect.Descriptor instead.
 func (*Order) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{70}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *Order) GetExternalId() string {
@@ -6762,7 +6892,7 @@ type OrderLine struct {
 
 func (x *OrderLine) Reset() {
 	*x = OrderLine{}
-	mi := &file_integration_v1_executor_proto_msgTypes[71]
+	mi := &file_integration_v1_executor_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6774,7 +6904,7 @@ func (x *OrderLine) String() string {
 func (*OrderLine) ProtoMessage() {}
 
 func (x *OrderLine) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[71]
+	mi := &file_integration_v1_executor_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6787,7 +6917,7 @@ func (x *OrderLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderLine.ProtoReflect.Descriptor instead.
 func (*OrderLine) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{71}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *OrderLine) GetProductId() string {
@@ -6851,7 +6981,7 @@ type ListOrdersRequest struct {
 
 func (x *ListOrdersRequest) Reset() {
 	*x = ListOrdersRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[72]
+	mi := &file_integration_v1_executor_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6863,7 +6993,7 @@ func (x *ListOrdersRequest) String() string {
 func (*ListOrdersRequest) ProtoMessage() {}
 
 func (x *ListOrdersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[72]
+	mi := &file_integration_v1_executor_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6876,7 +7006,7 @@ func (x *ListOrdersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOrdersRequest.ProtoReflect.Descriptor instead.
 func (*ListOrdersRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{72}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ListOrdersRequest) GetProviderId() string {
@@ -6948,7 +7078,7 @@ type ListOrdersResponse struct {
 
 func (x *ListOrdersResponse) Reset() {
 	*x = ListOrdersResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[73]
+	mi := &file_integration_v1_executor_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6960,7 +7090,7 @@ func (x *ListOrdersResponse) String() string {
 func (*ListOrdersResponse) ProtoMessage() {}
 
 func (x *ListOrdersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[73]
+	mi := &file_integration_v1_executor_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6973,7 +7103,7 @@ func (x *ListOrdersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOrdersResponse.ProtoReflect.Descriptor instead.
 func (*ListOrdersResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{73}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ListOrdersResponse) GetOrders() []*Order {
@@ -7017,7 +7147,7 @@ type NormalizeEventSourceRequest struct {
 
 func (x *NormalizeEventSourceRequest) Reset() {
 	*x = NormalizeEventSourceRequest{}
-	mi := &file_integration_v1_executor_proto_msgTypes[74]
+	mi := &file_integration_v1_executor_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7029,7 +7159,7 @@ func (x *NormalizeEventSourceRequest) String() string {
 func (*NormalizeEventSourceRequest) ProtoMessage() {}
 
 func (x *NormalizeEventSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[74]
+	mi := &file_integration_v1_executor_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7042,7 +7172,7 @@ func (x *NormalizeEventSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NormalizeEventSourceRequest.ProtoReflect.Descriptor instead.
 func (*NormalizeEventSourceRequest) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{74}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *NormalizeEventSourceRequest) GetProviderId() string {
@@ -7077,7 +7207,7 @@ type NormalizeEventSourceResponse struct {
 
 func (x *NormalizeEventSourceResponse) Reset() {
 	*x = NormalizeEventSourceResponse{}
-	mi := &file_integration_v1_executor_proto_msgTypes[75]
+	mi := &file_integration_v1_executor_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7089,7 +7219,7 @@ func (x *NormalizeEventSourceResponse) String() string {
 func (*NormalizeEventSourceResponse) ProtoMessage() {}
 
 func (x *NormalizeEventSourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[75]
+	mi := &file_integration_v1_executor_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7102,7 +7232,7 @@ func (x *NormalizeEventSourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NormalizeEventSourceResponse.ProtoReflect.Descriptor instead.
 func (*NormalizeEventSourceResponse) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{75}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *NormalizeEventSourceResponse) GetIssue() CheckIssue {
@@ -7144,7 +7274,7 @@ type EventSourceResult struct {
 
 func (x *EventSourceResult) Reset() {
 	*x = EventSourceResult{}
-	mi := &file_integration_v1_executor_proto_msgTypes[76]
+	mi := &file_integration_v1_executor_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7156,7 +7286,7 @@ func (x *EventSourceResult) String() string {
 func (*EventSourceResult) ProtoMessage() {}
 
 func (x *EventSourceResult) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[76]
+	mi := &file_integration_v1_executor_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7169,7 +7299,7 @@ func (x *EventSourceResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceResult.ProtoReflect.Descriptor instead.
 func (*EventSourceResult) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{76}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *EventSourceResult) GetCall() EventSourceCall {
@@ -7303,7 +7433,7 @@ type EventSourceTrack struct {
 
 func (x *EventSourceTrack) Reset() {
 	*x = EventSourceTrack{}
-	mi := &file_integration_v1_executor_proto_msgTypes[77]
+	mi := &file_integration_v1_executor_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7315,7 +7445,7 @@ func (x *EventSourceTrack) String() string {
 func (*EventSourceTrack) ProtoMessage() {}
 
 func (x *EventSourceTrack) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[77]
+	mi := &file_integration_v1_executor_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7328,7 +7458,7 @@ func (x *EventSourceTrack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceTrack.ProtoReflect.Descriptor instead.
 func (*EventSourceTrack) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{77}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *EventSourceTrack) GetAction() string {
@@ -7355,7 +7485,7 @@ type EventSourceIdentify struct {
 
 func (x *EventSourceIdentify) Reset() {
 	*x = EventSourceIdentify{}
-	mi := &file_integration_v1_executor_proto_msgTypes[78]
+	mi := &file_integration_v1_executor_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7367,7 +7497,7 @@ func (x *EventSourceIdentify) String() string {
 func (*EventSourceIdentify) ProtoMessage() {}
 
 func (x *EventSourceIdentify) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[78]
+	mi := &file_integration_v1_executor_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7380,7 +7510,7 @@ func (x *EventSourceIdentify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceIdentify.ProtoReflect.Descriptor instead.
 func (*EventSourceIdentify) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{78}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *EventSourceIdentify) GetTraitsJson() []byte {
@@ -7400,7 +7530,7 @@ type EventSourceIgnore struct {
 
 func (x *EventSourceIgnore) Reset() {
 	*x = EventSourceIgnore{}
-	mi := &file_integration_v1_executor_proto_msgTypes[79]
+	mi := &file_integration_v1_executor_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7412,7 +7542,7 @@ func (x *EventSourceIgnore) String() string {
 func (*EventSourceIgnore) ProtoMessage() {}
 
 func (x *EventSourceIgnore) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[79]
+	mi := &file_integration_v1_executor_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7425,7 +7555,7 @@ func (x *EventSourceIgnore) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceIgnore.ProtoReflect.Descriptor instead.
 func (*EventSourceIgnore) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{79}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *EventSourceIgnore) GetReason() string {
@@ -7447,7 +7577,7 @@ type EventSourceRefusal struct {
 
 func (x *EventSourceRefusal) Reset() {
 	*x = EventSourceRefusal{}
-	mi := &file_integration_v1_executor_proto_msgTypes[80]
+	mi := &file_integration_v1_executor_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7459,7 +7589,7 @@ func (x *EventSourceRefusal) String() string {
 func (*EventSourceRefusal) ProtoMessage() {}
 
 func (x *EventSourceRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_executor_proto_msgTypes[80]
+	mi := &file_integration_v1_executor_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7472,7 +7602,7 @@ func (x *EventSourceRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceRefusal.ProtoReflect.Descriptor instead.
 func (*EventSourceRefusal) Descriptor() ([]byte, []int) {
-	return file_integration_v1_executor_proto_rawDescGZIP(), []int{80}
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *EventSourceRefusal) GetReason() string {
@@ -7737,7 +7867,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\apayload\x18\x01 \x01(\tR\apayload\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x03 \x01(\tR\tmessageId\"\xd8\x03\n" +
+	"message_id\x18\x03 \x01(\tR\tmessageId\"\x8d\x04\n" +
 	"\x15VerifyCallbackRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12X\n" +
@@ -7746,13 +7876,18 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x06method\x18\x04 \x01(\tR\x06method\x128\n" +
 	"\aheaders\x18\x05 \x03(\v2\x1e.integration.v1.CallbackHeaderR\aheaders\x12\x12\n" +
 	"\x04body\x18\x06 \x01(\fR\x04body\x12O\n" +
-	"\bsettings\x18\a \x03(\v23.integration.v1.VerifyCallbackRequest.SettingsEntryR\bsettings\x1a>\n" +
+	"\bsettings\x18\a \x03(\v23.integration.v1.VerifyCallbackRequest.SettingsEntryR\bsettings\x123\n" +
+	"\x05oauth\x18\b \x01(\v2\x1d.integration.v1.OAuthCallbackR\x05oauth\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
+	"\rOAuthCallback\x12\x18\n" +
+	"\aaccount\x18\x01 \x01(\tR\aaccount\x12#\n" +
+	"\rclient_secret\x18\x02 \x01(\tR\fclientSecret\x12!\n" +
+	"\fexpected_url\x18\x03 \x01(\tR\vexpectedUrl\"<\n" +
 	"\x0eCallbackHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06values\x18\x02 \x03(\fR\x06values\"\xd4\x04\n" +
@@ -7867,7 +8002,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\treachable\x18\t \x01(\bH\x01R\treachable\x88\x01\x01B\x0f\n" +
 	"\r_unix_secondsB\f\n" +
 	"\n" +
-	"_reachable\"\x83\x04\n" +
+	"_reachable\"\xba\x04\n" +
 	"\x16CheckConnectionRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -7875,13 +8010,17 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vcredentials\x18\x03 \x03(\v27.integration.v1.CheckConnectionRequest.CredentialsEntryR\vcredentials\x12!\n" +
 	"\femail_domain\x18\x05 \x01(\tR\vemailDomain\x12*\n" +
 	"\x11expected_hook_url\x18\x06 \x01(\tR\x0fexpectedHookUrl\x12Z\n" +
-	"\fuse_settings\x18\a \x03(\v27.integration.v1.CheckConnectionRequest.UseSettingsEntryR\vuseSettings\x1a>\n" +
+	"\fuse_settings\x18\a \x03(\v27.integration.v1.CheckConnectionRequest.UseSettingsEntryR\vuseSettings\x125\n" +
+	"\x05oauth\x18\b \x01(\v2\x1f.integration.v1.OAuthConnectionR\x05oauth\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
 	"\x10UseSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x04\x10\x05R\x11configuration_set\"\xbc\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x04\x10\x05R\x11configuration_set\"N\n" +
+	"\x0fOAuthConnection\x12\x18\n" +
+	"\aaccount\x18\x01 \x01(\tR\aaccount\x12!\n" +
+	"\faccess_token\x18\x02 \x01(\tR\vaccessToken\"\xbc\x04\n" +
 	"\x17CheckConnectionResponse\x122\n" +
 	"\x06access\x18\x01 \x01(\x0e2\x1a.integration.v1.CheckStateR\x06access\x120\n" +
 	"\x05issue\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x128\n" +
@@ -8312,7 +8451,7 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 21)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 106)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(SendersPerAccount)(0),               // 0: integration.v1.SendersPerAccount
 	(Capability)(0),                      // 1: integration.v1.Capability
@@ -8361,86 +8500,88 @@ var file_integration_v1_executor_proto_goTypes = []any{
 	(*WhatsAppUpdate)(nil),               // 44: integration.v1.WhatsAppUpdate
 	(*WhatsAppButtonReply)(nil),          // 45: integration.v1.WhatsAppButtonReply
 	(*VerifyCallbackRequest)(nil),        // 46: integration.v1.VerifyCallbackRequest
-	(*CallbackHeader)(nil),               // 47: integration.v1.CallbackHeader
-	(*VerifyCallbackResponse)(nil),       // 48: integration.v1.VerifyCallbackResponse
-	(*DeliveryNotices)(nil),              // 49: integration.v1.DeliveryNotices
-	(*TelegramUpdates)(nil),              // 50: integration.v1.TelegramUpdates
-	(*SMSUpdates)(nil),                   // 51: integration.v1.SMSUpdates
-	(*Orders)(nil),                       // 52: integration.v1.Orders
-	(*WhatsAppEvents)(nil),               // 53: integration.v1.WhatsAppEvents
-	(*CallbackChallenge)(nil),            // 54: integration.v1.CallbackChallenge
-	(*DeliveryNotice)(nil),               // 55: integration.v1.DeliveryNotice
-	(*EmailDeliveryDetails)(nil),         // 56: integration.v1.EmailDeliveryDetails
-	(*SMSUpdate)(nil),                    // 57: integration.v1.SMSUpdate
-	(*TelegramRequest)(nil),              // 58: integration.v1.TelegramRequest
-	(*TelegramIdentify)(nil),             // 59: integration.v1.TelegramIdentify
-	(*TelegramWebhook)(nil),              // 60: integration.v1.TelegramWebhook
-	(*TelegramRelease)(nil),              // 61: integration.v1.TelegramRelease
-	(*TelegramMessage)(nil),              // 62: integration.v1.TelegramMessage
-	(*TelegramButton)(nil),               // 63: integration.v1.TelegramButton
-	(*TelegramAcknowledgement)(nil),      // 64: integration.v1.TelegramAcknowledgement
-	(*TelegramResponse)(nil),             // 65: integration.v1.TelegramResponse
-	(*TelegramUpdate)(nil),               // 66: integration.v1.TelegramUpdate
-	(*CheckConnectionRequest)(nil),       // 67: integration.v1.CheckConnectionRequest
-	(*CheckConnectionResponse)(nil),      // 68: integration.v1.CheckConnectionResponse
-	(*CheckWarning)(nil),                 // 69: integration.v1.CheckWarning
-	(*SendQuota)(nil),                    // 70: integration.v1.SendQuota
-	(*MailFromCheck)(nil),                // 71: integration.v1.MailFromCheck
-	(*FeatureCheck)(nil),                 // 72: integration.v1.FeatureCheck
-	(*PermissionCheck)(nil),              // 73: integration.v1.PermissionCheck
-	(*AccountBalance)(nil),               // 74: integration.v1.AccountBalance
-	(*ListOptionsRequest)(nil),           // 75: integration.v1.ListOptionsRequest
-	(*ListOptionsResponse)(nil),          // 76: integration.v1.ListOptionsResponse
-	(*ResourceOption)(nil),               // 77: integration.v1.ResourceOption
-	(*OAuthRequest)(nil),                 // 78: integration.v1.OAuthRequest
-	(*OAuthBegin)(nil),                   // 79: integration.v1.OAuthBegin
-	(*OAuthExchange)(nil),                // 80: integration.v1.OAuthExchange
-	(*OAuthRefresh)(nil),                 // 81: integration.v1.OAuthRefresh
-	(*OAuthRevoke)(nil),                  // 82: integration.v1.OAuthRevoke
-	(*OAuthResponse)(nil),                // 83: integration.v1.OAuthResponse
-	(*OAuthTokens)(nil),                  // 84: integration.v1.OAuthTokens
-	(*OAuthSetup)(nil),                   // 85: integration.v1.OAuthSetup
-	(*ListCustomersRequest)(nil),         // 86: integration.v1.ListCustomersRequest
-	(*ListCustomersResponse)(nil),        // 87: integration.v1.ListCustomersResponse
-	(*Customer)(nil),                     // 88: integration.v1.Customer
-	(*OrderSubscriptionRequest)(nil),     // 89: integration.v1.OrderSubscriptionRequest
-	(*OrderSubscriptionResponse)(nil),    // 90: integration.v1.OrderSubscriptionResponse
-	(*Order)(nil),                        // 91: integration.v1.Order
-	(*OrderLine)(nil),                    // 92: integration.v1.OrderLine
-	(*ListOrdersRequest)(nil),            // 93: integration.v1.ListOrdersRequest
-	(*ListOrdersResponse)(nil),           // 94: integration.v1.ListOrdersResponse
-	(*NormalizeEventSourceRequest)(nil),  // 95: integration.v1.NormalizeEventSourceRequest
-	(*NormalizeEventSourceResponse)(nil), // 96: integration.v1.NormalizeEventSourceResponse
-	(*EventSourceResult)(nil),            // 97: integration.v1.EventSourceResult
-	(*EventSourceTrack)(nil),             // 98: integration.v1.EventSourceTrack
-	(*EventSourceIdentify)(nil),          // 99: integration.v1.EventSourceIdentify
-	(*EventSourceIgnore)(nil),            // 100: integration.v1.EventSourceIgnore
-	(*EventSourceRefusal)(nil),           // 101: integration.v1.EventSourceRefusal
-	nil,                                  // 102: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                                  // 103: integration.v1.MigrateSettingsRequest.SettingsEntry
-	nil,                                  // 104: integration.v1.MigrateSettingsResponse.SettingsEntry
-	nil,                                  // 105: integration.v1.SendEmailRequest.CredentialsEntry
-	nil,                                  // 106: integration.v1.SendEmailRequest.SettingsEntry
-	nil,                                  // 107: integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
-	nil,                                  // 108: integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
-	nil,                                  // 109: integration.v1.ConfigureHookRequest.CredentialsEntry
-	nil,                                  // 110: integration.v1.ConfigureHookRequest.SettingsEntry
-	nil,                                  // 111: integration.v1.ReadSMSCallbackRequest.CredentialsEntry
-	nil,                                  // 112: integration.v1.ReadSMSCallbackRequest.SettingsEntry
-	nil,                                  // 113: integration.v1.SendSMSRequest.CredentialsEntry
-	nil,                                  // 114: integration.v1.SendSMSRequest.SettingsEntry
-	nil,                                  // 115: integration.v1.SendWhatsAppRequest.CredentialsEntry
-	nil,                                  // 116: integration.v1.SendWhatsAppRequest.SettingsEntry
-	nil,                                  // 117: integration.v1.VerifyCallbackRequest.CredentialsEntry
-	nil,                                  // 118: integration.v1.VerifyCallbackRequest.SettingsEntry
-	nil,                                  // 119: integration.v1.TelegramRequest.CredentialsEntry
-	nil,                                  // 120: integration.v1.CheckConnectionRequest.CredentialsEntry
-	nil,                                  // 121: integration.v1.CheckConnectionRequest.UseSettingsEntry
-	nil,                                  // 122: integration.v1.ListOptionsRequest.CredentialsEntry
-	nil,                                  // 123: integration.v1.ListOptionsRequest.DependenciesEntry
-	nil,                                  // 124: integration.v1.Customer.PropertiesEntry
-	(*timestamppb.Timestamp)(nil),        // 125: google.protobuf.Timestamp
-	(*structpb.Value)(nil),               // 126: google.protobuf.Value
+	(*OAuthCallback)(nil),                // 47: integration.v1.OAuthCallback
+	(*CallbackHeader)(nil),               // 48: integration.v1.CallbackHeader
+	(*VerifyCallbackResponse)(nil),       // 49: integration.v1.VerifyCallbackResponse
+	(*DeliveryNotices)(nil),              // 50: integration.v1.DeliveryNotices
+	(*TelegramUpdates)(nil),              // 51: integration.v1.TelegramUpdates
+	(*SMSUpdates)(nil),                   // 52: integration.v1.SMSUpdates
+	(*Orders)(nil),                       // 53: integration.v1.Orders
+	(*WhatsAppEvents)(nil),               // 54: integration.v1.WhatsAppEvents
+	(*CallbackChallenge)(nil),            // 55: integration.v1.CallbackChallenge
+	(*DeliveryNotice)(nil),               // 56: integration.v1.DeliveryNotice
+	(*EmailDeliveryDetails)(nil),         // 57: integration.v1.EmailDeliveryDetails
+	(*SMSUpdate)(nil),                    // 58: integration.v1.SMSUpdate
+	(*TelegramRequest)(nil),              // 59: integration.v1.TelegramRequest
+	(*TelegramIdentify)(nil),             // 60: integration.v1.TelegramIdentify
+	(*TelegramWebhook)(nil),              // 61: integration.v1.TelegramWebhook
+	(*TelegramRelease)(nil),              // 62: integration.v1.TelegramRelease
+	(*TelegramMessage)(nil),              // 63: integration.v1.TelegramMessage
+	(*TelegramButton)(nil),               // 64: integration.v1.TelegramButton
+	(*TelegramAcknowledgement)(nil),      // 65: integration.v1.TelegramAcknowledgement
+	(*TelegramResponse)(nil),             // 66: integration.v1.TelegramResponse
+	(*TelegramUpdate)(nil),               // 67: integration.v1.TelegramUpdate
+	(*CheckConnectionRequest)(nil),       // 68: integration.v1.CheckConnectionRequest
+	(*OAuthConnection)(nil),              // 69: integration.v1.OAuthConnection
+	(*CheckConnectionResponse)(nil),      // 70: integration.v1.CheckConnectionResponse
+	(*CheckWarning)(nil),                 // 71: integration.v1.CheckWarning
+	(*SendQuota)(nil),                    // 72: integration.v1.SendQuota
+	(*MailFromCheck)(nil),                // 73: integration.v1.MailFromCheck
+	(*FeatureCheck)(nil),                 // 74: integration.v1.FeatureCheck
+	(*PermissionCheck)(nil),              // 75: integration.v1.PermissionCheck
+	(*AccountBalance)(nil),               // 76: integration.v1.AccountBalance
+	(*ListOptionsRequest)(nil),           // 77: integration.v1.ListOptionsRequest
+	(*ListOptionsResponse)(nil),          // 78: integration.v1.ListOptionsResponse
+	(*ResourceOption)(nil),               // 79: integration.v1.ResourceOption
+	(*OAuthRequest)(nil),                 // 80: integration.v1.OAuthRequest
+	(*OAuthBegin)(nil),                   // 81: integration.v1.OAuthBegin
+	(*OAuthExchange)(nil),                // 82: integration.v1.OAuthExchange
+	(*OAuthRefresh)(nil),                 // 83: integration.v1.OAuthRefresh
+	(*OAuthRevoke)(nil),                  // 84: integration.v1.OAuthRevoke
+	(*OAuthResponse)(nil),                // 85: integration.v1.OAuthResponse
+	(*OAuthTokens)(nil),                  // 86: integration.v1.OAuthTokens
+	(*OAuthSetup)(nil),                   // 87: integration.v1.OAuthSetup
+	(*ListCustomersRequest)(nil),         // 88: integration.v1.ListCustomersRequest
+	(*ListCustomersResponse)(nil),        // 89: integration.v1.ListCustomersResponse
+	(*Customer)(nil),                     // 90: integration.v1.Customer
+	(*OrderSubscriptionRequest)(nil),     // 91: integration.v1.OrderSubscriptionRequest
+	(*OrderSubscriptionResponse)(nil),    // 92: integration.v1.OrderSubscriptionResponse
+	(*Order)(nil),                        // 93: integration.v1.Order
+	(*OrderLine)(nil),                    // 94: integration.v1.OrderLine
+	(*ListOrdersRequest)(nil),            // 95: integration.v1.ListOrdersRequest
+	(*ListOrdersResponse)(nil),           // 96: integration.v1.ListOrdersResponse
+	(*NormalizeEventSourceRequest)(nil),  // 97: integration.v1.NormalizeEventSourceRequest
+	(*NormalizeEventSourceResponse)(nil), // 98: integration.v1.NormalizeEventSourceResponse
+	(*EventSourceResult)(nil),            // 99: integration.v1.EventSourceResult
+	(*EventSourceTrack)(nil),             // 100: integration.v1.EventSourceTrack
+	(*EventSourceIdentify)(nil),          // 101: integration.v1.EventSourceIdentify
+	(*EventSourceIgnore)(nil),            // 102: integration.v1.EventSourceIgnore
+	(*EventSourceRefusal)(nil),           // 103: integration.v1.EventSourceRefusal
+	nil,                                  // 104: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                                  // 105: integration.v1.MigrateSettingsRequest.SettingsEntry
+	nil,                                  // 106: integration.v1.MigrateSettingsResponse.SettingsEntry
+	nil,                                  // 107: integration.v1.SendEmailRequest.CredentialsEntry
+	nil,                                  // 108: integration.v1.SendEmailRequest.SettingsEntry
+	nil,                                  // 109: integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
+	nil,                                  // 110: integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
+	nil,                                  // 111: integration.v1.ConfigureHookRequest.CredentialsEntry
+	nil,                                  // 112: integration.v1.ConfigureHookRequest.SettingsEntry
+	nil,                                  // 113: integration.v1.ReadSMSCallbackRequest.CredentialsEntry
+	nil,                                  // 114: integration.v1.ReadSMSCallbackRequest.SettingsEntry
+	nil,                                  // 115: integration.v1.SendSMSRequest.CredentialsEntry
+	nil,                                  // 116: integration.v1.SendSMSRequest.SettingsEntry
+	nil,                                  // 117: integration.v1.SendWhatsAppRequest.CredentialsEntry
+	nil,                                  // 118: integration.v1.SendWhatsAppRequest.SettingsEntry
+	nil,                                  // 119: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	nil,                                  // 120: integration.v1.VerifyCallbackRequest.SettingsEntry
+	nil,                                  // 121: integration.v1.TelegramRequest.CredentialsEntry
+	nil,                                  // 122: integration.v1.CheckConnectionRequest.CredentialsEntry
+	nil,                                  // 123: integration.v1.CheckConnectionRequest.UseSettingsEntry
+	nil,                                  // 124: integration.v1.ListOptionsRequest.CredentialsEntry
+	nil,                                  // 125: integration.v1.ListOptionsRequest.DependenciesEntry
+	nil,                                  // 126: integration.v1.Customer.PropertiesEntry
+	(*timestamppb.Timestamp)(nil),        // 127: google.protobuf.Timestamp
+	(*structpb.Value)(nil),               // 128: google.protobuf.Value
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
 	23,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
@@ -8448,40 +8589,40 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	2,   // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	3,   // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	1,   // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	102, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
-	85,  // 6: integration.v1.ProviderManifest.oauth:type_name -> integration.v1.OAuthSetup
+	104, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	87,  // 6: integration.v1.ProviderManifest.oauth:type_name -> integration.v1.OAuthSetup
 	26,  // 7: integration.v1.ProviderManifest.setup_sections:type_name -> integration.v1.SetupSection
 	0,   // 8: integration.v1.ProviderManifest.senders_per_account:type_name -> integration.v1.SendersPerAccount
 	24,  // 9: integration.v1.ProviderManifest.inbound_adapters:type_name -> integration.v1.InboundAdapter
 	25,  // 10: integration.v1.InboundAdapter.message_id_headers:type_name -> integration.v1.EchoHeader
 	25,  // 11: integration.v1.InboundAdapter.origin_headers:type_name -> integration.v1.EchoHeader
 	1,   // 12: integration.v1.MigrateSettingsRequest.capability:type_name -> integration.v1.Capability
-	103, // 13: integration.v1.MigrateSettingsRequest.settings:type_name -> integration.v1.MigrateSettingsRequest.SettingsEntry
+	105, // 13: integration.v1.MigrateSettingsRequest.settings:type_name -> integration.v1.MigrateSettingsRequest.SettingsEntry
 	17,  // 14: integration.v1.MigrateSettingsResponse.issue:type_name -> integration.v1.CheckIssue
-	104, // 15: integration.v1.MigrateSettingsResponse.settings:type_name -> integration.v1.MigrateSettingsResponse.SettingsEntry
-	105, // 16: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
-	106, // 17: integration.v1.SendEmailRequest.settings:type_name -> integration.v1.SendEmailRequest.SettingsEntry
+	106, // 15: integration.v1.MigrateSettingsResponse.settings:type_name -> integration.v1.MigrateSettingsResponse.SettingsEntry
+	107, // 16: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
+	108, // 17: integration.v1.SendEmailRequest.settings:type_name -> integration.v1.SendEmailRequest.SettingsEntry
 	9,   // 18: integration.v1.SendEmailResponse.outcome:type_name -> integration.v1.SendOutcome
 	8,   // 19: integration.v1.SendEmailResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	10,  // 20: integration.v1.SendEmailResponse.failure_kind:type_name -> integration.v1.FailureKind
-	107, // 21: integration.v1.ConfigureSMSCallbackRequest.credentials:type_name -> integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
-	108, // 22: integration.v1.ConfigureSMSCallbackRequest.settings:type_name -> integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
+	109, // 21: integration.v1.ConfigureSMSCallbackRequest.credentials:type_name -> integration.v1.ConfigureSMSCallbackRequest.CredentialsEntry
+	110, // 22: integration.v1.ConfigureSMSCallbackRequest.settings:type_name -> integration.v1.ConfigureSMSCallbackRequest.SettingsEntry
 	17,  // 23: integration.v1.ConfigureSMSCallbackResponse.issue:type_name -> integration.v1.CheckIssue
-	109, // 24: integration.v1.ConfigureHookRequest.credentials:type_name -> integration.v1.ConfigureHookRequest.CredentialsEntry
-	110, // 25: integration.v1.ConfigureHookRequest.settings:type_name -> integration.v1.ConfigureHookRequest.SettingsEntry
+	111, // 24: integration.v1.ConfigureHookRequest.credentials:type_name -> integration.v1.ConfigureHookRequest.CredentialsEntry
+	112, // 25: integration.v1.ConfigureHookRequest.settings:type_name -> integration.v1.ConfigureHookRequest.SettingsEntry
 	1,   // 26: integration.v1.ConfigureHookRequest.capability:type_name -> integration.v1.Capability
 	4,   // 27: integration.v1.ConfigureHookRequest.action:type_name -> integration.v1.HookAction
 	17,  // 28: integration.v1.ConfigureHookResponse.issue:type_name -> integration.v1.CheckIssue
-	111, // 29: integration.v1.ReadSMSCallbackRequest.credentials:type_name -> integration.v1.ReadSMSCallbackRequest.CredentialsEntry
-	112, // 30: integration.v1.ReadSMSCallbackRequest.settings:type_name -> integration.v1.ReadSMSCallbackRequest.SettingsEntry
+	113, // 29: integration.v1.ReadSMSCallbackRequest.credentials:type_name -> integration.v1.ReadSMSCallbackRequest.CredentialsEntry
+	114, // 30: integration.v1.ReadSMSCallbackRequest.settings:type_name -> integration.v1.ReadSMSCallbackRequest.SettingsEntry
 	17,  // 31: integration.v1.ReadSMSCallbackResponse.issue:type_name -> integration.v1.CheckIssue
-	113, // 32: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
-	114, // 33: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
+	115, // 32: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
+	116, // 33: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
 	9,   // 34: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	8,   // 35: integration.v1.SendSMSResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	10,  // 36: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	115, // 37: integration.v1.SendWhatsAppRequest.credentials:type_name -> integration.v1.SendWhatsAppRequest.CredentialsEntry
-	116, // 38: integration.v1.SendWhatsAppRequest.settings:type_name -> integration.v1.SendWhatsAppRequest.SettingsEntry
+	117, // 37: integration.v1.SendWhatsAppRequest.credentials:type_name -> integration.v1.SendWhatsAppRequest.CredentialsEntry
+	118, // 38: integration.v1.SendWhatsAppRequest.settings:type_name -> integration.v1.SendWhatsAppRequest.SettingsEntry
 	40,  // 39: integration.v1.SendWhatsAppRequest.template:type_name -> integration.v1.WhatsAppTemplate
 	5,   // 40: integration.v1.WhatsAppTemplate.category:type_name -> integration.v1.WhatsAppTemplateCategory
 	41,  // 41: integration.v1.WhatsAppTemplate.header_media:type_name -> integration.v1.WhatsAppMedia
@@ -8490,122 +8631,124 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	9,   // 44: integration.v1.SendWhatsAppResponse.outcome:type_name -> integration.v1.SendOutcome
 	8,   // 45: integration.v1.SendWhatsAppResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	10,  // 46: integration.v1.SendWhatsAppResponse.failure_kind:type_name -> integration.v1.FailureKind
-	125, // 47: integration.v1.WhatsAppUpdate.occurred_at:type_name -> google.protobuf.Timestamp
+	127, // 47: integration.v1.WhatsAppUpdate.occurred_at:type_name -> google.protobuf.Timestamp
 	45,  // 48: integration.v1.WhatsAppUpdate.button:type_name -> integration.v1.WhatsAppButtonReply
 	7,   // 49: integration.v1.WhatsAppUpdate.marketing:type_name -> integration.v1.WhatsAppMarketingPreference
-	117, // 50: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
-	47,  // 51: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
-	118, // 52: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
-	11,  // 53: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
-	49,  // 54: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotices
-	54,  // 55: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
-	50,  // 56: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdates
-	51,  // 57: integration.v1.VerifyCallbackResponse.sms_updates:type_name -> integration.v1.SMSUpdates
-	52,  // 58: integration.v1.VerifyCallbackResponse.orders:type_name -> integration.v1.Orders
-	53,  // 59: integration.v1.VerifyCallbackResponse.whatsapp:type_name -> integration.v1.WhatsAppEvents
-	54,  // 60: integration.v1.VerifyCallbackResponse.acknowledgement:type_name -> integration.v1.CallbackChallenge
-	55,  // 61: integration.v1.DeliveryNotices.notices:type_name -> integration.v1.DeliveryNotice
-	66,  // 62: integration.v1.TelegramUpdates.updates:type_name -> integration.v1.TelegramUpdate
-	57,  // 63: integration.v1.SMSUpdates.updates:type_name -> integration.v1.SMSUpdate
-	91,  // 64: integration.v1.Orders.orders:type_name -> integration.v1.Order
-	55,  // 65: integration.v1.WhatsAppEvents.notices:type_name -> integration.v1.DeliveryNotice
-	44,  // 66: integration.v1.WhatsAppEvents.updates:type_name -> integration.v1.WhatsAppUpdate
-	12,  // 67: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
-	10,  // 68: integration.v1.DeliveryNotice.failure_kind:type_name -> integration.v1.FailureKind
-	56,  // 69: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
-	119, // 70: integration.v1.TelegramRequest.credentials:type_name -> integration.v1.TelegramRequest.CredentialsEntry
-	59,  // 71: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
-	60,  // 72: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
-	61,  // 73: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
-	62,  // 74: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
-	64,  // 75: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
-	63,  // 76: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
-	9,   // 77: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	8,   // 78: integration.v1.TelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
-	120, // 79: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
-	121, // 80: integration.v1.CheckConnectionRequest.use_settings:type_name -> integration.v1.CheckConnectionRequest.UseSettingsEntry
-	16,  // 81: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
-	17,  // 82: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
-	72,  // 83: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
-	74,  // 84: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
-	73,  // 85: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
-	70,  // 86: integration.v1.CheckConnectionResponse.send_quota:type_name -> integration.v1.SendQuota
-	71,  // 87: integration.v1.CheckConnectionResponse.mail_from:type_name -> integration.v1.MailFromCheck
-	69,  // 88: integration.v1.CheckConnectionResponse.warnings:type_name -> integration.v1.CheckWarning
-	13,  // 89: integration.v1.CheckWarning.code:type_name -> integration.v1.CheckWarningCode
-	14,  // 90: integration.v1.MailFromCheck.status:type_name -> integration.v1.MailFromStatus
-	15,  // 91: integration.v1.MailFromCheck.mx_failure_behavior:type_name -> integration.v1.MxFailureBehavior
-	1,   // 92: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
-	16,  // 93: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
-	17,  // 94: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
-	18,  // 95: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
-	19,  // 96: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
-	16,  // 97: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
-	122, // 98: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
-	123, // 99: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
-	77,  // 100: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
-	17,  // 101: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
-	79,  // 102: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
-	80,  // 103: integration.v1.OAuthRequest.exchange:type_name -> integration.v1.OAuthExchange
-	81,  // 104: integration.v1.OAuthRequest.refresh:type_name -> integration.v1.OAuthRefresh
-	82,  // 105: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
-	17,  // 106: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
-	84,  // 107: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
-	88,  // 108: integration.v1.ListCustomersResponse.customers:type_name -> integration.v1.Customer
-	17,  // 109: integration.v1.ListCustomersResponse.issue:type_name -> integration.v1.CheckIssue
-	124, // 110: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
-	17,  // 111: integration.v1.OrderSubscriptionResponse.issue:type_name -> integration.v1.CheckIssue
-	92,  // 112: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
-	91,  // 113: integration.v1.ListOrdersResponse.orders:type_name -> integration.v1.Order
-	17,  // 114: integration.v1.ListOrdersResponse.issue:type_name -> integration.v1.CheckIssue
-	17,  // 115: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.CheckIssue
-	97,  // 116: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
-	20,  // 117: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
-	125, // 118: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
-	98,  // 119: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
-	99,  // 120: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
-	100, // 121: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
-	101, // 122: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
-	126, // 123: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	67,  // 124: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	75,  // 125: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	21,  // 126: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	27,  // 127: integration.v1.ExecutorService.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	78,  // 128: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
-	86,  // 129: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
-	93,  // 130: integration.v1.ExecutorService.ListOrders:input_type -> integration.v1.ListOrdersRequest
-	89,  // 131: integration.v1.ExecutorService.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
-	29,  // 132: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
-	31,  // 133: integration.v1.ExecutorService.ConfigureSMSCallback:input_type -> integration.v1.ConfigureSMSCallbackRequest
-	35,  // 134: integration.v1.ExecutorService.ReadSMSCallback:input_type -> integration.v1.ReadSMSCallbackRequest
-	33,  // 135: integration.v1.ExecutorService.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
-	37,  // 136: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
-	39,  // 137: integration.v1.ExecutorService.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
-	58,  // 138: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
-	95,  // 139: integration.v1.ExecutorService.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	46,  // 140: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	68,  // 141: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	76,  // 142: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	22,  // 143: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	28,  // 144: integration.v1.ExecutorService.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	83,  // 145: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
-	87,  // 146: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
-	94,  // 147: integration.v1.ExecutorService.ListOrders:output_type -> integration.v1.ListOrdersResponse
-	90,  // 148: integration.v1.ExecutorService.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
-	30,  // 149: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
-	32,  // 150: integration.v1.ExecutorService.ConfigureSMSCallback:output_type -> integration.v1.ConfigureSMSCallbackResponse
-	36,  // 151: integration.v1.ExecutorService.ReadSMSCallback:output_type -> integration.v1.ReadSMSCallbackResponse
-	34,  // 152: integration.v1.ExecutorService.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
-	38,  // 153: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
-	43,  // 154: integration.v1.ExecutorService.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
-	65,  // 155: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
-	96,  // 156: integration.v1.ExecutorService.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	48,  // 157: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	141, // [141:158] is the sub-list for method output_type
-	124, // [124:141] is the sub-list for method input_type
-	124, // [124:124] is the sub-list for extension type_name
-	124, // [124:124] is the sub-list for extension extendee
-	0,   // [0:124] is the sub-list for field type_name
+	119, // 50: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	48,  // 51: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
+	120, // 52: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
+	47,  // 53: integration.v1.VerifyCallbackRequest.oauth:type_name -> integration.v1.OAuthCallback
+	11,  // 54: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
+	50,  // 55: integration.v1.VerifyCallbackResponse.notices:type_name -> integration.v1.DeliveryNotices
+	55,  // 56: integration.v1.VerifyCallbackResponse.challenge:type_name -> integration.v1.CallbackChallenge
+	51,  // 57: integration.v1.VerifyCallbackResponse.telegram_updates:type_name -> integration.v1.TelegramUpdates
+	52,  // 58: integration.v1.VerifyCallbackResponse.sms_updates:type_name -> integration.v1.SMSUpdates
+	53,  // 59: integration.v1.VerifyCallbackResponse.orders:type_name -> integration.v1.Orders
+	54,  // 60: integration.v1.VerifyCallbackResponse.whatsapp:type_name -> integration.v1.WhatsAppEvents
+	55,  // 61: integration.v1.VerifyCallbackResponse.acknowledgement:type_name -> integration.v1.CallbackChallenge
+	56,  // 62: integration.v1.DeliveryNotices.notices:type_name -> integration.v1.DeliveryNotice
+	67,  // 63: integration.v1.TelegramUpdates.updates:type_name -> integration.v1.TelegramUpdate
+	58,  // 64: integration.v1.SMSUpdates.updates:type_name -> integration.v1.SMSUpdate
+	93,  // 65: integration.v1.Orders.orders:type_name -> integration.v1.Order
+	56,  // 66: integration.v1.WhatsAppEvents.notices:type_name -> integration.v1.DeliveryNotice
+	44,  // 67: integration.v1.WhatsAppEvents.updates:type_name -> integration.v1.WhatsAppUpdate
+	12,  // 68: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
+	10,  // 69: integration.v1.DeliveryNotice.failure_kind:type_name -> integration.v1.FailureKind
+	57,  // 70: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
+	121, // 71: integration.v1.TelegramRequest.credentials:type_name -> integration.v1.TelegramRequest.CredentialsEntry
+	60,  // 72: integration.v1.TelegramRequest.identify:type_name -> integration.v1.TelegramIdentify
+	61,  // 73: integration.v1.TelegramRequest.register:type_name -> integration.v1.TelegramWebhook
+	62,  // 74: integration.v1.TelegramRequest.release:type_name -> integration.v1.TelegramRelease
+	63,  // 75: integration.v1.TelegramRequest.send:type_name -> integration.v1.TelegramMessage
+	65,  // 76: integration.v1.TelegramRequest.acknowledge:type_name -> integration.v1.TelegramAcknowledgement
+	64,  // 77: integration.v1.TelegramMessage.buttons:type_name -> integration.v1.TelegramButton
+	9,   // 78: integration.v1.TelegramResponse.outcome:type_name -> integration.v1.SendOutcome
+	8,   // 79: integration.v1.TelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
+	122, // 80: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	123, // 81: integration.v1.CheckConnectionRequest.use_settings:type_name -> integration.v1.CheckConnectionRequest.UseSettingsEntry
+	69,  // 82: integration.v1.CheckConnectionRequest.oauth:type_name -> integration.v1.OAuthConnection
+	16,  // 83: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
+	17,  // 84: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
+	74,  // 85: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
+	76,  // 86: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
+	75,  // 87: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
+	72,  // 88: integration.v1.CheckConnectionResponse.send_quota:type_name -> integration.v1.SendQuota
+	73,  // 89: integration.v1.CheckConnectionResponse.mail_from:type_name -> integration.v1.MailFromCheck
+	71,  // 90: integration.v1.CheckConnectionResponse.warnings:type_name -> integration.v1.CheckWarning
+	13,  // 91: integration.v1.CheckWarning.code:type_name -> integration.v1.CheckWarningCode
+	14,  // 92: integration.v1.MailFromCheck.status:type_name -> integration.v1.MailFromStatus
+	15,  // 93: integration.v1.MailFromCheck.mx_failure_behavior:type_name -> integration.v1.MxFailureBehavior
+	1,   // 94: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
+	16,  // 95: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
+	17,  // 96: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
+	18,  // 97: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
+	19,  // 98: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
+	16,  // 99: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
+	124, // 100: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
+	125, // 101: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
+	79,  // 102: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
+	17,  // 103: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
+	81,  // 104: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
+	82,  // 105: integration.v1.OAuthRequest.exchange:type_name -> integration.v1.OAuthExchange
+	83,  // 106: integration.v1.OAuthRequest.refresh:type_name -> integration.v1.OAuthRefresh
+	84,  // 107: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
+	17,  // 108: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
+	86,  // 109: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
+	90,  // 110: integration.v1.ListCustomersResponse.customers:type_name -> integration.v1.Customer
+	17,  // 111: integration.v1.ListCustomersResponse.issue:type_name -> integration.v1.CheckIssue
+	126, // 112: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
+	17,  // 113: integration.v1.OrderSubscriptionResponse.issue:type_name -> integration.v1.CheckIssue
+	94,  // 114: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
+	93,  // 115: integration.v1.ListOrdersResponse.orders:type_name -> integration.v1.Order
+	17,  // 116: integration.v1.ListOrdersResponse.issue:type_name -> integration.v1.CheckIssue
+	17,  // 117: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.CheckIssue
+	99,  // 118: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
+	20,  // 119: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
+	127, // 120: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
+	100, // 121: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
+	101, // 122: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
+	102, // 123: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
+	103, // 124: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
+	128, // 125: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
+	68,  // 126: integration.v1.ExecutorService.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	77,  // 127: integration.v1.ExecutorService.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	21,  // 128: integration.v1.ExecutorService.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	27,  // 129: integration.v1.ExecutorService.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	80,  // 130: integration.v1.ExecutorService.OAuth:input_type -> integration.v1.OAuthRequest
+	88,  // 131: integration.v1.ExecutorService.ListCustomers:input_type -> integration.v1.ListCustomersRequest
+	95,  // 132: integration.v1.ExecutorService.ListOrders:input_type -> integration.v1.ListOrdersRequest
+	91,  // 133: integration.v1.ExecutorService.OrderSubscription:input_type -> integration.v1.OrderSubscriptionRequest
+	29,  // 134: integration.v1.ExecutorService.SendEmail:input_type -> integration.v1.SendEmailRequest
+	31,  // 135: integration.v1.ExecutorService.ConfigureSMSCallback:input_type -> integration.v1.ConfigureSMSCallbackRequest
+	35,  // 136: integration.v1.ExecutorService.ReadSMSCallback:input_type -> integration.v1.ReadSMSCallbackRequest
+	33,  // 137: integration.v1.ExecutorService.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
+	37,  // 138: integration.v1.ExecutorService.SendSMS:input_type -> integration.v1.SendSMSRequest
+	39,  // 139: integration.v1.ExecutorService.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
+	59,  // 140: integration.v1.ExecutorService.Telegram:input_type -> integration.v1.TelegramRequest
+	97,  // 141: integration.v1.ExecutorService.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	46,  // 142: integration.v1.ExecutorService.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	70,  // 143: integration.v1.ExecutorService.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	78,  // 144: integration.v1.ExecutorService.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	22,  // 145: integration.v1.ExecutorService.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	28,  // 146: integration.v1.ExecutorService.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	85,  // 147: integration.v1.ExecutorService.OAuth:output_type -> integration.v1.OAuthResponse
+	89,  // 148: integration.v1.ExecutorService.ListCustomers:output_type -> integration.v1.ListCustomersResponse
+	96,  // 149: integration.v1.ExecutorService.ListOrders:output_type -> integration.v1.ListOrdersResponse
+	92,  // 150: integration.v1.ExecutorService.OrderSubscription:output_type -> integration.v1.OrderSubscriptionResponse
+	30,  // 151: integration.v1.ExecutorService.SendEmail:output_type -> integration.v1.SendEmailResponse
+	32,  // 152: integration.v1.ExecutorService.ConfigureSMSCallback:output_type -> integration.v1.ConfigureSMSCallbackResponse
+	36,  // 153: integration.v1.ExecutorService.ReadSMSCallback:output_type -> integration.v1.ReadSMSCallbackResponse
+	34,  // 154: integration.v1.ExecutorService.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
+	38,  // 155: integration.v1.ExecutorService.SendSMS:output_type -> integration.v1.SendSMSResponse
+	43,  // 156: integration.v1.ExecutorService.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
+	66,  // 157: integration.v1.ExecutorService.Telegram:output_type -> integration.v1.TelegramResponse
+	98,  // 158: integration.v1.ExecutorService.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	49,  // 159: integration.v1.ExecutorService.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	143, // [143:160] is the sub-list for method output_type
+	126, // [126:143] is the sub-list for method input_type
+	126, // [126:126] is the sub-list for extension type_name
+	126, // [126:126] is the sub-list for extension extendee
+	0,   // [0:126] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -8622,7 +8765,7 @@ func file_integration_v1_executor_proto_init() {
 		(*WhatsAppUpdate_Button)(nil),
 		(*WhatsAppUpdate_Marketing)(nil),
 	}
-	file_integration_v1_executor_proto_msgTypes[27].OneofWrappers = []any{
+	file_integration_v1_executor_proto_msgTypes[28].OneofWrappers = []any{
 		(*VerifyCallbackResponse_Notices)(nil),
 		(*VerifyCallbackResponse_Challenge)(nil),
 		(*VerifyCallbackResponse_TelegramUpdates)(nil),
@@ -8631,22 +8774,22 @@ func file_integration_v1_executor_proto_init() {
 		(*VerifyCallbackResponse_Orders)(nil),
 		(*VerifyCallbackResponse_Whatsapp)(nil),
 	}
-	file_integration_v1_executor_proto_msgTypes[37].OneofWrappers = []any{
+	file_integration_v1_executor_proto_msgTypes[38].OneofWrappers = []any{
 		(*TelegramRequest_Identify)(nil),
 		(*TelegramRequest_Register)(nil),
 		(*TelegramRequest_Release)(nil),
 		(*TelegramRequest_Send)(nil),
 		(*TelegramRequest_Acknowledge)(nil),
 	}
-	file_integration_v1_executor_proto_msgTypes[45].OneofWrappers = []any{}
-	file_integration_v1_executor_proto_msgTypes[49].OneofWrappers = []any{}
-	file_integration_v1_executor_proto_msgTypes[57].OneofWrappers = []any{
+	file_integration_v1_executor_proto_msgTypes[46].OneofWrappers = []any{}
+	file_integration_v1_executor_proto_msgTypes[51].OneofWrappers = []any{}
+	file_integration_v1_executor_proto_msgTypes[59].OneofWrappers = []any{
 		(*OAuthRequest_Begin)(nil),
 		(*OAuthRequest_Exchange)(nil),
 		(*OAuthRequest_Refresh)(nil),
 		(*OAuthRequest_Revoke)(nil),
 	}
-	file_integration_v1_executor_proto_msgTypes[76].OneofWrappers = []any{
+	file_integration_v1_executor_proto_msgTypes[78].OneofWrappers = []any{
 		(*EventSourceResult_Track)(nil),
 		(*EventSourceResult_Identify)(nil),
 		(*EventSourceResult_Ignore)(nil),
@@ -8658,7 +8801,7 @@ func file_integration_v1_executor_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
 			NumEnums:      21,
-			NumMessages:   104,
+			NumMessages:   106,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

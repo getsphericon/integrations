@@ -41,10 +41,10 @@ type paidOrder struct {
 
 func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
-	cfg := req.GetSettings()
-	secret := req.GetCredentials()["clientSecret"]
-	if req.GetMethod() != http.MethodPost || cfg["url"] == "" || req.GetUrl() != cfg["url"] ||
-		!shopDomain.MatchString(cfg["shop"]) || callbackHeader(req, "X-Shopify-Shop-Domain") != cfg["shop"] ||
+	oauth := req.GetOauth()
+	secret := oauth.GetClientSecret()
+	if req.GetMethod() != http.MethodPost || oauth.GetExpectedUrl() == "" || req.GetUrl() != oauth.GetExpectedUrl() ||
+		!shopDomain.MatchString(oauth.GetAccount()) || callbackHeader(req, "X-Shopify-Shop-Domain") != oauth.GetAccount() ||
 		secret == "" || !validHMAC(req.GetBody(), callbackHeader(req, "X-Shopify-Hmac-Sha256"), secret) {
 		return response, nil
 	}

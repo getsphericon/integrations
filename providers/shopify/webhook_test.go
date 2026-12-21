@@ -34,9 +34,11 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 			}
 			req := &v1.VerifyCallbackRequest{
 				ProviderId: shopify.ID, Method: http.MethodPost, Body: []byte(original),
-				Url:         "https://app.example.com/hooks/commerce/fixture-key",
-				Settings:    map[string]string{"shop": "fixture.myshopify.com", "url": "https://app.example.com/hooks/commerce/fixture-key"},
-				Credentials: map[string]string{"clientSecret": secret},
+				Url: "https://app.example.com/hooks/commerce/fixture-key",
+				Oauth: &v1.OAuthCallback{
+					Account: "fixture.myshopify.com", ClientSecret: secret,
+					ExpectedUrl: "https://app.example.com/hooks/commerce/fixture-key",
+				},
 				Headers: []*v1.CallbackHeader{
 					{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(sig)}},
 					{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},

@@ -72,6 +72,11 @@ func validCallbackRequest(req *integrationv1.VerifyCallbackRequest) bool {
 		!utf8.ValidString(req.Method) || !utf8.ValidString(req.Url) {
 		return false
 	}
+	if oauth := req.GetOauth(); oauth != nil &&
+		(len(req.GetCredentials()) != 0 || len(req.GetSettings()) != 0 || !utf8.ValidString(oauth.GetAccount()) ||
+			!utf8.ValidString(oauth.GetClientSecret()) || !utf8.ValidString(oauth.GetExpectedUrl())) {
+		return false
+	}
 	for _, fields := range []map[string]string{req.Credentials, req.Settings} {
 		for k, v := range fields {
 			if !utf8.ValidString(k) || !utf8.ValidString(v) {

@@ -68,6 +68,9 @@ func validConnectionCheck(req *integrationv1.CheckConnectionRequest) bool {
 	if req.GetProviderId() == "" || !utf8.ValidString(req.GetProviderId()) || req.GetSettingsVersion() == 0 {
 		return false
 	}
+	if oauth := req.GetOauth(); oauth != nil {
+		return len(req.GetCredentials()) == 0 && utf8.ValidString(oauth.GetAccount()) && utf8.ValidString(oauth.GetAccessToken())
+	}
 	for name, value := range req.GetCredentials() {
 		if !utf8.ValidString(name) || !utf8.ValidString(value) {
 			return false
