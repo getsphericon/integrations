@@ -36,6 +36,7 @@ type supportDeskTicket struct {
 	ID     string `json:"delivery_id"`
 	Person string `json:"person"`
 	Ticket string `json:"ticket"`
+	Batch  bool   `json:"batch,omitempty"`
 }
 
 func (SupportDesk) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
@@ -73,14 +74,38 @@ func (SupportDesk) VerifyCallback(_ context.Context, req *v1.VerifyCallbackReque
 		if err != nil {
 			return nil, err
 		}
-		result.Result = &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			DeliveryId: ticket.ID,
-			Operations: []*v1.EventSourceResult{{
-				Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, UserId: ticket.Person, MessageId: ticket.ID,
-				Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{
-					Action: "Ticket Closed", PropertiesJson: properties,
-				}},
+		track := &v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, UserId: ticket.Person, MessageId: ticket.ID,
+			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{
+				Action: "Ticket Closed", PropertiesJson: properties,
 			}},
+		}
+		operations := []*v1.EventSourceResult{track}
+		if ticket.Batch {
+			track.UserId = ""
+			operations = []*v1.EventSourceResult{
+				{
+					Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: ticket.ID, UserId: ticket.Person,
+					Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{}},
+				},
+				track,
+				{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: "unsupported change"}}},
+				{Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: "incomplete change"}}},
+				{
+					Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: ticket.ID,
+					Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: "Order Completed"}},
+				},
+				{
+					Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: ticket.ID,
+					Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{
+						Action: "Ticket Reopened", PropertiesJson: properties,
+					}},
+				},
+				{Operation: &v1.EventSourceResult_Order{Order: &v1.Order{}}},
+			}
+		}
+		result.Result = &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
+			DeliveryId: ticket.ID, Operations: operations,
 		}}
 		result.Acknowledgement = &v1.CallbackChallenge{StatusCode: http.StatusNoContent}
 	default:
@@ -93,6 +118,12 @@ func (SupportDesk) VerifyCallback(_ context.Context, req *v1.VerifyCallbackReque
 // SupportDeskClosure supplies the request material sent by the fixture.
 func SupportDeskClosure(secret, deliveryID, person, ticket string) *v1.VerifyCallbackRequest {
 	body, _ := json.Marshal(supportDeskTicket{ID: deliveryID, Person: person, Ticket: ticket})
+	return supportDeskRequest(secret, http.MethodPost, "", body)
+}
+
+// SupportDeskBatch supplies a delivery containing identity, ticket actions and mixed outcomes.
+func SupportDeskBatch(secret, deliveryID, person, ticket string) *v1.VerifyCallbackRequest {
+	body, _ := json.Marshal(supportDeskTicket{ID: deliveryID, Person: person, Ticket: ticket, Batch: true})
 	return supportDeskRequest(secret, http.MethodPost, "", body)
 }
 

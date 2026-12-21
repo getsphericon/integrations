@@ -33,6 +33,14 @@ func TestSupportDeskSignedCallback(t *testing.T) {
 				string(ops[0].GetTrack().GetPropertiesJson()) != `{"ticket":"42"}` || result.GetAcknowledgement().GetStatusCode() != 204 {
 				t.Fatalf("signed callback: %v, %v", result, err)
 			}
+			result, err = verifier.VerifyCallback(t.Context(), integrationstest.SupportDeskBatch("desk-secret", "batch-42", "person-7", "42"))
+			ops = result.GetBusinessEvents().GetOperations()
+			if err != nil || len(ops) != 7 || ops[0].GetIdentify() == nil || ops[0].GetUserId() != "person-7" ||
+				ops[1].GetTrack().GetAction() != "Ticket Closed" || ops[1].GetUserId() != "" ||
+				ops[2].GetIgnore() == nil || ops[3].GetRefusal() == nil || ops[4].GetTrack().GetAction() != "Order Completed" ||
+				ops[5].GetTrack().GetAction() != "Ticket Reopened" || ops[6].GetOrder() == nil {
+				t.Fatalf("ordered mixed callback: %v, %v", result, err)
+			}
 			challenge := integrationstest.SupportDeskChallenge("desk-secret", "prove-address")
 			result, err = verifier.VerifyCallback(t.Context(), challenge)
 			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED ||
