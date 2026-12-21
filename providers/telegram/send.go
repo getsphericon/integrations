@@ -8,10 +8,24 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-func send(ctx context.Context, bot *telego.Bot, msg *v1.TelegramMessage) *v1.TelegramResponse {
+func (a *Adapter) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) (*v1.SendTelegramResponse, error) {
+	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	if !ok {
+		return &v1.SendTelegramResponse{
+			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: 401, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN,
+		}, nil
+	}
+	messageID, out := send(ctx, bot, req)
+	return &v1.SendTelegramResponse{
+		Outcome: out.outcome, MessageId: messageID, ErrorCode: out.code,
+		Diagnostic: out.diagnostic, RetryAfterSeconds: out.retryAfter,
+	}, nil
+}
+
+func send(ctx context.Context, bot *telego.Bot, msg *v1.SendTelegramRequest) (int64, result) {
 	chat, err := strconv.ParseInt(msg.GetChatId(), 10, 64)
 	if err != nil {
-		return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_CHAT)
+		return 0, refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_CHAT)
 	}
 	// The markup is the interface itself, nil without buttons: a nil *InlineKeyboardMarkup in it
 	// would be sent as "reply_markup": null, which the Bot API refuses.
@@ -48,10 +62,29 @@ func send(ctx context.Context, bot *telego.Bot, msg *v1.TelegramMessage) *v1.Tel
 		sent, err = bot.SendMessage(ctx, params)
 	}
 	if err != nil {
-		return failure(err)
+		return 0, failure(err)
 	}
 	if sent == nil || sent.MessageID <= 0 {
-		return unconfirmed()
+		return 0, unconfirmed()
 	}
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: int64(sent.MessageID)}
+	return int64(sent.MessageID), result{outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
+}
+
+func (a *Adapter) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeTelegramRequest) (*v1.AcknowledgeTelegramResponse, error) {
+	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	if !ok {
+		return &v1.AcknowledgeTelegramResponse{
+			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: 401, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN,
+		}, nil
+	}
+	if err := bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: req.GetCallbackId()}); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out := failure(err)
+		return &v1.AcknowledgeTelegramResponse{
+			Outcome: out.outcome, ErrorCode: out.code, Diagnostic: out.diagnostic, RetryAfterSeconds: out.retryAfter,
+		}, nil
+	}
+	return &v1.AcknowledgeTelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
 }

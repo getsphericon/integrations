@@ -15,6 +15,7 @@ import (
 // when its manifest and its implementation agree.
 type HookConfigurer interface {
 	ConfigureHook(context.Context, *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error)
+	InspectHook(context.Context, *v1.InspectHookRequest) (*v1.InspectHookResponse, error)
 }
 
 // hookSetupPaired reports whether the provider declares the capability exactly when it implements
@@ -26,9 +27,7 @@ func hookSetupPaired(provider Provider) bool {
 
 const hookSetupTimeout = 15 * time.Second
 
-// ConfigureHook asks the provider to register or release the hook. A provider that declares
-// CAPABILITY_SMS_CALLBACK_SETUP and no hook setup of its own answers a registration through its
-// callback setup, so every provider that points a sender at a URL is reached by this one operation.
+// ConfigureHook asks the provider to register or release a hook it owns.
 func (r *Registry) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, hookSetupTimeout)
 	defer cancel()
@@ -41,32 +40,18 @@ func (r *Registry) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReque
 	if entry.provider == nil || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() {
 		return unsupportedHookSetup(), nil
 	}
-	capabilities := entry.manifest.GetCapabilities()
-	if configurer, ok := entry.provider.(HookConfigurer); ok && slices.Contains(capabilities, v1.Capability_CAPABILITY_HOOK_SETUP) {
-		response, err := observeProviderCall(ctx, r, entry, "ConfigureHook", req, configurer.ConfigureHook)
-		if err != nil {
-			return nil, safeOperationError(err)
-		}
-		if response == nil {
-			return nil, errExecutorOperation
-		}
-		return response, nil
-	}
-	callbacks, ok := entry.provider.(SMSCallbackConfigurer)
-	if !ok || req.GetAction() != v1.HookAction_HOOK_ACTION_REGISTER || !slices.Contains(capabilities, v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP) {
+	configurer, ok := entry.provider.(HookConfigurer)
+	if !ok {
 		return unsupportedHookSetup(), nil
 	}
-	reply, err := observeProviderCall(ctx, r, entry, "ConfigureSMSCallback", &v1.ConfigureSMSCallbackRequest{
-		ProviderId: req.GetProviderId(), SettingsVersion: req.GetSettingsVersion(),
-		Credentials: req.GetCredentials(), Settings: req.GetSettings(), Url: req.GetUrl(),
-	}, callbacks.ConfigureSMSCallback)
+	reply, err := observeProviderCall(ctx, r, entry, "ConfigureHook", req, configurer.ConfigureHook)
 	if err != nil {
 		return nil, safeOperationError(err)
 	}
 	if reply == nil {
 		return nil, errExecutorOperation
 	}
-	return &v1.ConfigureHookResponse{Issue: reply.GetIssue(), Registered: reply.GetRegistered(), ErrorCode: reply.GetErrorCode()}, nil
+	return reply, nil
 }
 
 func (r *remote) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
@@ -99,14 +84,81 @@ func validHookSetup(req *v1.ConfigureHookRequest) bool {
 		(req.GetAction() != v1.HookAction_HOOK_ACTION_REGISTER && req.GetAction() != v1.HookAction_HOOK_ACTION_RELEASE) {
 		return false
 	}
-	target, err := url.Parse(req.GetUrl())
-	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil || target.Fragment != "" {
+	if !validHookURL(req.GetUrl()) || (req.GetPreviousUrl() != "" &&
+		(req.GetAction() != v1.HookAction_HOOK_ACTION_REGISTER || !validHookURL(req.GetPreviousUrl()))) {
 		return false
 	}
-	_, err = proto.Marshal(req)
+	_, err := proto.Marshal(req)
 	return err == nil
+}
+
+func validHookURL(value string) bool {
+	target, err := url.Parse(value)
+	return err == nil && (target.Scheme == "http" || target.Scheme == "https") &&
+		target.Hostname() != "" && target.User == nil && target.Fragment == ""
 }
 
 func unsupportedHookSetup() *v1.ConfigureHookResponse {
 	return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+}
+
+func (r *Registry) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, hookSetupTimeout)
+	defer cancel()
+	if !validHookInspection(req) {
+		return unsupportedHookInspection(), nil
+	}
+	r.mu.RLock()
+	entry := r.providers[req.GetProviderId()]
+	r.mu.RUnlock()
+	configurer, ok := entry.provider.(HookConfigurer)
+	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() ||
+		!slices.Contains(entry.manifest.GetCapabilities(), v1.Capability_CAPABILITY_HOOK_SETUP) {
+		return unsupportedHookInspection(), nil
+	}
+	response, err := observeProviderCall(ctx, r, entry, "InspectHook", req, configurer.InspectHook)
+	if err != nil {
+		return nil, safeOperationError(err)
+	}
+	if response == nil {
+		return nil, errExecutorOperation
+	}
+	return response, nil
+}
+
+func (r *remote) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, hookSetupTimeout)
+	defer cancel()
+	if !validHookInspection(req) {
+		return unsupportedHookInspection(), nil
+	}
+	response, err := r.client.InspectHook(ctx, req)
+	if err != nil {
+		return nil, safeRPCError(err)
+	}
+	return response, nil
+}
+
+func (s *server) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
+	configurer, ok := s.executor.(HookConfigurer)
+	if !ok {
+		return unsupportedHookInspection(), nil
+	}
+	response, err := configurer.InspectHook(ctx, req)
+	if err != nil {
+		return nil, serverError(err)
+	}
+	return response, nil
+}
+
+func validHookInspection(req *v1.InspectHookRequest) bool {
+	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || proto.Size(req) > 32<<10 {
+		return false
+	}
+	_, err := proto.Marshal(req)
+	return err == nil
+}
+
+func unsupportedHookInspection() *v1.InspectHookResponse {
+	return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
 }

@@ -4,40 +4,78 @@ import (
 	"context"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/hookownership"
+	"github.com/mymmrac/telego"
 )
 
-// ConfigureHook points the bot's webhook at the caller's URL, or removes it while it still points
-// there. The webhook's secret token is what Telegram sends back in SecretHeader.
+// ConfigureHook registers the callback or releases it while it points at the expected URL.
 func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
 		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
-	call := &v1.TelegramRequest{ProviderId: ID, Credentials: req.GetCredentials()}
-	switch req.GetAction() {
-	case v1.HookAction_HOOK_ACTION_REGISTER:
-		call.Operation = &v1.TelegramRequest_Register{Register: &v1.TelegramWebhook{
-			Url: req.GetUrl(), SecretToken: req.GetSecret(), DropPendingUpdates: req.GetDiscardPending(),
-		}}
-	case v1.HookAction_HOOK_ACTION_RELEASE:
-		call.Operation = &v1.TelegramRequest_Release{Release: &v1.TelegramRelease{ExpectedUrl: req.GetUrl()}}
-	default:
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	if !ok {
+		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, ErrorCode: 401}, nil
 	}
-	reply, err := a.Telegram(ctx, call)
+	if req.GetUrl() == "" {
+		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, ErrorCode: 400}, nil
+	}
+	hook, err := bot.GetWebhookInfo(ctx)
 	if err != nil {
-		return nil, err
+		return hookFailure(ctx, err)
 	}
-	out := &v1.ConfigureHookResponse{ErrorCode: reply.GetErrorCode()}
+	if hook == nil {
+		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+	}
+	if result := hookownership.WithoutWrite(req, hook.URL, false); result != nil {
+		return result, nil
+	}
+	if req.GetAction() == v1.HookAction_HOOK_ACTION_RELEASE {
+		if err := bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{}); err != nil {
+			return hookFailure(ctx, err)
+		}
+		return &v1.ConfigureHookResponse{}, nil
+	}
+	if err := bot.SetWebhook(ctx, &telego.SetWebhookParams{
+		URL: req.GetUrl(), SecretToken: req.GetSecret(),
+		AllowedUpdates:     []string{"message", "callback_query", "my_chat_member"},
+		DropPendingUpdates: req.GetDiscardPending(),
+	}); err != nil {
+		return hookFailure(ctx, err)
+	}
+	return &v1.ConfigureHookResponse{Registered: true}, nil
+}
+
+func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
+	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	if !ok {
+		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, ErrorCode: 401}, nil
+	}
+	hook, err := bot.GetWebhookInfo(ctx)
+	if err != nil {
+		result, err := hookFailure(ctx, err)
+		return &v1.InspectHookResponse{Issue: result.GetIssue(), ErrorCode: result.GetErrorCode()}, err
+	}
+	if hook == nil {
+		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+	}
+	return &v1.InspectHookResponse{Url: hook.URL}, nil
+}
+
+func hookFailure(ctx context.Context, err error) (*v1.ConfigureHookResponse, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	out := failure(err)
+	issue := v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
 	switch {
-	case reply.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_ACCEPTED:
-		out.Registered = req.GetAction() == v1.HookAction_HOOK_ACTION_REGISTER
-	case reply.GetErrorCode() == 401 || reply.GetErrorCode() == 403 || reply.GetDiagnostic() == v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN:
-		out.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	case reply.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, reply.GetDiagnostic() == v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED:
-		out.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
-	default:
-		// The bot refused the URL (a webhook Telegram does not accept): the code says which refusal.
-		out.Issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	case out.code == 401 || out.code == 403:
+		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	case out.outcome == v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || out.diagnostic == v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED:
+		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
 	}
-	return out, nil
+	return &v1.ConfigureHookResponse{Issue: issue, ErrorCode: out.code}, nil
 }

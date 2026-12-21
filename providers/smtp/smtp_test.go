@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 
@@ -43,10 +44,18 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			relay := gosmtp.NewServer(gosmtp.BackendFunc(func(*gosmtp.Conn) (gosmtp.Session, error) {
 				return &smtpSession{data: data}, nil
 			}))
+			transcript, err := os.CreateTemp(t.TempDir(), "smtp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = transcript.Close() })
+			relay.Debug = transcript
 			done := make(chan error, 1)
 			go func() { done <- relay.Serve(listener) }()
 			t.Cleanup(func() {
 				_ = relay.Close()
+				// A refused request can finish before Serve registers its listener.
+				_ = listener.Close()
 				if err := <-done; err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
 					t.Errorf("relay: %v", err)
 				}
@@ -84,6 +93,15 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			response, err := sender.SendEmail(t.Context(), request)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send failed: %v, %v", response, err)
+			}
+			commands, err := os.ReadFile(transcript.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, command := range []string{"MAIL FROM:<sender@example.com>", "RCPT TO:<recipient@example.com>"} {
+				if !bytes.Contains(commands, []byte(command)) {
+					t.Errorf("expected SMTP command %q", command)
+				}
 			}
 			select {
 			case got := <-data:

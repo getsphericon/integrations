@@ -24,14 +24,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return checkError(err), nil
 		}
-		result.MailFrom = &v1.MailFromCheck{
-			Region: req.GetCredentials()["region"], VerifiedForSending: out.VerifiedForSendingStatus,
-		}
-		if attr := out.MailFromAttributes; attr != nil {
-			result.MailFrom.Domain = aws.ToString(attr.MailFromDomain)
-			result.MailFrom.Status = string(attr.MailFromDomainStatus)
-			result.MailFrom.MxFailureBehavior = string(attr.BehaviorOnMxFailure)
-		}
+		result.MailFrom = mailFrom(req.GetCredentials()["region"], out.MailFromAttributes)
 	case req.GetUseSettings()["configurationSet"] != "":
 		// A sender's setting is inspected alone: it needs its own permission, and an
 		// SES-compatible service may answer it without the account calls.
@@ -63,6 +56,33 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		result.Features = []*v1.FeatureCheck{{Capability: v1.Capability_CAPABILITY_EMAIL_SEND, Availability: sending}}
 	}
 	return result, nil
+}
+
+func mailFrom(region string, attributes *types.MailFromAttributes) *v1.MailFromCheck {
+	report := &v1.MailFromCheck{
+		MxTarget:       "feedback-smtp." + region + ".amazonses.com",
+		MxPreference:   10,
+		SpfInclude:     "amazonses.com",
+		RecommendedTxt: "v=spf1 include:amazonses.com ~all",
+	}
+	if attributes != nil && aws.ToString(attributes.MailFromDomain) != "" {
+		report.Domain = aws.ToString(attributes.MailFromDomain)
+		report.Status = mailFromStatuses[attributes.MailFromDomainStatus]
+		report.MxFailureBehavior = mxFailureBehaviors[attributes.BehaviorOnMxFailure]
+	}
+	return report
+}
+
+var mailFromStatuses = map[types.MailFromDomainStatus]v1.MailFromStatus{
+	types.MailFromDomainStatusPending:          v1.MailFromStatus_MAIL_FROM_STATUS_PENDING,
+	types.MailFromDomainStatusSuccess:          v1.MailFromStatus_MAIL_FROM_STATUS_SUCCESS,
+	types.MailFromDomainStatusFailed:           v1.MailFromStatus_MAIL_FROM_STATUS_FAILED,
+	types.MailFromDomainStatusTemporaryFailure: v1.MailFromStatus_MAIL_FROM_STATUS_TEMPORARY_FAILURE,
+}
+
+var mxFailureBehaviors = map[types.BehaviorOnMxFailure]v1.MxFailureBehavior{
+	types.BehaviorOnMxFailureUseDefaultValue: v1.MxFailureBehavior_MX_FAILURE_BEHAVIOR_FALL_BACK,
+	types.BehaviorOnMxFailureRejectMessage:   v1.MxFailureBehavior_MX_FAILURE_BEHAVIOR_REJECT,
 }
 
 func limit(value float64) *int64 {

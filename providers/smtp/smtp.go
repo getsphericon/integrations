@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	mailaddr "net/mail"
 	"net/textproto"
 	"slices"
 	"strconv"
@@ -43,7 +44,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
 		AccountSchemaJson:    a.accountSchema(),
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/" + a.providerID,
-		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
+		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-sender-name":"fromName","properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
 	if a.providerID == ID {
 		manifest.InboundAdapters = relayAdapters()
@@ -88,11 +89,12 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	}
 	defer closeConn()
 
-	if err := conn.Mail(req.GetEnvelopeFrom()); err != nil {
+	// The executor carries bare addresses. The SMTP client writes paths verbatim.
+	if err := conn.Mail((&mailaddr.Address{Address: req.GetEnvelopeFrom()}).String()); err != nil {
 		return classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION), nil
 	}
 	for _, recipient := range req.GetEnvelopeTo() {
-		if err := conn.Rcpt(recipient); err != nil {
+		if err := conn.Rcpt((&mailaddr.Address{Address: recipient}).String()); err != nil {
 			return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 		}
 	}

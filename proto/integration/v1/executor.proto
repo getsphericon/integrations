@@ -7,7 +7,8 @@ option go_package = "github.com/getsphericon/integrations/gen/integration/v1;int
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
-service ExecutorService {
+// The service name gates every operation, including calls on a reconnected transport.
+service ExecutorV2Service {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
@@ -17,20 +18,23 @@ service ExecutorService {
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
   rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
-  rpc ConfigureSMSCallback(ConfigureSMSCallbackRequest) returns (ConfigureSMSCallbackResponse);
-  rpc ReadSMSCallback(ReadSMSCallbackRequest) returns (ReadSMSCallbackResponse);
+  rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
   rpc ConfigureHook(ConfigureHookRequest) returns (ConfigureHookResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
-  rpc Telegram(TelegramRequest) returns (TelegramResponse);
+  rpc SendTelegram(SendTelegramRequest) returns (SendTelegramResponse);
+  rpc AcknowledgeTelegram(AcknowledgeTelegramRequest) returns (AcknowledgeTelegramResponse);
   rpc NormalizeEventSource(NormalizeEventSourceRequest) returns (NormalizeEventSourceResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
-message ListProvidersRequest {}
+message ListProvidersRequest {
+  uint32 protocol_version = 1;
+}
 
 message ListProvidersResponse {
   repeated ProviderManifest providers = 1;
+  uint32 protocol_version = 2;
 }
 
 message ProviderManifest {
@@ -139,19 +143,11 @@ enum Capability {
   CAPABILITY_BUSINESS_EVENTS = 6;
   CAPABILITY_EVENT_SOURCE = 7;
   CAPABILITY_WHATSAPP_SEND = 8;
-  // ConfigureSMSCallback registers the caller's URL at the provider for a sender's inbound messages,
-  // and for its delivery reports where the sender has its own status URL, and ReadSMSCallback reads
-  // where the sender's callbacks point. The capability covers both. Without it, or when a response
-  // is not registered, the caller shows the operator where to set the URL by hand. UNSUPPORTED from
-  // an adapter that has it, on either RPC, means this sender has no callback to set.
-  CAPABILITY_SMS_CALLBACK_SETUP = 9;
+  reserved 9;
   // Setup instructions for an external workflow that calls the HTTP API.
   // A guide alone grants no account access and has no connection status.
   CAPABILITY_HTTP_API_GUIDE = 10;
-  // ConfigureHook registers the caller's hook URL at the provider for one sender, and releases it,
-  // so the provider posts the sender's callbacks to the caller (a Telegram bot's webhook). The
-  // caller calls it when a sender is enabled, disabled or its hook key changes. A provider that
-  // declares CAPABILITY_SMS_CALLBACK_SETUP answers a registration through it as well.
+  // Inspect, register and release callbacks on an account or sender.
   CAPABILITY_HOOK_SETUP = 11;
 }
 
@@ -191,23 +187,6 @@ message SendEmailResponse {
   FailureKind failure_kind = 4;
 }
 
-// Check sender access and optionally point the sender's callbacks at the supplied URL.
-message ConfigureSMSCallbackRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  map<string, string> settings = 4;
-  string url = 5;
-}
-
-message ConfigureSMSCallbackResponse {
-  CheckIssue issue = 1;
-  // False with no issue means the caller may need to configure callbacks manually.
-  bool registered = 2;
-  // The provider's numeric error code of a refusal, when it gave one.
-  int32 error_code = 3;
-}
-
 enum HookAction {
   HOOK_ACTION_UNSPECIFIED = 0;
   // Point the sender's callbacks at the URL.
@@ -233,6 +212,9 @@ message ConfigureHookRequest {
   // Register only: drop what the provider queued for the sender before, which the first connect
   // of a sender does.
   bool discard_pending = 9;
+  // On rotation the adapter may move only this prior URL. An empty value allows registration
+  // only when the hook is free or already matches url.
+  string previous_url = 10;
 }
 
 message ConfigureHookResponse {
@@ -242,25 +224,24 @@ message ConfigureHookResponse {
   bool registered = 2;
   // The provider's numeric error code of a refusal, when it gave one.
   int32 error_code = 3;
+  bool held_elsewhere = 4;
 }
 
-// ReadSMSCallback reads where a sender's callbacks point and changes nothing at the provider.
-message ReadSMSCallbackRequest {
+// InspectHook reads an account's or sender's callback configuration without changing it.
+message InspectHookRequest {
   string provider_id = 1;
   uint32 settings_version = 2;
   map<string, string> credentials = 3;
   map<string, string> settings = 4;
+  Capability capability = 5;
 }
 
-message ReadSMSCallbackResponse {
+message InspectHookResponse {
   CheckIssue issue = 1;
-  // The URL ConfigureSMSCallback sets, empty when none is set.
+  // The configured address, empty when none is set. Callers must not display foreign addresses.
   string url = 2;
-  // True when something ConfigureSMSCallback does not set holds the sender's route: an application,
-  // a service above a number, a fallback URL or a method other than POST. The caller decides
-  // whether the sender is its own, free or held.
+  // True when a separate configuration holds the route even if its address matches or is empty.
   bool held_elsewhere = 3;
-  // The provider's numeric error code of a refusal, when it gave one.
   int32 error_code = 4;
 }
 
@@ -461,6 +442,14 @@ message VerifyCallbackRequest {
   repeated CallbackHeader headers = 5;
   bytes body = 6;
   map<string, string> settings = 7;
+  // For OAuth-managed accounts, in place of credentials and settings.
+  OAuthCallback oauth = 8;
+}
+
+message OAuthCallback {
+  string account = 1;
+  string client_secret = 2;
+  string expected_url = 3;
 }
 
 message CallbackHeader {
@@ -565,41 +554,17 @@ enum DeliveryStatus {
   DELIVERY_STATUS_READ = 7;
 }
 
-message TelegramRequest {
-  reserved 1;
-  reserved "token";
-  // The Provider whose adapter performs the operation, and the credentials of its account.
-  string provider_id = 7;
-  map<string, string> credentials = 8;
-  oneof operation {
-    TelegramIdentify identify = 2;
-    TelegramWebhook register = 3;
-    TelegramRelease release = 4;
-    TelegramMessage send = 5;
-    TelegramAcknowledgement acknowledge = 6;
-  }
-}
-
-message TelegramIdentify {}
-
-message TelegramWebhook {
-  string url = 1;
-  string secret_token = 2;
-  bool drop_pending_updates = 3;
-}
-
-message TelegramRelease {
-  // Release only a webhook currently pointing at this URL.
-  string expected_url = 1;
-}
-
-message TelegramMessage {
-  string chat_id = 1;
-  string text = 2;
-  string image_url = 3;
-  repeated TelegramButton buttons = 4;
-  bool no_link_preview = 5;
-  string unsubscribe_button = 6;
+// SendTelegram sends one Telegram chat message. Unknown acceptance must not be replayed.
+message SendTelegramRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  string chat_id = 4;
+  string text = 5;
+  string image_url = 6;
+  repeated TelegramButton buttons = 7;
+  bool no_link_preview = 8;
+  string unsubscribe_button = 9;
 }
 
 message TelegramButton {
@@ -607,18 +572,27 @@ message TelegramButton {
   string url = 2;
 }
 
-message TelegramAcknowledgement {
-  string callback_id = 1;
+message SendTelegramResponse {
+  SendOutcome outcome = 1;
+  int64 message_id = 2;
+  int32 error_code = 3;
+  Diagnostic diagnostic = 4;
+  int32 retry_after_seconds = 5;
 }
 
-message TelegramResponse {
+// AcknowledgeTelegram answers an incoming Telegram button query.
+message AcknowledgeTelegramRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  string callback_id = 4;
+}
+
+message AcknowledgeTelegramResponse {
   SendOutcome outcome = 1;
-  int64 bot_id = 2;
-  string username = 3;
-  int64 message_id = 4;
-  int32 error_code = 5;
-  Diagnostic diagnostic = 6;
-  int32 retry_after_seconds = 7;
+  int32 error_code = 2;
+  Diagnostic diagnostic = 3;
+  int32 retry_after_seconds = 4;
 }
 
 message TelegramUpdate {
@@ -649,6 +623,13 @@ message CheckConnectionRequest {
   string expected_hook_url = 6;
   // The values of the sender use the account is checked for, keyed by its use schema's properties.
   map<string, string> use_settings = 7;
+  // For OAuth-managed accounts, in place of credentials.
+  OAuthConnection oauth = 8;
+}
+
+message OAuthConnection {
+  string account = 1;
+  string access_token = 2;
 }
 
 message CheckConnectionResponse {
@@ -665,6 +646,8 @@ message CheckConnectionResponse {
   MailFromCheck mail_from = 9;
   // What the check found wrong with a sender's setting, never an upstream message.
   repeated CheckWarning warnings = 10;
+  // The Provider's stable, non-secret account identifier, when it reports one.
+  string account_id = 11;
 }
 
 // CheckWarning is a code from a closed set and the use schema property it concerns.
@@ -686,12 +669,33 @@ message SendQuota {
   string enforcement = 4;
 }
 
+// A Provider's custom envelope and the records it expects. An empty domain indicates
+// the Provider's default envelope; the records then describe a recommended custom setup.
 message MailFromCheck {
-  string region = 1;
+  reserved 1, 3, 4, 5;
+  reserved "region", "verified_for_sending";
+
   string domain = 2;
-  string status = 3;
-  string mx_failure_behavior = 4;
-  bool verified_for_sending = 5;
+  MailFromStatus status = 6;
+  MxFailureBehavior mx_failure_behavior = 7;
+  string mx_target = 8;
+  uint32 mx_preference = 9;
+  string spf_include = 10;
+  string recommended_txt = 11;
+}
+
+enum MailFromStatus {
+  MAIL_FROM_STATUS_UNSPECIFIED = 0;
+  MAIL_FROM_STATUS_PENDING = 1;
+  MAIL_FROM_STATUS_SUCCESS = 2;
+  MAIL_FROM_STATUS_FAILED = 3;
+  MAIL_FROM_STATUS_TEMPORARY_FAILURE = 4;
+}
+
+enum MxFailureBehavior {
+  MX_FAILURE_BEHAVIOR_UNSPECIFIED = 0;
+  MX_FAILURE_BEHAVIOR_FALL_BACK = 1;
+  MX_FAILURE_BEHAVIOR_REJECT = 2;
 }
 
 enum CheckState {
@@ -715,6 +719,8 @@ message FeatureCheck {
   CheckState availability = 2;
   CheckIssue issue = 3;
   HookState hook_state = 4;
+  // Account-derived values of read-only properties declared by this Capability's use schema.
+  map<string, string> use_settings = 5;
 }
 
 enum HookState {

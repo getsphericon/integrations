@@ -2,6 +2,7 @@ package integrations_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -25,7 +26,8 @@ import (
 
 const (
 	fixtureCredential = "fixture" + "-secret"
-	callData          = fixtureCredential + " person@example.com private-message"
+	callbackPayload   = "fixture-callback-payload"
+	callData          = fixtureCredential + " person@example.com private-message " + callbackPayload
 )
 
 type telemetryProvider struct{}
@@ -34,11 +36,16 @@ func (telemetryProvider) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 1,
 		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
+		Oauth:        &v1.OAuthSetup{},
 	}
 }
 
 func (telemetryProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED}, nil
+}
+
+func (telemetryProvider) OAuth(_ context.Context, request *v1.OAuthRequest) (*v1.OAuthResponse, error) {
+	return nil, errors.New(request.GetClientSecret() + " " + request.GetExchange().GetCallbackQuery())
 }
 
 func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
@@ -90,15 +97,24 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
 				t.Fatalf("expected provider refusal, got %v", err)
 			}
+			_, err = executor.(integrations.OAuthExecutor).OAuth(ctx, &v1.OAuthRequest{
+				ProviderId: "fixture", SettingsVersion: 1, Account: "fixture-account", ClientSecret: fixtureCredential,
+				Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: callbackPayload}},
+			})
+			if err == nil {
+				t.Fatal("expected an OAuth refusal")
+			}
+			assertNoCallData(t, err.Error())
+
 			spans := recorder.Ended()
 			var provider, client, server sdktrace.ReadOnlySpan
 			for _, span := range spans {
 				switch {
 				case span.Name() == "provider.SendSMS":
 					provider = span
-				case span.SpanKind() == trace.SpanKindClient:
+				case span.SpanKind() == trace.SpanKindClient && strings.HasSuffix(span.Name(), "/SendSMS"):
 					client = span
-				case span.SpanKind() == trace.SpanKindServer:
+				case span.SpanKind() == trace.SpanKindServer && strings.HasSuffix(span.Name(), "/SendSMS"):
 					server = span
 				}
 				assertNoCallData(t, fmt.Sprint(span.Name(), span.Attributes(), span.Events(), span.Status()))
@@ -126,9 +142,16 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 						continue
 					}
 					points := instrument.Data.(metricdata.Histogram[float64]).DataPoints
-					if len(points) != 1 || points[0].Count != 1 ||
-						points[0].Attributes.Encoded(attribute.DefaultEncoder()) != "operation=SendSMS,result=refused" {
-						t.Fatalf("unexpected provider metrics: %+v", points)
+					want := map[string]bool{"operation=SendSMS,result=refused": true, "operation=OAuth,result=error": true}
+					for _, point := range points {
+						label := point.Attributes.Encoded(attribute.DefaultEncoder())
+						if point.Count != 1 || !want[label] {
+							t.Fatalf("unexpected provider metric: %+v", point)
+						}
+						delete(want, label)
+					}
+					if len(want) != 0 {
+						t.Fatalf("missing provider metrics: %v", want)
 					}
 					return
 				}

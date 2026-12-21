@@ -1,11 +1,12 @@
 package telegram_test
 
 import (
-	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -15,49 +16,58 @@ import (
 )
 
 func TestTelegramIdentifiesBot(t *testing.T) {
-	const token = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const firstToken = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const secondToken = "456:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/bot"+token+"/getMe" {
-			t.Errorf("unexpected Bot API path")
-			http.NotFound(w, r)
-			return
-		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":123,"is_bot":true,"username":"fixture_bot"}}`))
+		switch r.URL.Path {
+		case "/bot" + firstToken + "/getMe":
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"id":123,"is_bot":true,"username":"fixture_bot"}}`)
+		case "/bot" + secondToken + "/getMe":
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"id":456,"is_bot":true,"username":"second_bot"}}`)
+		default:
+			t.Error("unexpected Bot API path")
+			http.NotFound(w, r)
+		}
 	}))
-	defer fixture.Close()
+	t.Cleanup(fixture.Close)
 	registry := integrations.NewRegistry()
 	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			var executor integrations.Executor = registry
-			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry)
-			}
-			out, err := executor.(integrations.TelegramExecutor).Telegram(context.Background(), &v1.TelegramRequest{
-				ProviderId: telegram.ID, Credentials: map[string]string{"token": token}, Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		checker := executor.(integrations.ConnectionChecker)
+		for _, account := range []struct{ token, id, username string }{
+			{firstToken, "123", "fixture_bot"}, {secondToken, "456", "second_bot"},
+		} {
+			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": account.token},
 			})
-			if err != nil || out.GetBotId() != 123 || out.GetUsername() != "fixture_bot" {
-				t.Fatalf("identify returned %v, %v", out, err)
-			}
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
-			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
+			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != account.id ||
+				len(report.GetFeatures()) != 1 || report.GetFeatures()[0].GetUseSettings()["username"] != account.username {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
-		})
+		}
 	}
 }
 
 func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 	const secret = "hook-secret"
-	const body = `{"update_id":103,"message":{"message_id":6,"chat":{"id":42,"type":"private"},"from":{"id":21},"text":"reply"}}`
+	const body = `{"update_id":103,"callback_query":{"id":"pressed-6","from":{"id":21},"message":{"message_id":6,"chat":{"id":42,"type":"private"}},"data":"unsubscribe"}}`
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/answerCallbackQuery") {
+					var reply struct {
+						CallbackID string `json:"callback_query_id"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&reply); err != nil || reply.CallbackID != "pressed-6" {
+						t.Error("acknowledgement did not carry the incoming query ID")
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+					return
+				}
 				if !strings.HasSuffix(r.URL.Path, "/getWebhookInfo") {
 					t.Error("executor attempted to mutate another owner's webhook")
 					http.NotFound(w, r)
@@ -75,15 +85,13 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
 			}
-			ops := executor.(integrations.TelegramExecutor)
-			released, err := ops.Telegram(t.Context(), &v1.TelegramRequest{
-				ProviderId: telegram.ID, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
-				Operation: &v1.TelegramRequest_Release{Release: &v1.TelegramRelease{
-					ExpectedUrl: "https://example.com/our-hook",
-				}},
+			released, err := executor.(integrations.HookConfigurer).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+				Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Action: v1.HookAction_HOOK_ACTION_RELEASE,
+				Url: "https://example.com/our-hook",
 			})
-			if err != nil || released.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
-				t.Fatalf("release returned %v, %v", released.GetOutcome(), err)
+			if err != nil || released.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || released.GetRegistered() {
+				t.Fatalf("release returned %v, %v", released, err)
 			}
 			callbacks := executor.(integrations.CallbackExecutor)
 			req := &v1.VerifyCallbackRequest{
@@ -101,8 +109,16 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 				t.Fatalf("valid hook produced outcome %v and %d facts, %v", verified.GetOutcome(), len(verified.GetTelegramUpdates().GetUpdates()), err)
 			}
 			fact := verified.GetTelegramUpdates().GetUpdates()[0]
-			if fact.GetEventId() != "103" || fact.GetDestination() != "21" || fact.GetChatId() != "42" || fact.GetText() != "reply" {
-				t.Error("verified update did not preserve the reply and destination")
+			if fact.GetEventId() != "103" || fact.GetDestination() != "21" || fact.GetChatId() != "42" ||
+				fact.GetMessageId() != "6" || fact.GetCallbackId() != "pressed-6" || fact.GetPayload() != "unsubscribe" {
+				t.Fatal("verified update did not preserve the button press and message identity")
+			}
+			acknowledged, err := executor.(integrations.TelegramExecutor).AcknowledgeTelegram(t.Context(), &v1.AcknowledgeTelegramRequest{
+				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+				CallbackId: fact.GetCallbackId(),
+			})
+			if err != nil || acknowledged.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+				t.Fatalf("acknowledgement returned %v, %v", acknowledged, err)
 			}
 		})
 	}
@@ -167,7 +183,11 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 					set, secret, dropped = true, string(body), r.URL.Query().Get("drop_pending_updates")
 					_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
 				case "/bot" + token + "/getWebhookInfo":
-					_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"` + hookURL + `"}}`))
+					var current string
+					if set {
+						current = hookURL
+					}
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"` + current + `"}}`))
 				case "/bot" + token + "/deleteWebhook":
 					deleted = true
 					_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
@@ -207,6 +227,33 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 	}
 }
 
+func TestTelegramCannotTakeAForeignHook(t *testing.T) {
+	const token = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bot"+token+"/getWebhookInfo" {
+			t.Errorf("unexpected write to %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"https://other.example/hook"}}`))
+	}))
+	defer fixture.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		reply, err := executor.(integrations.HookConfigurer).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+			ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
+			Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
+		})
+		if err != nil || reply.GetRegistered() || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			t.Fatalf("want the foreign route left alone, got %v, %v", reply, err)
+		}
+	}
+}
+
 func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -224,16 +271,58 @@ func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
 	}
 }
 
-func TestTelegramOperationIsRoutedByProviderID(t *testing.T) {
+func TestTelegramSendChecksProviderAndVersion(t *testing.T) {
 	registry := integrations.NewRegistry()
 	if err := registry.Register(telegram.New(http.DefaultClient, "http://127.0.0.1:1")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := registry.Telegram(t.Context(), &v1.TelegramRequest{
-		ProviderId: "other", Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
-		Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
-	})
-	if err != nil || out.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER {
-		t.Fatalf("a request naming another Provider returned %v, %v", out, err)
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		for _, target := range []struct {
+			provider string
+			version  uint32
+		}{{"other", 1}, {telegram.ID, 2}} {
+			out, err := executor.(integrations.TelegramExecutor).SendTelegram(t.Context(), &v1.SendTelegramRequest{
+				ProviderId: target.provider, SettingsVersion: target.version, ChatId: "42",
+				Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+			})
+			if err != nil || out.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER {
+				t.Fatalf("a request naming an unsupported Provider or settings version returned %v, %v", out, err)
+			}
+		}
+	}
+}
+
+func TestTelegramSendDoesNotReplayWhenTheResponseIsLost(t *testing.T) {
+	var attempts atomic.Int32
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		var message struct {
+			ChatID int64  `json:"chat_id"`
+			Text   string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&message); err != nil || message.ChatID != 42 || message.Text != "hello" {
+			t.Error("send did not preserve the chat and message text")
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(fixture.Close)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		attempts.Store(0)
+		out, err := executor.(integrations.TelegramExecutor).SendTelegram(t.Context(), &v1.SendTelegramRequest{
+			ProviderId: telegram.ID, SettingsVersion: 1, ChatId: "42", Text: "hello",
+			Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+		})
+		if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || attempts.Load() != 1 {
+			t.Fatalf("send returned %v, %v after %d attempts", out, err, attempts.Load())
+		}
 	}
 }

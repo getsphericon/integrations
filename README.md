@@ -6,24 +6,24 @@ receives only the configuration and message necessary for the operation.
 
 ## Embedded use
 
-Register the providers your process should expose. Use the same executor interface for discovery
-and sends.
+Use the bundled catalog for the same providers as the standalone executor. The executor
+interface serves discovery and sends.
 
 ```go
 import (
     "github.com/getsphericon/integrations"
+    "github.com/getsphericon/integrations/catalog"
     integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
-    "github.com/getsphericon/integrations/providers/vonage"
 )
 
-registry := integrations.NewRegistry()
-if err := registry.Register(vonage.New(nil, "")); err != nil {
+registry, err := catalog.New(catalog.Options{})
+if err != nil {
     return err
 }
 
 var executor integrations.Executor = registry
 result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
-    ProviderId: vonage.ID,
+    ProviderId: "vonage",
     SettingsVersion: 1,
     Credentials: map[string]string{"apiKey": apiKey, "apiSecret": apiSecret},
     Settings: map[string]string{"from": approvedSender},
@@ -31,6 +31,16 @@ result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
     Body:       message,
 })
 ```
+
+Use `catalog.Options` for transport policy and endpoint overrides. Its zero value keeps the
+adapters' defaults. A custom executor can assemble a different set with
+`integrations.NewRegistry` and the individual adapter constructors.
+
+To add a bundled provider, create a package under `providers/` with its adapter, manifest,
+fixtures and contract tests. Add its constructor once in `catalog.New` so embedded callers
+and the daemon serve it. Custom deployments can supply additional external providers to
+`catalog.New`. The factory rejects duplicate provider IDs and advertised capabilities whose
+operations the adapter lacks.
 
 ## Standalone use
 
@@ -50,12 +60,26 @@ The daemon defaults to `:8443` and requires a server certificate chain, private 
 Give the container's UID `65532` read access to the mounted files. Use a server certificate with a DNS
 name or IP address that matches the client's target and issue each authorized client a client-authentication
 certificate from the configured CA. Keep the listener on a trusted operator network. Set `-listen` to use a
-different address. The `-vonage-endpoint` override supports controlled fixtures. Leave it unset to use the
-production endpoint.
+different address.
 
-To host the service in your own Go server, register the same providers with a `*tls.Config` with a server
-certificate, a client CA and `ClientAuth: tls.RequireAndVerifyClientCert`, register the reusable
-service and serve it.
+Supply deployment options as a JSON object using `-provider-options`, for example
+`-provider-options '{"telegram":{"apiURL":"http://bot-api:8081"}}'`. For embedded use, pass the same
+JSON to `catalog.Options.ProviderOptions`. Each process uses defaults for omitted options. Keep
+Provider account credentials in the calling application.
+
+| Provider | Option | Default and override |
+| --- | --- | --- |
+| `telegram` | `apiURL` | Telegram's public Bot API. Set an HTTP(S) base URL for an operator-run Bot API server. |
+| `twilio` | `endpoint` | Twilio's public REST and Messaging Services APIs. An HTTP(S) base URL override can serve both APIs. |
+| `smtp` | `allowPrivateHosts` | `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where callers may reach private hosts and arbitrary ports. Also applies to the SMTP-based Mailgun and Postmark adapters. |
+| `meta`, `plivo`, `vonage` | `endpoint` | The Provider's production endpoint. Set an HTTP(S) URL for a controlled fixture. |
+
+Endpoint options omit credentials, query strings and fragments. Malformed and unrecognized options
+stop startup and their values are excluded from the error.
+
+To host the service in your own Go server, build the registry with `catalog.New`. Set up
+`serverTLS` with a server certificate, a client CA and
+`ClientAuth: tls.RequireAndVerifyClientCert`, then serve the executor.
 
 ```go
 server := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS)))
@@ -88,16 +112,16 @@ the headers needed for verification in `x-callback-headers`. Return the optional
 in `Orders.delivery_id` after verifying the callback. Callers still compare the order facts since
 a delivery identifier can come from an unsigned header.
 
-`CAPABILITY_SMS_CALLBACK_SETUP` says that the adapter both writes and reads a sender's callback:
-`ConfigureSMSCallback` registers the caller's callback URL for a sender at the provider, and
-`ReadSMSCallback` changes nothing and answers where the callbacks point (`url`, empty when none) and
-whether something `ConfigureSMSCallback` does not set holds the sender's route (`held_elsewhere`).
-A response that carries an issue after the provider refused the call also carries the provider's numeric
-`error_code`, when it gave one, never its response text.
-The caller keeps the verdict. The registry refuses an adapter that declares the capability without
-implementing both methods, or implements them without declaring it. An adapter without it answers
-`UNSUPPORTED`, and the operator sets the URL by hand, as after a response that is not registered.
-`UNSUPPORTED` from an adapter that declares it, on either RPC, means this sender has no callback to set.
+`CAPABILITY_HOOK_SETUP` advertises hook inspection, registration, and release for an account or
+sender. `InspectHook` reads the configured URL and reports whether a separate configuration holds
+the route. Treat a foreign URL as sensitive and show only its ownership. `ConfigureHook` checks
+ownership again before it sets or clears a URL. Registering an already-matching URL keeps it. To
+rotate an address, supply the old address as `previous_url`. Release clears only the expected
+address. Inspect again after an interrupted write before offering a retry.
+
+The registry requires both operations from each adapter advertising the capability. An adapter
+without it leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
+or sender that has no callback to set. Refusals can include the provider's numeric `error_code`.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
@@ -144,8 +168,7 @@ provider. A remote executor serves this operation over the existing authenticate
 
 ## Plivo SMS
 
-Plivo is included in the standalone daemon catalog. For embedded use, register
-`plivo.New(nil, "")`. Settings version 1 uses the Plivo dashboard's Auth ID and Auth Token
+Settings version 1 uses the Plivo dashboard's Auth ID and Auth Token
 (`authId` and `authToken`) for the account and an approved number, short code, or alphanumeric
 sender ID (`from`) for the SMS use. Supply one destination in international format per message.
 [Plivo Send Message API](https://docs.plivo.com/docs/messaging/api/message/send-a-message)
@@ -163,9 +186,9 @@ so serve callbacks over HTTPS and keep their signature headers out of logs.
 Supply the Account SID and Auth Token for callback verification. An optional API key pair
 can authorize API calls. List numbers or Messaging Services before choosing a sender.
 For reply-capable senders, claim the resource before changing the webhook. The manifest
-advertises `CAPABILITY_SMS_CALLBACK_SETUP`: `ConfigureSMSCallback` points a number's incoming
+advertises `CAPABILITY_HOOK_SETUP`: `ConfigureHook` points a number's incoming
 webhook, or a Messaging Service's incoming webhook and status callback, at the caller's URL, and
-`ReadSMSCallback` reads the number's `SmsUrl` or the service's `InboundRequestUrl`, held when an
+`InspectHook` reads the number's `SmsUrl` or the service's `InboundRequestUrl`, held when an
 application, a Messaging Service, a fallback URL or a method other than POST answers a number, or
 when a service's numbers take inbound. An alphanumeric sender has no callback and answers
 `UNSUPPORTED` to both. Forward the
@@ -244,8 +267,7 @@ a private relay.
 
 ## Amazon SES
 
-Register `ses.New(nil)` for embedded execution. The server registers SES by default. The
-Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
+The Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
 supports compatible services. Private addresses and redirects are blocked. Sending settings
 include the optional configuration set. SES receives raw MIME, including its existing headers
 and signatures. An uncertain result must never be replayed.

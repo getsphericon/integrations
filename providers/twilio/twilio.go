@@ -65,7 +65,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Maturity:         v1.Maturity_MATURITY_BETA,
 		Categories:       []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
 		Capabilities: []v1.Capability{
-			v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK, v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP,
+			v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK, v1.Capability_CAPABILITY_HOOK_SETUP,
 		},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		AccountSchemaJson:    accountSchema,

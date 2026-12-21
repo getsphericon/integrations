@@ -1,0 +1,121 @@
+// Package catalog assembles the external providers shipped with integrations.
+package catalog
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/meta"
+	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/rudderstack"
+	"github.com/getsphericon/integrations/providers/segment"
+	"github.com/getsphericon/integrations/providers/ses"
+	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/smtp"
+	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/twilio"
+	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/workflows"
+)
+
+// Options supplies deployment overrides. The zero value uses each adapter's defaults.
+type Options struct {
+	// HTTPClient supplies transport for operator-selected and bundled endpoints.
+	// Instrumented clients must redact URLs and omit destination attributes.
+	HTTPClient *http.Client
+
+	// AccountHTTPClient overrides the guarded default for adapters whose
+	// endpoints can come from account settings. A supplied client must enforce
+	// the caller's private-destination policy and redact destination telemetry.
+	AccountHTTPClient *http.Client
+
+	// ProviderOptions is a JSON object keyed by Provider ID. Its nested options
+	// are validated before the catalog is built. An empty string uses defaults.
+	ProviderOptions string
+}
+
+// New builds a registry of the bundled providers and any additional external
+// adapters. Callers apply their availability policy at the executor boundary.
+func New(options Options, additional ...integrations.Provider) (*integrations.Registry, error) {
+	deployment, err := parseDeploymentOptions(options.ProviderOptions)
+	if err != nil {
+		return nil, err
+	}
+	registry := integrations.NewRegistry()
+	providers := []integrations.Provider{
+		meta.New(options.HTTPClient, deployment.metaEndpoint),
+		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
+		rudderstack.New(),
+		segment.New(),
+		ses.New(options.AccountHTTPClient),
+		shopify.New(options.HTTPClient),
+		smtp.New(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewMailgun(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewPostmark(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
+		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
+		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
+	}
+	providers = append(providers, workflows.Providers()...)
+	providers = append(providers, additional...)
+	for _, provider := range providers {
+		manifest := provider.Manifest()
+		for _, capability := range manifest.GetCapabilities() {
+			if !implementsCapability(provider, capability) {
+				return nil, fmt.Errorf("provider %q lacks the operations for %s", manifest.GetProviderId(), capability)
+			}
+		}
+		if err := registry.Register(provider); err != nil {
+			return nil, err
+		}
+	}
+	return registry, nil
+}
+
+func implementsCapability(provider integrations.Provider, capability v1.Capability) bool {
+	switch capability {
+	case v1.Capability_CAPABILITY_SMS_SEND:
+		_, ok := provider.(integrations.SMSProvider)
+		return ok
+	case v1.Capability_CAPABILITY_DELIVERY_CALLBACK:
+		_, ok := provider.(integrations.CallbackExecutor)
+		return ok
+	case v1.Capability_CAPABILITY_TELEGRAM_BOT:
+		_, ok := provider.(interface {
+			integrations.TelegramExecutor
+			integrations.ConnectionChecker
+			integrations.CallbackExecutor
+		})
+		return ok
+	case v1.Capability_CAPABILITY_EMAIL_SEND:
+		_, ok := provider.(integrations.EmailExecutor)
+		return ok
+	case v1.Capability_CAPABILITY_COMMERCE_SYNC:
+		_, ok := provider.(interface {
+			integrations.CustomerReader
+			integrations.OrderReader
+		})
+		return ok
+	case v1.Capability_CAPABILITY_BUSINESS_EVENTS:
+		_, ok := provider.(interface {
+			integrations.CallbackExecutor
+			integrations.OrderSubscriber
+		})
+		return ok
+	case v1.Capability_CAPABILITY_EVENT_SOURCE:
+		_, ok := provider.(integrations.EventSourceNormalizer)
+		return ok
+	case v1.Capability_CAPABILITY_WHATSAPP_SEND:
+		_, ok := provider.(integrations.WhatsAppExecutor)
+		return ok
+	case v1.Capability_CAPABILITY_HOOK_SETUP:
+		// Registry.Register enforces that these operations and declarations are paired.
+		return true
+	case v1.Capability_CAPABILITY_HTTP_API_GUIDE:
+		return true
+	default:
+		return false
+	}
+}
