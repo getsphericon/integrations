@@ -1,0 +1,50 @@
+{
+  "request": {
+    "providerId": "example-receive-only",
+    "method": "POST",
+    "url": "https://example.com/receive",
+    "headers": [
+      {
+        "name": "X-Example-Signature",
+        "values": [
+          "c2hhMjU2PTVkMzczNTE0ZDIxODc1YjU3Y2Q4OTFhOWY2ZjVmZTllNzBmOWI4NTgxYTIxYzQ1MzM0NzIxMDc1NTZkNjNiMDQ="
+        ]
+      }
+    ],
+    "settings": {
+      "secret": "example-secret"
+    },
+    "body": "eyJpZCI6ImRlbGl2ZXJ5LTQiLCJldmVudHMiOlt7ImlkIjoiZmlyc3QiLCJjdXN0b21lciI6eyJpZCI6InVzZXItMiJ9LCJvY2N1cnJlZF9hdCI6IjIwMjYtMTItMjFUMTI6MDA6MDBaIiwiY2F0ZWdvcnkiOiJpbmJveCJ9LHsiaWQiOiJzZWNvbmQiLCJjdXN0b21lciI6eyJpZCI6InVzZXItMyJ9LCJvY2N1cnJlZF9hdCI6IjIwMjYtMTItMjFUMTI6MDA6MDFaIiwiY2F0ZWdvcnkiOjkwMDcxOTkyNTQ3NDA5OTN9XX0="
+  },
+  "response": {
+    "outcome": "CALLBACK_OUTCOME_VERIFIED",
+    "acknowledgement": {
+      "statusCode": 204
+    },
+    "businessEvents": {
+      "deliveryId": "delivery-4",
+      "operations": [
+        {
+          "call": "EVENT_SOURCE_CALL_TRACK",
+          "messageId": "first",
+          "userId": "user-2",
+          "occurredAt": "2026-12-21T12:00:00Z",
+          "track": {
+            "action": "Customer Activity",
+            "propertiesJson": "eyJjYXRlZ29yeSI6ImluYm94In0="
+          }
+        },
+        {
+          "call": "EVENT_SOURCE_CALL_TRACK",
+          "messageId": "second",
+          "userId": "user-3",
+          "occurredAt": "2026-12-21T12:00:01Z",
+          "track": {
+            "action": "Customer Activity",
+            "propertiesJson": "eyJjYXRlZ29yeSI6OTAwNzE5OTI1NDc0MDk5M30="
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "request": {
+    "providerId": "fixture-support-desk",
+    "method": "GET",
+    "url": "https://example.com/receive?challenge=prove-address",
+    "headers": [
+      {
+        "name": "X-Desk-Signature",
+        "values": [
+          "YzBiODA2NGZhOGIzZTNjYjQ0MzQzZmJkZjRiZTcyNGJhNzkxOWJkNDVjYTI2M2RmZWVmMjE5YmRjMDEyODBiZQ=="
+        ]
+      }
+    ],
+    "settings": {
+      "secret": "desk-secret"
+    }
+  },
+  "response": {
+    "outcome": "CALLBACK_OUTCOME_VERIFIED",
+    "challenge": {
+      "contentType": "text/plain",
+      "body": "cHJvdmUtYWRkcmVzcw=="
+    }
+  }
+}

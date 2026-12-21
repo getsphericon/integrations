@@ -1,0 +1,51 @@
+{
+  "request": {
+    "providerId": "fixture-support-desk",
+    "method": "POST",
+    "url": "https://example.com/receive",
+    "headers": [
+      {
+        "name": "X-Desk-Signature",
+        "values": [
+          "ZWQ3MGQ3YzQ2MTk3YjY0ZTRkYTJiZmNlNTI5NDZhMjFmMTIwNGM2ZGFlN2RiMGQ2MDQ2OTc5ZjI3Yzg0YzQxYg=="
+        ]
+      }
+    ],
+    "settings": {
+      "secret": "desk-secret"
+    },
+    "body": "eyJkZWxpdmVyeV9pZCI6ImFuc3dlci00MiIsInBlcnNvbiI6InBlcnNvbi03IiwidGlja2V0IjoiNDIiLCJlbWFpbCI6InBlcnNvbkBleGFtcGxlLmNvbSIsInF1ZXN0aW9uIjoibmV3cyIsInRpY2tlZCI6dHJ1ZX0="
+  },
+  "response": {
+    "outcome": "CALLBACK_OUTCOME_VERIFIED",
+    "businessEvents": {
+      "deliveryId": "answer-42",
+      "operations": [
+        {
+          "call": "EVENT_SOURCE_CALL_TRACK",
+          "messageId": "answer-42",
+          "track": {
+            "action": "Ticket Form Submitted",
+            "propertiesJson": "eyJ0aWNrZXQiOiI0MiJ9",
+            "consentSubmission": {
+              "formId": "ticket-form",
+              "answers": [
+                {
+                  "questionId": "news",
+                  "ticked": true,
+                  "wording": "Send me product news",
+                  "brand": "Example Support"
+                }
+              ]
+            }
+          },
+          "email": "person@example.com",
+          "userId": "person-7"
+        }
+      ]
+    },
+    "acknowledgement": {
+      "statusCode": 204
+    }
+  }
+}

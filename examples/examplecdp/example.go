@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/getsphericon/integrations"
+
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -20,8 +22,10 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		DisplayName:       "Example CDP",
 		IconUrl:           "https://github.githubassets.com/images/icons/emoji/unicode/1f4e1.png",
 		SetupInstructions: "Post a JSON delivery to this Event source URL. Set Authorization to Bearer followed by the Key.",
-		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EVENT_SOURCE},
-		SettingsVersion:   1,
+		DataSource: &v1.DataSourceDefinition{
+			ReceiveEvents: &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED},
+		},
+		SettingsVersion: 1,
 	}
 }
 
@@ -40,14 +44,35 @@ func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEvent
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{normalize(req.GetBody())}}, nil
+	return &v1.NormalizeEventSourceResponse{Results: normalizeDelivery(req.GetBody())}, nil
+}
+
+func normalizeDelivery(body []byte) []*v1.EventSourceResult {
+	var envelope *struct {
+		Records json.RawMessage `json:"records"`
+	}
+	if json.Unmarshal(body, &envelope) != nil || envelope == nil {
+		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, "Expected a JSON delivery object", true)}
+	}
+	if envelope.Records == nil {
+		return []*v1.EventSourceResult{normalize(body)}
+	}
+	var records []json.RawMessage
+	if err := json.Unmarshal(envelope.Records, &records); err != nil || len(records) == 0 || len(records) > integrations.MaxEventSourceOperations {
+		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, "Expected a nonempty records array within the batch limit", true)}
+	}
+	results := make([]*v1.EventSourceResult, 0, len(records))
+	for _, record := range records {
+		results = append(results, normalize(record))
+	}
+	return results
 }
 
 func normalize(body []byte) *v1.EventSourceResult {
 	result := &v1.EventSourceResult{}
 	var in *delivery
 	if json.Unmarshal(body, &in) != nil || in == nil {
-		return refuse(result, "Expected a JSON delivery object", true)
+		return refuse(result, "Expected a JSON delivery object", false)
 	}
 
 	result.MessageId = in.ID

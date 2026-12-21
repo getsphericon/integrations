@@ -2,7 +2,6 @@ package integrations
 
 import (
 	"context"
-	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
@@ -31,7 +30,7 @@ func (r *Registry) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEv
 	r.mu.RUnlock()
 	normalizer, ok := entry.provider.(EventSourceNormalizer)
 	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() ||
-		!slices.Contains(entry.manifest.GetCapabilities(), v1.Capability_CAPABILITY_EVENT_SOURCE) {
+		entry.manifest.GetDataSource().GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED {
 		return unsupportedEventSource(), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "NormalizeEventSource", req, normalizer.NormalizeEventSource)

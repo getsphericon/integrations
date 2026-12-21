@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -25,28 +26,31 @@ func TestShopifyCustomerPage(t *testing.T) {
 					t.Fatal(err)
 				}
 				if req.URL.Host != "sample-store.myshopify.com" || req.Header.Get("X-Shopify-Access-Token") != "fixture-access" ||
-					request.Variables["after"] != "previous-page" || strings.Contains(request.Query, "paymentMethods") {
+					request.Variables["after"] != "previous-page" || strings.Contains(request.Query, "paymentMethods") || !strings.Contains(request.Query, "marketingState marketingUpdatedAt") {
 					t.Fatal("unexpected customer request")
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
-					`{"data":{"customers":{"nodes":[{"id":"gid://shopify/Customer/42","firstName":"Ada","lastName":"Lovelace","defaultEmailAddress":{"emailAddress":"ada@example.com"},"defaultPhoneNumber":{"phoneNumber":"+12025550144"},"metafields":{"nodes":[{"namespace":"custom","key":"loyalty_tier","type":"single_line_text_field","value":"gold"},{"namespace":"custom","key":"api_token","type":"single_line_text_field","value":"sensitive"},{"namespace":"internal","key":"cart","type":"single_line_text_field","value":"technical"}]}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
+					`{"data":{"customers":{"nodes":[{"id":"gid://shopify/Customer/42","firstName":"Ada","lastName":"Lovelace","defaultEmailAddress":{"emailAddress":"ada@example.com","marketingState":"SUBSCRIBED","marketingUpdatedAt":"2026-05-01T10:00:00Z"},"defaultPhoneNumber":{"phoneNumber":"+12025550144"},"metafields":{"nodes":[{"namespace":"custom","key":"loyalty_tier","type":"single_line_text_field","value":"gold"},{"namespace":"custom","key":"api_token","type":"single_line_text_field","value":"sensitive"},{"namespace":"internal","key":"cart","type":"single_line_text_field","value":"technical"}]}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
 			})}
 			registry := integrations.NewRegistry()
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}
-			var executor integrations.CustomerReader = registry
+			var executor integrations.ImportStreamReader = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.CustomerReader)
+				executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
 			}
-			page, err := executor.ListCustomers(t.Context(), &v1.ListCustomersRequest{
-				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Account: "sample-store.myshopify.com",
-				AccessToken: "fixture-access", PageToken: "previous-page",
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
+				Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"}, Checkpoint: []byte("previous-page"),
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || page.GetNextPageToken() != "next-page" || len(page.GetCustomers()) != 1 {
+			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
 				t.Fatalf("expected a customer and continuation, issue=%v error=%v", page.GetIssue(), err)
 			}
-			customer := page.GetCustomers()[0]
+			customer := page.GetOperations()[0].GetCustomer()
+			if got := customer.GetEmailSubscription().GetRecordedAt().AsTime(); !got.Equal(time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)) {
+				t.Fatalf("expected the store’s subscription record, got %v", got)
+			}
 			if page.GetAccountKey() != "sample-store" || customer.GetExternalId() != "42" || customer.GetFirstName() != "Ada" || customer.GetLastName() != "Lovelace" ||
 				customer.GetEmail() != "ada@example.com" || customer.GetPhone() != "+12025550144" ||
 				len(customer.GetProperties()) != 1 || customer.GetProperties()["custom.loyalty_tier"].GetStringValue() != "gold" {

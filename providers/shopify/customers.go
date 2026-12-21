@@ -5,16 +5,18 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 var customerID = regexp.MustCompile(`^gid://shopify/Customer/([0-9]+)$`)
 
 const customerFields = `{
   id firstName lastName locale
-  defaultEmailAddress { emailAddress }
+  defaultEmailAddress { emailAddress marketingState marketingUpdatedAt }
   defaultPhoneNumber { phoneNumber }
   metafields(first: 10, namespace: "custom") {
     nodes { namespace key type value }
@@ -54,9 +56,12 @@ type metafields struct {
 
 type customer struct {
 	ID, FirstName, LastName, Locale string
-	DefaultEmailAddress             struct{ EmailAddress string }
-	DefaultPhoneNumber              struct{ PhoneNumber string }
-	Metafields                      metafields
+	DefaultEmailAddress             struct {
+		EmailAddress, MarketingState string
+		MarketingUpdatedAt           time.Time
+	}
+	DefaultPhoneNumber struct{ PhoneNumber string }
+	Metafields         metafields
 }
 
 type customerGraphQLData struct {
@@ -69,40 +74,64 @@ type customerGraphQLData struct {
 	}
 }
 
-func (a *Adapter) ListCustomers(ctx context.Context, req *v1.ListCustomersRequest) (*v1.ListCustomersResponse, error) {
-	page, issue, err := graphql[customerGraphQLData](ctx, a, req, customerQuery, map[string]any{"after": cursorValue(req.GetPageToken())})
+func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	switch req.GetStreamId() {
+	case "customers":
+		return a.readCustomerPage(ctx, req)
+	case "orders":
+		return a.readOrderPage(ctx, req)
+	default:
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+}
+
+func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery, map[string]any{"after": cursorValue(string(req.GetCheckpoint()))})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ListCustomersResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if page.Customers == nil {
 		return nil, errResponse
 	}
 	list := page.Customers
-	out := &v1.ListCustomersResponse{AccountKey: strings.TrimSuffix(req.GetAccount(), ".myshopify.com")}
+	out := &v1.ReadImportPageResponse{AccountKey: strings.TrimSuffix(req.GetOauth().GetAccount(), ".myshopify.com"), Complete: !list.PageInfo.HasNextPage}
 	if list.PageInfo.HasNextPage {
-		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
+		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == string(req.GetCheckpoint()) {
 			return nil, errResponse
 		}
-		out.NextPageToken = list.PageInfo.EndCursor
+		out.Checkpoint = []byte(list.PageInfo.EndCursor)
 	}
 	for _, row := range list.Nodes {
 		match := customerID.FindStringSubmatch(row.ID)
 		if match == nil {
 			return nil, errResponse
 		}
-		props, issue, err := a.customerProperties(ctx, req, row)
+		props, issue, err := a.customerProperties(ctx, req.GetOauth(), row)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return &v1.ListCustomersResponse{Issue: issue}, err
+			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
-		out.Customers = append(out.Customers, &v1.Customer{
+		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
 			ExternalId: match[1], Email: row.DefaultEmailAddress.EmailAddress, Phone: row.DefaultPhoneNumber.PhoneNumber,
 			FirstName: row.FirstName, LastName: row.LastName, Locale: row.Locale, Properties: props,
-		})
+			EmailSubscription: row.emailSubscription(),
+		}}})
 	}
 	return out, nil
 }
 
-func (a *Adapter) customerProperties(ctx context.Context, req *v1.ListCustomersRequest, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
+func (row customer) emailSubscription() *v1.EmailSubscription {
+	address := row.DefaultEmailAddress
+	if address.EmailAddress == "" || address.MarketingState != "SUBSCRIBED" {
+		return nil
+	}
+	evidence := &v1.EmailSubscription{}
+	if !address.MarketingUpdatedAt.IsZero() {
+		evidence.RecordedAt = timestamppb.New(address.MarketingUpdatedAt)
+	}
+	return evidence
+}
+
+func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
 	values := make(map[string]*structpb.Value)
 	fields := row.Metafields
 	var previous string

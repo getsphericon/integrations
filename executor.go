@@ -56,8 +56,11 @@ func NewRegistry() *Registry {
 func (r *Registry) Register(provider Provider) error {
 	manifest := provider.Manifest()
 	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" || manifest.GetSettingsVersion() == 0 ||
-		len(manifest.GetCapabilities()) == 0 {
+		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
 		return errors.New("invalid provider manifest")
+	}
+	if err := validateDataSource(provider, manifest); err != nil {
+		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
 	}
 	if !hookSetupPaired(provider) {
 		return errors.New("provider must declare hook setup exactly when it implements InspectHook and ConfigureHook")

@@ -1,0 +1,86 @@
+package integrations
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+// ImportStreamReader reads an account-bound page without modifying provider state.
+type ImportStreamReader interface {
+	ReadImportPage(context.Context, *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error)
+}
+
+const importReadTimeout = 30 * time.Second
+
+func (r *Registry) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, importReadTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validImportRequest(req) {
+		return unsupportedImport(), nil
+	}
+	r.mu.RLock()
+	entry := r.providers[req.GetProviderId()]
+	r.mu.RUnlock()
+	reader, ok := entry.provider.(ImportStreamReader)
+	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+		return unsupportedImport(), nil
+	}
+	if !slices.ContainsFunc(entry.manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) bool {
+		return stream.GetId() == req.GetStreamId() && slices.Contains(stream.GetSyncModes(), req.GetSyncMode())
+	}) {
+		return unsupportedImport(), nil
+	}
+	result, err := observeProviderCall(ctx, r, entry, "ReadImportPage", req, reader.ReadImportPage)
+	if err != nil {
+		return nil, safeOperationError(err)
+	}
+	if result == nil || proto.Size(result) > 2<<20 || len(result.GetCheckpoint()) > 8192 || len(result.GetOperations()) > 500 {
+		return nil, errExecutorOperation
+	}
+	return result, nil
+}
+
+func (r *remote) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, importReadTimeout)
+	defer cancel()
+	if !validImportRequest(req) {
+		return unsupportedImport(), nil
+	}
+	result, err := r.client.ReadImportPage(ctx, req)
+	if err != nil {
+		return nil, safeRPCError(err)
+	}
+	return result, nil
+}
+
+func (s *server) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	reader, ok := s.executor.(ImportStreamReader)
+	if !ok {
+		return unsupportedImport(), nil
+	}
+	result, err := reader.ReadImportPage(ctx, req)
+	if err != nil {
+		return nil, serverError(err)
+	}
+	return result, nil
+}
+
+func validImportRequest(req *v1.ReadImportPageRequest) bool {
+	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
+		req.GetStreamId() == "" || req.GetSyncMode() == "" || len(req.GetCheckpoint()) > 8192 || proto.Size(req) > 32<<10 {
+		return false
+	}
+	_, err := proto.Marshal(req)
+	return err == nil
+}
+
+func unsupportedImport() *v1.ReadImportPageResponse {
+	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+}

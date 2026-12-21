@@ -1,0 +1,45 @@
+package integrationstest_test
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+)
+
+func TestCustomerFeedResume(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(integrationstest.CustomerFeed{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, executor := range map[string]integrations.Executor{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := executor.(integrations.ImportStreamReader)
+			req := &v1.ReadImportPageRequest{
+				ProviderId: "fixture-customer-feed", SettingsVersion: 1, AccountId: "team-42",
+				Credentials: map[string]string{"team": "example-team", "apiKey": "fixture-key"},
+				StreamId:    "people", SyncMode: "backfill", Parameters: map[string]string{"group": "members"},
+			}
+			first, err := reader.ReadImportPage(t.Context(), req)
+			if err != nil || first.GetComplete() || !bytes.Equal(first.GetCheckpoint(), []byte{0, 0xff, 42}) ||
+				len(first.GetOperations()) != 1 || first.GetOperations()[0].GetCustomer().GetExternalId() != "person-1" {
+				t.Fatalf("first page: %v, %v", first, err)
+			}
+			req.Checkpoint = first.GetCheckpoint()
+			last, err := reader.ReadImportPage(t.Context(), req)
+			if err != nil || !last.GetComplete() || len(last.GetOperations()) != 1 ||
+				last.GetOperations()[0].GetCustomer().GetExternalId() != "person-2" {
+				t.Fatalf("resumed page: %v, %v", last, err)
+			}
+			req.SyncMode = "unsupported"
+			refused, err := reader.ReadImportPage(t.Context(), req)
+			if err != nil || refused.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+				t.Fatalf("undeclared mode: %v, %v", refused, err)
+			}
+		})
+	}
+}
