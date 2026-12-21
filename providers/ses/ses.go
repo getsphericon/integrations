@@ -213,6 +213,13 @@ func unconfirmed() *v1.SendEmailResponse {
 var throttles = retry.IsErrorThrottles(retry.DefaultThrottles)
 
 func classify(err error) *v1.SendEmailResponse {
+	// Account-level refusals have generated types; every other code stays a string match below.
+	if _, ok := errors.AsType[*types.AccountSuspendedException](err); ok {
+		return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION)
+	}
+	if _, ok := errors.AsType[*types.SendingPausedException](err); ok {
+		return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION)
+	}
 	api, isAPI := errors.AsType[smithy.APIError](err)
 	if isAPI {
 		text := strings.ToLower(api.ErrorMessage())
