@@ -39,6 +39,14 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 	if err := json.Unmarshal(req.GetBody(), &update); err != nil {
 		return reply, nil
 	}
+	// telego reads a missing or null update_id as 0; the update_id is the update's identity, which is
+	// never made up, so the update must carry one (a nonnegative integer).
+	var identity struct {
+		UpdateID *int `json:"update_id"`
+	}
+	if err := json.Unmarshal(req.GetBody(), &identity); err != nil || identity.UpdateID == nil || *identity.UpdateID < 0 {
+		return reply, nil
+	}
 	var facts []*v1.TelegramUpdate
 	for _, normalize := range []func(*telego.Update) (*v1.TelegramUpdate, bool){message, button, membership} {
 		if fact, ok := normalize(&update); ok {

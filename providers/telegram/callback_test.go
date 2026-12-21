@@ -60,8 +60,11 @@ func TestTelegramNormalizesUpdates(t *testing.T) {
 		{"update_id is a string", `{"update_id":"1"}`, malformed, nil},
 		// Behaviours that follow telego's typed decoding.
 		{"unknown member status", `{"update_id":3,"my_chat_member":{"date":1700000000,"chat":{"id":21,"type":"private"},"from":{"id":21},"old_chat_member":{"status":"member","user":{"id":9}},"new_chat_member":{"status":"surprise","user":{"id":9}}}}`, malformed, nil},
-		{"missing update_id reads as zero", `{"message":{"message_id":5,"date":1700000000,"chat":{"id":42,"type":"private"},"from":{"id":21},"text":"hi"}}`,
-			verified, &v1.TelegramUpdate{EventId: "0", Destination: "21", ChatId: "42", MessageId: "5", Text: "hi", UnixSeconds: ptr(1700000000)}},
+		// An update's identity is never made up: one without a valid update_id is malformed.
+		{"missing update_id", `{"message":{"message_id":5,"date":1700000000,"chat":{"id":42,"type":"private"},"from":{"id":21},"text":"hi"}}`, malformed, nil},
+		{"null update_id", `{"update_id":null,"poll":{}}`, malformed, nil},
+		{"negative update_id", `{"update_id":-1,"poll":{}}`, malformed, nil},
+		{"zero update_id", `{"update_id":0,"poll":{}}`, verified, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reply := verify(t, tc.body)
