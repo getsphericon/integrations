@@ -202,7 +202,8 @@ enum Capability {
   CAPABILITY_EMAIL_SEND = 4;
   reserved 5;
   reserved "CAPABILITY_COMMERCE_SYNC";
-  CAPABILITY_BUSINESS_EVENTS = 6;
+  reserved 6;
+  reserved "CAPABILITY_BUSINESS_EVENTS";
   reserved 7, 9, 10;
   CAPABILITY_WHATSAPP_SEND = 8;
   // Inspect, register and release callbacks on an account or sender.
@@ -989,6 +990,13 @@ message Customer {
   string locale = 6;
   // Provider-approved business properties only. Names are qualified by provider namespace.
   map<string, google.protobuf.Value> properties = 7;
+  // The store records active marketing consent for this exact email address.
+  EmailSubscription email_subscription = 8;
+}
+
+message EmailSubscription {
+  // When the store last recorded the consent, if known.
+  google.protobuf.Timestamp recorded_at = 1;
 }
 
 // Reconcile a topic subscription for this exact URL. Repeating the same

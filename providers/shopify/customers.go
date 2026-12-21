@@ -5,16 +5,18 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 var customerID = regexp.MustCompile(`^gid://shopify/Customer/([0-9]+)$`)
 
 const customerFields = `{
   id firstName lastName locale
-  defaultEmailAddress { emailAddress }
+  defaultEmailAddress { emailAddress marketingState marketingUpdatedAt }
   defaultPhoneNumber { phoneNumber }
   metafields(first: 10, namespace: "custom") {
     nodes { namespace key type value }
@@ -54,9 +56,12 @@ type metafields struct {
 
 type customer struct {
 	ID, FirstName, LastName, Locale string
-	DefaultEmailAddress             struct{ EmailAddress string }
-	DefaultPhoneNumber              struct{ PhoneNumber string }
-	Metafields                      metafields
+	DefaultEmailAddress             struct {
+		EmailAddress, MarketingState string
+		MarketingUpdatedAt           time.Time
+	}
+	DefaultPhoneNumber struct{ PhoneNumber string }
+	Metafields         metafields
 }
 
 type customerGraphQLData struct {
@@ -108,9 +113,22 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
 			ExternalId: match[1], Email: row.DefaultEmailAddress.EmailAddress, Phone: row.DefaultPhoneNumber.PhoneNumber,
 			FirstName: row.FirstName, LastName: row.LastName, Locale: row.Locale, Properties: props,
+			EmailSubscription: row.emailSubscription(),
 		}}})
 	}
 	return out, nil
+}
+
+func (row customer) emailSubscription() *v1.EmailSubscription {
+	address := row.DefaultEmailAddress
+	if address.EmailAddress == "" || address.MarketingState != "SUBSCRIBED" {
+		return nil
+	}
+	evidence := &v1.EmailSubscription{}
+	if !address.MarketingUpdatedAt.IsZero() {
+		evidence.RecordedAt = timestamppb.New(address.MarketingUpdatedAt)
+	}
+	return evidence
 }
 
 func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
