@@ -1,23 +1,18 @@
 package telegram
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"strconv"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/mymmrac/telego"
 	"google.golang.org/protobuf/proto"
 )
 
 const SecretHeader = "X-Telegram-Bot-Api-Secret-Token"
-
-var errMalformed = errors.New("malformed Telegram update")
 
 func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	reply := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
@@ -40,17 +35,13 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 	if req.GetMethod() != "POST" || len(req.GetBody()) > 1<<20 {
 		return reply, nil
 	}
-	update, err := parse(req.GetBody())
-	if err != nil {
-		return reply, nil
-	}
-	id, err := updateID(update)
-	if err != nil {
+	var update telego.Update
+	if err := json.Unmarshal(req.GetBody(), &update); err != nil {
 		return reply, nil
 	}
 	var facts []*v1.TelegramUpdate
-	for _, normalize := range []func(string, object) (*v1.TelegramUpdate, bool){message, button, membership} {
-		if fact, ok := normalize(id, update); ok {
+	for _, normalize := range []func(*telego.Update) (*v1.TelegramUpdate, bool){message, button, membership} {
+		if fact, ok := normalize(&update); ok {
 			facts = append(facts, fact)
 		}
 	}
@@ -61,134 +52,58 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 	return reply, nil
 }
 
-type object = map[string]any
-
-// parse reads the body as one JSON object; integers survive exactly.
-func parse(body []byte) (object, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("%w: body is not JSON: %w", errMalformed, err)
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("%w: body has data after the JSON value", errMalformed)
-	}
-	update, ok := v.(object)
-	if !ok {
-		return nil, fmt.Errorf("%w: telegram update is not an object", errMalformed)
-	}
-	return update, nil
-}
-
-// updateID is the update's identity, checked before any fact is made of it so that a missing id
-// never becomes a made-up one: a nonnegative integer.
-func updateID(update object) (string, error) {
-	number, ok := update["update_id"].(json.Number)
-	if !ok {
-		return "", fmt.Errorf("%w: telegram update_id is not an integer", errMalformed)
-	}
-	id, err := number.Int64()
-	if err != nil || id < 0 {
-		return "", fmt.Errorf("%w: telegram update_id is not a nonnegative integer", errMalformed)
-	}
-	return strconv.FormatInt(id, 10), nil
-}
-
 // message is a text a person wrote to the bot in a private chat. The Destination is the sender's
 // user id; the chat id is kept apart, since a private chat's id is not promised to equal it.
-func message(id string, update object) (*v1.TelegramUpdate, bool) {
-	m, ok := update["message"].(object)
-	if !ok || !private(m["chat"]) {
-		return nil, false
-	}
-	text, ok := m["text"].(string)
-	from := sender(m["from"])
-	if !ok || from == "" {
+func message(u *telego.Update) (*v1.TelegramUpdate, bool) {
+	m := u.Message
+	if m == nil || m.Chat.Type != telego.ChatTypePrivate || m.From == nil || m.From.ID == 0 || m.Text == "" {
 		return nil, false
 	}
 	return &v1.TelegramUpdate{
-		EventId: id, Destination: from, ChatId: idOf(chatOf(m)["id"]),
-		MessageId: idOf(m["message_id"]), Text: text, UnixSeconds: seconds(m["date"]),
+		EventId: strconv.Itoa(u.UpdateID), Destination: id(m.From.ID), ChatId: id(m.Chat.ID),
+		MessageId: strconv.Itoa(m.MessageID), Text: m.Text, UnixSeconds: seconds(m.Date),
 	}, true
 }
 
 // button is a press on a button under one of the bot's messages: the payload is the button's data,
 // the message id the one pressed on and the callback id the query to answer. It has no time of its
 // own (the message's date is when the pressed message was sent), so it is ordered by when it was
-// received (ADR 0154).
-func button(id string, update object) (*v1.TelegramUpdate, bool) {
-	q, ok := update["callback_query"].(object)
-	if !ok {
-		return nil, false
-	}
-	m, ok := q["message"].(object)
-	data, isText := q["data"].(string)
-	from, callback := sender(q["from"]), idOf(q["id"])
-	if !ok || !private(m["chat"]) || !isText || from == "" || callback == "" {
+// received (ADR 0154). The pressed message may be inaccessible to the bot; its chat and id remain.
+func button(u *telego.Update) (*v1.TelegramUpdate, bool) {
+	q := u.CallbackQuery
+	if q == nil || q.Message == nil || q.Message.GetChat().Type != telego.ChatTypePrivate ||
+		q.From.ID == 0 || q.ID == "" || q.Data == "" {
 		return nil, false
 	}
 	return &v1.TelegramUpdate{
-		EventId: id, Destination: from, ChatId: idOf(chatOf(m)["id"]),
-		MessageId: idOf(m["message_id"]), Payload: data, CallbackId: callback,
+		EventId: strconv.Itoa(u.UpdateID), Destination: id(q.From.ID), ChatId: id(q.Message.GetChat().ID),
+		MessageId: strconv.Itoa(q.Message.GetMessageID()), Payload: q.Data, CallbackId: q.ID,
 	}, true
 }
 
 // membership is the bot's status in a private chat changing: `member` means the person started or
 // unblocked the bot, `kicked` or `left` that they blocked it.
-func membership(id string, update object) (*v1.TelegramUpdate, bool) {
-	c, ok := update["my_chat_member"].(object)
-	if !ok || !private(c["chat"]) {
+func membership(u *telego.Update) (*v1.TelegramUpdate, bool) {
+	c := u.MyChatMember
+	if c == nil || c.Chat.Type != telego.ChatTypePrivate || c.From.ID == 0 || c.NewChatMember == nil {
 		return nil, false
 	}
-	from := sender(c["from"])
-	next, _ := c["new_chat_member"].(object)
-	status, _ := next["status"].(string)
-	if from == "" || (status != "member" && status != "kicked" && status != "left") {
+	status := c.NewChatMember.MemberStatus()
+	if status != telego.MemberStatusMember && status != telego.MemberStatusBanned && status != telego.MemberStatusLeft {
 		return nil, false
 	}
-	change := &v1.TelegramUpdate{EventId: id, Destination: from, Reachable: proto.Bool(status == "member"), UnixSeconds: seconds(c["date"])}
-	return change, true
+	return &v1.TelegramUpdate{
+		EventId: strconv.Itoa(u.UpdateID), Destination: id(c.From.ID),
+		Reachable: proto.Bool(status == telego.MemberStatusMember), UnixSeconds: seconds(c.Date),
+	}, true
 }
 
-func chatOf(m object) object {
-	chat, _ := m["chat"].(object)
-	return chat
-}
+func id(n int64) string { return strconv.FormatInt(n, 10) }
 
-func private(chat any) bool {
-	c, _ := chat.(object)
-	kind, _ := c["type"].(string)
-	return kind == "private"
-}
-
-// sender is the user id of a `from`, "" when it names none.
-func sender(from any) string {
-	f, _ := from.(object)
-	return idOf(f["id"])
-}
-
-// idOf is a provider id as the string it is kept as: Telegram sends numbers, and a string is taken
-// as it is. Anything else names no id.
-func idOf(v any) string {
-	switch v := v.(type) {
-	case json.Number:
-		return v.String()
-	case string:
-		return v
-	}
-	return ""
-}
-
-// seconds is a Unix time in seconds as a time, zero when the update has none.
-func seconds(v any) *int64 {
-	n, ok := v.(json.Number)
-	if !ok {
+// seconds is a Unix time in seconds, nil when the update has none.
+func seconds(n int64) *int64 {
+	if n <= 0 {
 		return nil
 	}
-	f, err := n.Float64()
-	if err != nil || f < 0 || f > 1<<40 {
-		return nil
-	}
-	return proto.Int64(int64(f))
+	return proto.Int64(n)
 }
