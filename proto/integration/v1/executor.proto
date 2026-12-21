@@ -22,7 +22,8 @@ service ExecutorService {
   rpc ConfigureHook(ConfigureHookRequest) returns (ConfigureHookResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
-  rpc Telegram(TelegramRequest) returns (TelegramResponse);
+  rpc SendTelegram(SendTelegramRequest) returns (SendTelegramResponse);
+  rpc AcknowledgeTelegram(AcknowledgeTelegramRequest) returns (AcknowledgeTelegramResponse);
   rpc NormalizeEventSource(NormalizeEventSourceRequest) returns (NormalizeEventSourceResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
@@ -573,41 +574,17 @@ enum DeliveryStatus {
   DELIVERY_STATUS_READ = 7;
 }
 
-message TelegramRequest {
-  reserved 1;
-  reserved "token";
-  // The Provider whose adapter performs the operation, and the credentials of its account.
-  string provider_id = 7;
-  map<string, string> credentials = 8;
-  oneof operation {
-    TelegramIdentify identify = 2;
-    TelegramWebhook register = 3;
-    TelegramRelease release = 4;
-    TelegramMessage send = 5;
-    TelegramAcknowledgement acknowledge = 6;
-  }
-}
-
-message TelegramIdentify {}
-
-message TelegramWebhook {
-  string url = 1;
-  string secret_token = 2;
-  bool drop_pending_updates = 3;
-}
-
-message TelegramRelease {
-  // Release only a webhook currently pointing at this URL.
-  string expected_url = 1;
-}
-
-message TelegramMessage {
-  string chat_id = 1;
-  string text = 2;
-  string image_url = 3;
-  repeated TelegramButton buttons = 4;
-  bool no_link_preview = 5;
-  string unsubscribe_button = 6;
+// SendTelegram sends one Telegram chat message. Unknown acceptance must not be replayed.
+message SendTelegramRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  string chat_id = 4;
+  string text = 5;
+  string image_url = 6;
+  repeated TelegramButton buttons = 7;
+  bool no_link_preview = 8;
+  string unsubscribe_button = 9;
 }
 
 message TelegramButton {
@@ -615,18 +592,27 @@ message TelegramButton {
   string url = 2;
 }
 
-message TelegramAcknowledgement {
-  string callback_id = 1;
+message SendTelegramResponse {
+  SendOutcome outcome = 1;
+  int64 message_id = 2;
+  int32 error_code = 3;
+  Diagnostic diagnostic = 4;
+  int32 retry_after_seconds = 5;
 }
 
-message TelegramResponse {
+// AcknowledgeTelegram answers an incoming Telegram button query.
+message AcknowledgeTelegramRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  string callback_id = 4;
+}
+
+message AcknowledgeTelegramResponse {
   SendOutcome outcome = 1;
-  int64 bot_id = 2;
-  string username = 3;
-  int64 message_id = 4;
-  int32 error_code = 5;
-  Diagnostic diagnostic = 6;
-  int32 retry_after_seconds = 7;
+  int32 error_code = 2;
+  Diagnostic diagnostic = 3;
+  int32 retry_after_seconds = 4;
 }
 
 message TelegramUpdate {
@@ -680,6 +666,8 @@ message CheckConnectionResponse {
   MailFromCheck mail_from = 9;
   // What the check found wrong with a sender's setting, never an upstream message.
   repeated CheckWarning warnings = 10;
+  // The Provider's stable, non-secret account identifier, when it reports one.
+  string account_id = 11;
 }
 
 // CheckWarning is a code from a closed set and the use schema property it concerns.
@@ -751,6 +739,8 @@ message FeatureCheck {
   CheckState availability = 2;
   CheckIssue issue = 3;
   HookState hook_state = 4;
+  // Account-derived values of read-only properties declared by this Capability's use schema.
+  map<string, string> use_settings = 5;
 }
 
 enum HookState {

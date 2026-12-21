@@ -83,7 +83,11 @@ func implementsCapability(provider integrations.Provider, capability v1.Capabili
 		_, ok := provider.(integrations.CallbackExecutor)
 		return ok
 	case v1.Capability_CAPABILITY_TELEGRAM_BOT:
-		_, ok := provider.(integrations.TelegramExecutor)
+		_, ok := provider.(interface {
+			integrations.TelegramExecutor
+			integrations.ConnectionChecker
+			integrations.CallbackExecutor
+		})
 		return ok
 	case v1.Capability_CAPABILITY_EMAIL_SEND:
 		_, ok := provider.(integrations.EmailExecutor)

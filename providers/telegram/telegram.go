@@ -2,7 +2,6 @@
 package telegram
 
 import (
-	"context"
 	_ "embed"
 	"errors"
 	"net"
@@ -73,75 +72,30 @@ func (a *Adapter) bot(token string) (*telego.Bot, error) {
 	return telego.NewBot(token, telego.WithAPIServer(a.apiURL), telego.WithHTTPClient(a.client), telego.WithDiscardLogger())
 }
 
-func (a *Adapter) Telegram(ctx context.Context, req *v1.TelegramRequest) (*v1.TelegramResponse, error) {
-	token := req.GetCredentials()["token"]
+type result struct {
+	outcome    v1.SendOutcome
+	code       int32
+	diagnostic v1.Diagnostic
+	retryAfter int32
+}
+
+func refused(code int32, diagnostic v1.Diagnostic) result {
+	return result{outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, code: code, diagnostic: diagnostic}
+}
+
+func unconfirmed() result {
+	return result{outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN}
+}
+
+func (a *Adapter) accountBot(token string) (*telego.Bot, bool) {
 	if !ValidToken(token) {
-		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
+		return nil, false
 	}
 	bot, err := a.bot(token)
-	if err != nil {
-		return refused(401, v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN), nil
-	}
-	out := &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
-	switch op := req.GetOperation().(type) {
-	case *v1.TelegramRequest_Identify:
-		var me *telego.BotFullInfo
-		me, err = bot.GetMe(ctx)
-		if err == nil {
-			if me == nil || me.ID <= 0 || me.Username == "" {
-				return unconfirmed(), nil
-			}
-			out.BotId, out.Username = me.ID, me.Username
-		}
-	case *v1.TelegramRequest_Register:
-		hook := op.Register
-		if hook.GetUrl() == "" {
-			return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_WEBHOOK), nil
-		}
-		err = bot.SetWebhook(ctx, &telego.SetWebhookParams{
-			URL: hook.GetUrl(), SecretToken: hook.GetSecretToken(),
-			AllowedUpdates:     []string{"message", "callback_query", "my_chat_member"},
-			DropPendingUpdates: hook.GetDropPendingUpdates(),
-		})
-	case *v1.TelegramRequest_Release:
-		if op.Release.GetExpectedUrl() == "" {
-			return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_WEBHOOK), nil
-		}
-		var hook *telego.WebhookInfo
-		hook, err = bot.GetWebhookInfo(ctx)
-		if err == nil {
-			if hook == nil {
-				return unconfirmed(), nil
-			}
-			if hook.URL == op.Release.GetExpectedUrl() {
-				err = bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{})
-			}
-		}
-	case *v1.TelegramRequest_Send:
-		return send(ctx, bot, op.Send), nil
-	case *v1.TelegramRequest_Acknowledge:
-		err = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: op.Acknowledge.GetCallbackId()})
-	default:
-		return refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST), nil
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return failure(err), nil
-	}
-	return out, nil
+	return bot, err == nil
 }
 
-func refused(code int32, diagnostic v1.Diagnostic) *v1.TelegramResponse {
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: code, Diagnostic: diagnostic}
-}
-
-func unconfirmed() *v1.TelegramResponse {
-	return &v1.TelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN}
-}
-
-func failure(err error) *v1.TelegramResponse {
+func failure(err error) result {
 	var operation *net.OpError
 	if errors.As(err, &operation) && operation.Op == "dial" {
 		return refused(0, v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED)
@@ -166,7 +120,7 @@ func failure(err error) *v1.TelegramResponse {
 	}
 	out := refused(int32(api.ErrorCode), diagnostic)
 	if api.Parameters != nil && api.Parameters.RetryAfter > 0 && api.Parameters.RetryAfter <= 1<<31-1 {
-		out.RetryAfterSeconds = int32(api.Parameters.RetryAfter)
+		out.retryAfter = int32(api.Parameters.RetryAfter)
 	}
 	return out
 }

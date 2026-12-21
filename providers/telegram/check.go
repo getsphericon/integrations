@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/mymmrac/telego"
 )
 
 // CheckConnection verifies that the configured token belongs to its bot.
@@ -14,40 +15,49 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return &v1.CheckConnectionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
 	token := req.GetCredentials()["token"]
-	botID, _, _ := strings.Cut(token, ":")
-	bot, err := a.Telegram(ctx, &v1.TelegramRequest{
-		ProviderId: ID, Credentials: req.GetCredentials(), Operation: &v1.TelegramRequest_Identify{Identify: &v1.TelegramIdentify{}},
-	})
+	bot, ok := a.accountBot(token)
+	if !ok {
+		return invalidCredentials(), nil
+	}
+	me, err := bot.GetMe(ctx)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out := failure(err)
+		if out.code == 401 || out.code == 403 {
+			return invalidCredentials(), nil
+		}
 	}
-	if bot.GetErrorCode() == 401 || bot.GetErrorCode() == 403 ||
-		(bot.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_ACCEPTED && strconv.FormatInt(bot.GetBotId(), 10) != botID) {
-		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		}, nil
-	}
-	if bot.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+	if err != nil || me == nil || me.ID <= 0 || me.Username == "" {
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
 		}, nil
 	}
+	id := strconv.FormatInt(me.ID, 10)
+	tokenID, _, _ := strings.Cut(token, ":")
+	if id != tokenID {
+		return invalidCredentials(), nil
+	}
 	return &v1.CheckConnectionResponse{
-		Access: v1.CheckState_CHECK_STATE_AVAILABLE,
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: id,
 		Features: []*v1.FeatureCheck{{
 			Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Availability: v1.CheckState_CHECK_STATE_AVAILABLE,
-			HookState: a.checkWebhook(ctx, token, req.GetExpectedHookUrl()),
+			HookState:   checkWebhook(ctx, bot, req.GetExpectedHookUrl()),
+			UseSettings: map[string]string{"username": me.Username},
 		}},
 	}, nil
 }
 
-// A failed webhook read does not revoke the access getMe just confirmed.
-func (a *Adapter) checkWebhook(ctx context.Context, token, expected string) v1.HookState {
-	if expected == "" {
-		return v1.HookState_HOOK_STATE_UNSPECIFIED
+func invalidCredentials() *v1.CheckConnectionResponse {
+	return &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
 	}
-	bot, err := a.bot(token)
-	if err != nil {
+}
+
+// A failed webhook read does not revoke the access getMe just confirmed.
+func checkWebhook(ctx context.Context, bot *telego.Bot, expected string) v1.HookState {
+	if expected == "" {
 		return v1.HookState_HOOK_STATE_UNSPECIFIED
 	}
 	hook, err := bot.GetWebhookInfo(ctx)
