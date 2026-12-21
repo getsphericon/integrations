@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	mailaddr "net/mail"
 	"net/textproto"
 	"slices"
 	"strconv"
@@ -88,11 +89,12 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	}
 	defer closeConn()
 
-	if err := conn.Mail(req.GetEnvelopeFrom()); err != nil {
+	// The executor carries bare addresses. The SMTP client writes paths verbatim.
+	if err := conn.Mail((&mailaddr.Address{Address: req.GetEnvelopeFrom()}).String()); err != nil {
 		return classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION), nil
 	}
 	for _, recipient := range req.GetEnvelopeTo() {
-		if err := conn.Rcpt(recipient); err != nil {
+		if err := conn.Rcpt((&mailaddr.Address{Address: recipient}).String()); err != nil {
 			return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 		}
 	}
