@@ -109,6 +109,20 @@ message EventReception {
   repeated string request_headers = 3;
   // This direct receiver can return a reference that needs an account-bound read.
   bool notification_references = 4;
+  // Native forms whose providers report each person's own answer.
+  repeated ConsentForm consent_forms = 5;
+}
+
+message ConsentForm {
+  string id = 1;
+  string display_name = 2;
+  repeated ConsentQuestion questions = 3;
+}
+
+message ConsentQuestion {
+  string id = 1;
+  string wording = 2;
+  bool required = 3;
 }
 
 message SubscriptionTopic {
@@ -1065,6 +1079,22 @@ message EventSourceTrack {
   string action = 1;
   // An optional JSON object as bytes, preserving number precision.
   bytes properties_json = 2;
+  // Only a native direct adapter may supply evidence for this person's email.
+  ConsentSubmission consent_submission = 3;
+}
+
+message ConsentSubmission {
+  string form_id = 1;
+  repeated ConsentAnswer answers = 2;
+}
+
+message ConsentAnswer {
+  string question_id = 1;
+  bool ticked = 2;
+  // The question as presented to the person at the time of answering.
+  string wording = 3;
+  bool required = 4;
+  string brand = 5;
 }
 
 message EventSourceIdentify {

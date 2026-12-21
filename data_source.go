@@ -33,6 +33,12 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		default:
 			return errors.New("invalid event reception mode")
 		}
+		if len(reception.GetConsentForms()) != 0 && reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {
+			return errors.New("consent forms require direct event reception")
+		}
+		if err := validateConsentForms(reception.GetConsentForms()); err != nil {
+			return err
+		}
 		if reception.GetNotificationReferences() {
 			if _, ok := provider.(NotificationResolver); !ok || !usesDataSourceAccount(manifest) ||
 				reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {
@@ -100,4 +106,20 @@ func usesDataSourceAccount(manifest *v1.ProviderManifest) bool {
 	connected := definition.GetReceiveEvents().GetMode() == v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT ||
 		len(definition.GetSubscriptionTopics()) != 0 || len(definition.GetImportStreams()) != 0
 	return connected && (manifest.GetOauth() != nil || manifest.GetAccountSchemaJson() != "")
+}
+
+func validateConsentForms(forms []*v1.ConsentForm) error {
+	seen := make(map[string]struct{})
+	for _, form := range forms {
+		if !validSourceResource(seen, form.GetId(), form.GetDisplayName()) || len(form.GetQuestions()) == 0 {
+			return errors.New("invalid or repeated consent form")
+		}
+		questions := make(map[string]struct{})
+		for _, question := range form.GetQuestions() {
+			if !validSourceResource(questions, question.GetId(), question.GetWording()) {
+				return errors.New("invalid or repeated consent question")
+			}
+		}
+	}
+	return nil
 }
