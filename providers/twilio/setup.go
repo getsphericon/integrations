@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/hookownership"
 )
 
 var numberSID = regexp.MustCompile(`^PN[0-9a-fA-F]{32}$`)
@@ -17,25 +18,12 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 	if current.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ConfigureHookResponse{Issue: current.GetIssue(), ErrorCode: current.GetErrorCode()}, nil
 	}
-	if current.GetHeldElsewhere() {
-		return &v1.ConfigureHookResponse{HeldElsewhere: true}, nil
+	if result := hookownership.WithoutWrite(req, current.GetUrl(), current.GetHeldElsewhere()); result != nil {
+		return result, nil
 	}
 	hook := req.GetUrl()
-	switch req.GetAction() {
-	case v1.HookAction_HOOK_ACTION_REGISTER:
-		if current.GetUrl() == hook {
-			return &v1.ConfigureHookResponse{Registered: true}, nil
-		}
-		if current.GetUrl() != "" && current.GetUrl() != req.GetPreviousUrl() {
-			return &v1.ConfigureHookResponse{HeldElsewhere: true}, nil
-		}
-	case v1.HookAction_HOOK_ACTION_RELEASE:
-		if current.GetUrl() != hook {
-			return &v1.ConfigureHookResponse{HeldElsewhere: current.GetUrl() != ""}, nil
-		}
+	if req.GetAction() == v1.HookAction_HOOK_ACTION_RELEASE {
 		hook = ""
-	default:
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
 	data := url.Values{"SmsUrl": {hook}, "SmsMethod": {http.MethodPost}}
 	if kind == SenderService {

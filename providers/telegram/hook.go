@@ -4,6 +4,7 @@ import (
 	"context"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/hookownership"
 	"github.com/mymmrac/telego"
 )
 
@@ -26,34 +27,23 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 	if hook == nil {
 		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
 	}
-	switch req.GetAction() {
-	case v1.HookAction_HOOK_ACTION_REGISTER:
-		if hook.URL == req.GetUrl() {
-			return &v1.ConfigureHookResponse{Registered: true}, nil
-		}
-		if hook.URL != "" && hook.URL != req.GetPreviousUrl() {
-			return &v1.ConfigureHookResponse{HeldElsewhere: true}, nil
-		}
-		err := bot.SetWebhook(ctx, &telego.SetWebhookParams{
-			URL: req.GetUrl(), SecretToken: req.GetSecret(),
-			AllowedUpdates:     []string{"message", "callback_query", "my_chat_member"},
-			DropPendingUpdates: req.GetDiscardPending(),
-		})
-		if err != nil {
-			return hookFailure(ctx, err)
-		}
-		return &v1.ConfigureHookResponse{Registered: true}, nil
-	case v1.HookAction_HOOK_ACTION_RELEASE:
-		if hook.URL != req.GetUrl() {
-			return &v1.ConfigureHookResponse{HeldElsewhere: hook.URL != ""}, nil
-		}
+	if result := hookownership.WithoutWrite(req, hook.URL, false); result != nil {
+		return result, nil
+	}
+	if req.GetAction() == v1.HookAction_HOOK_ACTION_RELEASE {
 		if err := bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{}); err != nil {
 			return hookFailure(ctx, err)
 		}
 		return &v1.ConfigureHookResponse{}, nil
-	default:
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
+	if err := bot.SetWebhook(ctx, &telego.SetWebhookParams{
+		URL: req.GetUrl(), SecretToken: req.GetSecret(),
+		AllowedUpdates:     []string{"message", "callback_query", "my_chat_member"},
+		DropPendingUpdates: req.GetDiscardPending(),
+	}); err != nil {
+		return hookFailure(ctx, err)
+	}
+	return &v1.ConfigureHookResponse{Registered: true}, nil
 }
 
 func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
