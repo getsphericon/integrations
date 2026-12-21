@@ -40,8 +40,15 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		if !validSourceResource(topics, topic.GetId(), topic.GetDisplayName()) {
 			return errors.New("invalid or repeated subscription topic")
 		}
-		if _, ok := provider.(OrderSubscriber); !ok {
-			return errors.New("missing operation for subscription management")
+		if _, ok := provider.(TopicSubscriber); !ok {
+			// The existing order-only operation stays available during migration.
+			if _, legacy := provider.(OrderSubscriber); !legacy || topic.GetId() != "orders" {
+				return errors.New("missing operation for subscription management")
+			}
+		}
+		if definition.GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT ||
+			!usesDataSourceAccount(manifest) {
+			return errors.New("subscription management requires a direct account source")
 		}
 	}
 
