@@ -49,7 +49,8 @@ message ProviderManifest {
   // Unknown advertised capabilities can be hidden. Unknown required capabilities block setup.
   repeated Capability required_capabilities = 8;
   string description = 9;
-  // JSON Schema documents for app-owned setup controls.
+  // JSON Schema for app-owned account setup. An OAuth schema with multiple settings names its
+  // single required non-secret account identifier via x-identity, with other settings kept sealed.
   string account_schema_json = 10;
   // Keys are Capability enum names.
   map<string, string> use_schemas_json = 11;
@@ -665,6 +666,8 @@ message CheckConnectionRequest {
 message OAuthConnection {
   string account = 1;
   string access_token = 2;
+  // Provider-declared settings supplied when the account authorized.
+  map<string, string> settings = 3;
 }
 
 message CheckConnectionResponse {
@@ -681,8 +684,18 @@ message CheckConnectionResponse {
   MailFromCheck mail_from = 9;
   // What the check found wrong with a sender's setting, never an upstream message.
   repeated CheckWarning warnings = 10;
-  // The Provider's stable, non-secret account identifier, when it reports one.
+  // The Provider's stable, non-secret account identifier. Credential-based Data sources supply
+  // it on a successful account check so rotating credentials preserves the same origin.
   string account_id = 11;
+  // Restrictions are scoped to declared resource IDs. A resource missing here inherits access.
+  repeated ResourceAccess import_streams = 12;
+  repeated ResourceAccess subscription_topics = 13;
+}
+
+message ResourceAccess {
+  string id = 1;
+  CheckState availability = 2;
+  CheckIssue issue = 3;
 }
 
 // CheckWarning is a code from a closed set and the use schema property it concerns.
@@ -819,6 +832,8 @@ message OAuthRequest {
     OAuthRefresh refresh = 8;
     OAuthRevoke revoke = 9;
   }
+  // Settings other than the account identifier, declared by the Provider's account schema.
+  map<string, string> settings = 10;
 }
 
 message OAuthBegin {

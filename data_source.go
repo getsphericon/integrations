@@ -8,7 +8,18 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-func validateDataSource(provider Provider, definition *v1.DataSourceDefinition) error {
+func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error {
+	definition := manifest.GetDataSource()
+	if manifest.GetOauth() != nil {
+		if _, ok := provider.(OAuthExecutor); !ok {
+			return errors.New("missing operation for OAuth authorization")
+		}
+	}
+	if usesDataSourceAccount(manifest) {
+		if _, ok := provider.(ConnectionChecker); !ok {
+			return errors.New("missing operation for Data source account verification")
+		}
+	}
 	if reception := definition.GetReceiveEvents(); reception != nil {
 		switch reception.GetMode() {
 		case v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED:
@@ -71,4 +82,11 @@ func validSourceResource(seen map[string]struct{}, id, name string) bool {
 	}
 	seen[id] = struct{}{}
 	return true
+}
+
+func usesDataSourceAccount(manifest *v1.ProviderManifest) bool {
+	definition := manifest.GetDataSource()
+	connected := definition.GetReceiveEvents().GetMode() == v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT ||
+		len(definition.GetSubscriptionTopics()) != 0 || len(definition.GetImportStreams()) != 0
+	return connected && (manifest.GetOauth() != nil || manifest.GetAccountSchemaJson() != "")
 }

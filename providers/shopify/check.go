@@ -42,5 +42,20 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		scopes = append(scopes, scope.Handle)
 	}
 	slices.Sort(scopes)
-	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, GrantedScopes: slices.Compact(scopes)}, nil
+	return &v1.CheckConnectionResponse{
+		Access:        v1.CheckState_CHECK_STATE_AVAILABLE,
+		GrantedScopes: slices.Compact(scopes),
+		ImportStreams: []*v1.ResourceAccess{
+			scopeAccess(scopes, "customers", "read_customers"),
+			scopeAccess(scopes, "orders", "read_orders"),
+		},
+		SubscriptionTopics: []*v1.ResourceAccess{scopeAccess(scopes, "orders", "read_orders")},
+	}, nil
+}
+
+func scopeAccess(scopes []string, id, scope string) *v1.ResourceAccess {
+	if !slices.Contains(scopes, scope) {
+		return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}
+	}
+	return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
 }

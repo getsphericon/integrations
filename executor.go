@@ -59,7 +59,7 @@ func (r *Registry) Register(provider Provider) error {
 		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
 		return errors.New("invalid provider manifest")
 	}
-	if err := validateDataSource(provider, manifest.GetDataSource()); err != nil {
+	if err := validateDataSource(provider, manifest); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
 	}
 	if !hookSetupPaired(provider) {
