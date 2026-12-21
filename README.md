@@ -112,16 +112,16 @@ the headers needed for verification in `x-callback-headers`. Return the optional
 in `Orders.delivery_id` after verifying the callback. Callers still compare the order facts since
 a delivery identifier can come from an unsigned header.
 
-`CAPABILITY_SMS_CALLBACK_SETUP` says that the adapter both writes and reads a sender's callback:
-`ConfigureSMSCallback` registers the caller's callback URL for a sender at the provider, and
-`ReadSMSCallback` changes nothing and answers where the callbacks point (`url`, empty when none) and
-whether something `ConfigureSMSCallback` does not set holds the sender's route (`held_elsewhere`).
-A response that carries an issue after the provider refused the call also carries the provider's numeric
-`error_code`, when it gave one, never its response text.
-The caller keeps the verdict. The registry refuses an adapter that declares the capability without
-implementing both methods, or implements them without declaring it. An adapter without it answers
-`UNSUPPORTED`, and the operator sets the URL by hand, as after a response that is not registered.
-`UNSUPPORTED` from an adapter that declares it, on either RPC, means this sender has no callback to set.
+`CAPABILITY_HOOK_SETUP` advertises hook inspection, registration, and release for an account or
+sender. `InspectHook` reads the configured URL and reports whether a separate configuration holds
+the route. Treat a foreign URL as sensitive and show only its ownership. `ConfigureHook` checks
+ownership again before it sets or clears a URL. Registering an already-matching URL keeps it. To
+rotate an address, supply the old address as `previous_url`. Release clears only the expected
+address. Inspect again after an interrupted write before offering a retry.
+
+The registry requires both operations from each adapter advertising the capability. An adapter
+without it leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
+or sender that has no callback to set. Refusals can include the provider's numeric `error_code`.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
@@ -186,9 +186,9 @@ so serve callbacks over HTTPS and keep their signature headers out of logs.
 Supply the Account SID and Auth Token for callback verification. An optional API key pair
 can authorize API calls. List numbers or Messaging Services before choosing a sender.
 For reply-capable senders, claim the resource before changing the webhook. The manifest
-advertises `CAPABILITY_SMS_CALLBACK_SETUP`: `ConfigureSMSCallback` points a number's incoming
+advertises `CAPABILITY_HOOK_SETUP`: `ConfigureHook` points a number's incoming
 webhook, or a Messaging Service's incoming webhook and status callback, at the caller's URL, and
-`ReadSMSCallback` reads the number's `SmsUrl` or the service's `InboundRequestUrl`, held when an
+`InspectHook` reads the number's `SmsUrl` or the service's `InboundRequestUrl`, held when an
 application, a Messaging Service, a fallback URL or a method other than POST answers a number, or
 when a service's numbers take inbound. An alphanumeric sender has no callback and answers
 `UNSUPPORTED` to both. Forward the

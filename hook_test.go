@@ -26,6 +26,10 @@ func (p *hookProvider) ConfigureHook(_ context.Context, req *v1.ConfigureHookReq
 	return &v1.ConfigureHookResponse{Registered: req.GetAction() == v1.HookAction_HOOK_ACTION_REGISTER}, nil
 }
 
+func (*hookProvider) InspectHook(context.Context, *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
+	return &v1.InspectHookResponse{}, nil
+}
+
 // undeclaredHookProvider implements ConfigureHook without declaring the capability.
 type undeclaredHookProvider struct{ hookProvider }
 
@@ -68,39 +72,6 @@ func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
 			reply, err = hook.ConfigureHook(t.Context(), request)
 			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
 				t.Fatalf("want a URL that is not http(s) refused as unsupported, got %v, %v", reply, err)
-			}
-		})
-	}
-}
-
-func TestConfigureHookRegistersAnSMSCallbackThroughItsCallbackSetup(t *testing.T) {
-	var calls atomic.Int32
-	registry := integrations.NewRegistry()
-	if err := registry.Register(callbackSetupProvider{id: "sms", calls: &calls, capabilities: []v1.Capability{
-		v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_SMS_CALLBACK_SETUP,
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.Register(silentProvider{}); err != nil {
-		t.Fatal(err)
-	}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
-		t.Run(mode, func(t *testing.T) {
-			hook := executor.(integrations.HookConfigurer)
-			request := func(id string, action v1.HookAction) *v1.ConfigureHookRequest {
-				return &v1.ConfigureHookRequest{ProviderId: id, SettingsVersion: 1, Action: action, Url: "https://example.com/hooks/abc"}
-			}
-			reply, err := hook.ConfigureHook(t.Context(), request("sms", v1.HookAction_HOOK_ACTION_REGISTER))
-			if err != nil || !reply.GetRegistered() {
-				t.Fatalf("want an SMS callback registered through the hook operation, got %v, %v", reply, err)
-			}
-			reply, err = hook.ConfigureHook(t.Context(), request("sms", v1.HookAction_HOOK_ACTION_RELEASE))
-			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
-				t.Fatalf("want a release unsupported where the provider only sets callbacks, got %v, %v", reply, err)
-			}
-			reply, err = hook.ConfigureHook(t.Context(), request("silent", v1.HookAction_HOOK_ACTION_REGISTER))
-			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
-				t.Fatalf("want a provider with no hook unsupported, got %v, %v", reply, err)
 			}
 		})
 	}

@@ -28,8 +28,7 @@ const (
 	ExecutorV2Service_ListOrders_FullMethodName           = "/integration.v1.ExecutorV2Service/ListOrders"
 	ExecutorV2Service_OrderSubscription_FullMethodName    = "/integration.v1.ExecutorV2Service/OrderSubscription"
 	ExecutorV2Service_SendEmail_FullMethodName            = "/integration.v1.ExecutorV2Service/SendEmail"
-	ExecutorV2Service_ConfigureSMSCallback_FullMethodName = "/integration.v1.ExecutorV2Service/ConfigureSMSCallback"
-	ExecutorV2Service_ReadSMSCallback_FullMethodName      = "/integration.v1.ExecutorV2Service/ReadSMSCallback"
+	ExecutorV2Service_InspectHook_FullMethodName          = "/integration.v1.ExecutorV2Service/InspectHook"
 	ExecutorV2Service_ConfigureHook_FullMethodName        = "/integration.v1.ExecutorV2Service/ConfigureHook"
 	ExecutorV2Service_SendSMS_FullMethodName              = "/integration.v1.ExecutorV2Service/SendSMS"
 	ExecutorV2Service_SendWhatsApp_FullMethodName         = "/integration.v1.ExecutorV2Service/SendWhatsApp"
@@ -54,8 +53,7 @@ type ExecutorV2ServiceClient interface {
 	ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error)
 	OrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
-	ConfigureSMSCallback(ctx context.Context, in *ConfigureSMSCallbackRequest, opts ...grpc.CallOption) (*ConfigureSMSCallbackResponse, error)
-	ReadSMSCallback(ctx context.Context, in *ReadSMSCallbackRequest, opts ...grpc.CallOption) (*ReadSMSCallbackResponse, error)
+	InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error)
 	ConfigureHook(ctx context.Context, in *ConfigureHookRequest, opts ...grpc.CallOption) (*ConfigureHookResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	SendWhatsApp(ctx context.Context, in *SendWhatsAppRequest, opts ...grpc.CallOption) (*SendWhatsAppResponse, error)
@@ -163,20 +161,10 @@ func (c *executorV2ServiceClient) SendEmail(ctx context.Context, in *SendEmailRe
 	return out, nil
 }
 
-func (c *executorV2ServiceClient) ConfigureSMSCallback(ctx context.Context, in *ConfigureSMSCallbackRequest, opts ...grpc.CallOption) (*ConfigureSMSCallbackResponse, error) {
+func (c *executorV2ServiceClient) InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ConfigureSMSCallbackResponse)
-	err := c.cc.Invoke(ctx, ExecutorV2Service_ConfigureSMSCallback_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *executorV2ServiceClient) ReadSMSCallback(ctx context.Context, in *ReadSMSCallbackRequest, opts ...grpc.CallOption) (*ReadSMSCallbackResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ReadSMSCallbackResponse)
-	err := c.cc.Invoke(ctx, ExecutorV2Service_ReadSMSCallback_FullMethodName, in, out, cOpts...)
+	out := new(InspectHookResponse)
+	err := c.cc.Invoke(ctx, ExecutorV2Service_InspectHook_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -268,8 +256,7 @@ type ExecutorV2ServiceServer interface {
 	ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error)
 	OrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
-	ConfigureSMSCallback(context.Context, *ConfigureSMSCallbackRequest) (*ConfigureSMSCallbackResponse, error)
-	ReadSMSCallback(context.Context, *ReadSMSCallbackRequest) (*ReadSMSCallbackResponse, error)
+	InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error)
 	ConfigureHook(context.Context, *ConfigureHookRequest) (*ConfigureHookResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error)
@@ -314,11 +301,8 @@ func (UnimplementedExecutorV2ServiceServer) OrderSubscription(context.Context, *
 func (UnimplementedExecutorV2ServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendEmail not implemented")
 }
-func (UnimplementedExecutorV2ServiceServer) ConfigureSMSCallback(context.Context, *ConfigureSMSCallbackRequest) (*ConfigureSMSCallbackResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ConfigureSMSCallback not implemented")
-}
-func (UnimplementedExecutorV2ServiceServer) ReadSMSCallback(context.Context, *ReadSMSCallbackRequest) (*ReadSMSCallbackResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ReadSMSCallback not implemented")
+func (UnimplementedExecutorV2ServiceServer) InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InspectHook not implemented")
 }
 func (UnimplementedExecutorV2ServiceServer) ConfigureHook(context.Context, *ConfigureHookRequest) (*ConfigureHookResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConfigureHook not implemented")
@@ -524,38 +508,20 @@ func _ExecutorV2Service_SendEmail_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV2Service_ConfigureSMSCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ConfigureSMSCallbackRequest)
+func _ExecutorV2Service_InspectHook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InspectHookRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV2ServiceServer).ConfigureSMSCallback(ctx, in)
+		return srv.(ExecutorV2ServiceServer).InspectHook(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV2Service_ConfigureSMSCallback_FullMethodName,
+		FullMethod: ExecutorV2Service_InspectHook_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV2ServiceServer).ConfigureSMSCallback(ctx, req.(*ConfigureSMSCallbackRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _ExecutorV2Service_ReadSMSCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ReadSMSCallbackRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ExecutorV2ServiceServer).ReadSMSCallback(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ExecutorV2Service_ReadSMSCallback_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV2ServiceServer).ReadSMSCallback(ctx, req.(*ReadSMSCallbackRequest))
+		return srv.(ExecutorV2ServiceServer).InspectHook(ctx, req.(*InspectHookRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -730,12 +696,8 @@ var ExecutorV2Service_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutorV2Service_SendEmail_Handler,
 		},
 		{
-			MethodName: "ConfigureSMSCallback",
-			Handler:    _ExecutorV2Service_ConfigureSMSCallback_Handler,
-		},
-		{
-			MethodName: "ReadSMSCallback",
-			Handler:    _ExecutorV2Service_ReadSMSCallback_Handler,
+			MethodName: "InspectHook",
+			Handler:    _ExecutorV2Service_InspectHook_Handler,
 		},
 		{
 			MethodName: "ConfigureHook",

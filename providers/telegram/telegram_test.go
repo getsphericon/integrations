@@ -183,7 +183,11 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 					set, secret, dropped = true, string(body), r.URL.Query().Get("drop_pending_updates")
 					_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
 				case "/bot" + token + "/getWebhookInfo":
-					_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"` + hookURL + `"}}`))
+					var current string
+					if set {
+						current = hookURL
+					}
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"` + current + `"}}`))
 				case "/bot" + token + "/deleteWebhook":
 					deleted = true
 					_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
@@ -220,6 +224,33 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 				t.Fatalf("release answered %v, %v (deleted %v)", reply, err, deleted)
 			}
 		})
+	}
+}
+
+func TestTelegramCannotTakeAForeignHook(t *testing.T) {
+	const token = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bot"+token+"/getWebhookInfo" {
+			t.Errorf("unexpected write to %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"https://other.example/hook"}}`))
+	}))
+	defer fixture.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		reply, err := executor.(integrations.HookConfigurer).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+			ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
+			Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
+		})
+		if err != nil || reply.GetRegistered() || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			t.Fatalf("want the foreign route left alone, got %v, %v", reply, err)
+		}
 	}
 }
 
