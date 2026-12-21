@@ -16,6 +16,7 @@ service ExecutorV3Service {
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ReadImportPage(ReadImportPageRequest) returns (ReadImportPageResponse);
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
+  rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
   rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
@@ -925,6 +926,25 @@ message Customer {
   string locale = 6;
   // Provider-approved business properties only. Names are qualified by provider namespace.
   map<string, google.protobuf.Value> properties = 7;
+}
+
+// Reconcile a topic subscription for this exact URL. Repeating the same
+// settings or removing a missing subscription succeeds without duplication.
+message TopicSubscriptionRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account_id = 3;
+  string topic_id = 4;
+  string url = 5;
+  bool active = 6;
+  map<string, string> parameters = 7;
+  map<string, string> credentials = 8;
+  OAuthConnection oauth = 9;
+  map<string, string> verification_settings = 10;
+}
+
+message TopicSubscriptionResponse {
+  CheckIssue issue = 1;
 }
 
 // Set the subscription for paid orders at precisely this callback URL.

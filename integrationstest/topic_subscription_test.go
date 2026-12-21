@@ -1,0 +1,45 @@
+package integrationstest_test
+
+import (
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+)
+
+func TestSupportDeskTopicSubscription(t *testing.T) {
+	provider := &integrationstest.ManagedSupportDesk{}
+	registry := integrations.NewRegistry()
+	if err := registry.Register(provider); err != nil {
+		t.Fatal(err)
+	}
+	for name, executor := range map[string]integrations.Executor{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
+	} {
+		t.Run(name, func(t *testing.T) {
+			subscriber := executor.(integrations.TopicSubscriber)
+			req := &v1.TopicSubscriptionRequest{
+				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1,
+				AccountId: "desk-42", Credentials: map[string]string{"apiKey": "desk-key"},
+				TopicId: "ticket.closed", Url: "https://example.com/callback", Active: true,
+				Parameters:           map[string]string{"queue": "general"},
+				VerificationSettings: map[string]string{"secret": "desk-secret"},
+			}
+			res, err := subscriber.SetTopicSubscription(t.Context(), req)
+			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+				t.Fatalf("unknown topic: %v, %v", res, err)
+			}
+			req.TopicId = "ticket-closed"
+			res, err = subscriber.SetTopicSubscription(t.Context(), req)
+			if err != nil || res == nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				t.Fatalf("register topic: %v, %v", res, err)
+			}
+			req.Active = false
+			res, err = subscriber.SetTopicSubscription(t.Context(), req)
+			if err != nil || res == nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				t.Fatalf("remove topic: %v, %v", res, err)
+			}
+		})
+	}
+}
