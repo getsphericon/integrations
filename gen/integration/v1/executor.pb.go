@@ -78,6 +78,7 @@ const (
 	ImportReader_IMPORT_READER_UNSPECIFIED ImportReader = 0
 	ImportReader_IMPORT_READER_CUSTOMERS   ImportReader = 1
 	ImportReader_IMPORT_READER_ORDERS      ImportReader = 2
+	ImportReader_IMPORT_READER_EVENTS      ImportReader = 3
 )
 
 // Enum value maps for ImportReader.
@@ -86,11 +87,13 @@ var (
 		0: "IMPORT_READER_UNSPECIFIED",
 		1: "IMPORT_READER_CUSTOMERS",
 		2: "IMPORT_READER_ORDERS",
+		3: "IMPORT_READER_EVENTS",
 	}
 	ImportReader_value = map[string]int32{
 		"IMPORT_READER_UNSPECIFIED": 0,
 		"IMPORT_READER_CUSTOMERS":   1,
 		"IMPORT_READER_ORDERS":      2,
+		"IMPORT_READER_EVENTS":      3,
 	}
 )
 
@@ -6869,6 +6872,7 @@ type ImportOperation_Customer struct {
 }
 
 type ImportOperation_Event struct {
+	// Historical Track operations include a stable message ID and explicit occurrence time.
 	Event *EventSourceResult `protobuf:"bytes,2,opt,name=event,proto3,oneof"`
 }
 
@@ -8819,11 +8823,12 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x12EventReceptionMode\x12$\n" +
 	" EVENT_RECEPTION_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eEVENT_RECEPTION_MODE_FORWARDED\x10\x01\x12\x1f\n" +
-	"\x1bEVENT_RECEPTION_MODE_DIRECT\x10\x02*d\n" +
+	"\x1bEVENT_RECEPTION_MODE_DIRECT\x10\x02*~\n" +
 	"\fImportReader\x12\x1d\n" +
 	"\x19IMPORT_READER_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17IMPORT_READER_CUSTOMERS\x10\x01\x12\x18\n" +
-	"\x14IMPORT_READER_ORDERS\x10\x02*s\n" +
+	"\x14IMPORT_READER_ORDERS\x10\x02\x12\x18\n" +
+	"\x14IMPORT_READER_EVENTS\x10\x03*s\n" +
 	"\x11SendersPerAccount\x12#\n" +
 	"\x1fSENDERS_PER_ACCOUNT_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17SENDERS_PER_ACCOUNT_ONE\x10\x01\x12\x1c\n" +

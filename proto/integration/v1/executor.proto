@@ -120,6 +120,7 @@ enum ImportReader {
   IMPORT_READER_UNSPECIFIED = 0;
   IMPORT_READER_CUSTOMERS = 1;
   IMPORT_READER_ORDERS = 2;
+  IMPORT_READER_EVENTS = 3;
 }
 
 message ImportStream {
@@ -912,6 +913,7 @@ message ReadImportPageResponse {
 message ImportOperation {
   oneof effect {
     Customer customer = 1;
+    // Historical Track operations include a stable message ID and explicit occurrence time.
     EventSourceResult event = 2;
   }
 }
