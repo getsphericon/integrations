@@ -15,7 +15,6 @@ service ExecutorV3Service {
   rpc MigrateSettings(MigrateSettingsRequest) returns (MigrateSettingsResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ReadImportPage(ReadImportPageRequest) returns (ReadImportPageResponse);
-  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
   rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
@@ -187,7 +186,8 @@ enum Capability {
   CAPABILITY_DELIVERY_CALLBACK = 2;
   CAPABILITY_TELEGRAM_BOT = 3;
   CAPABILITY_EMAIL_SEND = 4;
-  CAPABILITY_COMMERCE_SYNC = 5;
+  reserved 5;
+  reserved "CAPABILITY_COMMERCE_SYNC";
   CAPABILITY_BUSINESS_EVENTS = 6;
   reserved 7, 9, 10;
   CAPABILITY_WHATSAPP_SEND = 8;
@@ -925,7 +925,6 @@ message OAuthSetup {
   repeated string required_scopes = 3;
 }
 
-// Account-bound read of a normalized customer page.
 // Read one page without changing provider state. The caller owns retries and checkpoints.
 message ReadImportPageRequest {
   string provider_id = 1;
@@ -937,6 +936,16 @@ message ReadImportPageRequest {
   string sync_mode = 7;
   map<string, string> parameters = 8;
   bytes checkpoint = 9;
+  ImportReadWindow window = 10;
+}
+
+// Caller-owned time bounds that stay fixed across pages. Values are RFC3339 timestamps.
+message ImportReadWindow {
+  // Exclusive upper bound on the occurrence time for Backfill.
+  string occurred_before = 1;
+  // Inclusive lower and exclusive upper bounds on update time for reconciliation.
+  string updated_from = 2;
+  string updated_until = 3;
 }
 
 message ReadImportPageResponse {
@@ -1006,29 +1015,6 @@ message OrderLine {
   int64 quantity = 5;
   string unit_price = 6;
 }
-
-// Account-bound read of paid orders that the provider makes available to this connection.
-message ListOrdersRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account = 3;
-  string access_token = 4;
-  string page_token = 5;
-  // If supplied, include only orders processed before this RFC3339 timestamp.
-  string before = 6;
-  // Both bounds are required for reconciliation. The lower bound is inclusive.
-  string updated_after = 7;
-  string updated_before = 8;
-}
-
-message ListOrdersResponse {
-  repeated Order orders = 1;
-  string next_page_token = 2;
-  CheckIssue issue = 3;
-  // Older executors ignore updated bounds. Callers only advance recovery on confirmation.
-  bool updated_window_applied = 4;
-}
-
 
 // NormalizeEventSource transforms a delivery after the caller authenticates it.
 // Only the delivery body and routing metadata cross the executor boundary.

@@ -36,19 +36,20 @@ func TestShopifyOrderPage(t *testing.T) {
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}
-			var executor integrations.OrderReader = registry
+			var executor integrations.ImportStreamReader = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.OrderReader)
+				executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
 			}
-			page, err := executor.ListOrders(t.Context(), &v1.ListOrdersRequest{
-				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Account: "sample-store.myshopify.com",
-				AccessToken: "fixture-access", PageToken: "previous-page",
-				UpdatedAfter: "2026-12-01T00:00:00Z", UpdatedBefore: "2026-12-02T00:00:00Z",
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com",
+				Oauth:    &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"},
+				StreamId: "orders", SyncMode: "backfill", Checkpoint: []byte("previous-page"),
+				Window: &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z", UpdatedUntil: "2026-12-02T00:00:00Z"},
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || !page.GetUpdatedWindowApplied() || page.GetNextPageToken() != "next-page" || len(page.GetOrders()) != 1 {
+			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
 				t.Fatalf("expected an order and continuation, issue=%v error=%v", page.GetIssue(), err)
 			}
-			order := page.GetOrders()[0]
+			order := page.GetOperations()[0].GetEvent().GetOrder()
 			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-01T15:00:00Z" ||
 				order.GetEmail() != "ada@example.com" || order.GetCurrency() != "USD" || order.GetTotal() != "28.50" {
 				t.Fatal("order was not normalized")

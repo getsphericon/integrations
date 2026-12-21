@@ -73,13 +73,9 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 			}
 		}
 		switch stream.GetReader() {
-		case v1.ImportReader_IMPORT_READER_CUSTOMERS, v1.ImportReader_IMPORT_READER_EVENTS:
+		case v1.ImportReader_IMPORT_READER_CUSTOMERS, v1.ImportReader_IMPORT_READER_EVENTS, v1.ImportReader_IMPORT_READER_ORDERS:
 			if _, ok := provider.(ImportStreamReader); !ok {
 				return errors.New("missing operation for import stream")
-			}
-		case v1.ImportReader_IMPORT_READER_ORDERS:
-			if _, ok := provider.(OrderReader); !ok {
-				return errors.New("missing operation for order import")
 			}
 		default:
 			return errors.New("invalid import stream reader")

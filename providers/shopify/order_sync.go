@@ -63,51 +63,63 @@ type orderGraphQLData struct {
 	Order *struct{ LineItems *orderLines }
 }
 
-func (a *Adapter) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v1.ListOrdersResponse, error) {
+func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	window := req.GetWindow()
+	cursor := string(req.GetCheckpoint())
+	if window == nil {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
 	filter := "financial_status:paid"
-	if req.GetBefore() != "" {
-		before, err := time.Parse(time.RFC3339Nano, req.GetBefore())
+	if window.GetOccurredBefore() != "" {
+		before, err := time.Parse(time.RFC3339Nano, window.GetOccurredBefore())
 		if err != nil {
-			return &v1.ListOrdersResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 		}
 		filter += " processed_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
 	}
-	reconcile := req.GetUpdatedAfter() != "" || req.GetUpdatedBefore() != ""
+	reconcile := window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != ""
+	if !reconcile && window.GetOccurredBefore() == "" {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
 	if reconcile {
-		after, afterErr := time.Parse(time.RFC3339Nano, req.GetUpdatedAfter())
-		before, beforeErr := time.Parse(time.RFC3339Nano, req.GetUpdatedBefore())
+		after, afterErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
+		before, beforeErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 		if afterErr != nil || beforeErr != nil || !after.Before(before) {
-			return &v1.ListOrdersResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 		}
 		filter += " updated_at:>='" + after.UTC().Format(time.RFC3339Nano) +
 			"' updated_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
 	}
-	page, issue, err := graphql[orderGraphQLData](ctx, a, req, ordersQuery, map[string]any{"after": cursorValue(req.GetPageToken()), "filter": filter})
+	page, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), ordersQuery, map[string]any{"after": cursorValue(cursor), "filter": filter})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ListOrdersResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if page.Orders == nil {
 		return nil, errResponse
 	}
 	list := page.Orders
-	out := &v1.ListOrdersResponse{UpdatedWindowApplied: reconcile}
+	out := &v1.ReadImportPageResponse{Complete: !list.PageInfo.HasNextPage}
 	if list.PageInfo.HasNextPage {
-		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
+		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == cursor {
 			return nil, errResponse
 		}
-		out.NextPageToken = list.PageInfo.EndCursor
+		out.Checkpoint = []byte(list.PageInfo.EndCursor)
 	}
 	for _, row := range list.Nodes {
-		order, issue, err := a.normalizeHistoricalOrder(ctx, req, row)
+		order, issue, err := a.normalizeHistoricalOrder(ctx, req.GetOauth(), row)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return &v1.ListOrdersResponse{Issue: issue}, err
+			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
-		out.Orders = append(out.Orders, order)
+		out.Operations = append(out.Operations, &v1.ImportOperation{
+			Effect: &v1.ImportOperation_Event{Event: &v1.EventSourceResult{
+				Operation: &v1.EventSourceResult_Order{Order: order},
+			}},
+		})
 	}
 	return out, nil
 }
 
-func (a *Adapter) normalizeHistoricalOrder(ctx context.Context, req *v1.ListOrdersRequest, row historicalOrder) (*v1.Order, v1.CheckIssue, error) {
+func (a *Adapter) normalizeHistoricalOrder(ctx context.Context, req *v1.OAuthConnection, row historicalOrder) (*v1.Order, v1.CheckIssue, error) {
 	total := row.TotalPriceSet.ShopMoney
 	if !orderID.MatchString(row.ID) || row.ProcessedAt.IsZero() || !currencyCode.MatchString(total.CurrencyCode) ||
 		!money.MatchString(total.Amount) || row.LineItems == nil {

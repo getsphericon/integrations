@@ -70,6 +70,17 @@ type customerGraphQLData struct {
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	switch req.GetStreamId() {
+	case "customers":
+		return a.readCustomerPage(ctx, req)
+	case "orders":
+		return a.readOrderPage(ctx, req)
+	default:
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+}
+
+func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery, map[string]any{"after": cursorValue(string(req.GetCheckpoint()))})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
