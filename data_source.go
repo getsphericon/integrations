@@ -59,7 +59,7 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		}
 		switch stream.GetReader() {
 		case v1.ImportReader_IMPORT_READER_CUSTOMERS:
-			if _, ok := provider.(CustomerReader); !ok {
+			if _, ok := provider.(ImportStreamReader); !ok {
 				return errors.New("missing operation for customer import")
 			}
 		case v1.ImportReader_IMPORT_READER_ORDERS:

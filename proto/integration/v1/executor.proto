@@ -14,7 +14,7 @@ service ExecutorV3Service {
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc MigrateSettings(MigrateSettingsRequest) returns (MigrateSettingsResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
-  rpc ListCustomers(ListCustomersRequest) returns (ListCustomersResponse);
+  rpc ReadImportPage(ReadImportPageRequest) returns (ReadImportPageResponse);
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
   rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
@@ -886,21 +886,33 @@ message OAuthSetup {
 }
 
 // Account-bound read of a normalized customer page.
-message ListCustomersRequest {
+// Read one page without changing provider state. The caller owns retries and checkpoints.
+message ReadImportPageRequest {
   string provider_id = 1;
   uint32 settings_version = 2;
-  string account = 3;
-  string access_token = 4;
-  string page_token = 5;
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+  string stream_id = 6;
+  string sync_mode = 7;
+  map<string, string> parameters = 8;
+  bytes checkpoint = 9;
 }
 
-message ListCustomersResponse {
-  // Stable store identifier when the authorization account is a qualified address.
-  // Otherwise the request account itself scopes customer IDs.
-  string account_key = 4;
-  repeated Customer customers = 1;
-  string next_page_token = 2;
-  CheckIssue issue = 3;
+message ReadImportPageResponse {
+  repeated ImportOperation operations = 1;
+  bytes checkpoint = 2;
+  bool complete = 3;
+  CheckIssue issue = 4;
+  // Stable origin when the account identifier is a qualified address.
+  string account_key = 5;
+}
+
+message ImportOperation {
+  oneof effect {
+    Customer customer = 1;
+    EventSourceResult event = 2;
+  }
 }
 
 message Customer {

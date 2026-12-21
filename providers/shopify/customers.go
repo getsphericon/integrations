@@ -69,40 +69,40 @@ type customerGraphQLData struct {
 	}
 }
 
-func (a *Adapter) ListCustomers(ctx context.Context, req *v1.ListCustomersRequest) (*v1.ListCustomersResponse, error) {
-	page, issue, err := graphql[customerGraphQLData](ctx, a, req, customerQuery, map[string]any{"after": cursorValue(req.GetPageToken())})
+func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery, map[string]any{"after": cursorValue(string(req.GetCheckpoint()))})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ListCustomersResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if page.Customers == nil {
 		return nil, errResponse
 	}
 	list := page.Customers
-	out := &v1.ListCustomersResponse{AccountKey: strings.TrimSuffix(req.GetAccount(), ".myshopify.com")}
+	out := &v1.ReadImportPageResponse{AccountKey: strings.TrimSuffix(req.GetOauth().GetAccount(), ".myshopify.com"), Complete: !list.PageInfo.HasNextPage}
 	if list.PageInfo.HasNextPage {
-		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == req.GetPageToken() {
+		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == string(req.GetCheckpoint()) {
 			return nil, errResponse
 		}
-		out.NextPageToken = list.PageInfo.EndCursor
+		out.Checkpoint = []byte(list.PageInfo.EndCursor)
 	}
 	for _, row := range list.Nodes {
 		match := customerID.FindStringSubmatch(row.ID)
 		if match == nil {
 			return nil, errResponse
 		}
-		props, issue, err := a.customerProperties(ctx, req, row)
+		props, issue, err := a.customerProperties(ctx, req.GetOauth(), row)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return &v1.ListCustomersResponse{Issue: issue}, err
+			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
-		out.Customers = append(out.Customers, &v1.Customer{
+		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
 			ExternalId: match[1], Email: row.DefaultEmailAddress.EmailAddress, Phone: row.DefaultPhoneNumber.PhoneNumber,
 			FirstName: row.FirstName, LastName: row.LastName, Locale: row.Locale, Properties: props,
-		})
+		}}})
 	}
 	return out, nil
 }
 
-func (a *Adapter) customerProperties(ctx context.Context, req *v1.ListCustomersRequest, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
+func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
 	values := make(map[string]*structpb.Value)
 	fields := row.Metafields
 	var previous string

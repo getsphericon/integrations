@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const protocolVersion = 3
+const protocolVersion = 4
 
 // ErrIncompatibleProtocol means the remote executor and caller use different RPC contracts.
 var ErrIncompatibleProtocol = errors.New("incompatible executor RPC protocol")

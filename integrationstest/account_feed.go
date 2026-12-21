@@ -44,8 +44,8 @@ func (AccountFeed) VerifyCallback(context.Context, *v1.VerifyCallbackRequest) (*
 	return &v1.VerifyCallbackResponse{}, nil
 }
 
-func (AccountFeed) ListCustomers(context.Context, *v1.ListCustomersRequest) (*v1.ListCustomersResponse, error) {
-	return &v1.ListCustomersResponse{}, nil
+func (AccountFeed) ReadImportPage(context.Context, *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	return &v1.ReadImportPageResponse{}, nil
 }
 
 func (AccountFeed) ListOptions(_ context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {

@@ -35,18 +35,18 @@ func TestShopifyCustomerPage(t *testing.T) {
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}
-			var executor integrations.CustomerReader = registry
+			var executor integrations.ImportStreamReader = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.CustomerReader)
+				executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
 			}
-			page, err := executor.ListCustomers(t.Context(), &v1.ListCustomersRequest{
-				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Account: "sample-store.myshopify.com",
-				AccessToken: "fixture-access", PageToken: "previous-page",
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
+				Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"}, Checkpoint: []byte("previous-page"),
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || page.GetNextPageToken() != "next-page" || len(page.GetCustomers()) != 1 {
+			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
 				t.Fatalf("expected a customer and continuation, issue=%v error=%v", page.GetIssue(), err)
 			}
-			customer := page.GetCustomers()[0]
+			customer := page.GetOperations()[0].GetCustomer()
 			if page.GetAccountKey() != "sample-store" || customer.GetExternalId() != "42" || customer.GetFirstName() != "Ada" || customer.GetLastName() != "Lovelace" ||
 				customer.GetEmail() != "ada@example.com" || customer.GetPhone() != "+12025550144" ||
 				len(customer.GetProperties()) != 1 || customer.GetProperties()["custom.loyalty_tier"].GetStringValue() != "gold" {
