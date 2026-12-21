@@ -26,6 +26,7 @@ service ExecutorV3Service {
   rpc SendTelegram(SendTelegramRequest) returns (SendTelegramResponse);
   rpc AcknowledgeTelegram(AcknowledgeTelegramRequest) returns (AcknowledgeTelegramResponse);
   rpc NormalizeEventSource(NormalizeEventSourceRequest) returns (NormalizeEventSourceResponse);
+  rpc ResolveNotification(ResolveNotificationRequest) returns (ResolveNotificationResponse);
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
@@ -108,6 +109,8 @@ message EventReception {
   string settings_schema_json = 2;
   // Headers required by a signed direct callback. Values are passed unmodified.
   repeated string request_headers = 3;
+  // This direct receiver can return a reference that needs an account-bound read.
+  bool notification_references = 4;
 }
 
 message SubscriptionTopic {
@@ -536,6 +539,40 @@ message BusinessEvents {
   // Stable across retries of this delivery. Use only authenticated identifiers,
   // except for typed Order facts whose content additionally participates in deduplication.
   string delivery_id = 2;
+  // Mutually exclusive with operations. Resolve only after durable acceptance.
+  NotificationReference notification_reference = 3;
+}
+
+message NotificationReference {
+  // Adapter-specific type and identifier. Both are verified with the callback.
+  string kind = 1;
+  string id = 2;
+}
+
+message ResolveNotificationRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+  NotificationReference reference = 6;
+}
+
+message ResolveNotificationResponse {
+  oneof result {
+    NotificationOperations operations = 1;
+    NotificationIgnoreReason ignored = 2;
+  }
+}
+
+message NotificationOperations {
+  repeated EventSourceResult items = 1;
+}
+
+enum NotificationIgnoreReason {
+  NOTIFICATION_IGNORE_REASON_UNSPECIFIED = 0;
+  NOTIFICATION_IGNORE_REASON_NOT_FOUND = 1;
+  NOTIFICATION_IGNORE_REASON_ACCESS_DENIED = 2;
 }
 
 message WhatsAppEvents {
@@ -1047,6 +1084,8 @@ message EventSourceResult {
     // Typed business fact. Forwarded Event source inputs do not accept this operation.
     Order order = 12;
   }
+  // Set only for resolved current object facts. Occurred_at remains the occurrence time.
+  google.protobuf.Timestamp properties_as_of = 13;
 }
 
 message EventSourceTrack {
