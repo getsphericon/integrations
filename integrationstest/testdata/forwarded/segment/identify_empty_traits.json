@@ -1,0 +1,12 @@
+{
+  "type": "identify",
+  "messageId": "segment-identify-empty-traits",
+  "userId": "user-empty",
+  "traits": {},
+  "context": {
+    "traits": {
+      "email": "empty@example.com",
+      "firstName": "Eve"
+    }
+  }
+}
