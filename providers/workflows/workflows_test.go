@@ -1,12 +1,10 @@
 package workflows_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
-	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/workflows"
 )
@@ -30,7 +28,7 @@ func TestWorkflowGuides(t *testing.T) {
 			}
 			for _, guide := range guides {
 				action, ok := steps[guide.GetProviderId()]
-				if !ok || !slices.Equal(guide.GetCapabilities(), []v1.Capability{v1.Capability_CAPABILITY_HTTP_API_GUIDE}) || guide.GetOauth() != nil || guide.GetAccountSchemaJson() != "" {
+				if !ok || guide.GetDataSource() == nil || guide.GetOauth() != nil || guide.GetAccountSchemaJson() != "" {
 					t.Fatalf("expected a guide without account setup for %q", guide.GetProviderId())
 				}
 				sections := guide.GetSetupSections()

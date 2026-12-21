@@ -24,7 +24,7 @@ func (g guide) Manifest() *v1.ProviderManifest {
 		ProviderId: g.id, DisplayName: g.name, Description: g.description,
 		SettingsVersion: 1, Maturity: v1.Maturity_MATURITY_STABLE,
 		DocumentationUrl: "https://getsphericon.com/docs/guide/api",
-		Capabilities:     []v1.Capability{v1.Capability_CAPABILITY_HTTP_API_GUIDE},
+		DataSource:       &v1.DataSourceDefinition{},
 		SetupSections: []*v1.SetupSection{
 			{Title: "Configure the HTTP action", Body: g.instructions},
 			{Title: "Check the request", Body: "Use the API URL and headers in the example. Store the token in a private credential. Run the workflow with a test contact and check the HTTP response before turning it on."},

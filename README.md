@@ -103,7 +103,7 @@ for client-owned controls when present. A use schema is keyed by its Protobuf ca
 
 Use `setup_instructions` for an introduction and `setup_sections` for ordered steps. Render each
 title and body as plain text. Choose controls from the capabilities and schemas independently of
-that text. An HTTP workflow can advertise only `CAPABILITY_HTTP_API_GUIDE`. It needs no account,
+that text. An HTTP workflow can declare an empty `data_source` section with setup instructions. It needs no account,
 authorization or executable operation. See `providers/workflows` for examples.
 
 A store using OAuth declares its account identifier as one required string in the account schema.

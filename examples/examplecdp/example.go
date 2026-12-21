@@ -20,8 +20,10 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		DisplayName:       "Example CDP",
 		IconUrl:           "https://github.githubassets.com/images/icons/emoji/unicode/1f4e1.png",
 		SetupInstructions: "Post a JSON delivery to this Event source URL. Set Authorization to Bearer followed by the Key.",
-		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EVENT_SOURCE},
-		SettingsVersion:   1,
+		DataSource: &v1.DataSourceDefinition{
+			ReceiveEvents: &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED},
+		},
+		SettingsVersion: 1,
 	}
 }
 

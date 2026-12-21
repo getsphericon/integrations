@@ -8,7 +8,7 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // The service name gates every operation, including calls on a reconnected transport.
-service ExecutorV2Service {
+service ExecutorV3Service {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
@@ -65,7 +65,7 @@ message ProviderManifest {
   // Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
   bytes logo_png = 17;
   // Ordered, service-wide guidance following setup_instructions. Titles and
-  // bodies are plain text for display only. Capabilities select the controls.
+  // bodies are plain text for display only.
   repeated SetupSection setup_sections = 18;
   // How many senders one account takes. UNSPECIFIED means many.
   SendersPerAccount senders_per_account = 19;
@@ -85,6 +85,45 @@ message ProviderManifest {
   // The permission the Provider's account needs to read a Sending domain's MAIL FROM (reads_mail_from),
   // named as the Provider's own console does; the caller shows it when the read has no answer.
   string mail_from_permission = 26;
+  DataSourceDefinition data_source = 27;
+}
+
+// A guide-only source can supply instructions without declaring an operation.
+message DataSourceDefinition {
+  EventReception receive_events = 1;
+  repeated SubscriptionTopic subscription_topics = 2;
+  repeated ImportStream import_streams = 3;
+}
+
+enum EventReceptionMode {
+  EVENT_RECEPTION_MODE_UNSPECIFIED = 0;
+  EVENT_RECEPTION_MODE_FORWARDED = 1;
+  EVENT_RECEPTION_MODE_DIRECT = 2;
+}
+
+message EventReception {
+  EventReceptionMode mode = 1;
+  string settings_schema_json = 2;
+}
+
+message SubscriptionTopic {
+  string id = 1;
+  string display_name = 2;
+  string parameters_schema_json = 3;
+}
+
+enum ImportReader {
+  IMPORT_READER_UNSPECIFIED = 0;
+  IMPORT_READER_CUSTOMERS = 1;
+  IMPORT_READER_ORDERS = 2;
+}
+
+message ImportStream {
+  string id = 1;
+  string display_name = 2;
+  string parameters_schema_json = 3;
+  repeated string sync_modes = 4;
+  ImportReader reader = 5;
 }
 
 enum SendersPerAccount {
@@ -141,12 +180,8 @@ enum Capability {
   CAPABILITY_EMAIL_SEND = 4;
   CAPABILITY_COMMERCE_SYNC = 5;
   CAPABILITY_BUSINESS_EVENTS = 6;
-  CAPABILITY_EVENT_SOURCE = 7;
+  reserved 7, 9, 10;
   CAPABILITY_WHATSAPP_SEND = 8;
-  reserved 9;
-  // Setup instructions for an external workflow that calls the HTTP API.
-  // A guide alone grants no account access and has no connection status.
-  CAPABILITY_HTTP_API_GUIDE = 10;
   // Inspect, register and release callbacks on an account or sender.
   CAPABILITY_HOOK_SETUP = 11;
 }

@@ -128,7 +128,7 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}
 	if !slices.ContainsFunc(providers, func(provider *integrationv1.ProviderManifest) bool {
 		return provider.GetProviderId() == "n8n" && len(provider.GetSetupSections()) > 0 &&
-			slices.Contains(provider.GetCapabilities(), integrationv1.Capability_CAPABILITY_HTTP_API_GUIDE)
+			provider.GetDataSource() != nil
 	}) {
 		t.Fatal("expected n8n guide from catalog")
 	}

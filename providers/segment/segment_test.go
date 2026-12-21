@@ -131,7 +131,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 			manifest := manifests[0]
 			if manifest.GetProviderId() != "segment" || manifest.GetDisplayName() != "Segment" ||
 				manifest.GetSettingsVersion() != 1 || manifest.GetIconUrl() == "" || manifest.GetSetupInstructions() == "" ||
-				len(manifest.GetCapabilities()) != 1 || manifest.GetCapabilities()[0] != v1.Capability_CAPABILITY_EVENT_SOURCE {
+				manifest.GetDataSource().GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED {
 				t.Fatal("expected Segment's Event source manifest")
 			}
 			sections := manifest.GetSetupSections()

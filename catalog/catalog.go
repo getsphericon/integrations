@@ -92,28 +92,11 @@ func implementsCapability(provider integrations.Provider, capability v1.Capabili
 	case v1.Capability_CAPABILITY_EMAIL_SEND:
 		_, ok := provider.(integrations.EmailExecutor)
 		return ok
-	case v1.Capability_CAPABILITY_COMMERCE_SYNC:
-		_, ok := provider.(interface {
-			integrations.CustomerReader
-			integrations.OrderReader
-		})
-		return ok
-	case v1.Capability_CAPABILITY_BUSINESS_EVENTS:
-		_, ok := provider.(interface {
-			integrations.CallbackExecutor
-			integrations.OrderSubscriber
-		})
-		return ok
-	case v1.Capability_CAPABILITY_EVENT_SOURCE:
-		_, ok := provider.(integrations.EventSourceNormalizer)
-		return ok
 	case v1.Capability_CAPABILITY_WHATSAPP_SEND:
 		_, ok := provider.(integrations.WhatsAppExecutor)
 		return ok
 	case v1.Capability_CAPABILITY_HOOK_SETUP:
 		// Registry.Register enforces that these operations and declarations are paired.
-		return true
-	case v1.Capability_CAPABILITY_HTTP_API_GUIDE:
 		return true
 	default:
 		return false

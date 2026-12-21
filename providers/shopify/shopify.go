@@ -46,9 +46,16 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(shopifyLogo),
 		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion,
-		Maturity:         v1.Maturity_MATURITY_BETA,
-		Categories:       []v1.Category{v1.Category_CATEGORY_COMMERCE},
-		Capabilities:     []v1.Capability{v1.Capability_CAPABILITY_COMMERCE_SYNC, v1.Capability_CAPABILITY_BUSINESS_EVENTS},
+		Maturity:   v1.Maturity_MATURITY_BETA,
+		Categories: []v1.Category{v1.Category_CATEGORY_COMMERCE},
+		DataSource: &v1.DataSourceDefinition{
+			ReceiveEvents:      &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT},
+			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: "orders", DisplayName: "Orders"}},
+			ImportStreams: []*v1.ImportStream{
+				{Id: "customers", DisplayName: "Customers", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"}},
+				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}},
+			},
+		},
 		Description:      "Connect a Shopify store to import customer and order data and receive business events.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/shopify",
 		SetupSections: []*v1.SetupSection{

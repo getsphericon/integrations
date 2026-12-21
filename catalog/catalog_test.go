@@ -40,13 +40,9 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 		t.Fatal("embedded and gRPC manifests differ")
 	}
 
-	for id, capability := range map[string]v1.Capability{
-		"n8n":     v1.Capability_CAPABILITY_HTTP_API_GUIDE,
-		"segment": v1.Capability_CAPABILITY_EVENT_SOURCE,
-		"shopify": v1.Capability_CAPABILITY_COMMERCE_SYNC,
-	} {
-		if !slices.Contains(local[id].GetCapabilities(), capability) {
-			t.Errorf("%s does not advertise %s", id, capability)
+	for _, id := range []string{"n8n", "segment", "shopify"} {
+		if local[id].GetDataSource() == nil {
+			t.Errorf("%s does not declare its Data source definition", id)
 		}
 	}
 }
