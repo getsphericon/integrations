@@ -1,0 +1,64 @@
+package webhookhmac_test
+
+import (
+	"testing"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
+)
+
+func TestSHA256BodyEncodings(t *testing.T) {
+	// RFC 4231 test case 2.
+	const hexDigest = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+	for _, tc := range []struct {
+		name, prefix, signature string
+		encoding                webhookhmac.Encoding
+	}{
+		{"hex", "", hexDigest, webhookhmac.Hex},
+		{"prefixed hex", "sha256=", "sha256=" + hexDigest, webhookhmac.Hex},
+		{"base64", "", "W9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM=", webhookhmac.Base64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := webhookhmac.Scheme{SignatureHeader: "X-Signature", Prefix: tc.prefix, Encoding: tc.encoding}
+			req := &v1.VerifyCallbackRequest{
+				Body:    []byte("what do ya want for nothing?"),
+				Headers: []*v1.CallbackHeader{{Name: "x-signature", Values: [][]byte{[]byte(tc.signature)}}},
+			}
+			if !scheme.Verify(req, "Jefe", time.Time{}) {
+				t.Fatal("known signature was refused")
+			}
+			req.Body = append(req.Body, ' ')
+			if scheme.Verify(req, "Jefe", time.Time{}) {
+				t.Fatal("altered body was accepted")
+			}
+		})
+	}
+}
+
+func TestTimestampedSignature(t *testing.T) {
+	scheme := webhookhmac.Scheme{
+		Input: webhookhmac.TimestampAndBody, SignatureHeader: "X-Signature",
+		TimestampHeader: "X-Timestamp", Tolerance: time.Minute,
+	}
+	req := &v1.VerifyCallbackRequest{
+		Body: []byte("hello"),
+		Headers: []*v1.CallbackHeader{
+			{Name: "X-Timestamp", Values: [][]byte{[]byte("1700000000")}},
+			{Name: "X-Signature", Values: [][]byte{[]byte("47b1df0ab12338b2685470b0d2b37033add7c3b2bc8172f313e77413f1bb78c8")}},
+		},
+	}
+	at := time.Unix(1_700_000_000, 0)
+	if !scheme.Verify(req, "secret", at) {
+		t.Fatal("fresh timestamped callback was refused")
+	}
+	for _, now := range []time.Time{at.Add(-61 * time.Second), at.Add(61 * time.Second)} {
+		if scheme.Verify(req, "secret", now) {
+			t.Fatal("timestamp outside tolerance was accepted")
+		}
+	}
+	req.Headers[0].Values[0] = []byte("1700000001")
+	if scheme.Verify(req, "secret", at) {
+		t.Fatal("callback with altered timestamp was accepted")
+	}
+}

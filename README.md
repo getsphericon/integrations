@@ -367,3 +367,10 @@ up to 63 lowercase ASCII letters, digits, underscores and hyphens, beginning
 with a letter or digit. It reserves `tracker`, `browser`, `server`, and
 `backfill`. Display names may change independently of the ID. Supply icons and
 documentation through HTTPS URLs and setup instructions as plain text.
+
+### Build a receive-only Data source
+
+The [receive-only scaffold](examples/receiveonly/README.md) shows how to declare
+signed callback verification and JSON field mappings in one adapter. Its manifest
+generates the setup page, and its golden fixtures run through the embedded registry
+and the gRPC executor.
