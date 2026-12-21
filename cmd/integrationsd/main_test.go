@@ -29,6 +29,7 @@ import (
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -130,6 +131,17 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 			slices.Contains(provider.GetCapabilities(), integrationv1.Capability_CAPABILITY_HTTP_API_GUIDE)
 	}) {
 		t.Fatal("expected n8n guide from catalog")
+	}
+	healthConn, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: roots, Certificates: []tls.Certificate{client}, MinVersion: tls.VersionTLS12,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = healthConn.Close() })
+	if health, err := healthpb.NewHealthClient(healthConn).Check(ctx, &healthpb.HealthCheckRequest{}); err != nil ||
+		health.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		t.Fatalf("health check: %v, %v", health, err)
 	}
 	embedded, err := catalog.New(catalog.Options{HTTPClient: provider.Client(), ProviderOptions: string(options)})
 	if err != nil {

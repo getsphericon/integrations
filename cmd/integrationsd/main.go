@@ -23,6 +23,8 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 func main() {
@@ -84,6 +86,8 @@ func serve(address, certFile, keyFile, caFile, providerOptions string) error {
 			MinVersion:   tls.VersionTLS12,
 		})))
 	integrations.RegisterServer(server, registry)
+	healthServer := health.NewServer()
+	healthpb.RegisterHealthServer(server, healthServer)
 
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -94,21 +98,16 @@ func serve(address, certFile, keyFile, caFile, providerOptions string) error {
 		_ = listener.Close()
 	}()
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(signals)
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-signals:
-			// Drain bounded sends before the container runtime stops the process.
-			timer := time.AfterFunc(20*time.Second, server.Stop)
-			defer timer.Stop()
-			server.GracefulStop()
-		case <-done:
-		}
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	stopOnSignal := context.AfterFunc(ctx, func() {
+		healthServer.Shutdown()
+		// Drain bounded sends before the container runtime stops the process.
+		timer := time.AfterFunc(20*time.Second, server.Stop)
+		defer timer.Stop()
+		server.GracefulStop()
+	})
+	defer stopOnSignal()
 
 	fmt.Printf("listening on %s\n", listener.Addr())
 	return server.Serve(listener)
