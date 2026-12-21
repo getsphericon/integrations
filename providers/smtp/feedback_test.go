@@ -134,7 +134,7 @@ func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
 	}
 }
 
-func TestEmailUseSchemasShowASenderByItsFromAddress(t *testing.T) {
+func TestEmailUseSchemasShowASenderByItsFromAddressAndName(t *testing.T) {
 	for id, adapter := range map[string]*smtp.Adapter{
 		smtp.ID: smtp.New(smtp.Connection{}, false), smtp.PostmarkID: smtp.NewPostmark(smtp.Connection{}, false),
 		smtp.MailgunID: smtp.NewMailgun(smtp.Connection{}, false),
@@ -143,11 +143,12 @@ func TestEmailUseSchemasShowASenderByItsFromAddress(t *testing.T) {
 		var schema struct {
 			Required []string `json:"required"`
 			Identity []string `json:"x-identity"`
+			Name     string   `json:"x-sender-name"`
 		}
 		if err := json.Unmarshal([]byte(raw), &schema); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
-		if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) {
+		if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) || schema.Name != "fromName" {
 			t.Fatalf("%s: the email use schema is %s", id, raw)
 		}
 	}

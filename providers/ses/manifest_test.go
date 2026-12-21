@@ -23,18 +23,19 @@ func TestManifestListsItsInboundAdapters(t *testing.T) {
 	}
 }
 
-func TestManifestShowsASenderByItsFromAddress(t *testing.T) {
+func TestManifestShowsASenderByItsFromAddressAndName(t *testing.T) {
 	raw := ses.New(nil).Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
 	var schema struct {
 		Required   []string                   `json:"required"`
 		Identity   []string                   `json:"x-identity"`
+		Name       string                     `json:"x-sender-name"`
 		Checked    []string                   `json:"x-checked"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) {
+	if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) || schema.Name != "fromName" {
 		t.Fatalf("the email use schema is %s", raw)
 	}
 	if !slices.Equal(schema.Checked, []string{"configurationSet"}) {
