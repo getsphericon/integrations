@@ -4,6 +4,7 @@ package integrationstest
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 
@@ -21,12 +22,13 @@ func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.Serve
 	listener := bufconn.Listen(1 << 16)
 	server := grpc.NewServer(options...)
 	integrations.RegisterServer(server, registry)
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
 	t.Cleanup(func() {
 		server.Stop()
 		_ = listener.Close()
-		if err := <-done; err != nil {
+		// Without an RPC, cleanup can stop the server before Serve starts.
+		if err := <-serveErr; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Error(err)
 		}
 	})
