@@ -26,13 +26,47 @@ func (SupportDesk) Manifest() *v1.ProviderManifest {
 }
 
 func (SupportDesk) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
-	return supportDeskAdapter.VerifyCallback(ctx, req)
+	reply, err := supportDeskAdapter.VerifyCallback(ctx, req)
+	if err != nil || reply.GetBusinessEvents() == nil {
+		return reply, err
+	}
+	var submission supportDeskTicket
+	if json.Unmarshal(req.GetBody(), &submission) != nil || submission.Email == "" || len(reply.GetBusinessEvents().GetOperations()) != 1 {
+		return reply, nil
+	}
+	for _, question := range supportDeskConsentForm.GetQuestions() {
+		if question.GetId() != submission.Question {
+			continue
+		}
+		event := reply.GetBusinessEvents().GetOperations()[0]
+		event.Email = submission.Email
+		event.GetTrack().Action = "Ticket Form Submitted"
+		event.GetTrack().ConsentSubmission = &v1.ConsentSubmission{
+			FormId: supportDeskConsentForm.GetId(),
+			Answers: []*v1.ConsentAnswer{{
+				QuestionId: question.GetId(), Ticked: submission.Ticked, Wording: question.GetWording(),
+				Required: question.GetRequired(), Brand: "Example Support",
+			}},
+		}
+		break
+	}
+	return reply, nil
+}
+
+var supportDeskConsentForm = &v1.ConsentForm{
+	Id: "ticket-form", DisplayName: "Ticket form",
+	Questions: []*v1.ConsentQuestion{
+		{Id: "news", Wording: "Send me product news"},
+		{Id: "offers", Wording: "Send me offers"},
+		{Id: "required", Wording: "I agree to receive updates", Required: true},
+	},
 }
 
 var supportDeskAdapter = callbackkit.Adapter{
 	Provider: &v1.ProviderManifest{
 		ProviderId: SupportDeskProviderID, DisplayName: "Example Support Desk", SettingsVersion: 1,
 		DataSource: &v1.DataSourceDefinition{ReceiveEvents: &v1.EventReception{
+			ConsentForms:       []*v1.ConsentForm{supportDeskConsentForm},
 			SettingsSchemaJson: `{"type":"object","additionalProperties":false,"properties":{"secret":{"type":"string","title":"Signing secret","minLength":1,"maxLength":256,"writeOnly":true}},"required":["secret"]}`,
 		}},
 		SetupSections: []*v1.SetupSection{{Title: "Ticket notifications", Body: "Register the receiving address in the support desk and enter its signing secret."}},
@@ -44,7 +78,7 @@ var supportDeskAdapter = callbackkit.Adapter{
 		DeliveryID: callbackkit.Field{"delivery_id"},
 		Required:   []callbackkit.Field{{"person"}, {"ticket"}},
 		Operations: []callbackkit.Operation{{
-			Result: supportDeskTrack("Ticket Closed"), UserID: callbackkit.Field{"person"},
+			Result: supportDeskTrack("Ticket Closed"), UserID: callbackkit.Field{"person"}, Email: callbackkit.Field{"email"},
 			Properties: map[string]callbackkit.Field{"ticket": {"ticket"}},
 		}},
 		Variants: []callbackkit.Variant{{
@@ -73,15 +107,32 @@ func supportDeskTrack(action string) *v1.EventSourceResult {
 }
 
 type supportDeskTicket struct {
-	ID     string `json:"delivery_id"`
-	Person string `json:"person"`
-	Ticket string `json:"ticket"`
-	Batch  bool   `json:"batch,omitempty"`
+	ID       string `json:"delivery_id"`
+	Person   string `json:"person"`
+	Ticket   string `json:"ticket"`
+	Batch    bool   `json:"batch,omitempty"`
+	Email    string `json:"email,omitempty"`
+	Question string `json:"question,omitempty"`
+	Ticked   bool   `json:"ticked,omitempty"`
 }
 
 // SupportDeskClosure supplies the request material sent by the fixture.
 func SupportDeskClosure(secret, deliveryID, person, ticket string) *v1.VerifyCallbackRequest {
 	body, _ := json.Marshal(supportDeskTicket{ID: deliveryID, Person: person, Ticket: ticket})
+	return supportDeskRequest(secret, http.MethodPost, "", body)
+}
+
+// SupportDeskClosureWithEmail supplies a signed ticket closure that names the person's email.
+func SupportDeskClosureWithEmail(secret, deliveryID, person, ticket, email string) *v1.VerifyCallbackRequest {
+	body, _ := json.Marshal(supportDeskTicket{ID: deliveryID, Person: person, Ticket: ticket, Email: email})
+	return supportDeskRequest(secret, http.MethodPost, "", body)
+}
+
+// SupportDeskConsentSubmission supplies a person's answer to a native form question.
+func SupportDeskConsentSubmission(secret, deliveryID, person, email, question string, ticked bool) *v1.VerifyCallbackRequest {
+	body, _ := json.Marshal(supportDeskTicket{
+		ID: deliveryID, Person: person, Ticket: "42", Email: email, Question: question, Ticked: ticked,
+	})
 	return supportDeskRequest(secret, http.MethodPost, "", body)
 }
 
