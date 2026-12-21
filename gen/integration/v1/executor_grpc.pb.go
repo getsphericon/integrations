@@ -36,6 +36,7 @@ const (
 	ExecutorV3Service_SendTelegram_FullMethodName         = "/integration.v1.ExecutorV3Service/SendTelegram"
 	ExecutorV3Service_AcknowledgeTelegram_FullMethodName  = "/integration.v1.ExecutorV3Service/AcknowledgeTelegram"
 	ExecutorV3Service_NormalizeEventSource_FullMethodName = "/integration.v1.ExecutorV3Service/NormalizeEventSource"
+	ExecutorV3Service_ResolveNotification_FullMethodName  = "/integration.v1.ExecutorV3Service/ResolveNotification"
 	ExecutorV3Service_VerifyCallback_FullMethodName       = "/integration.v1.ExecutorV3Service/VerifyCallback"
 )
 
@@ -62,6 +63,7 @@ type ExecutorV3ServiceClient interface {
 	SendTelegram(ctx context.Context, in *SendTelegramRequest, opts ...grpc.CallOption) (*SendTelegramResponse, error)
 	AcknowledgeTelegram(ctx context.Context, in *AcknowledgeTelegramRequest, opts ...grpc.CallOption) (*AcknowledgeTelegramResponse, error)
 	NormalizeEventSource(ctx context.Context, in *NormalizeEventSourceRequest, opts ...grpc.CallOption) (*NormalizeEventSourceResponse, error)
+	ResolveNotification(ctx context.Context, in *ResolveNotificationRequest, opts ...grpc.CallOption) (*ResolveNotificationResponse, error)
 	VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error)
 }
 
@@ -243,6 +245,16 @@ func (c *executorV3ServiceClient) NormalizeEventSource(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *executorV3ServiceClient) ResolveNotification(ctx context.Context, in *ResolveNotificationRequest, opts ...grpc.CallOption) (*ResolveNotificationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveNotificationResponse)
+	err := c.cc.Invoke(ctx, ExecutorV3Service_ResolveNotification_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorV3ServiceClient) VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(VerifyCallbackResponse)
@@ -276,6 +288,7 @@ type ExecutorV3ServiceServer interface {
 	SendTelegram(context.Context, *SendTelegramRequest) (*SendTelegramResponse, error)
 	AcknowledgeTelegram(context.Context, *AcknowledgeTelegramRequest) (*AcknowledgeTelegramResponse, error)
 	NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error)
+	ResolveNotification(context.Context, *ResolveNotificationRequest) (*ResolveNotificationResponse, error)
 	VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error)
 	mustEmbedUnimplementedExecutorV3ServiceServer()
 }
@@ -337,6 +350,9 @@ func (UnimplementedExecutorV3ServiceServer) AcknowledgeTelegram(context.Context,
 }
 func (UnimplementedExecutorV3ServiceServer) NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method NormalizeEventSource not implemented")
+}
+func (UnimplementedExecutorV3ServiceServer) ResolveNotification(context.Context, *ResolveNotificationRequest) (*ResolveNotificationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveNotification not implemented")
 }
 func (UnimplementedExecutorV3ServiceServer) VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyCallback not implemented")
@@ -668,6 +684,24 @@ func _ExecutorV3Service_NormalizeEventSource_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorV3Service_ResolveNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveNotificationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV3ServiceServer).ResolveNotification(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV3Service_ResolveNotification_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV3ServiceServer).ResolveNotification(ctx, req.(*ResolveNotificationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorV3Service_VerifyCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(VerifyCallbackRequest)
 	if err := dec(in); err != nil {
@@ -760,6 +794,10 @@ var ExecutorV3Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "NormalizeEventSource",
 			Handler:    _ExecutorV3Service_NormalizeEventSource_Handler,
+		},
+		{
+			MethodName: "ResolveNotification",
+			Handler:    _ExecutorV3Service_ResolveNotification_Handler,
 		},
 		{
 			MethodName: "VerifyCallback",

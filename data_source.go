@@ -33,6 +33,12 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		default:
 			return errors.New("invalid event reception mode")
 		}
+		if reception.GetNotificationReferences() {
+			if _, ok := provider.(NotificationResolver); !ok || !usesDataSourceAccount(manifest) ||
+				reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {
+				return errors.New("notification references require a direct account resolver")
+			}
+		}
 	}
 
 	topics := make(map[string]struct{})
