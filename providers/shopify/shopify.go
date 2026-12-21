@@ -49,11 +49,14 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Maturity:   v1.Maturity_MATURITY_BETA,
 		Categories: []v1.Category{v1.Category_CATEGORY_COMMERCE},
 		DataSource: &v1.DataSourceDefinition{
-			ReceiveEvents:      &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT},
-			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: "orders", DisplayName: "Orders"}},
+			ReceiveEvents: &v1.EventReception{
+				Mode:           v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
+				RequestHeaders: []string{"X-Shopify-Hmac-Sha256", "X-Shopify-Shop-Domain", "X-Shopify-Topic", "X-Shopify-Event-Id"},
+			},
+			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: orderSubscriptionTopic, DisplayName: "Orders"}},
 			ImportStreams: []*v1.ImportStream{
 				{Id: "customers", DisplayName: "Customers", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"}},
-				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}},
+				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}, LiveTopicId: orderSubscriptionTopic},
 			},
 		},
 		Description:      "Connect a Shopify store to import customer and order data and receive business events.",
@@ -62,7 +65,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Authorize the store", Body: "Enter the store’s .myshopify.com domain, then approve access to customers and orders in Shopify. Repeat for each store."},
 			{Title: "Choose what to import", Body: "Open a store to configure historical imports and live order events separately."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"x-callback-headers":["X-Shopify-Hmac-Sha256","X-Shopify-Shop-Domain","X-Shopify-Topic","X-Shopify-Event-Id"],"required":["shop"],"properties":{"shop":{"type":"string","title":"Shopify store domain","description":"The address that ends with .myshopify.com, such as example-store.myshopify.com. Find it in the Shopify admin under Settings, Domains."}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["shop"],"properties":{"shop":{"type":"string","title":"Shopify store domain","description":"The address that ends with .myshopify.com, such as example-store.myshopify.com. Find it in the Shopify admin under Settings, Domains."}}}`,
 		Oauth:             &v1.OAuthSetup{RequiredScopes: append([]string(nil), requiredScopes[:]...)},
 	}
 }

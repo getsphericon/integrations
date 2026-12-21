@@ -4,10 +4,13 @@ import (
 	"context"
 	"net/url"
 	"slices"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+const subscriptionTimeout = 15 * time.Second
 
 // TopicSubscriber reconciles a declared topic at the exact receiving address.
 type TopicSubscriber interface {
