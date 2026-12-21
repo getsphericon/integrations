@@ -60,8 +60,22 @@ The daemon defaults to `:8443` and requires a server certificate chain, private 
 Give the container's UID `65532` read access to the mounted files. Use a server certificate with a DNS
 name or IP address that matches the client's target and issue each authorized client a client-authentication
 certificate from the configured CA. Keep the listener on a trusted operator network. Set `-listen` to use a
-different address. The `-vonage-endpoint` override supports controlled fixtures. Leave it unset to use the
-production endpoint.
+different address.
+
+Supply deployment options as a JSON object using `-provider-options`, for example
+`-provider-options '{"telegram":{"apiURL":"http://bot-api:8081"}}'`. For embedded use, pass the same
+JSON to `catalog.Options.ProviderOptions`. Each process uses defaults for omitted options. Keep
+Provider account credentials in the calling application.
+
+| Provider | Option | Default and override |
+| --- | --- | --- |
+| `telegram` | `apiURL` | Telegram's public Bot API. Set an HTTP(S) base URL for an operator-run Bot API server. |
+| `twilio` | `endpoint` | Twilio's public REST and Messaging Services APIs. An HTTP(S) base URL override can serve both APIs. |
+| `smtp` | `allowPrivateHosts` | `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where callers may reach private hosts and arbitrary ports. Also applies to the SMTP-based Mailgun and Postmark adapters. |
+| `meta`, `plivo`, `vonage` | `endpoint` | The Provider's production endpoint. Set an HTTP(S) URL for a controlled fixture. |
+
+Endpoint options omit credentials, query strings and fragments. Malformed and unrecognized options
+stop startup and their values are excluded from the error.
 
 To host the service in your own Go server, build the registry with `catalog.New`. Set up
 `serverTLS` with a server certificate, a client CA and

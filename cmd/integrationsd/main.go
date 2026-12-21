@@ -30,16 +30,15 @@ func main() {
 	certFile := flag.String("tls-cert", "", "PEM-encoded server certificate chain")
 	keyFile := flag.String("tls-key", "", "PEM-encoded server private key")
 	caFile := flag.String("client-ca", "", "PEM-encoded CA bundle for client certificates")
-	endpoint := flag.String("vonage-endpoint", "", "Vonage Messages API URL override for controlled fixtures")
-	telegramAPI := flag.String("telegram-api", "", "Telegram Bot API URL override for controlled fixtures")
+	providerOptions := flag.String("provider-options", "", "JSON deployment options keyed by Provider ID")
 	flag.Parse()
 
-	if err := run(*address, *certFile, *keyFile, *caFile, *endpoint, *telegramAPI); err != nil {
+	if err := run(*address, *certFile, *keyFile, *caFile, *providerOptions); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(address, certFile, keyFile, caFile, endpoint, telegramAPI string) (err error) {
+func run(address, certFile, keyFile, caFile, providerOptions string) (err error) {
 	if os.Getenv("OTEL_CONFIG_FILE") != "" {
 		sdk, setupErr := otelconf.NewSDK()
 		if setupErr != nil {
@@ -53,10 +52,14 @@ func run(address, certFile, keyFile, caFile, endpoint, telegramAPI string) (err 
 			err = errors.Join(err, sdk.Shutdown(ctx))
 		}()
 	}
-	return serve(address, certFile, keyFile, caFile, endpoint, telegramAPI)
+	return serve(address, certFile, keyFile, caFile, providerOptions)
 }
 
-func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) error {
+func serve(address, certFile, keyFile, caFile, providerOptions string) error {
+	registry, err := catalog.New(catalog.Options{ProviderOptions: providerOptions})
+	if err != nil {
+		return fmt.Errorf("-provider-options: %w", err)
+	}
 	if certFile == "" || keyFile == "" || caFile == "" {
 		return errors.New("-tls-cert, -tls-key and -client-ca are required")
 	}
@@ -71,10 +74,6 @@ func serve(address, certFile, keyFile, caFile, endpoint, telegramAPI string) err
 	clientCAs := x509.NewCertPool()
 	if !clientCAs.AppendCertsFromPEM(caPEM) {
 		return errors.New("client CA bundle contains no valid certificates")
-	}
-	registry, err := catalog.New(catalog.Options{VonageEndpoint: endpoint, TelegramAPIURL: telegramAPI})
-	if err != nil {
-		return err
 	}
 	server := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),

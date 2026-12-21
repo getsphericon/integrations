@@ -22,41 +22,41 @@ import (
 
 // Options supplies deployment overrides. The zero value uses each adapter's defaults.
 type Options struct {
-	// HTTPClient serves Meta, Plivo, Shopify, Twilio and Vonage. An instrumented
-	// client must omit full URLs from telemetry.
+	// HTTPClient supplies transport for operator-selected and bundled endpoints.
+	// Instrumented clients must redact URLs and omit destination attributes.
 	HTTPClient *http.Client
-	// TelegramHTTPClient serves requests whose URL paths carry bot credentials.
-	// Any instrumentation must redact URLs and omit destination metric attributes.
-	TelegramHTTPClient *http.Client
-	// SESHTTPClient overrides the default transport that blocks private endpoints.
-	// Supply a client only when it enforces the desired network policy.
-	SESHTTPClient *http.Client
 
-	VonageEndpoint        string
-	TwilioEndpoint        string
-	PlivoEndpoint         string
-	TelegramAPIURL        string
-	MetaEndpoint          string
-	SMTPAllowPrivateHosts bool
+	// AccountHTTPClient overrides the guarded default for adapters whose
+	// endpoints can come from account settings. A supplied client must enforce
+	// the caller's private-destination policy and redact destination telemetry.
+	AccountHTTPClient *http.Client
+
+	// ProviderOptions is a JSON object keyed by Provider ID. Its nested options
+	// are validated before the catalog is built. An empty string uses defaults.
+	ProviderOptions string
 }
 
 // New builds a registry of the bundled providers and any additional external
 // adapters. Callers apply their availability policy at the executor boundary.
 func New(options Options, additional ...integrations.Provider) (*integrations.Registry, error) {
+	deployment, err := parseDeploymentOptions(options.ProviderOptions)
+	if err != nil {
+		return nil, err
+	}
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
-		meta.New(options.HTTPClient, options.MetaEndpoint),
-		plivo.New(options.HTTPClient, options.PlivoEndpoint),
+		meta.New(options.HTTPClient, deployment.metaEndpoint),
+		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
 		rudderstack.New(),
 		segment.New(),
-		ses.New(options.SESHTTPClient),
+		ses.New(options.AccountHTTPClient),
 		shopify.New(options.HTTPClient),
-		smtp.New(smtp.Connection{}, options.SMTPAllowPrivateHosts),
-		smtp.NewMailgun(smtp.Connection{}, options.SMTPAllowPrivateHosts),
-		smtp.NewPostmark(smtp.Connection{}, options.SMTPAllowPrivateHosts),
-		telegram.New(options.TelegramHTTPClient, options.TelegramAPIURL),
-		twilio.New(options.HTTPClient, options.TwilioEndpoint),
-		vonage.New(options.HTTPClient, options.VonageEndpoint),
+		smtp.New(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewMailgun(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewPostmark(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
+		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
+		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
 	}
 	providers = append(providers, workflows.Providers()...)
 	providers = append(providers, additional...)

@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,17 +32,26 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestDaemonRejectsInvalidProviderOptions(t *testing.T) {
+	err := run("127.0.0.1:0", "", "", "", `{"telegram":{"apiURL":"https://user:private-value@example.com"}}`)
+	if err == nil || !strings.Contains(err.Error(), "telegram.apiURL") || strings.Contains(err.Error(), "private-value") {
+		t.Fatalf("expected a redacted error naming the invalid option, got %v", err)
+	}
+}
+
 func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
-	const messageID = "aaaaaaaa-bbbb-4ccc-8ddd-0123456789ab"
+	accountID := "AC" + strings.Repeat("01234567", 4)
+	messageID := "SM" + strings.Repeat("01234567", 4)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, secret, ok := r.BasicAuth()
-		if r.Method != http.MethodPost || !ok || key != "fixture-key" || secret != "fixture-secret" {
+		if r.Method != http.MethodPost || !ok || key != accountID || secret != "fixture-token" ||
+			r.URL.Path != "/2010-04-01/Accounts/"+accountID+"/Messages.json" {
 			t.Error("unexpected provider request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		w.WriteHeader(http.StatusAccepted)
-		if _, err := fmt.Fprintf(w, `{"message_uuid":%q}`, messageID); err != nil {
+		w.WriteHeader(http.StatusCreated)
+		if _, err := fmt.Fprintf(w, `{"sid":%q}`, messageID); err != nil {
 			t.Errorf("write response: %v", err)
 		}
 	}))
@@ -62,9 +73,13 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
+	options, err := json.Marshal(map[string]map[string]string{"twilio": {"endpoint": provider.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(ctx, binary, "-listen", "127.0.0.1:0",
 		"-tls-cert", filepath.Join(dir, "server.pem"), "-tls-key", filepath.Join(dir, "server.key"),
-		"-client-ca", filepath.Join(dir, "ca.pem"), "-vonage-endpoint", provider.URL)
+		"-client-ca", filepath.Join(dir, "ca.pem"), "-provider-options", string(options))
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -100,9 +115,9 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	remote := connect(client)
 	providers, err := remote.ListProviders(ctx)
 	if err != nil || !slices.ContainsFunc(providers, func(provider *integrationv1.ProviderManifest) bool {
-		return provider.GetProviderId() == "vonage"
+		return provider.GetProviderId() == "twilio"
 	}) {
-		t.Fatalf("expected Vonage from catalog: %v, %v", providers, err)
+		t.Fatalf("expected Twilio from catalog: %v, %v", providers, err)
 	}
 	if !slices.ContainsFunc(providers, func(provider *integrationv1.ProviderManifest) bool {
 		return provider.GetProviderId() == "plivo" && provider.GetSettingsVersion() == 1 &&
@@ -116,13 +131,15 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}) {
 		t.Fatal("expected n8n guide from catalog")
 	}
-	embedded, err := catalog.New(catalog.Options{HTTPClient: provider.Client(), VonageEndpoint: provider.URL})
+	embedded, err := catalog.New(catalog.Options{HTTPClient: provider.Client(), ProviderOptions: string(options)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := &integrationv1.SendSMSRequest{
-		ProviderId: "vonage", ApiKey: "fixture-key", ApiSecret: "fixture-secret",
-		From: "Example", To: "+447700900000", Body: "Fixture message",
+		ProviderId: "twilio", SettingsVersion: 1,
+		Credentials: map[string]string{"accountSid": accountID, "authToken": "fixture-token"},
+		Settings:    map[string]string{"senderKind": "alphanumeric", "from": "Example"},
+		To:          "+447700900000", Body: "Fixture message",
 	}
 	response, err := remote.SendSMS(ctx, request)
 	if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != messageID {

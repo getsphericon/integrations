@@ -15,7 +15,7 @@ import (
 )
 
 func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
-	options := catalog.Options{SMTPAllowPrivateHosts: true}
+	options := catalog.Options{ProviderOptions: `{"smtp":{"allowPrivateHosts":true}}`}
 	embedded, err := catalog.New(options)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +47,23 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	} {
 		if !slices.Contains(local[id].GetCapabilities(), capability) {
 			t.Errorf("%s does not advertise %s", id, capability)
+		}
+	}
+}
+
+func TestCatalogRejectsMalformedProviderOptions(t *testing.T) {
+	for _, test := range []struct{ config, want string }{
+		{`{"telegram":{"apiURL":"https://user:private-value@example.com"}}`, "telegram.apiURL"},
+		{`{"twilio":{"endpoint":"https://example.com/?hidden=private-value"}}`, "twilio.endpoint"},
+		{`{"smtp":{"allowPrivateHosts":"private-value"}}`, "smtp.allowPrivateHosts"},
+		{`{"smtp":{"allowPrivateHosts":null}}`, "smtp.allowPrivateHosts"},
+		{`{"private-value":{"endpoint":"http://example.com"}}`, "unknown Provider ID"},
+		{`{"smtp":{"private-value":true}}`, "unknown option for smtp"},
+		{`null`, "JSON object"},
+	} {
+		_, err := catalog.New(catalog.Options{ProviderOptions: test.config})
+		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "private-value") {
+			t.Errorf("want redacted error identifying %s, got %v", test.want, err)
 		}
 	}
 }
