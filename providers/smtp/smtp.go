@@ -144,7 +144,8 @@ func (a *Adapter) dial(ctx context.Context, credentials relayCredentials) (*smtp
 	deadline, _ := ctx.Deadline()
 	opts = append(opts, mail.WithTimeout(time.Until(deadline)))
 	if credentials.username != "" || credentials.password != "" {
-		opts = append(opts, mail.WithSMTPAuth(mail.SMTPAuthPlain),
+		// go-mail picks the strongest mechanism the relay offers and uses a plain-text one only over TLS.
+		opts = append(opts, mail.WithSMTPAuth(mail.SMTPAuthAutoDiscover),
 			mail.WithUsername(credentials.username), mail.WithPassword(credentials.password))
 	}
 	client, err := mail.NewClient(credentials.host, opts...)
@@ -177,7 +178,7 @@ func classify(err error, permanent v1.Diagnostic) *v1.SendEmailResponse {
 	case strings.Contains(err.Error(), "does not support STARTTLS"):
 		return refused(v1.Diagnostic_DIAGNOSTIC_TLS_REQUIRED, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	case strings.HasSuffix(err.Error(), "server does not support SMTP AUTH"),
-		errors.Is(err, mail.ErrPlainAuthNotSupported), errors.Is(err, smtpclient.ErrUnencrypted):
+		errors.Is(err, mail.ErrNoSupportedAuthDiscovered), errors.Is(err, smtpclient.ErrUnencrypted):
 		return refused(v1.Diagnostic_DIAGNOSTIC_AUTHENTICATION_UNAVAILABLE, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
