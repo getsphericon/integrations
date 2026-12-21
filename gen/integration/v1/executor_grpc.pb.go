@@ -27,7 +27,6 @@ const (
 	ExecutorV3Service_ReadImportPage_FullMethodName       = "/integration.v1.ExecutorV3Service/ReadImportPage"
 	ExecutorV3Service_ListOrders_FullMethodName           = "/integration.v1.ExecutorV3Service/ListOrders"
 	ExecutorV3Service_TopicSubscription_FullMethodName    = "/integration.v1.ExecutorV3Service/TopicSubscription"
-	ExecutorV3Service_OrderSubscription_FullMethodName    = "/integration.v1.ExecutorV3Service/OrderSubscription"
 	ExecutorV3Service_SendEmail_FullMethodName            = "/integration.v1.ExecutorV3Service/SendEmail"
 	ExecutorV3Service_InspectHook_FullMethodName          = "/integration.v1.ExecutorV3Service/InspectHook"
 	ExecutorV3Service_ConfigureHook_FullMethodName        = "/integration.v1.ExecutorV3Service/ConfigureHook"
@@ -53,7 +52,6 @@ type ExecutorV3ServiceClient interface {
 	ReadImportPage(ctx context.Context, in *ReadImportPageRequest, opts ...grpc.CallOption) (*ReadImportPageResponse, error)
 	ListOrders(ctx context.Context, in *ListOrdersRequest, opts ...grpc.CallOption) (*ListOrdersResponse, error)
 	TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error)
-	OrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error)
 	ConfigureHook(ctx context.Context, in *ConfigureHookRequest, opts ...grpc.CallOption) (*ConfigureHookResponse, error)
@@ -147,16 +145,6 @@ func (c *executorV3ServiceClient) TopicSubscription(ctx context.Context, in *Top
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TopicSubscriptionResponse)
 	err := c.cc.Invoke(ctx, ExecutorV3Service_TopicSubscription_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *executorV3ServiceClient) OrderSubscription(ctx context.Context, in *OrderSubscriptionRequest, opts ...grpc.CallOption) (*OrderSubscriptionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(OrderSubscriptionResponse)
-	err := c.cc.Invoke(ctx, ExecutorV3Service_OrderSubscription_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +255,6 @@ type ExecutorV3ServiceServer interface {
 	ReadImportPage(context.Context, *ReadImportPageRequest) (*ReadImportPageResponse, error)
 	ListOrders(context.Context, *ListOrdersRequest) (*ListOrdersResponse, error)
 	TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error)
-	OrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error)
 	ConfigureHook(context.Context, *ConfigureHookRequest) (*ConfigureHookResponse, error)
@@ -310,9 +297,6 @@ func (UnimplementedExecutorV3ServiceServer) ListOrders(context.Context, *ListOrd
 }
 func (UnimplementedExecutorV3ServiceServer) TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TopicSubscription not implemented")
-}
-func (UnimplementedExecutorV3ServiceServer) OrderSubscription(context.Context, *OrderSubscriptionRequest) (*OrderSubscriptionResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method OrderSubscription not implemented")
 }
 func (UnimplementedExecutorV3ServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendEmail not implemented")
@@ -502,24 +486,6 @@ func _ExecutorV3Service_TopicSubscription_Handler(srv interface{}, ctx context.C
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutorV3ServiceServer).TopicSubscription(ctx, req.(*TopicSubscriptionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _ExecutorV3Service_OrderSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(OrderSubscriptionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ExecutorV3ServiceServer).OrderSubscription(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ExecutorV3Service_OrderSubscription_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV3ServiceServer).OrderSubscription(ctx, req.(*OrderSubscriptionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -724,10 +690,6 @@ var ExecutorV3Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "TopicSubscription",
 			Handler:    _ExecutorV3Service_TopicSubscription_Handler,
-		},
-		{
-			MethodName: "OrderSubscription",
-			Handler:    _ExecutorV3Service_OrderSubscription_Handler,
 		},
 		{
 			MethodName: "SendEmail",

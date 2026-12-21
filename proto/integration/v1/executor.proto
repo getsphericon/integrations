@@ -17,7 +17,6 @@ service ExecutorV3Service {
   rpc ReadImportPage(ReadImportPageRequest) returns (ReadImportPageResponse);
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
   rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
-  rpc OrderSubscription(OrderSubscriptionRequest) returns (OrderSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
   rpc ConfigureHook(ConfigureHookRequest) returns (ConfigureHookResponse);
@@ -129,6 +128,8 @@ message ImportStream {
   string parameters_schema_json = 3;
   repeated string sync_modes = 4;
   ImportReader reader = 5;
+  // Optional topic whose registration divides imported history from live events.
+  string live_topic_id = 6;
 }
 
 enum SendersPerAccount {
@@ -946,20 +947,6 @@ message TopicSubscriptionRequest {
 }
 
 message TopicSubscriptionResponse {
-  CheckIssue issue = 1;
-}
-
-// Set the subscription for paid orders at precisely this callback URL.
-message OrderSubscriptionRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account = 3;
-  string access_token = 4;
-  string url = 5;
-  bool active = 6;
-}
-
-message OrderSubscriptionResponse {
   CheckIssue issue = 1;
 }
 

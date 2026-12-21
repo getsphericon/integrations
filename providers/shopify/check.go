@@ -49,7 +49,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			scopeAccess(scopes, "customers", "read_customers"),
 			scopeAccess(scopes, "orders", "read_orders"),
 		},
-		SubscriptionTopics: []*v1.ResourceAccess{scopeAccess(scopes, "orders", "read_orders")},
+		SubscriptionTopics: []*v1.ResourceAccess{scopeAccess(scopes, orderSubscriptionTopic, "read_orders")},
 	}, nil
 }
 

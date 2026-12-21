@@ -117,17 +117,17 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}
-			var executor integrations.OrderSubscriber = registry
+			var executor integrations.TopicSubscriber = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.OrderSubscriber)
+				executor = integrationstest.Remote(t, registry).(integrations.TopicSubscriber)
 			}
-			request := &v1.OrderSubscriptionRequest{
-				ProviderId: shopify.ID, SettingsVersion: 1, Account: "fixture.myshopify.com",
-				AccessToken: "fixture-access", Url: url, Active: true,
+			request := &v1.TopicSubscriptionRequest{
+				ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", TopicId: "orders",
+				Oauth: &v1.OAuthConnection{AccessToken: "fixture-access"}, Url: url, Active: true,
 			}
 			for _, active := range []bool{true, true, false, false} {
 				request.Active = active
-				result, err := executor.SetOrderSubscription(t.Context(), request)
+				result, err := executor.SetTopicSubscription(t.Context(), request)
 				if err != nil || result == nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 					t.Fatalf("set active=%v failed, issue=%v error=%v", active, result.GetIssue(), err)
 				}

@@ -41,10 +41,7 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 			return errors.New("invalid or repeated subscription topic")
 		}
 		if _, ok := provider.(TopicSubscriber); !ok {
-			// The existing order-only operation stays available during migration.
-			if _, legacy := provider.(OrderSubscriber); !legacy || topic.GetId() != "orders" {
-				return errors.New("missing operation for subscription management")
-			}
+			return errors.New("missing operation for subscription management")
 		}
 		if definition.GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT ||
 			!usesDataSourceAccount(manifest) {
@@ -54,6 +51,11 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 
 	streams := make(map[string]struct{})
 	for _, stream := range definition.GetImportStreams() {
+		if topic := stream.GetLiveTopicId(); topic != "" {
+			if _, ok := topics[topic]; !ok || stream.GetReader() != v1.ImportReader_IMPORT_READER_ORDERS {
+				return errors.New("invalid live topic for import stream")
+			}
+		}
 		if !validSourceResource(streams, stream.GetId(), stream.GetDisplayName()) ||
 			len(stream.GetSyncModes()) == 0 {
 			return errors.New("invalid or repeated import stream")
