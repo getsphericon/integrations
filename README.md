@@ -83,6 +83,9 @@ new copy within about a minute, plus the time DNS takes to publish it. Restart c
 When a restarted copy comes up at a new address, as a Kubernetes Pod does, leave two minutes before
 the next one (`minReadySeconds: 120` on a Deployment).
 
+A copy whose machine is lost closes no connection. A client finds that out by pinging, as Sphericon
+does every 10 seconds, and the daemon allows a ping every 5.
+
 Supply deployment options as a JSON object using `-provider-options`, for example
 `-provider-options '{"telegram":{"apiURL":"http://bot-api:8081"}}'`. For embedded use, pass the same
 JSON to `catalog.Options.ProviderOptions`. Each process uses defaults for omitted options. Keep
@@ -113,8 +116,10 @@ server name through `grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)
 connection to `integrations.NewRemote` to get the same `integrations.Executor`.
 To run [several copies](#several-copies) of your server, register the standard
 [health service](https://pkg.go.dev/google.golang.org/grpc/health), call its `Shutdown` before
-`GracefulStop`, and set `keepalive.ServerParameters.MaxConnectionAge`. The listener is for
-trusted operator network access. Keep request payloads out of RPC debug logs, traces and metrics.
+`GracefulStop`, and set `keepalive.ServerParameters.MaxConnectionAge`. Set
+`keepalive.EnforcementPolicy` to a `MinTime` of 5 seconds with `PermitWithoutStream`: by default
+gRPC closes the connection of a client that pings more than once in 5 minutes, as Sphericon does.
+The listener is for trusted operator network access. Keep request payloads out of RPC debug logs, traces and metrics.
 
 ## Manifest and send contract
 

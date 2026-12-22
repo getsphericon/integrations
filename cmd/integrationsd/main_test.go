@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -164,9 +165,9 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	}
 }
 
-// A client resolves the name of an executor again only when a connection closes, so the daemon
-// closes each by age to have copies added later found.
-func TestDaemonClosesConnectionsByAge(t *testing.T) {
+// dialDaemon runs the daemon with the flags and answers a connection to it that a call has opened.
+func dialDaemon(t *testing.T, flags []string, options ...grpc.DialOption) *grpc.ClientConn {
+	t.Helper()
 	dir := t.TempDir()
 	ca, caKey, _ := issueCertificate(t, dir, "ca", x509.ExtKeyUsageAny, nil, nil)
 	_, _, client := issueCertificate(t, dir, "client", x509.ExtKeyUsageClientAuth, ca, caKey)
@@ -177,11 +178,10 @@ func TestDaemonClosesConnectionsByAge(t *testing.T) {
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build integrationsd: %v\n%s", err, output)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-listen", "127.0.0.1:0", "-max-connection-age", "1s",
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	cmd := exec.CommandContext(ctx, binary, append(flags, "-listen", "127.0.0.1:0",
 		"-tls-cert", filepath.Join(dir, "server.pem"), "-tls-key", filepath.Join(dir, "server.key"),
-		"-client-ca", filepath.Join(dir, "ca.pem"))
+		"-client-ca", filepath.Join(dir, "ca.pem"))...)
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -190,29 +190,54 @@ func TestDaemonClosesConnectionsByAge(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		cancel()
 		_ = cmd.Wait()
-	}()
+	})
 	var address string
 	if _, err := fmt.Fscanf(bufio.NewReader(stdout), "listening on %s\n", &address); err != nil {
 		t.Fatalf("read listener address: %v", err)
 	}
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+	conn, err := grpc.NewClient(address, append(options, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
 		RootCAs: roots, Certificates: []tls.Certificate{client}, MinVersion: tls.VersionTLS12,
-	})))
+	})))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if _, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {
+	callCtx, cancelCall := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancelCall()
+	if _, err := healthpb.NewHealthClient(conn).Check(callCtx, &healthpb.HealthCheckRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if state := conn.GetState(); state != connectivity.Ready {
 		t.Fatalf("connection is %v after a call", state)
 	}
+	return conn
+}
+
+// A client resolves the name of an executor again only when a connection closes, so the daemon
+// closes each by age to have copies added later found.
+func TestDaemonClosesConnectionsByAge(t *testing.T) {
+	t.Parallel()
+	conn := dialDaemon(t, []string{"-max-connection-age", "1s"})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	if !conn.WaitForStateChange(ctx, connectivity.Ready) {
 		t.Fatal("the daemon kept the connection past its age")
+	}
+}
+
+// A client finds a copy that vanished by pinging it. gRPC lets it ping every 10 seconds at most, and
+// a server that allows less closes the connection at the third ping too many.
+func TestDaemonAllowsTheClientsPings(t *testing.T) {
+	t.Parallel()
+	conn := dialDaemon(t, []string{"-max-connection-age", "10m"},
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 10 * time.Second, PermitWithoutStream: true}))
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	if conn.WaitForStateChange(ctx, connectivity.Ready) {
+		t.Fatalf("the daemon closed the connection of a client that pings: %v", conn.GetState())
 	}
 }
 

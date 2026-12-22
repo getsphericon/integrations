@@ -32,6 +32,10 @@ import (
 // than any operation of an executor, the longest of which is an import read at 30 seconds.
 const drainTimeout = 35 * time.Second
 
+// clientPingInterval is how often a client may ping its connection to find a copy of the daemon that
+// vanished without closing it: gRPC clients ping every 10 seconds at most, and may come early.
+const clientPingInterval = 5 * time.Second
+
 func main() {
 	address := flag.String("listen", ":8443", "gRPC listen address")
 	certFile := flag.String("tls-cert", "", "PEM-encoded server certificate chain")
@@ -86,6 +90,7 @@ func serve(address, certFile, keyFile, caFile, providerOptions string, maxConnec
 	}
 	server := grpc.NewServer(
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: drainTimeout}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: clientPingInterval, PermitWithoutStream: true}),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
 		grpc.Creds(credentials.NewTLS(&tls.Config{
 			Certificates: []tls.Certificate{certificate},
