@@ -37,7 +37,7 @@ func (r *Registry) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	executor, ok := entry.provider.(TelegramExecutor)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return &v1.SendTelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER}, nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "SendTelegram", req, executor.SendTelegram)
@@ -98,7 +98,7 @@ func (r *Registry) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeT
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	executor, ok := entry.provider.(TelegramExecutor)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return &v1.AcknowledgeTelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER}, nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "AcknowledgeTelegram", req, executor.AcknowledgeTelegram)

@@ -25,7 +25,7 @@ func (r *Registry) ResolveNotification(ctx context.Context, req *v1.ResolveNotif
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	reader, ok := entry.provider.(NotificationResolver)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return nil, errExecutorOperation
 	}
 	if !entry.manifest.GetDataSource().GetReceiveEvents().GetNotificationReferences() {

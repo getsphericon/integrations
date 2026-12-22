@@ -240,7 +240,7 @@ func TestSendRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
 
 func callbackRequest(method, rawURL string, body []byte, signature string) *v1.VerifyCallbackRequest {
 	request := &v1.VerifyCallbackRequest{
-		ProviderId: "meta", Credentials: credentials, Url: rawURL, Method: method, Body: body,
+		ProviderId: "meta", SettingsVersion: 1, Credentials: credentials, Url: rawURL, Method: method, Body: body,
 	}
 	if signature != "" {
 		request.Headers = []*v1.CallbackHeader{{Name: "X-Hub-Signature-256", Values: [][]byte{[]byte(signature)}}}

@@ -37,7 +37,8 @@ adapters' defaults. A custom executor can assemble a different set with
 `integrations.NewRegistry` and the individual adapter constructors.
 
 To add a bundled provider, create a package under `providers/` with its adapter, manifest,
-fixtures and contract tests. Add its constructor once in `catalog.New` so embedded callers
+fixtures, contract tests and a saved example of each [settings version](#settings-versions) it
+reads. Add its constructor once in `catalog.New` so embedded callers
 and the daemon serve it. Custom deployments can supply additional external providers to
 `catalog.New`. The factory rejects duplicate provider IDs and advertised capabilities whose
 operations the adapter lacks.
@@ -124,6 +125,35 @@ without it leaves setup to the operator. An adapter with it returns `UNSUPPORTED
 or sender that has no callback to set. Refusals can include the provider's numeric `error_code`.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
+
+## Settings versions
+
+A caller stores every account and sender with the settings version it wrote them in, and passes both
+back unchanged with each operation. A manifest therefore declares two things:
+
+- `settings_versions_read`: every version the adapter reads. Each operation that carries settings,
+  callbacks included, accepts each of them, and the adapter translates it straight to its present
+  form, not version by version. The registry refuses any other version.
+- `settings_version`: the one version the caller writes, which is one of those read. The account and
+  use schemas describe it.
+
+**Raise the version** when a field is required, renamed or read differently: a value saved before
+would otherwise be missing or mean something else. **Do not raise it** for a new optional field,
+which the adapter treats as absent in what was saved before.
+
+An adapter that reads more than one version also implements `SettingsMigrator`. `MigrateSettings`
+translates the settings of an account or of one use from a version read into the version written, so
+that the caller can fill an edit form and rewrite a stored row. It has no side effect at the
+Provider, never changes the identity of an account and keeps every value it does not rename.
+
+Add a version to those read in one release and make it the written one in a later release. Replicas
+of the two releases, and a rollback of one release, then read every stored account.
+
+Save an example of each version read in `testdata/settings/<provider_id>/v<version>.json`, with the
+`account` settings and the `sender` settings as a caller stored them, and run one operation with each
+through `integrationstest.SettingsVersions`. It runs embedded and over gRPC and fails when a declared
+version has no example. Never edit the example of an old version: it stands for what callers hold.
+`integrationstest.NewVersionedMail` is an adapter with two versions, for a caller's tests.
 
 The `vonage` manifest advertises outbound SMS. Settings version 1 takes an API key and API secret
 for account authorization and a separate approved sender ID or number. Supply the recipient and

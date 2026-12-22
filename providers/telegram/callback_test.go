@@ -19,7 +19,7 @@ func verify(t *testing.T, body string) *v1.VerifyCallbackResponse {
 		t.Fatal(err)
 	}
 	reply, err := integrationstest.Remote(t, registry).(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: telegram.ID, Method: http.MethodPost, Body: []byte(body),
+		ProviderId: telegram.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body),
 		Credentials: map[string]string{"secret": "s"},
 		Headers:     []*v1.CallbackHeader{{Name: telegram.SecretHeader, Values: [][]byte{[]byte("s")}}},
 	})

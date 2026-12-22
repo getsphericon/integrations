@@ -37,7 +37,7 @@ func (r *Registry) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReque
 	r.mu.RLock()
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
-	if entry.provider == nil || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() {
+	if entry.provider == nil || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedHookSetup(), nil
 	}
 	configurer, ok := entry.provider.(HookConfigurer)
@@ -112,7 +112,7 @@ func (r *Registry) InspectHook(ctx context.Context, req *v1.InspectHookRequest) 
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	configurer, ok := entry.provider.(HookConfigurer)
-	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() ||
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) ||
 		!slices.Contains(entry.manifest.GetCapabilities(), v1.Capability_CAPABILITY_HOOK_SETUP) {
 		return unsupportedHookInspection(), nil
 	}

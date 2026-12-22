@@ -16,8 +16,8 @@ func New() callbackkit.Adapter {
 		Provider: &v1.ProviderManifest{
 			ProviderId:      "example-receive-only",
 			DisplayName:     "Example receive-only source",
-			SettingsVersion: 1,
-			Description:     "Receives signed customer activity from an external service.",
+			SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
+			Description: "Receives signed customer activity from an external service.",
 			SetupInstructions: "Register the receiving address in the sending service. " +
 				"Enter the same signing secret in both services.",
 			SetupSections: []*v1.SetupSection{{

@@ -46,7 +46,7 @@ func New(client *http.Client, apiURL string) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(telegramLogo),
-		ProviderId: ID, DisplayName: "Telegram", SettingsVersion: 1,
+		ProviderId: ID, DisplayName: "Telegram", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/telegram",
 		Description:          "Send messages and receive replies with your Telegram bot.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,

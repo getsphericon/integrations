@@ -29,7 +29,7 @@ func (r *Registry) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEv
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	normalizer, ok := entry.provider.(EventSourceNormalizer)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() ||
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) ||
 		entry.manifest.GetDataSource().GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED {
 		return unsupportedEventSource(), nil
 	}

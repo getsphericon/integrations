@@ -1,0 +1,45 @@
+package smtp_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/smtp"
+)
+
+// An account saved in each settings version the adapter reads reaches its relay: the adapter reads
+// the settings and goes on to look the relay up, which this test answers with no network at all.
+func TestSavedSettingsVersions(t *testing.T) {
+	resolver := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = resolver })
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("offline")
+	}}
+
+	registry := integrations.NewRegistry()
+	for _, adapter := range []*smtp.Adapter{
+		smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false),
+	} {
+		if err := registry.Register(adapter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{smtp.ID, smtp.MailgunID, smtp.PostmarkID} {
+		t.Run(id, func(t *testing.T) {
+			integrationstest.SettingsVersions(t, registry, id,
+				func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+					report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+						ProviderId: id, SettingsVersion: version, Credentials: example.Account,
+					})
+					if err != nil || report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+						t.Fatalf("check returned %v, %v", report, err)
+					}
+				})
+		})
+	}
+}

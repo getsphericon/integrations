@@ -34,7 +34,7 @@ type telemetryProvider struct{}
 
 func (telemetryProvider) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
-		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 1,
+		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
 		Oauth:        &v1.OAuthSetup{},
 	}

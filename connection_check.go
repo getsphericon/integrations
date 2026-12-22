@@ -29,7 +29,7 @@ func (r *Registry) CheckConnection(ctx context.Context, req *integrationv1.Check
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	checker, ok := entry.provider.(ConnectionChecker)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedConnectionCheck(), nil
 	}
 	report, err := observeProviderCall(ctx, r, entry, "CheckConnection", req, checker.CheckConnection)

@@ -32,7 +32,7 @@ func InstalledEmail() *Email { return installedEmail }
 
 func (p Email) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
-		ProviderId: p.ID, DisplayName: "Fixture mail", SettingsVersion: 1, Maturity: v1.Maturity_MATURITY_STABLE,
+		ProviderId: p.ID, DisplayName: "Fixture mail", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Maturity: v1.Maturity_MATURITY_STABLE,
 		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		AccountSchemaJson: `{"type":"object","required":["key"],"properties":{"key":{"type":"string","writeOnly":true}}}`,
 		UseSchemasJson:    map[string]string{v1.Capability_CAPABILITY_EMAIL_SEND.String(): p.schema},

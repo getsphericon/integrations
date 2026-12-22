@@ -33,7 +33,7 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				executor = integrationstest.Remote(t, registry).(integrations.CallbackExecutor)
 			}
 			req := &v1.VerifyCallbackRequest{
-				ProviderId: shopify.ID, Method: http.MethodPost, Body: []byte(original),
+				ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(original),
 				Url: "https://app.example.com/hooks/commerce/fixture-key",
 				Oauth: &v1.OAuthCallback{
 					Account: "fixture.myshopify.com", ClientSecret: secret,

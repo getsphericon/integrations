@@ -1,7 +1,9 @@
 package catalog_test
 
 import (
+	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -89,4 +91,25 @@ func listByID(t *testing.T, executor integrations.Executor) map[string]*v1.Provi
 		byID[id] = manifest
 	}
 	return byID
+}
+
+// The shared suite runs in each adapter's own package, so a version an adapter declares and no
+// package saved an example of is caught here.
+func TestEveryBundledProviderKeepsAnExampleOfEachSettingsVersion(t *testing.T) {
+	registry, err := catalog.New(catalog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, manifest := range listByID(t, registry) {
+		// A setup guide declares no operation that could carry settings.
+		if len(manifest.GetCapabilities()) == 0 && proto.Equal(manifest.GetDataSource(), &v1.DataSourceDefinition{}) {
+			continue
+		}
+		for _, version := range manifest.GetSettingsVersionsRead() {
+			found, err := filepath.Glob(fmt.Sprintf("../providers/*/testdata/settings/%s/v%d.json", id, version))
+			if err != nil || len(found) != 1 {
+				t.Errorf("%s has no saved example of settings version %d: %v", id, version, err)
+			}
+		}
+	}
 }

@@ -51,7 +51,7 @@ func New(client *http.Client, baseURL string) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
-		ProviderId: ID, DisplayName: "WhatsApp (Meta Cloud API)", SettingsVersion: 1,
+		ProviderId: ID, DisplayName: "WhatsApp (Meta Cloud API)", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Description:          "Send approved WhatsApp templates and receive delivery reports, replies and marketing preference changes through Meta's Cloud API.",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/whatsapp",
 		Maturity:             v1.Maturity_MATURITY_BETA,

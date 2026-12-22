@@ -1537,7 +1537,8 @@ type ProviderManifest struct {
 	ProviderId   string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
 	DisplayName  string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	Capabilities []Capability           `protobuf:"varint,3,rep,packed,name=capabilities,proto3,enum=integration.v1.Capability" json:"capabilities,omitempty"`
-	// Accounts and senders record this independently of the RPC version.
+	// The one settings version the caller writes, one of settings_versions_read. Accounts and senders
+	// record it independently of the RPC version, and account and use schemas describe it.
 	SettingsVersion  uint32     `protobuf:"varint,4,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
 	DocumentationUrl string     `protobuf:"bytes,5,opt,name=documentation_url,json=documentationUrl,proto3" json:"documentation_url,omitempty"`
 	Maturity         Maturity   `protobuf:"varint,6,opt,name=maturity,proto3,enum=integration.v1.Maturity" json:"maturity,omitempty"`
@@ -1551,9 +1552,10 @@ type ProviderManifest struct {
 	// Keys are Capability enum names.
 	UseSchemasJson map[string]string `protobuf:"bytes,11,rep,name=use_schemas_json,json=useSchemasJson,proto3" json:"use_schemas_json,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Oauth          *OAuthSetup       `protobuf:"bytes,12,opt,name=oauth,proto3" json:"oauth,omitempty"`
-	// Explicit source versions accepted by MigrateSettings for this target.
-	SettingsMigrationFrom []uint32 `protobuf:"varint,13,rep,packed,name=settings_migration_from,json=settingsMigrationFrom,proto3" json:"settings_migration_from,omitempty"`
-	IconUrl               string   `protobuf:"bytes,14,opt,name=icon_url,json=iconUrl,proto3" json:"icon_url,omitempty"`
+	// The settings versions the adapter reads. Every operation that carries settings accepts each of
+	// them, and the caller passes the stored version and settings through unchanged.
+	SettingsVersionsRead []uint32 `protobuf:"varint,13,rep,packed,name=settings_versions_read,json=settingsVersionsRead,proto3" json:"settings_versions_read,omitempty"`
+	IconUrl              string   `protobuf:"bytes,14,opt,name=icon_url,json=iconUrl,proto3" json:"icon_url,omitempty"`
 	// Plain-text operator instructions. The caller supplies the actual URL and Key.
 	SetupInstructions string `protobuf:"bytes,15,opt,name=setup_instructions,json=setupInstructions,proto3" json:"setup_instructions,omitempty"`
 	// Opt in to periodic account checks for changing send limits and account
@@ -1701,9 +1703,9 @@ func (x *ProviderManifest) GetOauth() *OAuthSetup {
 	return nil
 }
 
-func (x *ProviderManifest) GetSettingsMigrationFrom() []uint32 {
+func (x *ProviderManifest) GetSettingsVersionsRead() []uint32 {
 	if x != nil {
-		return x.SettingsMigrationFrom
+		return x.SettingsVersionsRead
 	}
 	return nil
 }
@@ -2397,7 +2399,9 @@ func (x *SetupSection) GetBody() string {
 	return ""
 }
 
-// Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
+// Migration translates settings of one version read into the version written, to rewrite a stored
+// row or to fill an edit form. It is stateless, has no side effect at the Provider and never changes
+// the identity of an account. The caller validates and stores the result.
 type MigrateSettingsRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId  string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
@@ -3828,9 +3832,11 @@ type VerifyCallbackRequest struct {
 	Body        []byte            `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
 	Settings    map[string]string `protobuf:"bytes,7,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// For OAuth-managed accounts, in place of credentials and settings.
-	Oauth         *OAuthCallback `protobuf:"bytes,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Oauth *OAuthCallback `protobuf:"bytes,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
+	// The settings version of the account, one the adapter reads.
+	SettingsVersion uint32 `protobuf:"varint,9,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *VerifyCallbackRequest) Reset() {
@@ -3917,6 +3923,13 @@ func (x *VerifyCallbackRequest) GetOauth() *OAuthCallback {
 		return x.Oauth
 	}
 	return nil
+}
+
+func (x *VerifyCallbackRequest) GetSettingsVersion() uint32 {
+	if x != nil {
+		return x.SettingsVersion
+	}
+	return 0
 }
 
 type OAuthCallback struct {
@@ -8550,7 +8563,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\"\x82\x01\n" +
 	"\x15ListProvidersResponse\x12>\n" +
 	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\x12)\n" +
-	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\"\xbd\v\n" +
+	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\"\xbb\v\n" +
 	"\x10ProviderManifest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12!\n" +
@@ -8567,8 +8580,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x13account_schema_json\x18\n" +
 	" \x01(\tR\x11accountSchemaJson\x12^\n" +
 	"\x10use_schemas_json\x18\v \x03(\v24.integration.v1.ProviderManifest.UseSchemasJsonEntryR\x0euseSchemasJson\x120\n" +
-	"\x05oauth\x18\f \x01(\v2\x1a.integration.v1.OAuthSetupR\x05oauth\x126\n" +
-	"\x17settings_migration_from\x18\r \x03(\rR\x15settingsMigrationFrom\x12\x19\n" +
+	"\x05oauth\x18\f \x01(\v2\x1a.integration.v1.OAuthSetupR\x05oauth\x124\n" +
+	"\x16settings_versions_read\x18\r \x03(\rR\x14settingsVersionsRead\x12\x19\n" +
 	"\bicon_url\x18\x0e \x01(\tR\aiconUrl\x12-\n" +
 	"\x12setup_instructions\x18\x0f \x01(\tR\x11setupInstructions\x12.\n" +
 	"\x13periodic_send_quota\x18\x10 \x01(\bR\x11periodicSendQuota\x12\x19\n" +
@@ -8808,7 +8821,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\apayload\x18\x01 \x01(\tR\apayload\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x03 \x01(\tR\tmessageId\"\x8d\x04\n" +
+	"message_id\x18\x03 \x01(\tR\tmessageId\"\xb8\x04\n" +
 	"\x15VerifyCallbackRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12X\n" +
@@ -8818,7 +8831,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\aheaders\x18\x05 \x03(\v2\x1e.integration.v1.CallbackHeaderR\aheaders\x12\x12\n" +
 	"\x04body\x18\x06 \x01(\fR\x04body\x12O\n" +
 	"\bsettings\x18\a \x03(\v23.integration.v1.VerifyCallbackRequest.SettingsEntryR\bsettings\x123\n" +
-	"\x05oauth\x18\b \x01(\v2\x1d.integration.v1.OAuthCallbackR\x05oauth\x1a>\n" +
+	"\x05oauth\x18\b \x01(\v2\x1d.integration.v1.OAuthCallbackR\x05oauth\x12)\n" +
+	"\x10settings_version\x18\t \x01(\rR\x0fsettingsVersion\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
@@ -9464,7 +9478,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x1aEVENT_SOURCE_CALL_IDENTIFY\x10\x02\x12\x1b\n" +
 	"\x17EVENT_SOURCE_CALL_GROUP\x10\x03\x12\x1b\n" +
 	"\x17EVENT_SOURCE_CALL_ALIAS\x10\x042\xe0\f\n" +
-	"\x11ExecutorV3Service\x12b\n" +
+	"\x11ExecutorV4Service\x12b\n" +
 	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12V\n" +
 	"\vListOptions\x12\".integration.v1.ListOptionsRequest\x1a#.integration.v1.ListOptionsResponse\x12\\\n" +
 	"\rListProviders\x12$.integration.v1.ListProvidersRequest\x1a%.integration.v1.ListProvidersResponse\x12b\n" +
@@ -9807,40 +9821,40 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	111, // 155: integration.v1.EventSourceTrack.consent_submission:type_name -> integration.v1.ConsentSubmission
 	112, // 156: integration.v1.ConsentSubmission.answers:type_name -> integration.v1.ConsentAnswer
 	148, // 157: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	76,  // 158: integration.v1.ExecutorV3Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	86,  // 159: integration.v1.ExecutorV3Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	24,  // 160: integration.v1.ExecutorV3Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	36,  // 161: integration.v1.ExecutorV3Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	89,  // 162: integration.v1.ExecutorV3Service.OAuth:input_type -> integration.v1.OAuthRequest
-	97,  // 163: integration.v1.ExecutorV3Service.ReadImportPage:input_type -> integration.v1.ReadImportPageRequest
-	103, // 164: integration.v1.ExecutorV3Service.TopicSubscription:input_type -> integration.v1.TopicSubscriptionRequest
-	38,  // 165: integration.v1.ExecutorV3Service.SendEmail:input_type -> integration.v1.SendEmailRequest
-	42,  // 166: integration.v1.ExecutorV3Service.InspectHook:input_type -> integration.v1.InspectHookRequest
-	40,  // 167: integration.v1.ExecutorV3Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
-	44,  // 168: integration.v1.ExecutorV3Service.SendSMS:input_type -> integration.v1.SendSMSRequest
-	46,  // 169: integration.v1.ExecutorV3Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
-	70,  // 170: integration.v1.ExecutorV3Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
-	73,  // 171: integration.v1.ExecutorV3Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
-	107, // 172: integration.v1.ExecutorV3Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	62,  // 173: integration.v1.ExecutorV3Service.ResolveNotification:input_type -> integration.v1.ResolveNotificationRequest
-	53,  // 174: integration.v1.ExecutorV3Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	78,  // 175: integration.v1.ExecutorV3Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	87,  // 176: integration.v1.ExecutorV3Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	25,  // 177: integration.v1.ExecutorV3Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	37,  // 178: integration.v1.ExecutorV3Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	94,  // 179: integration.v1.ExecutorV3Service.OAuth:output_type -> integration.v1.OAuthResponse
-	99,  // 180: integration.v1.ExecutorV3Service.ReadImportPage:output_type -> integration.v1.ReadImportPageResponse
-	104, // 181: integration.v1.ExecutorV3Service.TopicSubscription:output_type -> integration.v1.TopicSubscriptionResponse
-	39,  // 182: integration.v1.ExecutorV3Service.SendEmail:output_type -> integration.v1.SendEmailResponse
-	43,  // 183: integration.v1.ExecutorV3Service.InspectHook:output_type -> integration.v1.InspectHookResponse
-	41,  // 184: integration.v1.ExecutorV3Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
-	45,  // 185: integration.v1.ExecutorV3Service.SendSMS:output_type -> integration.v1.SendSMSResponse
-	50,  // 186: integration.v1.ExecutorV3Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
-	72,  // 187: integration.v1.ExecutorV3Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
-	74,  // 188: integration.v1.ExecutorV3Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
-	108, // 189: integration.v1.ExecutorV3Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	63,  // 190: integration.v1.ExecutorV3Service.ResolveNotification:output_type -> integration.v1.ResolveNotificationResponse
-	56,  // 191: integration.v1.ExecutorV3Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	76,  // 158: integration.v1.ExecutorV4Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	86,  // 159: integration.v1.ExecutorV4Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	24,  // 160: integration.v1.ExecutorV4Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	36,  // 161: integration.v1.ExecutorV4Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	89,  // 162: integration.v1.ExecutorV4Service.OAuth:input_type -> integration.v1.OAuthRequest
+	97,  // 163: integration.v1.ExecutorV4Service.ReadImportPage:input_type -> integration.v1.ReadImportPageRequest
+	103, // 164: integration.v1.ExecutorV4Service.TopicSubscription:input_type -> integration.v1.TopicSubscriptionRequest
+	38,  // 165: integration.v1.ExecutorV4Service.SendEmail:input_type -> integration.v1.SendEmailRequest
+	42,  // 166: integration.v1.ExecutorV4Service.InspectHook:input_type -> integration.v1.InspectHookRequest
+	40,  // 167: integration.v1.ExecutorV4Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
+	44,  // 168: integration.v1.ExecutorV4Service.SendSMS:input_type -> integration.v1.SendSMSRequest
+	46,  // 169: integration.v1.ExecutorV4Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
+	70,  // 170: integration.v1.ExecutorV4Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
+	73,  // 171: integration.v1.ExecutorV4Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
+	107, // 172: integration.v1.ExecutorV4Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	62,  // 173: integration.v1.ExecutorV4Service.ResolveNotification:input_type -> integration.v1.ResolveNotificationRequest
+	53,  // 174: integration.v1.ExecutorV4Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	78,  // 175: integration.v1.ExecutorV4Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	87,  // 176: integration.v1.ExecutorV4Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	25,  // 177: integration.v1.ExecutorV4Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	37,  // 178: integration.v1.ExecutorV4Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	94,  // 179: integration.v1.ExecutorV4Service.OAuth:output_type -> integration.v1.OAuthResponse
+	99,  // 180: integration.v1.ExecutorV4Service.ReadImportPage:output_type -> integration.v1.ReadImportPageResponse
+	104, // 181: integration.v1.ExecutorV4Service.TopicSubscription:output_type -> integration.v1.TopicSubscriptionResponse
+	39,  // 182: integration.v1.ExecutorV4Service.SendEmail:output_type -> integration.v1.SendEmailResponse
+	43,  // 183: integration.v1.ExecutorV4Service.InspectHook:output_type -> integration.v1.InspectHookResponse
+	41,  // 184: integration.v1.ExecutorV4Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
+	45,  // 185: integration.v1.ExecutorV4Service.SendSMS:output_type -> integration.v1.SendSMSResponse
+	50,  // 186: integration.v1.ExecutorV4Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
+	72,  // 187: integration.v1.ExecutorV4Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
+	74,  // 188: integration.v1.ExecutorV4Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
+	108, // 189: integration.v1.ExecutorV4Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	63,  // 190: integration.v1.ExecutorV4Service.ResolveNotification:output_type -> integration.v1.ResolveNotificationResponse
+	56,  // 191: integration.v1.ExecutorV4Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
 	175, // [175:192] is the sub-list for method output_type
 	158, // [158:175] is the sub-list for method input_type
 	158, // [158:158] is the sub-list for extension type_name

@@ -1,0 +1,35 @@
+package meta_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/meta"
+)
+
+// An account saved in each settings version the adapter reads passes its check.
+func TestSavedSettingsVersions(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"104000000000001"}`)
+	}))
+	t.Cleanup(fixture.Close)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(meta.New(fixture.Client(), fixture.URL+"/v23.0")); err != nil {
+		t.Fatal(err)
+	}
+	integrationstest.SettingsVersions(t, registry, meta.ID,
+		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: meta.ID, SettingsVersion: version, Credentials: example.Account,
+			})
+			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
+				t.Fatalf("check returned %v, %v", report, err)
+			}
+		})
+}

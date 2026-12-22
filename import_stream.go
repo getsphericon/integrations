@@ -29,7 +29,7 @@ func (r *Registry) ReadImportPage(ctx context.Context, req *v1.ReadImportPageReq
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	reader, ok := entry.provider.(ImportStreamReader)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedImport(), nil
 	}
 	if !slices.ContainsFunc(entry.manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) bool {

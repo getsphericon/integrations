@@ -45,7 +45,7 @@ func New(client *http.Client) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(shopifyLogo),
-		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion,
+		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
 		Maturity:   v1.Maturity_MATURITY_BETA,
 		Categories: []v1.Category{v1.Category_CATEGORY_COMMERCE},
 		DataSource: &v1.DataSourceDefinition{

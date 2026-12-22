@@ -14,7 +14,7 @@ type manifestOnlyProvider struct {
 
 func (p manifestOnlyProvider) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
-		ProviderId: "incomplete", DisplayName: "Incomplete", SettingsVersion: 1,
+		ProviderId: "incomplete", DisplayName: "Incomplete", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Capabilities: []v1.Capability{p.capability},
 	}
 }
@@ -42,7 +42,7 @@ type declaredSource struct {
 
 func (p declaredSource) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
-		ProviderId: "help-desk", DisplayName: "Help Desk", SettingsVersion: 1,
+		ProviderId: "help-desk", DisplayName: "Help Desk", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DataSource: p.definition,
 	}
 }

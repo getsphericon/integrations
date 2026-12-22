@@ -93,7 +93,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 
 	callback := executor.(integrations.CallbackExecutor)
 	report := &v1.VerifyCallbackRequest{
-		ProviderId: id, Credentials: map[string]string{"secret": "fixture"},
+		ProviderId: id, SettingsVersion: 1, Credentials: map[string]string{"secret": "fixture"},
 	}
 	rejected, err := callback.VerifyCallback(ctx, report)
 	if err != nil || rejected.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {

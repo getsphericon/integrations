@@ -10,19 +10,19 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const protocolVersion = 4
+const protocolVersion = 5
 
 // ErrIncompatibleProtocol means the remote executor and caller use different RPC contracts.
 var ErrIncompatibleProtocol = errors.New("incompatible executor RPC protocol")
 
 type remote struct {
-	client integrationv1.ExecutorV3ServiceClient
+	client integrationv1.ExecutorV4ServiceClient
 }
 
 // NewRemote wraps an existing gRPC connection. Configure transport security and
 // authentication on that connection.
 func NewRemote(conn grpc.ClientConnInterface) Executor {
-	return &remote{client: integrationv1.NewExecutorV3ServiceClient(conn)}
+	return &remote{client: integrationv1.NewExecutorV4ServiceClient(conn)}
 }
 
 func (r *remote) ListProviders(ctx context.Context) ([]*integrationv1.ProviderManifest, error) {
@@ -73,14 +73,14 @@ func safeRPCError(err error) error {
 }
 
 type server struct {
-	integrationv1.UnimplementedExecutorV3ServiceServer
+	integrationv1.UnimplementedExecutorV4ServiceServer
 	executor Executor
 }
 
 // RegisterServer attaches the reusable executor service to a gRPC server.
 // Configure transport security and authentication on that server.
 func RegisterServer(registrar grpc.ServiceRegistrar, executor Executor) {
-	integrationv1.RegisterExecutorV3ServiceServer(registrar, &server{executor: executor})
+	integrationv1.RegisterExecutorV4ServiceServer(registrar, &server{executor: executor})
 }
 
 func (s *server) ListProviders(ctx context.Context, req *integrationv1.ListProvidersRequest) (*integrationv1.ListProvidersResponse, error) {

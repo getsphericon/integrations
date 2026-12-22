@@ -33,7 +33,7 @@ func (r *Registry) MigrateSettings(ctx context.Context, req *v1.MigrateSettingsR
 	r.mu.RUnlock()
 	migrator, ok := entry.provider.(SettingsMigrator)
 	if !ok || req.GetToVersion() != entry.manifest.GetSettingsVersion() ||
-		!slices.Contains(entry.manifest.GetSettingsMigrationFrom(), req.GetFromVersion()) ||
+		!slices.Contains(entry.manifest.GetSettingsVersionsRead(), req.GetFromVersion()) ||
 		(req.GetCapability() != v1.Capability_CAPABILITY_UNSPECIFIED &&
 			!slices.Contains(entry.manifest.GetCapabilities(), req.GetCapability())) {
 		return unsupportedMigration(), nil

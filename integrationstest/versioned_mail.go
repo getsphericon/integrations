@@ -1,0 +1,117 @@
+package integrationstest
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"sync"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+// VersionedMailProviderID identifies the VersionedMail adapter.
+const VersionedMailProviderID = "fixture-versioned-mail"
+
+// VersionedMail is an offline email adapter with two settings versions, which stands for an adapter
+// across releases: it reads both and the caller writes the one it was built with. Version 2 renames
+// the account's `key` to `apiKey` and the sender's `from` to `mailbox`; every other value is the
+// same. It sends, is checked and lists the sending pools of an account.
+type VersionedMail struct {
+	written    uint32
+	mu         sync.Mutex
+	deliveries []VersionedDelivery
+}
+
+// VersionedDelivery is one send, with the account and sender as the adapter read them.
+type VersionedDelivery struct {
+	Version                  uint32
+	Server, Key, Address, To string
+}
+
+// NewVersionedMail returns the adapter for a caller that writes version 1 or 2.
+func NewVersionedMail(written uint32) *VersionedMail { return &VersionedMail{written: written} }
+
+// Deliveries returns the sends so far, in order.
+func (p *VersionedMail) Deliveries() []VersionedDelivery {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.deliveries)
+}
+
+// versionedNames are the names each version gives the values that version 2 renamed.
+var versionedNames = map[uint32]struct{ key, address string }{
+	1: {key: "key", address: "from"},
+	2: {key: "apiKey", address: "mailbox"},
+}
+
+func (p *VersionedMail) Manifest() *v1.ProviderManifest {
+	names := versionedNames[p.written]
+	const head = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,`
+	return &v1.ProviderManifest{
+		ProviderId: VersionedMailProviderID, DisplayName: "Fixture versioned mail",
+		SettingsVersion: p.written, SettingsVersionsRead: []uint32{1, 2},
+		Maturity:     v1.Maturity_MATURITY_STABLE,
+		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
+		AccountSchemaJson: head + `"required":["server","` + names.key + `"],"x-identity":["server"],"properties":{` +
+			`"server":{"type":"string","title":"Server"},"` + names.key + `":{"type":"string","title":"API key","writeOnly":true}}}`,
+		UseSchemasJson: map[string]string{v1.Capability_CAPABILITY_EMAIL_SEND.String(): head +
+			`"required":["` + names.address + `"],"x-identity":["` + names.address + `"],"x-sender-name":"byline","properties":{"` +
+			names.address + `":{"type":"string","title":"From address"},"byline":{"type":"string","title":"From name"},` +
+			`"pool":{"type":"string","title":"Sending pool","x-options":{"source":"pools"}}}}`},
+	}
+}
+
+// read translates account settings of version to the present form.
+func (p *VersionedMail) read(version uint32, account map[string]string) (server, key string) {
+	return account["server"], account[versionedNames[version].key]
+}
+
+func (p *VersionedMail) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+	if _, key := p.read(req.GetSettingsVersion(), req.GetCredentials()); key == "" {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+	}
+	return &v1.CheckConnectionResponse{
+		Access:   v1.CheckState_CHECK_STATE_AVAILABLE,
+		Features: []*v1.FeatureCheck{{Capability: v1.Capability_CAPABILITY_EMAIL_SEND, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
+	}, nil
+}
+
+func (p *VersionedMail) ListOptions(_ context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
+	if _, key := p.read(req.GetSettingsVersion(), req.GetCredentials()); key == "" || req.GetSource() != "pools" {
+		return &v1.ListOptionsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+	}
+	return &v1.ListOptionsResponse{Options: []*v1.ResourceOption{{Value: "shared", Label: "Shared pool"}}}, nil
+}
+
+func (p *VersionedMail) SendEmail(_ context.Context, req *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
+	server, key := p.read(req.GetSettingsVersion(), req.GetCredentials())
+	if key == "" {
+		return &v1.SendEmailResponse{
+			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED,
+			FailureKind: v1.FailureKind_FAILURE_KIND_AUTHENTICATION,
+		}, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.deliveries = append(p.deliveries, VersionedDelivery{
+		Version: req.GetSettingsVersion(), Server: server, Key: key,
+		Address: req.GetSettings()[versionedNames[req.GetSettingsVersion()].address], To: req.GetEnvelopeTo()[0],
+	})
+	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: req.GetEnvelopeTo()[0]}, nil
+}
+
+func (p *VersionedMail) MigrateSettings(_ context.Context, req *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {
+	from, to := versionedNames[req.GetFromVersion()], versionedNames[req.GetToVersion()]
+	before, after := from.key, to.key
+	if req.GetCapability() != v1.Capability_CAPABILITY_UNSPECIFIED {
+		before, after = from.address, to.address
+	}
+	settings := maps.Clone(req.GetSettings())
+	value, ok := settings[before]
+	if !ok {
+		return &v1.MigrateSettingsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+	}
+	delete(settings, before)
+	settings[after] = value
+	return &v1.MigrateSettingsResponse{Settings: settings}, nil
+}

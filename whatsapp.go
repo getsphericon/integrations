@@ -55,7 +55,7 @@ func (r *Registry) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	sender, ok := entry.provider.(WhatsAppExecutor)
-	if !ok {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return refuseWhatsApp(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "SendWhatsApp", req, sender.SendWhatsApp)
