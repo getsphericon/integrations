@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		out := failure(err)
 		if out.code == 401 || out.code == 403 {
 			return invalidCredentials(), nil
+		}
+		if out.code == http.StatusTooManyRequests {
+			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
 		}
 	}
 	if err != nil || me == nil || me.ID <= 0 || me.Username == "" {

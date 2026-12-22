@@ -27,7 +27,7 @@ func (r *Registry) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscr
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	subscriber, ok := entry.provider.(TopicSubscriber)
-	if !ok || req.GetSettingsVersion() != entry.manifest.GetSettingsVersion() ||
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) ||
 		!slices.ContainsFunc(entry.manifest.GetDataSource().GetSubscriptionTopics(), func(topic *v1.SubscriptionTopic) bool {
 			return topic.GetId() == req.GetTopicId()
 		}) {

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -100,6 +102,12 @@ func checkError(err error) *v1.CheckConnectionResponse {
 		case api.ErrorCode() == "AccessDeniedException" || api.ErrorCode() == "AccessDenied":
 			return checkFailure(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
 		}
+	}
+	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
+		return checkFailure(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
+	}
+	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() == http.StatusTooManyRequests {
+		return checkFailure(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
 	}
 	return checkFailure(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
 }

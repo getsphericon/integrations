@@ -37,7 +37,8 @@ adapters' defaults. A custom executor can assemble a different set with
 `integrations.NewRegistry` and the individual adapter constructors.
 
 To add a bundled provider, create a package under `providers/` with its adapter, manifest,
-fixtures and contract tests. Add its constructor once in `catalog.New` so embedded callers
+fixtures, contract tests and a saved example of each [settings version](#settings-versions) it
+reads. Add its constructor once in `catalog.New` so embedded callers
 and the daemon serve it. Custom deployments can supply additional external providers to
 `catalog.New`. The factory rejects duplicate provider IDs and advertised capabilities whose
 operations the adapter lacks.
@@ -50,7 +51,7 @@ Operators can run the matching `ghcr.io/getsphericon/integrations:v0.2.0` image 
 `go install github.com/getsphericon/integrations/cmd/integrationsd@v0.2.0`.
 
 ```sh
-docker run --rm --stop-timeout 25 -p 127.0.0.1:8443:8443 \
+docker run --rm --stop-timeout 40 -p 127.0.0.1:8443:8443 \
   --mount type=bind,source="$PWD/tls",target=/tls,readonly \
   ghcr.io/getsphericon/integrations:v0.2.0 \
   -tls-cert /tls/server.pem -tls-key /tls/server-key.pem -client-ca /tls/client-ca.pem
@@ -61,6 +62,26 @@ Give the container's UID `65532` read access to the mounted files. Use a server 
 name or IP address that matches the client's target and issue each authorized client a client-authentication
 certificate from the configured CA. Keep the listener on a trusted operator network. Set `-listen` to use a
 different address.
+
+On `SIGTERM` the daemon reports `NOT_SERVING` to the standard gRPC health service, tells its clients
+it is going away, finishes the calls it has and stops, after 35 seconds at the latest. Give the
+process manager at least that long (`--stop-timeout` in Docker, `terminationGracePeriodSeconds` in
+Kubernetes).
+
+### Several copies
+
+The daemon keeps no state, so run as many copies as you need. A client that balances over them, as
+Sphericon does, takes one host and port whose name resolves to the address of every copy: a
+Kubernetes [headless Service](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services)
+(`clusterIP: None`), or a DNS name with one A or AAAA record per copy. A Service with a cluster IP
+hides the copies behind one address, and each client stays with one of them. Give every copy a
+server certificate for that name.
+
+A gRPC client resolves a name again only when a connection closes, so the daemon closes each one
+after a minute (`-max-connection-age`), letting the calls on it finish. A client therefore finds a
+new copy within about a minute, plus the time DNS takes to publish it. Restart copies one at a time.
+When a restarted copy comes up at a new address, as a Kubernetes Pod does, leave two minutes before
+the next one (`minReadySeconds: 120` on a Deployment).
 
 Supply deployment options as a JSON object using `-provider-options`, for example
 `-provider-options '{"telegram":{"apiURL":"http://bot-api:8081"}}'`. For embedded use, pass the same
@@ -89,7 +110,10 @@ return server.Serve(listener)
 
 In the calling process, give `grpc.NewClient` the client certificate, server trust roots and expected
 server name through `grpc.WithTransportCredentials(credentials.NewTLS(clientTLS))`. Pass the
-connection to `integrations.NewRemote` to get the same `integrations.Executor`. The listener is for
+connection to `integrations.NewRemote` to get the same `integrations.Executor`.
+To run [several copies](#several-copies) of your server, register the standard
+[health service](https://pkg.go.dev/google.golang.org/grpc/health), call its `Shutdown` before
+`GracefulStop`, and set `keepalive.ServerParameters.MaxConnectionAge`. The listener is for
 trusted operator network access. Keep request payloads out of RPC debug logs, traces and metrics.
 
 ## Manifest and send contract
@@ -125,6 +149,35 @@ or sender that has no callback to set. Refusals can include the provider's numer
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
+## Settings versions
+
+A caller stores every account and sender with the settings version it wrote them in, and passes both
+back unchanged with each operation. A manifest therefore declares two things:
+
+- `settings_versions_read`: every version the adapter reads. Each operation that carries settings,
+  callbacks included, accepts each of them, and the adapter translates it straight to its present
+  form, not version by version. The registry refuses any other version.
+- `settings_version`: the one version the caller writes, which is one of those read. The account and
+  use schemas describe it.
+
+**Raise the version** when a field is required, renamed or read differently: a value saved before
+would otherwise be missing or mean something else. **Do not raise it** for a new optional field,
+which the adapter treats as absent in what was saved before.
+
+An adapter that reads more than one version also implements `SettingsMigrator`. `MigrateSettings`
+translates the settings of an account or of one use from a version read into the version written, so
+that the caller can fill an edit form and rewrite a stored row. It has no side effect at the
+Provider, never changes the identity of an account and keeps every value it does not rename.
+
+Add a version to those read in one release and make it the written one in a later release. Replicas
+of the two releases, and a rollback of one release, then read every stored account.
+
+Save an example of each version read in `testdata/settings/<provider_id>/v<version>.json`, with the
+`account` settings and the `sender` settings as a caller stored them, and run one operation with each
+through `integrationstest.SettingsVersions`. It runs embedded and over gRPC and fails when a declared
+version has no example. Never edit the example of an old version: it stands for what callers hold.
+`integrationstest.NewVersionedMail` is an adapter with two versions, for a caller's tests.
+
 The `vonage` manifest advertises outbound SMS. Settings version 1 takes an API key and API secret
 for account authorization and a separate approved sender ID or number. Supply the recipient and
 message body with each send. Vonage accepts E.164 numbers with digits only. The adapter strips a
@@ -137,6 +190,25 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
 
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST and stops at redirects.
+
+## Import streams
+
+A Data source declares each Import stream in `import_streams` and implements `ImportStreamReader`.
+`ReadImportPage` returns one page without changing anything at the service; the caller keeps the
+checkpoint, the schedule and the records.
+
+A stream whose service can list what changed in a period sets `reads_changes`. The caller then
+reconciles it: it asks for the records changed from `window.updated_from` (inclusive) to
+`window.updated_until` (exclusive), both RFC 3339, pages them with your checkpoint and overlaps each
+period with the one before, so a record may be returned more than once. The registry refuses such a
+period for a stream that does not declare it. Without it, a Member imports the stream again to get
+later changes.
+
+`reconcile_interval` says how often the changes should be read again. Choose what suits the
+service's limits and how late its data may be. It is a default: the caller may hold it above a floor
+of its own, and picks an interval when you declare none. Only a stream with `reads_changes` may
+declare it, and registration refuses one that does not. `integrationstest.ChangingFeed` is a test
+adapter whose streams read changes.
 
 ## RPC compatibility
 

@@ -14,7 +14,7 @@ import (
 type resourceFixture struct{}
 
 func (resourceFixture) Manifest() *integrationv1.ProviderManifest {
-	return &integrationv1.ProviderManifest{ProviderId: "example", DisplayName: "Example", SettingsVersion: 1,
+	return &integrationv1.ProviderManifest{ProviderId: "example", DisplayName: "Example", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Capabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND}}
 }
 

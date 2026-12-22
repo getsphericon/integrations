@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 //go:embed shopify.png
@@ -45,7 +47,7 @@ func New(client *http.Client) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(shopifyLogo),
-		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion,
+		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
 		Maturity:   v1.Maturity_MATURITY_BETA,
 		Categories: []v1.Category{v1.Category_CATEGORY_COMMERCE},
 		DataSource: &v1.DataSourceDefinition{
@@ -55,8 +57,10 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: orderSubscriptionTopic, DisplayName: "Orders"}},
 			ImportStreams: []*v1.ImportStream{
-				{Id: "customers", DisplayName: "Customers", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"}},
-				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}, LiveTopicId: orderSubscriptionTopic},
+				{Id: "customers", DisplayName: "Customers", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},
+					ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour)},
+				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}, LiveTopicId: orderSubscriptionTopic,
+					ReadsChanges: true, ReconcileInterval: durationpb.New(5 * time.Minute)},
 			},
 		},
 		Description:      "Connect a Shopify store to import customer and order data and receive business events.",
@@ -100,6 +104,8 @@ func (a *Adapter) request(ctx context.Context, shop, path, contentType, token st
 		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
 	case http.StatusForbidden:
 		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+	case http.StatusTooManyRequests:
+		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
 	default:
 		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
 	}

@@ -16,7 +16,7 @@ type hookProvider struct {
 }
 
 func (*hookProvider) Manifest() *v1.ProviderManifest {
-	return &v1.ProviderManifest{ProviderId: "hooked", DisplayName: "hooked", SettingsVersion: 1, Capabilities: []v1.Capability{
+	return &v1.ProviderManifest{ProviderId: "hooked", DisplayName: "hooked", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Capabilities: []v1.Capability{
 		v1.Capability_CAPABILITY_TELEGRAM_BOT, v1.Capability_CAPABILITY_HOOK_SETUP,
 	}}
 }
@@ -34,7 +34,7 @@ func (*hookProvider) InspectHook(context.Context, *v1.InspectHookRequest) (*v1.I
 type undeclaredHookProvider struct{ hookProvider }
 
 func (*undeclaredHookProvider) Manifest() *v1.ProviderManifest {
-	return &v1.ProviderManifest{ProviderId: "undeclared-hook", DisplayName: "x", SettingsVersion: 1, Capabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT}}
+	return &v1.ProviderManifest{ProviderId: "undeclared-hook", DisplayName: "x", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Capabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT}}
 }
 
 func TestRegistryPairsHookSetupCapabilityWithItsMethod(t *testing.T) {

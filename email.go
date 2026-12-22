@@ -52,7 +52,7 @@ func (r *Registry) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	sender, ok := entry.provider.(EmailExecutor)
-	if !ok {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return refuseEmail(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "SendEmail", req, sender.SendEmail)

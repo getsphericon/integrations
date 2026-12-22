@@ -1,6 +1,7 @@
 {
   "request": {
     "providerId": "fixture-support-desk",
+    "settingsVersion": 1,
     "method": "GET",
     "url": "https://example.com/receive?challenge=prove-address",
     "headers": [

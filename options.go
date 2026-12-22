@@ -31,7 +31,7 @@ func (r *Registry) ListOptions(ctx context.Context, req *integrationv1.ListOptio
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	lister, ok := entry.provider.(OptionLister)
-	if !ok || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unavailableOptions(), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "ListOptions", req, lister.ListOptions)

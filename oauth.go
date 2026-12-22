@@ -28,7 +28,7 @@ func (r *Registry) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRe
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	executor, ok := entry.provider.(OAuthExecutor)
-	if !ok || entry.manifest.GetOauth() == nil || entry.manifest.GetSettingsVersion() != req.GetSettingsVersion() {
+	if !ok || entry.manifest.GetOauth() == nil || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedOAuth(), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "OAuth", req, executor.OAuth)

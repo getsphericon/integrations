@@ -68,6 +68,10 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 				return errors.New("invalid live topic for import stream")
 			}
 		}
+		if interval := stream.GetReconcileInterval(); interval != nil &&
+			(!stream.GetReadsChanges() || interval.CheckValid() != nil || interval.AsDuration() <= 0) {
+			return errors.New("invalid reconciliation interval: only a stream that reads changes declares a positive one")
+		}
 		if !validSourceResource(streams, stream.GetId(), stream.GetDisplayName()) ||
 			len(stream.GetSyncModes()) == 0 {
 			return errors.New("invalid or repeated import stream")

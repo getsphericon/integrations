@@ -4,11 +4,12 @@ package integration.v1;
 
 option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // The service name gates every operation, including calls on a reconnected transport.
-service ExecutorV3Service {
+service ExecutorV4Service {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
@@ -41,7 +42,8 @@ message ProviderManifest {
   string provider_id = 1;
   string display_name = 2;
   repeated Capability capabilities = 3;
-  // Accounts and senders record this independently of the RPC version.
+  // The one settings version the caller writes, one of settings_versions_read. Accounts and senders
+  // record it independently of the RPC version, and account and use schemas describe it.
   uint32 settings_version = 4;
   string documentation_url = 5;
   Maturity maturity = 6;
@@ -55,8 +57,9 @@ message ProviderManifest {
   // Keys are Capability enum names.
   map<string, string> use_schemas_json = 11;
   OAuthSetup oauth = 12;
-  // Explicit source versions accepted by MigrateSettings for this target.
-  repeated uint32 settings_migration_from = 13;
+  // The settings versions the adapter reads. Every operation that carries settings accepts each of
+  // them, and the caller passes the stored version and settings through unchanged.
+  repeated uint32 settings_versions_read = 13;
   string icon_url = 14;
   // Plain-text operator instructions. The caller supplies the actual URL and Key.
   string setup_instructions = 15;
@@ -146,6 +149,13 @@ message ImportStream {
   ImportReader reader = 5;
   // Optional topic whose registration divides imported history from live events.
   string live_topic_id = 6;
+  // The stream can read only the records that changed in a period: it honors
+  // ImportReadWindow.updated_from and updated_until. The caller reconciles such a stream.
+  bool reads_changes = 7;
+  // How often the changes should be read again, as a default that suits the service. The caller may
+  // hold it above a floor of its own, and picks one when unset. Only a stream that reads changes
+  // declares it.
+  google.protobuf.Duration reconcile_interval = 8;
 }
 
 enum SendersPerAccount {
@@ -178,7 +188,9 @@ message SetupSection {
   string body = 2;
 }
 
-// Migration is a stateless, side-effect-free translation. The caller validates and stores the result.
+// Migration translates settings of one version read into the version written, to rewrite a stored
+// row or to fill an edit form. It is stateless, has no side effect at the Provider and never changes
+// the identity of an account. The caller validates and stores the result.
 message MigrateSettingsRequest {
   string provider_id = 1;
   uint32 from_version = 2;
@@ -503,6 +515,8 @@ message VerifyCallbackRequest {
   map<string, string> settings = 7;
   // For OAuth-managed accounts, in place of credentials and settings.
   OAuthCallback oauth = 8;
+  // The settings version of the account, one the adapter reads.
+  uint32 settings_version = 9;
 }
 
 message OAuthCallback {
@@ -821,6 +835,9 @@ enum CheckIssue {
   CHECK_ISSUE_PERMISSION_DENIED = 3;
   CHECK_ISSUE_TEMPORARILY_UNAVAILABLE = 4;
   CHECK_ISSUE_SETUP_REQUIRED = 5;
+  // The service is there and limits how often it is asked: wait and ask again. It says nothing else
+  // about the request or the account.
+  CHECK_ISSUE_THROTTLED = 6;
 }
 
 message FeatureCheck {

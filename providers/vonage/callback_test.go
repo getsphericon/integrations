@@ -29,7 +29,7 @@ func TestVonageCallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := &integrationv1.VerifyCallbackRequest{
-				ProviderId: "vonage", Credentials: map[string]string{
+				ProviderId: "vonage", SettingsVersion: 1, Credentials: map[string]string{
 					"apiKey": "example-key", "signatureSecret": "fixture-signature-key",
 				},
 				Method: "POST", Url: "https://example.com/hooks/example?a=%2f",

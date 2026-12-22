@@ -59,7 +59,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(twilioLogo),
-		ProviderId: ID, DisplayName: "Twilio", SettingsVersion: 1,
+		ProviderId: ID, DisplayName: "Twilio", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Description:      "Send SMS and receive delivery reports and replies from your Twilio account.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/twilio",
 		Maturity:         v1.Maturity_MATURITY_BETA,

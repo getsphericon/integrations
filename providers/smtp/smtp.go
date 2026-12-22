@@ -36,7 +36,7 @@ func New(conn Connection, allowPrivate bool) *Adapter {
 
 func (a *Adapter) Manifest() *v1.ProviderManifest {
 	manifest := &v1.ProviderManifest{
-		ProviderId: a.providerID, DisplayName: "SMTP", SettingsVersion: 1,
+		ProviderId: a.providerID, DisplayName: "SMTP", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Maturity:             v1.Maturity_MATURITY_STABLE,
 		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_EMAIL},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},

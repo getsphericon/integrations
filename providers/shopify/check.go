@@ -2,7 +2,6 @@ package shopify
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -20,7 +19,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 				AccessScopes []struct{ Handle string } `json:"accessScopes"`
 			} `json:"currentAppInstallation"`
 		}
-		Errors []json.RawMessage
+		Errors []graphqlError
 	}
 	body := strings.NewReader(`{"query":"{ currentAppInstallation { accessScopes { handle } } }"}`)
 	issue, err := a.request(ctx, oauth.GetAccount(), graphqlPath, "application/json", oauth.GetAccessToken(), body, &response)
@@ -33,6 +32,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
+	}
+	if errorsIssue(response.Errors) == v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
 	}
 	if response.Data.Installation == nil || len(response.Errors) > 0 {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil

@@ -32,7 +32,7 @@ func (r *Registry) VerifyCallback(ctx context.Context, req *integrationv1.Verify
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	provider, ok := entry.provider.(CallbackExecutor)
-	if !ok {
+	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedCallback(), nil
 	}
 	response, err := observeProviderCall(ctx, r, entry, "VerifyCallback", req, provider.VerifyCallback)

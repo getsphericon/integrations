@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/hookownership"
@@ -74,6 +75,8 @@ func hookFailure(ctx context.Context, err error) (*v1.ConfigureHookResponse, err
 	switch {
 	case out.code == 401 || out.code == 403:
 		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	case out.code == http.StatusTooManyRequests:
+		issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
 	case out.outcome == v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || out.diagnostic == v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED:
 		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
 	}

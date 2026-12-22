@@ -55,9 +55,12 @@ func NewRegistry() *Registry {
 
 func (r *Registry) Register(provider Provider) error {
 	manifest := provider.Manifest()
-	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" || manifest.GetSettingsVersion() == 0 ||
+	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" ||
 		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
 		return errors.New("invalid provider manifest")
+	}
+	if err := validateSettingsVersions(provider, manifest); err != nil {
+		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
 	}
 	if err := validateDataSource(provider, manifest); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
@@ -104,7 +107,7 @@ func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSReques
 	provider, exists := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	sender, canSend := provider.provider.(SMSProvider)
-	if !exists || !canSend || (req.GetSettingsVersion() != 0 && provider.manifest.GetSettingsVersion() != req.GetSettingsVersion()) {
+	if !exists || !canSend || (req.GetSettingsVersion() != 0 && !ReadsSettings(provider.manifest, req.GetSettingsVersion())) {
 		return &integrationv1.SendSMSResponse{
 			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
 			Diagnostic:  integrationv1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER,

@@ -54,11 +54,11 @@ func New(client *http.Client, endpoint string) *Adapter {
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
-		LogoPng:           []byte(vonageLogo),
-		ProviderId:        ID,
-		DisplayName:       "Vonage",
-		Capabilities:      []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},
-		SettingsVersion:   1,
+		LogoPng:         []byte(vonageLogo),
+		ProviderId:      ID,
+		DisplayName:     "Vonage",
+		Capabilities:    []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND, integrationv1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		AccountSchemaJson: accountSchema,
 		UseSchemasJson: map[string]string{
 			integrationv1.Capability_CAPABILITY_SMS_SEND.String(): smsSendSchema,

@@ -29,12 +29,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	case status >= 400 && status < 500:
 		code, _ := errorCode(body)
 		switch {
+		case status == http.StatusTooManyRequests || code == 130429:
+			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
 		case status == http.StatusUnauthorized || code == 190 || code == 0:
 			return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
 		case status == http.StatusForbidden || code == 10 || code == 200:
 			return unavailable(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
-		case status == http.StatusTooManyRequests:
-			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
 		default:
 			// Meta refuses an unknown phone number ID with code 100.
 			return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil

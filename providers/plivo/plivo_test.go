@@ -84,7 +84,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			verify := executor.(integrations.CallbackExecutor)
 			req := &v1.VerifyCallbackRequest{
-				ProviderId: "plivo", Url: plivoCallback, Method: http.MethodPost,
+				ProviderId: "plivo", SettingsVersion: 1, Url: plivoCallback, Method: http.MethodPost,
 				Credentials: map[string]string{"authToken": plivoToken},
 				Headers: []*v1.CallbackHeader{
 					{Name: "x-plivo-signature-v2", Values: [][]byte{[]byte("FY/coB3O7MVWam/gVlE4gpk8EHPzjS9prhiiiu/D66U=")}},

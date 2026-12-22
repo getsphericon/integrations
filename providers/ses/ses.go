@@ -84,7 +84,7 @@ const (
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(sesLogo),
-		ProviderId: ID, SettingsVersion: 1, DisplayName: "Amazon SES",
+		ProviderId: ID, SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, DisplayName: "Amazon SES",
 		PeriodicSendQuota:    true,
 		ReadsMailFrom:        true,
 		MailFromPermission:   "ses:GetEmailIdentity",

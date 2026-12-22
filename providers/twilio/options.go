@@ -137,6 +137,8 @@ func optionsStatus(status int, err error) *v1.ListOptionsResponse {
 		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
 	case http.StatusForbidden:
 		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+	case http.StatusTooManyRequests:
+		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
 	case http.StatusOK:
 		if err == nil {
 			return nil

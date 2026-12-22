@@ -23,3 +23,5 @@ the setup instructions and the settings schema used by the application.
 - Run `heavy -- go generate ./examples/receiveonly` after you change the
   manifest, substituting your package path after copying. Commit the generated
   [setup page](SETUP.md) alongside the manifest change.
+- Declare the settings versions you read and the one the caller writes, as the module's
+  [Settings versions](../../README.md#settings-versions) section describes.

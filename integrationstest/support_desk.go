@@ -64,7 +64,7 @@ var supportDeskConsentForm = &v1.ConsentForm{
 
 var supportDeskAdapter = callbackkit.Adapter{
 	Provider: &v1.ProviderManifest{
-		ProviderId: SupportDeskProviderID, DisplayName: "Example Support Desk", SettingsVersion: 1,
+		ProviderId: SupportDeskProviderID, DisplayName: "Example Support Desk", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DataSource: &v1.DataSourceDefinition{ReceiveEvents: &v1.EventReception{
 			ConsentForms:       []*v1.ConsentForm{supportDeskConsentForm},
 			SettingsSchemaJson: `{"type":"object","additionalProperties":false,"properties":{"secret":{"type":"string","title":"Signing secret","minLength":1,"maxLength":256,"writeOnly":true}},"required":["secret"]}`,
@@ -151,7 +151,7 @@ func SupportDeskChallenge(secret, challenge string) *v1.VerifyCallbackRequest {
 func supportDeskRequest(secret, method, query string, body []byte) *v1.VerifyCallbackRequest {
 	address := url.URL{Scheme: "https", Host: "example.com", Path: "/receive", RawQuery: query}
 	return &v1.VerifyCallbackRequest{
-		ProviderId: SupportDeskProviderID, Method: method, Url: address.String(), Body: body,
+		ProviderId: SupportDeskProviderID, SettingsVersion: 1, Method: method, Url: address.String(), Body: body,
 		Headers:  []*v1.CallbackHeader{{Name: supportDeskSignatureHeader, Values: [][]byte{supportDeskSignature(secret, method, query, body)}}},
 		Settings: map[string]string{"secret": secret},
 	}

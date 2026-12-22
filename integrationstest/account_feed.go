@@ -11,7 +11,7 @@ type AccountFeed struct{ AccountFree bool }
 
 func (a AccountFeed) Manifest() *v1.ProviderManifest {
 	manifest := &v1.ProviderManifest{
-		ProviderId: "fixture-account-feed", DisplayName: "Example Account Feed", SettingsVersion: 1,
+		ProviderId: "fixture-account-feed", DisplayName: "Example Account Feed", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		AccountSchemaJson: `{"type":"object","additionalProperties":false,"required":["team","apiKey"],"properties":{"team":{"type":"string","title":"Team","minLength":1},"apiKey":{"type":"string","title":"API key","minLength":1,"writeOnly":true,"default":"fixture-key"},"region":{"type":"string","title":"Region","x-options":{"source":"regions","dependsOn":["team"]}}}}`,
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT},

@@ -75,7 +75,7 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			verify := executor.(integrations.CallbackExecutor)
 			request := &v1.VerifyCallbackRequest{
-				ProviderId: "twilio", Url: fixtureURL, Method: http.MethodPost,
+				ProviderId: "twilio", SettingsVersion: 1, Url: fixtureURL, Method: http.MethodPost,
 				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
 				Settings:    map[string]string{"senderKind": "number", "from": "+12025550102"},
 				Body:        []byte(form.Encode()),

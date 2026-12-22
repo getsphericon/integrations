@@ -14,8 +14,8 @@ type settingsV2 struct{}
 func (settingsV2) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 2,
-		Capabilities:          []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
-		SettingsMigrationFrom: []uint32{1},
+		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
+		SettingsVersionsRead: []uint32{1, 2},
 	}
 }
 

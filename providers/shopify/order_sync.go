@@ -82,13 +82,11 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
 	if reconcile {
-		after, afterErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
-		before, beforeErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
-		if afterErr != nil || beforeErr != nil || !after.Before(before) {
+		updated, ok := updatedFilter(window)
+		if !ok {
 			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 		}
-		filter += " updated_at:>='" + after.UTC().Format(time.RFC3339Nano) +
-			"' updated_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
+		filter += " " + updated
 	}
 	page, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), ordersQuery, map[string]any{"after": cursorValue(cursor), "filter": filter})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
@@ -159,4 +157,15 @@ func (a *Adapter) normalizeHistoricalOrder(ctx context.Context, req *v1.OAuthCon
 		}
 		lines = page.Order.LineItems
 	}
+}
+
+// updatedFilter is the search query of the records that changed in the window's period, when it
+// names one.
+func updatedFilter(window *v1.ImportReadWindow) (string, bool) {
+	from, fromErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
+	until, untilErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
+	if fromErr != nil || untilErr != nil || !from.Before(until) {
+		return "", false
+	}
+	return "updated_at:>='" + from.UTC().Format(time.RFC3339Nano) + "' updated_at:<'" + until.UTC().Format(time.RFC3339Nano) + "'", true
 }

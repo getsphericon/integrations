@@ -54,7 +54,7 @@ func New(client *http.Client, endpoint string) *Adapter {
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(plivoLogo),
-		ProviderId: ID, DisplayName: "Plivo", SettingsVersion: 1,
+		ProviderId: ID, DisplayName: "Plivo", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Description:          "Send SMS and receive delivery reports from your Plivo account.",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/plivo",
 		Maturity:             v1.Maturity_MATURITY_BETA,

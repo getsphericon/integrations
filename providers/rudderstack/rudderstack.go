@@ -22,7 +22,7 @@ func (Provider) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId:      ID,
 		DisplayName:     "RudderStack",
-		SettingsVersion: 1,
+		SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED},
 		},

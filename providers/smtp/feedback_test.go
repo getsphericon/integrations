@@ -39,8 +39,8 @@ func TestSMTPProviderFeedback(t *testing.T) {
 				eventID   string
 				messageID string
 			}{
-				{&v1.VerifyCallbackRequest{ProviderId: "postmark", Method: "POST", Headers: []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(headers.Get("Authorization"))}}}, Credentials: map[string]string{"user": "callback", "password": secret}, Body: []byte(`{"RecordType":"Bounce","Type":"HardBounce","ID":42,"MessageID":"postmark-message","Email":"Member@example.com"}`)}, "42", "postmark-message"},
-				{&v1.VerifyCallbackRequest{ProviderId: "mailgun", Method: "POST", Credentials: map[string]string{"signingKey": secret}, Body: []byte(mailgunBody)}, "mailgun-event", "<sent@example.com>"},
+				{&v1.VerifyCallbackRequest{ProviderId: "postmark", SettingsVersion: 1, Method: "POST", Headers: []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(headers.Get("Authorization"))}}}, Credentials: map[string]string{"user": "callback", "password": secret}, Body: []byte(`{"RecordType":"Bounce","Type":"HardBounce","ID":42,"MessageID":"postmark-message","Email":"Member@example.com"}`)}, "42", "postmark-message"},
+				{&v1.VerifyCallbackRequest{ProviderId: "mailgun", SettingsVersion: 1, Method: "POST", Credentials: map[string]string{"signingKey": secret}, Body: []byte(mailgunBody)}, "mailgun-event", "<sent@example.com>"},
 			} {
 				t.Run(scenario.request.ProviderId, func(t *testing.T) {
 					for range 2 {
@@ -60,7 +60,7 @@ func TestSMTPProviderFeedback(t *testing.T) {
 					}
 				})
 			}
-			reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: "smtp", Method: "POST"})
+			reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: "smtp", SettingsVersion: 1, Method: "POST"})
 			if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
 				t.Fatalf("plain SMTP reports feedback: %v %v", reply, err)
 			}
@@ -157,12 +157,12 @@ func TestEmailUseSchemasShowASenderByItsFromAddressAndName(t *testing.T) {
 func TestARelayReadsAdapterCallbacksByTheAdapterSetting(t *testing.T) {
 	relay := smtp.New(smtp.Connection{}, false)
 	out, err := relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: smtp.ID, Settings: map[string]string{"adapter": "eventPublishing"}, Method: "POST", Body: []byte(`{}`),
+		ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "eventPublishing"}, Method: "POST", Body: []byte(`{}`),
 	})
 	if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
 		t.Fatalf("an event without credentials: %v %v", out, err)
 	}
-	out, _ = relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: smtp.ID, Settings: map[string]string{"adapter": "other"}})
+	out, _ = relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "other"}})
 	if out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
 		t.Fatalf("an unknown adapter: %v", out)
 	}

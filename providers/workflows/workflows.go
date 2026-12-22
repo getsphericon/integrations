@@ -22,7 +22,7 @@ type guide struct {
 func (g guide) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: g.id, DisplayName: g.name, Description: g.description,
-		SettingsVersion: 1, Maturity: v1.Maturity_MATURITY_STABLE,
+		SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Maturity: v1.Maturity_MATURITY_STABLE,
 		DocumentationUrl: "https://getsphericon.com/docs/guide/api",
 		DataSource:       &v1.DataSourceDefinition{},
 		SetupSections: []*v1.SetupSection{

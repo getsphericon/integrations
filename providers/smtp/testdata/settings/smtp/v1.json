@@ -1,0 +1,1 @@
+{"account": {"host": "smtp.example.com", "port": "587", "username": "news@example.com", "password": "example-password"}, "sender": {"from": "news@example.com", "fromName": "News"}}
