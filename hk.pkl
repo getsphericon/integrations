@@ -1,4 +1,4 @@
-amends "package://github.com/jdx/hk/releases/download/v2.17.0/hk@2.17.0#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Config.pkl"
 
 // Local git hooks. A hook runs what is fast on the staged files. The module's own checks
 // (golangci-lint, the gen/ drift check, go test) are `mise run check` and `mise run test`, and

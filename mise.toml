@@ -2,7 +2,7 @@
 buf = "1.76.0"
 go = "1.27.5"
 golangci-lint = "2"
-hk = "2.17.0"
+hk = "2.18.0"
 "github:mokevnin/heavy" = "0.1.2"
 
 [hooks]

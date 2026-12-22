@@ -7,8 +7,8 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.1
-	github.com/aws/smithy-go v1.31.2
-	github.com/aws/smithy-go/metrics/smithyotelmetrics v1.0.48
+	github.com/aws/smithy-go v1.32.0
+	github.com/aws/smithy-go/metrics/smithyotelmetrics v1.0.49
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
