@@ -25,7 +25,12 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 )
+
+// drainTimeout is what a call gets to finish on a connection the server is closing. It is longer
+// than any operation of an executor, the longest of which is an import read at 30 seconds.
+const drainTimeout = 35 * time.Second
 
 func main() {
 	address := flag.String("listen", ":8443", "gRPC listen address")
@@ -33,14 +38,16 @@ func main() {
 	keyFile := flag.String("tls-key", "", "PEM-encoded server private key")
 	caFile := flag.String("client-ca", "", "PEM-encoded CA bundle for client certificates")
 	providerOptions := flag.String("provider-options", "", "JSON deployment options keyed by Provider ID")
+	maxConnectionAge := flag.Duration("max-connection-age", time.Minute,
+		"age at which a client connection is closed, so that the client resolves the executor's name again")
 	flag.Parse()
 
-	if err := run(*address, *certFile, *keyFile, *caFile, *providerOptions); err != nil {
+	if err := run(*address, *certFile, *keyFile, *caFile, *providerOptions, *maxConnectionAge); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(address, certFile, keyFile, caFile, providerOptions string) (err error) {
+func run(address, certFile, keyFile, caFile, providerOptions string, maxConnectionAge time.Duration) (err error) {
 	if os.Getenv("OTEL_CONFIG_FILE") != "" {
 		sdk, setupErr := otelconf.NewSDK()
 		if setupErr != nil {
@@ -54,10 +61,10 @@ func run(address, certFile, keyFile, caFile, providerOptions string) (err error)
 			err = errors.Join(err, sdk.Shutdown(ctx))
 		}()
 	}
-	return serve(address, certFile, keyFile, caFile, providerOptions)
+	return serve(address, certFile, keyFile, caFile, providerOptions, maxConnectionAge)
 }
 
-func serve(address, certFile, keyFile, caFile, providerOptions string) error {
+func serve(address, certFile, keyFile, caFile, providerOptions string, maxConnectionAge time.Duration) error {
 	registry, err := catalog.New(catalog.Options{ProviderOptions: providerOptions})
 	if err != nil {
 		return fmt.Errorf("-provider-options: %w", err)
@@ -78,6 +85,7 @@ func serve(address, certFile, keyFile, caFile, providerOptions string) error {
 		return errors.New("client CA bundle contains no valid certificates")
 	}
 	server := grpc.NewServer(
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: drainTimeout}),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
 		grpc.Creds(credentials.NewTLS(&tls.Config{
 			Certificates: []tls.Certificate{certificate},
@@ -102,8 +110,9 @@ func serve(address, certFile, keyFile, caFile, providerOptions string) error {
 	defer stop()
 	stopOnSignal := context.AfterFunc(ctx, func() {
 		healthServer.Shutdown()
-		// Drain bounded sends before the container runtime stops the process.
-		timer := time.AfterFunc(20*time.Second, server.Stop)
+		// Finish the calls at hand. Clients left when the health status changed and the
+		// server said it was going away.
+		timer := time.AfterFunc(drainTimeout, server.Stop)
 		defer timer.Stop()
 		server.GracefulStop()
 	})

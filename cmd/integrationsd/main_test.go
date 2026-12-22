@@ -28,13 +28,14 @@ import (
 	"github.com/getsphericon/integrations/catalog"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestDaemonRejectsInvalidProviderOptions(t *testing.T) {
-	err := run("127.0.0.1:0", "", "", "", `{"telegram":{"apiURL":"https://user:private-value@example.com"}}`)
+	err := run("127.0.0.1:0", "", "", "", `{"telegram":{"apiURL":"https://user:private-value@example.com"}}`, time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "telegram.apiURL") || strings.Contains(err.Error(), "private-value") {
 		t.Fatalf("expected a redacted error naming the invalid option, got %v", err)
 	}
@@ -160,6 +161,58 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 	localResponse, err := embedded.SendSMS(ctx, request)
 	if err != nil || !proto.Equal(localResponse, response) {
 		t.Fatalf("embedded fixture response differs from daemon: %v, %v", localResponse, err)
+	}
+}
+
+// A client resolves the name of an executor again only when a connection closes, so the daemon
+// closes each by age to have copies added later found.
+func TestDaemonClosesConnectionsByAge(t *testing.T) {
+	dir := t.TempDir()
+	ca, caKey, _ := issueCertificate(t, dir, "ca", x509.ExtKeyUsageAny, nil, nil)
+	_, _, client := issueCertificate(t, dir, "client", x509.ExtKeyUsageClientAuth, ca, caKey)
+	issueCertificate(t, dir, "server", x509.ExtKeyUsageServerAuth, ca, caKey)
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	binary := filepath.Join(dir, "integrationsd")
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build integrationsd: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "-listen", "127.0.0.1:0", "-max-connection-age", "1s",
+		"-tls-cert", filepath.Join(dir, "server.pem"), "-tls-key", filepath.Join(dir, "server.key"),
+		"-client-ca", filepath.Join(dir, "ca.pem"))
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
+	var address string
+	if _, err := fmt.Fscanf(bufio.NewReader(stdout), "listening on %s\n", &address); err != nil {
+		t.Fatalf("read listener address: %v", err)
+	}
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: roots, Certificates: []tls.Certificate{client}, MinVersion: tls.VersionTLS12,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if state := conn.GetState(); state != connectivity.Ready {
+		t.Fatalf("connection is %v after a call", state)
+	}
+	if !conn.WaitForStateChange(ctx, connectivity.Ready) {
+		t.Fatal("the daemon kept the connection past its age")
 	}
 }
 

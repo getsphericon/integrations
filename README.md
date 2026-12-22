@@ -51,7 +51,7 @@ Operators can run the matching `ghcr.io/getsphericon/integrations:v0.2.0` image 
 `go install github.com/getsphericon/integrations/cmd/integrationsd@v0.2.0`.
 
 ```sh
-docker run --rm --stop-timeout 25 -p 127.0.0.1:8443:8443 \
+docker run --rm --stop-timeout 40 -p 127.0.0.1:8443:8443 \
   --mount type=bind,source="$PWD/tls",target=/tls,readonly \
   ghcr.io/getsphericon/integrations:v0.2.0 \
   -tls-cert /tls/server.pem -tls-key /tls/server-key.pem -client-ca /tls/client-ca.pem
@@ -62,6 +62,26 @@ Give the container's UID `65532` read access to the mounted files. Use a server 
 name or IP address that matches the client's target and issue each authorized client a client-authentication
 certificate from the configured CA. Keep the listener on a trusted operator network. Set `-listen` to use a
 different address.
+
+On `SIGTERM` the daemon reports `NOT_SERVING` to the standard gRPC health service, tells its clients
+it is going away, finishes the calls it has and stops, after 35 seconds at the latest. Give the
+process manager at least that long (`--stop-timeout` in Docker, `terminationGracePeriodSeconds` in
+Kubernetes).
+
+### Several copies
+
+The daemon keeps no state, so run as many copies as you need. A client that balances over them, as
+Sphericon does, takes one host and port whose name resolves to the address of every copy: a
+Kubernetes [headless Service](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services)
+(`clusterIP: None`), or a DNS name with one A or AAAA record per copy. A Service with a cluster IP
+hides the copies behind one address, and each client stays with one of them. Give every copy a
+server certificate for that name.
+
+A gRPC client resolves a name again only when a connection closes, so the daemon closes each one
+after a minute (`-max-connection-age`), letting the calls on it finish. A client therefore finds a
+new copy within about a minute, plus the time DNS takes to publish it. Restart copies one at a time.
+When a restarted copy comes up at a new address, as a Kubernetes Pod does, leave two minutes before
+the next one (`minReadySeconds: 120` on a Deployment).
 
 Supply deployment options as a JSON object using `-provider-options`, for example
 `-provider-options '{"telegram":{"apiURL":"http://bot-api:8081"}}'`. For embedded use, pass the same
@@ -90,7 +110,10 @@ return server.Serve(listener)
 
 In the calling process, give `grpc.NewClient` the client certificate, server trust roots and expected
 server name through `grpc.WithTransportCredentials(credentials.NewTLS(clientTLS))`. Pass the
-connection to `integrations.NewRemote` to get the same `integrations.Executor`. The listener is for
+connection to `integrations.NewRemote` to get the same `integrations.Executor`.
+To run [several copies](#several-copies) of your server, register the standard
+[health service](https://pkg.go.dev/google.golang.org/grpc/health), call its `Shutdown` before
+`GracefulStop`, and set `keepalive.ServerParameters.MaxConnectionAge`. The listener is for
 trusted operator network access. Keep request payloads out of RPC debug logs, traces and metrics.
 
 ## Manifest and send contract
