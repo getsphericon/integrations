@@ -168,6 +168,25 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST and stops at redirects.
 
+## Import streams
+
+A Data source declares each Import stream in `import_streams` and implements `ImportStreamReader`.
+`ReadImportPage` returns one page without changing anything at the service; the caller keeps the
+checkpoint, the schedule and the records.
+
+A stream whose service can list what changed in a period sets `reads_changes`. The caller then
+reconciles it: it asks for the records changed from `window.updated_from` (inclusive) to
+`window.updated_until` (exclusive), both RFC 3339, pages them with your checkpoint and overlaps each
+period with the one before, so a record may be returned more than once. The registry refuses such a
+period for a stream that does not declare it. Without it, a Member imports the stream again to get
+later changes.
+
+`reconcile_interval` says how often the changes should be read again. Choose what suits the
+service's limits and how late its data may be. It is a default: the caller may hold it above a floor
+of its own, and picks an interval when you declare none. Only a stream with `reads_changes` may
+declare it, and registration refuses one that does not. `integrationstest.ChangingFeed` is a test
+adapter whose streams read changes.
+
 ## RPC compatibility
 
 The Go module tag, RPC package version and provider settings versions evolve independently.

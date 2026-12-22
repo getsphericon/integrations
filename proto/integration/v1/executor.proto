@@ -4,6 +4,7 @@ package integration.v1;
 
 option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -148,6 +149,13 @@ message ImportStream {
   ImportReader reader = 5;
   // Optional topic whose registration divides imported history from live events.
   string live_topic_id = 6;
+  // The stream can read only the records that changed in a period: it honors
+  // ImportReadWindow.updated_from and updated_until. The caller reconciles such a stream.
+  bool reads_changes = 7;
+  // How often the changes should be read again, as a default that suits the service. The caller may
+  // hold it above a floor of its own, and picks one when unset. Only a stream that reads changes
+  // declares it.
+  google.protobuf.Duration reconcile_interval = 8;
 }
 
 enum SendersPerAccount {

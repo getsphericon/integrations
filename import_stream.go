@@ -33,7 +33,8 @@ func (r *Registry) ReadImportPage(ctx context.Context, req *v1.ReadImportPageReq
 		return unsupportedImport(), nil
 	}
 	if !slices.ContainsFunc(entry.manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) bool {
-		return stream.GetId() == req.GetStreamId() && slices.Contains(stream.GetSyncModes(), req.GetSyncMode())
+		return stream.GetId() == req.GetStreamId() && slices.Contains(stream.GetSyncModes(), req.GetSyncMode()) &&
+			(stream.GetReadsChanges() || !asksForChanges(req.GetWindow()))
 	}) {
 		return unsupportedImport(), nil
 	}
@@ -79,6 +80,11 @@ func validImportRequest(req *v1.ReadImportPageRequest) bool {
 	}
 	_, err := proto.Marshal(req)
 	return err == nil
+}
+
+// asksForChanges says whether a window bounds a read by the time of a change.
+func asksForChanges(window *v1.ImportReadWindow) bool {
+	return window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != ""
 }
 
 func unsupportedImport() *v1.ReadImportPageResponse {

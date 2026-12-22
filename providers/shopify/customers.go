@@ -24,8 +24,8 @@ const customerFields = `{
   }
 }`
 
-const customerQuery = `query Customers($after: String) {
-  customers(first: 10, after: $after, sortKey: ID) {
+const customerQuery = `query Customers($after: String, $filter: String) {
+  customers(first: 10, after: $after, sortKey: ID, query: $filter) {
     nodes ` + customerFields + `
     pageInfo { hasNextPage endCursor }
   }
@@ -86,7 +86,17 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery, map[string]any{"after": cursorValue(string(req.GetCheckpoint()))})
+	// A nil filter reads every customer.
+	var filter any
+	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
+		updated, ok := updatedFilter(window)
+		if !ok {
+			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		}
+		filter = updated
+	}
+	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery,
+		map[string]any{"after": cursorValue(string(req.GetCheckpoint())), "filter": filter})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}

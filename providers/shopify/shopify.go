@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 //go:embed shopify.png
@@ -55,8 +57,10 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: orderSubscriptionTopic, DisplayName: "Orders"}},
 			ImportStreams: []*v1.ImportStream{
-				{Id: "customers", DisplayName: "Customers", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"}},
-				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}, LiveTopicId: orderSubscriptionTopic},
+				{Id: "customers", DisplayName: "Customers", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},
+					ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour)},
+				{Id: "orders", DisplayName: "Orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"}, LiveTopicId: orderSubscriptionTopic,
+					ReadsChanges: true, ReconcileInterval: durationpb.New(5 * time.Minute)},
 			},
 		},
 		Description:      "Connect a Shopify store to import customer and order data and receive business events.",
