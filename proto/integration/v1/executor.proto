@@ -835,6 +835,9 @@ enum CheckIssue {
   CHECK_ISSUE_PERMISSION_DENIED = 3;
   CHECK_ISSUE_TEMPORARILY_UNAVAILABLE = 4;
   CHECK_ISSUE_SETUP_REQUIRED = 5;
+  // The service is there and limits how often it is asked: wait and ask again. It says nothing else
+  // about the request or the account.
+  CHECK_ISSUE_THROTTLED = 6;
 }
 
 message FeatureCheck {

@@ -50,6 +50,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.Chec
 	case http.StatusForbidden:
 		report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
 		report.Permissions = balancePermission(integrationv1.CheckState_CHECK_STATE_UNAVAILABLE)
+	case http.StatusTooManyRequests:
+		report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_THROTTLED
 	case http.StatusOK:
 		// Require a complete bounded payload with the documented balance field.
 		const maxResponseBytes = 16 << 10

@@ -1235,6 +1235,9 @@ const (
 	CheckIssue_CHECK_ISSUE_PERMISSION_DENIED       CheckIssue = 3
 	CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE CheckIssue = 4
 	CheckIssue_CHECK_ISSUE_SETUP_REQUIRED          CheckIssue = 5
+	// The service is there and limits how often it is asked: wait and ask again. It says nothing else
+	// about the request or the account.
+	CheckIssue_CHECK_ISSUE_THROTTLED CheckIssue = 6
 )
 
 // Enum value maps for CheckIssue.
@@ -1246,6 +1249,7 @@ var (
 		3: "CHECK_ISSUE_PERMISSION_DENIED",
 		4: "CHECK_ISSUE_TEMPORARILY_UNAVAILABLE",
 		5: "CHECK_ISSUE_SETUP_REQUIRED",
+		6: "CHECK_ISSUE_THROTTLED",
 	}
 	CheckIssue_value = map[string]int32{
 		"CHECK_ISSUE_UNSPECIFIED":             0,
@@ -1254,6 +1258,7 @@ var (
 		"CHECK_ISSUE_PERMISSION_DENIED":       3,
 		"CHECK_ISSUE_TEMPORARILY_UNAVAILABLE": 4,
 		"CHECK_ISSUE_SETUP_REQUIRED":          5,
+		"CHECK_ISSUE_THROTTLED":               6,
 	}
 )
 
@@ -9478,7 +9483,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x17CHECK_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15CHECK_STATE_AVAILABLE\x10\x01\x12\x1b\n" +
 	"\x17CHECK_STATE_UNAVAILABLE\x10\x02\x12\x17\n" +
-	"\x13CHECK_STATE_UNKNOWN\x10\x03*\xd7\x01\n" +
+	"\x13CHECK_STATE_UNKNOWN\x10\x03*\xf2\x01\n" +
 	"\n" +
 	"CheckIssue\x12\x1b\n" +
 	"\x17CHECK_ISSUE_UNSPECIFIED\x10\x00\x12\x1b\n" +
@@ -9486,7 +9491,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x1fCHECK_ISSUE_INVALID_CREDENTIALS\x10\x02\x12!\n" +
 	"\x1dCHECK_ISSUE_PERMISSION_DENIED\x10\x03\x12'\n" +
 	"#CHECK_ISSUE_TEMPORARILY_UNAVAILABLE\x10\x04\x12\x1e\n" +
-	"\x1aCHECK_ISSUE_SETUP_REQUIRED\x10\x05*z\n" +
+	"\x1aCHECK_ISSUE_SETUP_REQUIRED\x10\x05\x12\x19\n" +
+	"\x15CHECK_ISSUE_THROTTLED\x10\x06*z\n" +
 	"\tHookState\x12\x1a\n" +
 	"\x16HOOK_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19HOOK_STATE_SETUP_REQUIRED\x10\x01\x12\x19\n" +

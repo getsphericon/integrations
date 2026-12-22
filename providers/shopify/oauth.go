@@ -111,12 +111,15 @@ func (a *Adapter) revoke(ctx context.Context, shop, token string) (*v1.OAuthResp
 				UserErrors []json.RawMessage `json:"userErrors"`
 			} `json:"appUninstall"`
 		}
-		Errors []json.RawMessage
+		Errors []graphqlError
 	}
 	body := strings.NewReader(`{"query":"mutation { appUninstall { userErrors { code } } }"}`)
 	issue, err := a.request(ctx, shop, graphqlPath, "application/json", token, body, &response)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return oauthIssue(issue), err
+	}
+	if errorsIssue(response.Errors) == v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_THROTTLED), nil
 	}
 	if response.Data.Uninstall == nil || len(response.Data.Uninstall.UserErrors) > 0 || len(response.Errors) > 0 {
 		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil

@@ -26,6 +26,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
 		case v1.FailureKind_FAILURE_KIND_VALIDATION:
 			issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		case v1.FailureKind_FAILURE_KIND_THROTTLED:
+			issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
 		}
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 	}

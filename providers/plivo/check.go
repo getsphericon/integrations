@@ -31,6 +31,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	case status == http.StatusForbidden:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		report.Issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+	case status == http.StatusTooManyRequests:
+		report.Issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
 	case status != http.StatusOK, err != nil, account.AuthID != credentials["authId"]:
 		report.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
 	default:

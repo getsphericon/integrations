@@ -104,6 +104,8 @@ func (a *Adapter) request(ctx context.Context, shop, path, contentType, token st
 		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
 	case http.StatusForbidden:
 		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+	case http.StatusTooManyRequests:
+		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
 	default:
 		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
 	}
