@@ -169,7 +169,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			// Pipedrive documents no id that a retry keeps, so the deal's own facts identify the delivery.
+			// Pipedrive does not say whether a retry keeps the id of the event, so the deal's own facts identify the delivery.
 			DeliveryId:            fmt.Sprintf("%d:%s:%d:%s", deal.ID, change.kind(), deal.StageID, deal.UpdateTime.UTC().Format(time.RFC3339Nano)),
 			NotificationReference: &v1.NotificationReference{Kind: change.kind(), Id: string(facts)},
 		}},

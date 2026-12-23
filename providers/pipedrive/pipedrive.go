@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -106,6 +107,11 @@ func (a *Adapter) call(ctx context.Context, token, method, path string, input, o
 		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
 			return resp.StatusCode, errResponse
 		}
+	}
+	// Pipedrive's edge refuses a token that goes on after a 429 with a page of its own, not an answer
+	// of the API: it says nothing of what the token may read.
+	if resp.StatusCode == http.StatusForbidden && !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		return http.StatusTooManyRequests, nil
 	}
 	return resp.StatusCode, nil
 }

@@ -18,8 +18,9 @@ import (
 
 const (
 	pageSize = 100
-	// maxValueLength leaves a page of long texts within what one answer of the executor carries.
-	maxValueLength = 1024
+	// maxValueLength keeps a page with long texts in many fields within one answer of the executor. A
+	// smaller page would not do: Pipedrive charges the company's daily budget by the page.
+	maxValueLength = 512
 	// consentField is a person's email marketing status, which only a company with Campaigns has.
 	consentField = "marketing_status"
 )
@@ -108,7 +109,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			continue
 		}
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
-			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.email(), Phone: phonenumber.International(values(row.Phones)...),
+			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.email(), Phone: phonenumber.Pick(values(row.Phones)...),
 			FirstName: row.FirstName, LastName: row.LastName, Properties: row.fields(names), EmailSubscription: row.subscription(),
 		}}})
 	}

@@ -125,9 +125,9 @@ func TestAContactIsReadWithItsFields(t *testing.T) {
 }
 
 // A number typed by hand must not cost the account its contact.
-func TestAnUnreadablePhoneIsLeftOut(t *testing.T) {
+func TestAnInternationalPhoneIsPreferred(t *testing.T) {
 	for typed, want := range map[string]string{
-		`"phone":"555-0144 ext. 3"`:                           "",
+		`"phone":"(202) 555-0144"`:                            "(202) 555-0144",
 		`"phone":"555-0144","mobilephone":"+44 20 7946 0958"`: "+442079460958",
 	} {
 		each(t, oneContact(`{"email":"ada@example.com",`+typed+`}`, `[]`), func(t *testing.T, executor integrations.Executor) {
@@ -255,9 +255,14 @@ func TestChangesAreReadWithoutGaps(t *testing.T) {
 	}
 	moments = append(moments, until.UnixMilli())
 	each(t, changes(t, moments), func(t *testing.T, executor integrations.Executor) {
+		// A contact already read changes again after each page and leaves the period. The others move up
+		// in the order, and none of them may be skipped.
+		original := slices.Clone(moments)
+		defer copy(moments, original)
+		again := 1
 		seen := map[string]bool{}
 		var checkpoint []byte
-		for range 20 {
+		for range 30 {
 			page := read(t, executor, func(req *v1.ReadImportPageRequest) {
 				req.Checkpoint = checkpoint
 				req.Window = &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339Nano), UpdatedUntil: until.Format(time.RFC3339Nano)}
@@ -278,6 +283,8 @@ func TestChangesAreReadWithoutGaps(t *testing.T) {
 				t.Fatal("the read does not move on")
 			}
 			checkpoint = page.GetCheckpoint()
+			moments[again] = until.UnixMilli() + int64(again)
+			again++
 		}
 		t.Fatal("the read does not end")
 	})

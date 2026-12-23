@@ -310,8 +310,9 @@ order ID before applying effects. See [Shopify setup and order coverage](https:/
 The account is a HubSpot service key (`serviceKey`) with the scopes `crm.objects.contacts.read` and
 `crm.schemas.contacts.read`. `CheckConnection` returns the Hub ID as `account_id`, which stays the
 same when the key is rotated. The `contacts` stream reads every contact, or those changed in a
-period, with the lifecycle stage, the owner's ID and the account's own properties. A phone number
-that is not in international format is left out.
+period, with the lifecycle stage, the owner's ID and the account's own properties. A text longer than
+1,024 bytes is left out. A phone number in international format is preferred to one that is not, which
+is returned as typed.
 
 A contact who opted out of all email is `UNSUBSCRIBED`, with the time of the opt-out. To learn who
 subscribed, name the subscription type that means marketing email in the stream's `subscriptionType`
@@ -326,11 +327,13 @@ deals its user sees. `CheckConnection` returns the company's ID as `account_id`.
 reads every person, or those changed in a period, with their labels, the owner's ID and the company's
 own fields. Pipedrive names a field by a hash, so its property is the field's label with the start of
 the hash, such as `custom.lead_source_9dc80c`; renaming the field in Pipedrive renames the property. A
+text longer than 512 bytes is left out. A
 company with Campaigns also has a marketing status for each person, which comes without a time.
 
 The `deals` topic creates one webhook, authenticated by the `webhookPassword` of the reception
 settings. It reports Deal Created, Deal Stage Changed, Deal Won and Deal Lost, each about the deal's
-contact person. The callback returns a Notification reference holding what the webhook said of the
+contact person. One change of a deal is one event: a deal added as won is Deal Created, and one that
+is won while it changes stage is Deal Won. The callback returns a Notification reference holding what the webhook said of the
 deal, and `ResolveNotification` reads the person's email and the names of the stage and pipeline.
 Pipedrive pauses a webhook that fails ten times and loses what happens in that half hour, and no
 stream recovers it.

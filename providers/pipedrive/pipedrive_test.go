@@ -22,6 +22,7 @@ const password = "a-long-random-password"
 type company struct {
 	answers map[string]string
 	status  map[string]int
+	html    bool
 	sent    []string
 	bodies  []string
 	queries map[string]string
@@ -48,7 +49,11 @@ func (c *company) RoundTrip(req *http.Request) (*http.Response, error) {
 	if set := c.status[call]; set != 0 {
 		status = set
 	}
-	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
+	header := http.Header{"Content-Type": {"application/json; charset=utf-8"}}
+	if c.html {
+		header.Set("Content-Type", "text/html")
+	}
+	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
 }
 
 // each runs a test against the adapter embedded and over gRPC, with a company of its own.
@@ -165,6 +170,25 @@ func TestMarketingStatus(t *testing.T) {
 	}
 }
 
+// A token that goes on after a 429 is refused with a page of HTML, which must not end an import or an
+// event as a missing permission would.
+func TestARefusalOfTheEdgeIsThrottling(t *testing.T) {
+	const persons, person = "GET /api/v2/persons", "GET /api/v2/persons/7"
+	each(t, func() *company {
+		return &company{status: map[string]int{"GET /api/v2/personFields": 403, persons: 403, person: 403}, html: true}
+	}, func(t *testing.T, executor integrations.Executor, _ *company) {
+		if issue := read(t, executor, "", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+			t.Errorf("issue = %v", issue)
+		}
+		reference := deliver(t, executor, password, deal("create", "open", "7", "null", 1)).GetBusinessEvents().GetNotificationReference()
+		if reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+			ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
+		}); err == nil {
+			t.Errorf("the event was settled as %v", reply)
+		}
+	})
+}
+
 func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.CheckIssue {
 	t.Helper()
 	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
@@ -269,6 +293,16 @@ func TestWhichChangesOfADealAreReported(t *testing.T) {
 	}
 }
 
+func TestTwoMovesOfADealAreTwoDeliveries(t *testing.T) {
+	each(t, func() *company { return &company{} }, func(t *testing.T, executor integrations.Executor, _ *company) {
+		first := deal("change", "open", "7", `{"stage_id":4}`, 1)
+		second := strings.Replace(first, "10:00:00Z", "10:00:05Z", 1)
+		if a, b := deliver(t, executor, password, first), deliver(t, executor, password, second); a.GetBusinessEvents().GetDeliveryId() == b.GetBusinessEvents().GetDeliveryId() {
+			t.Errorf("both moves are %q", a.GetBusinessEvents().GetDeliveryId())
+		}
+	})
+}
+
 func TestADealEventIsAboutItsPerson(t *testing.T) {
 	const person = "GET /api/v2/persons/7"
 	for name, test := range map[string]struct {
@@ -298,6 +332,11 @@ func TestADealEventIsAboutItsPerson(t *testing.T) {
 		}},
 		"deleted": {`{}`, 404, func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
 			if err != nil || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
+				t.Errorf("reply = %v, %v", reply, err)
+			}
+		}},
+		"out of the user's sight": {`{}`, 403, func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
+			if err != nil || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 				t.Errorf("reply = %v, %v", reply, err)
 			}
 		}},

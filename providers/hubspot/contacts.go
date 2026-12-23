@@ -17,12 +17,13 @@ import (
 
 const (
 	contactsPath = "/crm/objects/2026-09/contacts"
-	// pageSize is what one batch read takes when it asks for the history of a property.
-	pageSize = 50
+	// pageSize keeps a page within one call of the executor: its time, when each contact's subscription
+	// is read on its own, and its size, with long texts in many fields.
+	pageSize = 25
 
 	optOutProperty   = "hs_email_optout"
 	modifiedProperty = "lastmodifieddate"
-	// maxValueLength leaves a page of long texts within what one answer of the executor carries.
+	// maxValueLength leaves out a text that is a note and not a field to select people by.
 	maxValueLength = 1024
 )
 
@@ -99,7 +100,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	for i, row := range contacts {
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
-			ExternalId: row.ID, Email: row.text("email"), Phone: phonenumber.International(row.text("phone"), row.text("mobilephone")),
+			ExternalId: row.ID, Email: row.text("email"), Phone: phonenumber.Pick(row.text("phone"), row.text("mobilephone")),
 			FirstName: row.text("firstname"), LastName: row.text("lastname"), Locale: row.text("hs_language"),
 			Properties: row.fields(fields), EmailSubscription: subscriptions[i],
 		}}})
@@ -194,7 +195,7 @@ func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.Im
 		return page.ids(), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 	}
 	last, err := time.Parse(time.RFC3339Nano, page.Results[len(page.Results)-1].text(modifiedProperty))
-	if err != nil || last.UnixMilli() < position.From || next == position.After {
+	if err != nil || last.UnixMilli() < position.From || !last.Before(until) || next == position.After {
 		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 	}
 	following := changePosition{From: last.UnixMilli()}

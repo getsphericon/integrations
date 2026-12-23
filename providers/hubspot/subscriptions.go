@@ -148,8 +148,8 @@ func (a *Adapter) subscription(ctx context.Context, key, email string, typeID in
 	return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }
 
-// agreed says whether the person consented. HubSpot also subscribes people on a legitimate interest
-// or a contract, which is the account's own word and not theirs.
+// agreed says whether HubSpot's SUBSCRIBED, "opted into the subscription type", is the person's own
+// answer. On a legitimate interest or a contract it is the account's word and not theirs.
 func (s subscriptionStatus) agreed() bool {
 	switch s.LegalBasis {
 	case "", "NON_GDPR", "CONSENT_WITH_NOTICE":
