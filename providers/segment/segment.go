@@ -32,7 +32,7 @@ func (Provider) Manifest() *v1.ProviderManifest {
 		LogoPng:           []byte(segmentLogo),
 		SetupInstructions: "Forward events from Segment using a Webhook (Actions) destination.",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Webhook (Actions)", Body: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token."},
+			{Title: "Webhook (Actions)", Body: "In Segment, create a Webhook (Actions) destination. Set its URL to the Event source URL and send the Key in the Authorization header as a Bearer token. If Enable Batching is on in the mapping, set Batch Size to a number from 1 to 100: a larger batch is refused, and the default is larger."},
 			{Title: "Verify delivery", Body: "POST a sample payload with the same Authorization header to the test delivery URL. Check the result in Live Events before using the live URL."},
 		},
 	}
