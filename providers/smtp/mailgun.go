@@ -7,8 +7,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+// The signature covers a callback's timestamp and token, not its age, so verification bounds it.
+// Mailgun retries a callback it could not deliver for 8 hours
+// (https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/webhook-retries) and does not
+// say whether a retry is signed anew, so the first attempt's timestamp must stay valid that long.
+// The rest of mailgunMaxAge is room for late processing, which Mailgun warns about, and
+// mailgunMaxAhead for a caller's clock that runs behind.
+const (
+	mailgunMaxAge   = 24 * time.Hour
+	mailgunMaxAhead = 5 * time.Minute
 )
 
 type mailgunEnvelope struct {
@@ -52,7 +64,6 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	if sig.Timestamp == "" || sig.Token == "" || err != nil || len(signature) != sha256.Size {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
-	// Mailgun retries for hours. The caller deduplicates verified reports by event ID.
 	matched := false
 	for _, key := range []string{req.GetCredentials()["signingKey"], req.GetCredentials()["previousSigningKey"]} {
 		if key != "" {
@@ -61,7 +72,8 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 			matched = hmac.Equal(mac.Sum(nil), signature) || matched
 		}
 	}
-	if !matched {
+	// A replay inside the bound verifies again: the caller deduplicates reports by event ID.
+	if !matched || !mailgunFresh(sig.Timestamp) {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
 	var event mailgunEvent
@@ -69,6 +81,16 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 	}
 	return verifiedFeedback(event.notice())
+}
+
+// mailgunFresh reports whether a signed Unix time in seconds is within the bounds around now.
+func mailgunFresh(timestamp json.Number) bool {
+	seconds, err := timestamp.Int64()
+	if err != nil {
+		return false
+	}
+	age := time.Since(time.Unix(seconds, 0))
+	return age <= mailgunMaxAge && age >= -mailgunMaxAhead
 }
 
 func (e *mailgunEvent) notice() *v1.DeliveryNotice {

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -27,9 +29,7 @@ func TestSMTPProviderFeedback(t *testing.T) {
 	headers := make(http.Header)
 	req := &http.Request{Header: headers}
 	req.SetBasicAuth("callback", secret)
-	sign := hmac.New(sha256.New, []byte(secret))
-	_, _ = sign.Write([]byte("1730000000token"))
-	mailgunBody := fmt.Sprintf(`{"signature":{"timestamp":"1730000000","token":"token","signature":"%x"},"event-data":{"event":"failed","severity":"permanent","id":"mailgun-event","recipient":"Member@example.com","message":{"headers":{"message-id":"sent@example.com"}}}}`, sign.Sum(nil))
+	mailgunBody := signedMailgunBody(secret, strconv.FormatInt(time.Now().Unix(), 10))
 	for mode, executor := range map[string]integrations.CallbackExecutor{
 		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
 	} {
@@ -65,6 +65,53 @@ func TestSMTPProviderFeedback(t *testing.T) {
 				t.Fatalf("plain SMTP reports feedback: %v %v", reply, err)
 			}
 		})
+	}
+}
+
+func signedMailgunBody(key, timestamp string) string {
+	sign := hmac.New(sha256.New, []byte(key))
+	_, _ = sign.Write([]byte(timestamp + "token"))
+	return fmt.Sprintf(`{"signature":{"timestamp":%q,"token":"token","signature":"%x"},"event-data":{"event":"failed","severity":"permanent","id":"mailgun-event","recipient":"Member@example.com","message":{"headers":{"message-id":"sent@example.com"}}}}`, timestamp, sign.Sum(nil))
+}
+
+func TestMailgunCallbackAge(t *testing.T) {
+	registry := integrations.NewRegistry()
+	for _, provider := range []integrations.Provider{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false)} {
+		if err := registry.Register(provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(offset time.Duration) string { return strconv.FormatInt(time.Now().Add(offset).Unix(), 10) }
+	verified := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED
+	unauthentic := v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC
+	for mode, executor := range map[string]integrations.CallbackExecutor{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
+	} {
+		for _, test := range []struct {
+			name, timestamp string
+			want            v1.CallbackOutcome
+		}{
+			{"last retry", at(-8 * time.Hour), verified},
+			{"within the margin", at(-23 * time.Hour), verified},
+			{"too old", at(-25 * time.Hour), unauthentic},
+			{"clock ahead", at(4 * time.Minute), verified},
+			{"from the future", at(10 * time.Minute), unauthentic},
+			{"not whole seconds", at(0) + ".5", unauthentic},
+		} {
+			for _, provider := range []string{smtp.MailgunID, smtp.ID} {
+				t.Run(mode+"/"+provider+"/"+test.name, func(t *testing.T) {
+					reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+						ProviderId: provider, SettingsVersion: 1, Method: "POST",
+						Settings:    map[string]string{"adapter": smtp.MailgunID},
+						Credentials: map[string]string{"signingKey": "key"},
+						Body:        []byte(signedMailgunBody("key", test.timestamp)),
+					})
+					if err != nil || reply.GetOutcome() != test.want {
+						t.Fatalf("got %v %v, want %v", reply.GetOutcome(), err, test.want)
+					}
+				})
+			}
+		}
 	}
 }
 
