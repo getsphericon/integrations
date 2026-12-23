@@ -11,6 +11,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -31,9 +32,7 @@ var (
 	// ownFields are HubSpot's own properties imported beside the account's custom ones.
 	ownFields = []property{{Name: "lifecyclestage", Type: "enumeration"}, {Name: "hubspot_owner_id", Type: "enumeration"}}
 
-	propertyName    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,40}$`)
-	phoneSeparators = strings.NewReplacer(" ", "", "\u00a0", "", "-", "", "(", "", ")", "", ".", "")
-	phoneNumber     = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
+	propertyName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,40}$`)
 )
 
 type property struct {
@@ -100,7 +99,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	for i, row := range contacts {
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
-			ExternalId: row.ID, Email: row.text("email"), Phone: row.phone(),
+			ExternalId: row.ID, Email: row.text("email"), Phone: phonenumber.International(row.text("phone"), row.text("mobilephone")),
 			FirstName: row.text("firstname"), LastName: row.text("lastname"), Locale: row.text("hs_language"),
 			Properties: row.fields(fields), EmailSubscription: subscriptions[i],
 		}}})
@@ -244,17 +243,6 @@ func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fi
 	var page contactList
 	issue, err := a.read(ctx, key, http.MethodPost, contactsPath+"/batch/read", request, &page)
 	return page.Results, issue, err
-}
-
-// phone is the contact's number in international format. People type a CRM's numbers by hand, and a
-// caller refuses a whole customer for a number it cannot read, so such a number is left out.
-func (c contact) phone() string {
-	for _, name := range []string{"phone", "mobilephone"} {
-		if number := phoneSeparators.Replace(c.text(name)); phoneNumber.MatchString(number) {
-			return number
-		}
-	}
-	return ""
 }
 
 func (c contact) fields(definitions []property) map[string]*structpb.Value {

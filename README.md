@@ -319,6 +319,22 @@ parameter and add the scope `communication_preferences.read`. HubSpot answers fo
 time, so such a page takes several seconds. A subscription that HubSpot records on a legitimate
 interest or a contract is reported as no answer: the person did not give it.
 
+## Pipedrive
+
+The account is the personal API token of a Pipedrive user (`apiToken`), which sees the people and
+deals its user sees. `CheckConnection` returns the company's ID as `account_id`. The `persons` stream
+reads every person, or those changed in a period, with their labels, the owner's ID and the company's
+own fields. Pipedrive names a field by a hash, so its property is the field's label with the start of
+the hash, such as `custom.lead_source_9dc80c`; renaming the field in Pipedrive renames the property. A
+company with Campaigns also has a marketing status for each person, which comes without a time.
+
+The `deals` topic creates one webhook, authenticated by the `webhookPassword` of the reception
+settings. It reports Deal Created, Deal Stage Changed, Deal Won and Deal Lost, each about the deal's
+contact person. The callback returns a Notification reference holding what the webhook said of the
+deal, and `ResolveNotification` reads the person's email and the names of the stage and pipeline.
+Pipedrive pauses a webhook that fails ten times and loses what happens in that half hour, and no
+stream recovers it.
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where
@@ -394,6 +410,7 @@ Sources for the bundled marks:
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [hubspot](https://avatars.githubusercontent.com/u/326419?v=4&s=192)
+- [pipedrive](https://avatars.githubusercontent.com/u/191836?v=4&s=192)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - whatsapp: a generated green mark, not Meta's logo
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
