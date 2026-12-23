@@ -305,6 +305,20 @@ state, the store identity, encrypted tokens and import checkpoints in the caller
 reads and live `orders/paid` callbacks may describe the same purchase. Deduplicate by store and
 order ID before applying effects. See [Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).
 
+## HubSpot
+
+The account is a HubSpot service key (`serviceKey`) with the scopes `crm.objects.contacts.read` and
+`crm.schemas.contacts.read`. `CheckConnection` returns the Hub ID as `account_id`, which stays the
+same when the key is rotated. The `contacts` stream reads every contact, or those changed in a
+period, with the lifecycle stage, the owner's ID and the account's own properties. A phone number
+that is not in international format is left out.
+
+A contact who opted out of all email is `UNSUBSCRIBED`, with the time of the opt-out. To learn who
+subscribed, name the subscription type that means marketing email in the stream's `subscriptionType`
+parameter and add the scope `communication_preferences.read`. HubSpot answers for one contact at a
+time, so such a page takes several seconds. A subscription that HubSpot records on a legitimate
+interest or a contract is reported as no answer: the person did not give it.
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where
@@ -379,6 +393,7 @@ Sources for the bundled marks:
 - [plivo](https://www.plivo.com/favicon/apple-touch-icon.png)
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
+- [hubspot](https://avatars.githubusercontent.com/u/326419?v=4&s=192)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - whatsapp: a generated green mark, not Meta's logo
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)

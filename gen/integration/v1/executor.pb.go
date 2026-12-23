@@ -300,6 +300,7 @@ const (
 	Category_CATEGORY_EMAIL       Category = 3
 	Category_CATEGORY_CHAT        Category = 4
 	Category_CATEGORY_COMMERCE    Category = 5
+	Category_CATEGORY_CRM         Category = 6
 )
 
 // Enum value maps for Category.
@@ -311,6 +312,7 @@ var (
 		3: "CATEGORY_EMAIL",
 		4: "CATEGORY_CHAT",
 		5: "CATEGORY_COMMERCE",
+		6: "CATEGORY_CRM",
 	}
 	Category_value = map[string]int32{
 		"CATEGORY_UNSPECIFIED": 0,
@@ -319,6 +321,7 @@ var (
 		"CATEGORY_EMAIL":       3,
 		"CATEGORY_CHAT":        4,
 		"CATEGORY_COMMERCE":    5,
+		"CATEGORY_CRM":         6,
 	}
 )
 
@@ -9431,14 +9434,15 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x0fMATURITY_STABLE\x10\x01\x12\x11\n" +
 	"\rMATURITY_BETA\x10\x02\x12\x19\n" +
 	"\x15MATURITY_EXPERIMENTAL\x10\x03\x12\x17\n" +
-	"\x13MATURITY_DEPRECATED\x10\x04*\x8c\x01\n" +
+	"\x13MATURITY_DEPRECATED\x10\x04*\x9e\x01\n" +
 	"\bCategory\x12\x18\n" +
 	"\x14CATEGORY_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12CATEGORY_MESSAGING\x10\x01\x12\x10\n" +
 	"\fCATEGORY_SMS\x10\x02\x12\x12\n" +
 	"\x0eCATEGORY_EMAIL\x10\x03\x12\x11\n" +
 	"\rCATEGORY_CHAT\x10\x04\x12\x15\n" +
-	"\x11CATEGORY_COMMERCE\x10\x05*\\\n" +
+	"\x11CATEGORY_COMMERCE\x10\x05\x12\x10\n" +
+	"\fCATEGORY_CRM\x10\x06*\\\n" +
 	"\n" +
 	"HookAction\x12\x1b\n" +
 	"\x17HOOK_ACTION_UNSPECIFIED\x10\x00\x12\x18\n" +

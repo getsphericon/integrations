@@ -9,6 +9,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/ses"
@@ -43,6 +44,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 	}{
 		"shopify":         {shopify.New(throttled), &v1.CheckConnectionRequest{ProviderId: shopify.ID, SettingsVersion: 1, Oauth: shop}},
 		"shopify graphql": {shopify.New(graphql), &v1.CheckConnectionRequest{ProviderId: shopify.ID, SettingsVersion: 1, Oauth: shop}},
+		"hubspot": {hubspot.New(throttled), &v1.CheckConnectionRequest{ProviderId: hubspot.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"serviceKey": "example-key"}}},
 		"vonage": {vonage.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: vonage.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"}}},
 		"meta": {meta.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: meta.ID, SettingsVersion: 1,
