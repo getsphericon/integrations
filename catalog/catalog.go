@@ -7,7 +7,9 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/meta"
+	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
@@ -45,7 +47,9 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	}
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
+		hubspot.New(options.HTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
+		pipedrive.New(options.HTTPClient),
 		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
 		rudderstack.New(),
 		segment.New(),
