@@ -13,14 +13,18 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const (
-	// pageSize and maxValueLength keep a page with long texts in many fields within one answer of the
-	// executor.
 	pageSize       = 100
 	maxValueLength = 512
+	// maxPageBytes ends a page of records with many filled fields within one answer of the executor.
+	maxPageBytes = 3 << 19
+	// lateChanges is how far before a period its read starts. Salesforce stamps a change before it is
+	// committed, so a long transaction shows it only after the period it belongs to was read.
+	lateChanges = 10 * time.Minute
 
 	modifiedField = "SystemModstamp"
 	optOutField   = "HasOptedOutOfEmail"
@@ -63,8 +67,22 @@ type position struct {
 }
 
 type field struct {
-	Name, Type string
-	Custom     bool
+	Name, Type         string
+	Length             int
+	Custom, Calculated bool
+	DefaultValue       any
+}
+
+// imported tells whether the field holds one plain value, short enough to select people by.
+func (f field) imported() bool {
+	return f.Custom && propertyName.MatchString(f.Name) && slices.Contains(readableTypes, f.Type) &&
+		(f.Type != "textarea" || f.Length <= maxValueLength)
+}
+
+// recordsConsent tells whether a checked box can be the person's answer. Salesforce's own checkboxes
+// mean something else, and a formula or a box checked by default says it of people nobody asked.
+func (f field) recordsConsent() bool {
+	return f.Custom && f.Type == "boolean" && !f.Calculated && f.DefaultValue != true && f.DefaultValue != "true"
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
@@ -106,21 +124,31 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	out := &v1.ReadImportPageResponse{Complete: len(found) < pageSize}
-	if !out.Complete {
-		if out.Checkpoint, err = nextPosition(req.GetWindow(), found[len(found)-1]); err != nil {
-			return nil, err
-		}
+	if len(records) != len(found) {
+		return nil, errResponse
 	}
-	for _, row := range records {
+	out := &v1.ReadImportPageResponse{Complete: len(found) < pageSize}
+	last, size := len(found)-1, 0
+	for i, row := range records {
 		// A record deleted since the query is null.
 		if row == nil {
 			continue
 		}
-		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
+		operation := &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
 			ExternalId: row.text("Id"), Email: row.text("Email"), Phone: phonenumber.Pick(row.text("Phone"), row.text("MobilePhone")),
 			FirstName: row.text("FirstName"), LastName: row.text("LastName"), Properties: row.properties(imported), EmailSubscription: row.subscription(consent),
-		}}})
+		}}}
+		size += proto.Size(operation)
+		if size > maxPageBytes && i > 0 {
+			last, out.Complete = i-1, false
+			break
+		}
+		out.Operations = append(out.Operations, operation)
+	}
+	if !out.Complete {
+		if out.Checkpoint, err = nextPosition(req.GetWindow(), found[last]); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -146,14 +174,14 @@ func pageQuery(object object, window *v1.ImportReadWindow, checkpoint []byte) (s
 		order = modifiedField + ", Id"
 		conditions = append(conditions, modifiedField+" < "+until.UTC().Add(time.Millisecond-time.Nanosecond).Format(momentLayout))
 		if after.ID == "" {
-			conditions = append(conditions, modifiedField+" >= "+from.UTC().Format(momentLayout))
+			conditions = append(conditions, modifiedField+" >= "+from.Add(-lateChanges).UTC().Format(momentLayout))
 		} else {
 			at, err := time.Parse(momentLayout, after.At)
 			if err != nil {
 				return "", false
 			}
 			moment := at.Format(momentLayout)
-			conditions = append(conditions, "("+modifiedField+" > "+moment+" OR ("+modifiedField+" = "+moment+" AND Id > '"+after.ID+"'))")
+			conditions = append(conditions, modifiedField+" >= "+moment, "("+modifiedField+" > "+moment+" OR Id > '"+after.ID+"')")
 		}
 	} else if after.ID != "" {
 		conditions = append(conditions, "Id > '"+after.ID+"'")
@@ -204,23 +232,23 @@ func (a *Adapter) fields(ctx context.Context, s session, object object, consent 
 		return nil, nil, issue, err
 	}
 	person := []string{"Id", "Email", "Phone", "MobilePhone", "FirstName", "LastName", optOutField}
-	readable := map[string]string{}
+	refusal, agreement := false, consent == ""
 	for _, field := range description.Fields {
-		readable[field.Name] = field.Type
+		refusal = refusal || field.Name == optOutField
+		if field.Name == consent && field.recordsConsent() {
+			names, agreement = append(names, consent), true
+			continue
+		}
 		switch {
-		case slices.Contains(object.fields, field.Name),
-			field.Custom && field.Name != consent && propertyName.MatchString(field.Name) && slices.Contains(readableTypes, field.Type):
+		case slices.Contains(object.fields, field.Name), field.imported():
 			names, imported = append(names, field.Name), append(imported, field.Name)
 		case slices.Contains(person, field.Name):
 			names = append(names, field.Name)
 		}
 	}
 	// Without the opt-out a person who refused email would come as one who never answered.
-	if readable[optOutField] == "" || (consent != "" && readable[consent] != "boolean") {
+	if !refusal || !agreement {
 		return nil, nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
-	}
-	if consent != "" && !slices.Contains(names, consent) {
-		names = append(names, consent)
 	}
 	return names, imported, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }

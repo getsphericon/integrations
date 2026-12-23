@@ -33,7 +33,7 @@ const (
 	dataPath        = "/services/data/v66.0"
 	maxResponseSize = 16 << 20
 
-	consentSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"consentField":{"type":"string","title":"Consent checkbox","description":"The API name of the checkbox that says the person agreed to marketing email, such as Marketing_Consent__c. Find it in Salesforce under Setup, Object Manager, Fields & Relationships. Leave it empty to import only who opted out of email.","maxLength":100}}}`
+	consentSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"consentField":{"type":"string","title":"Consent checkbox","description":"The API name of your own checkbox that says the person agreed to marketing email, such as Marketing_Consent__c. It must be unchecked by default and not a formula. Clearing it later withdraws nothing: record a refusal as Email Opt Out. Leave it empty to import only who opted out of email.","maxLength":100}}}`
 )
 
 var (
@@ -77,7 +77,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Create an external client app", Body: "In Salesforce Setup, open External Client App Manager and create an app with OAuth, the scope Manage user data via APIs (api) and the client credentials flow. In the app's policies, enable the client credentials flow too and choose the user it runs as."},
 			{Title: "Give the user access", Body: "The user needs the API Enabled permission and read access to contacts, leads and the fields to import. Email Opt Out must be readable: without it an import stops, since it could miss who opted out."},
-			{Title: "Choose what to import", Body: "Open the organization's contacts or leads and choose the fields to import. If a checkbox records who agreed to marketing email, enter its API name. A person without a recorded consent is imported and receives no marketing email."},
+			{Title: "Choose what to import", Body: "Open the organization's contacts and leads and choose the fields to import. A converted lead goes on as a contact, so import both to learn of its later opt-out. If a checkbox records who agreed to marketing email, enter its API name. A person without a recorded consent is imported and receives no marketing email."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["domain","consumerKey","consumerSecret"],"properties":{"domain":{"type":"string","title":"My Domain","description":"The address that ends with .my.salesforce.com, such as example.my.salesforce.com, without https://. Find it in Salesforce Setup under My Domain.","maxLength":255},"consumerKey":{"type":"string","title":"Consumer key","description":"The key of the external client app. Find it in the app's OAuth settings.","minLength":1,"maxLength":512},"consumerSecret":{"type":"string","title":"Consumer secret","description":"The secret shown beside the consumer key.","minLength":1,"maxLength":512,"writeOnly":true}}}`,
 	}
@@ -109,17 +109,19 @@ func (a *Adapter) open(ctx context.Context, credentials map[string]string) (sess
 	defer func() { _ = resp.Body.Close() }()
 	var answer struct {
 		AccessToken string `json:"access_token"`
+		Description string `json:"error_description"`
 		ID, Error   string
 	}
 	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&answer)
 	switch {
-	case resp.StatusCode == http.StatusBadRequest && answer.Error == "invalid_grant":
+	case resp.StatusCode == http.StatusTooManyRequests || strings.Contains(answer.Description, "rate exceeded"):
+		// Salesforce limits the logins of a user by the hour.
+		return session{}, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+	case answer.Error == "invalid_grant":
 		// The app is known, but the flow is off or has no user to run as.
 		return session{}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
-	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized:
+	case answer.Error == "invalid_client_id" || answer.Error == "invalid_client":
 		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return session{}, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
 	case resp.StatusCode != http.StatusOK:
 		return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
 	}
@@ -171,6 +173,9 @@ func (a *Adapter) read(ctx context.Context, s session, method, path string, inpu
 	case "INVALID_TYPE", "NOT_FOUND", "INSUFFICIENT_ACCESS":
 		// Salesforce answers for an object the user may not read as for one that does not exist.
 		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+	case "INVALID_FIELD":
+		// So it does for a field, and the only one named without asking is the opt-out.
+		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
 	}
 	return statusIssue(resp.StatusCode), nil
 }
@@ -189,7 +194,7 @@ func statusIssue(status int) v1.CheckIssue {
 }
 
 // CheckConnection names the organization by its ID, which stays the same when the app is replaced,
-// and reads one record of each object.
+// and reads one record of each object with the field an import does not go without.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	s, issue, err := a.open(ctx, req.GetCredentials())
 	if err != nil {
@@ -200,7 +205,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: s.organization}
 	for _, object := range objects {
-		_, issue, err := a.query(ctx, s, "SELECT Id, "+modifiedField+" FROM "+object.name+" LIMIT 1")
+		_, issue, err := a.query(ctx, s, "SELECT Id, "+modifiedField+", "+optOutField+" FROM "+object.name+" LIMIT 1")
 		if err != nil {
 			return nil, err
 		}

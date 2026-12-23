@@ -99,7 +99,7 @@ func oneContact(described, values string) organization {
 
 func TestAContactIsReadWithTheFieldsTheUserMaySee(t *testing.T) {
 	org := oneContact(`,{"name":"Title","type":"string"},{"name":"Birthdate","type":"date"},{"name":"Score__c","type":"double","custom":true},
-		{"name":"Address__c","type":"address","custom":true},{"name":"Notes__c","type":"textarea","custom":true}`,
+		{"name":"Address__c","type":"address","custom":true},{"name":"Notes__c","type":"textarea","length":255,"custom":true},{"name":"History__c","type":"textarea","length":32768,"custom":true}`,
 		`,"Phone":"(202) 555-0144","MobilePhone":"+44 20 7946 0958","FirstName":"Ada","LastName":"Lovelace","Title":"Countess","Score__c":7.5,"HasOptedOutOfEmail":false,
 		"Notes__c":"`+strings.Repeat("a", 2000)+`"`)
 	var asked struct{ IDs, Fields []string }
@@ -115,7 +115,7 @@ func TestAContactIsReadWithTheFieldsTheUserMaySee(t *testing.T) {
 		if !page.GetComplete() || len(page.GetOperations()) != 1 {
 			t.Fatalf("page = %v", page)
 		}
-		for name, want := range map[string]bool{"Email": true, "Title": true, "Score__c": true, "Birthdate": false, "Address__c": false, "Department": false} {
+		for name, want := range map[string]bool{"Email": true, "Title": true, "Score__c": true, "Birthdate": false, "Address__c": false, "History__c": false, "Department": false} {
 			if slices.Contains(asked.Fields, name) != want {
 				t.Errorf("asked for %v: %s is wrong", asked.Fields, name)
 			}
@@ -132,7 +132,8 @@ func TestAContactIsReadWithTheFieldsTheUserMaySee(t *testing.T) {
 }
 
 func TestEmailSubscription(t *testing.T) {
-	const agreement = `,{"name":"Agreed__c","type":"boolean","custom":true},{"name":"Agreed_On__c","type":"date","custom":true}`
+	const agreement = `,{"name":"Agreed__c","type":"boolean","custom":true},{"name":"Agreed_On__c","type":"date","custom":true},
+		{"name":"DoNotCall","type":"boolean"},{"name":"Mailable__c","type":"boolean","custom":true,"calculated":true},{"name":"Asked__c","type":"boolean","custom":true,"defaultValue":true}`
 	subscribed, unsubscribed := v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED, v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED
 	for name, test := range map[string]struct {
 		consentField, values string
@@ -145,6 +146,9 @@ func TestEmailSubscription(t *testing.T) {
 		"opted out":                   {"", `,"HasOptedOutOfEmail":true`, unsubscribed, 0},
 		"opted out after an answer":   {"Agreed__c", `,"HasOptedOutOfEmail":true,"Agreed__c":true`, unsubscribed, 0},
 		"a field that does not exist": {"Missing__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"a box of Salesforce's own":   {"DoNotCall", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"a formula":                   {"Mailable__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"a box checked by default":    {"Asked__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
 		"a field that is no checkbox": {"Agreed_On__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -178,7 +182,7 @@ func TestAHiddenOptOutStopsTheImport(t *testing.T) {
 
 var (
 	idAfter = regexp.MustCompile(`Id > '([a-zA-Z0-9]+)'`)
-	moment  = regexp.MustCompile(`SystemModstamp (>=|<|>|=) (\S+?)(\)| |$)`)
+	moment  = regexp.MustCompile(`SystemModstamp (>=|<|>) (\S+?)(\)| |$)`)
 )
 
 // people is an organization whose contacts last changed at the given moments. It answers the
@@ -215,7 +219,7 @@ func people(t *testing.T, moments []time.Time) organization {
 				continue
 			case after == "" && at.Before(bounds[">="]):
 				continue
-			case after != "" && !at.After(bounds[">"]) && (!at.Equal(bounds["="]) || row.id <= after):
+			case after != "" && (at.Before(bounds[">="]) || (!at.After(bounds[">"]) && row.id <= after)):
 				continue
 			}
 			rows = append(rows, row)
@@ -278,7 +282,7 @@ func TestEveryRecordIsRead(t *testing.T) {
 func TestChangesAreReadWithoutGaps(t *testing.T) {
 	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	until := from.Add(time.Hour)
-	moments := []time.Time{from.Add(-time.Second), until}
+	moments := []time.Time{from.Add(-time.Hour), until}
 	for n := range 230 {
 		moments = append(moments, from.Add(time.Duration(max(0, n-150))*time.Second))
 	}
@@ -289,6 +293,63 @@ func TestChangesAreReadWithoutGaps(t *testing.T) {
 			func(page int) { moments[2+page] = until.Add(time.Minute) })
 		if len(seen) != 230 || seen[id(0)] || seen[id(1)] {
 			t.Errorf("read %d of the 230 changed in the period", len(seen))
+		}
+	})
+}
+
+// A change is stamped before it is committed, so one just before the period may never have been read.
+func TestAReadOfChangesStartsBeforeItsPeriod(t *testing.T) {
+	from := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	each(t, people(t, []time.Time{from.Add(-5 * time.Minute)}), func(t *testing.T, executor integrations.Executor) {
+		window := &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339Nano), UpdatedUntil: from.Add(time.Hour).Format(time.RFC3339Nano)}
+		if seen := readAll(t, executor, window, func(int) {}); len(seen) != 1 {
+			t.Errorf("read %v", seen)
+		}
+	})
+}
+
+func TestTheQueryOfALaterPage(t *testing.T) {
+	var query string
+	org := oneContact("", "")
+	org[queryPath] = func(req *http.Request, _ string) (int, string) {
+		query = req.URL.Query().Get("q")
+		return 200, `{"records":[]}`
+	}
+	each(t, org, func(t *testing.T, executor integrations.Executor) {
+		read(t, executor, func(req *v1.ReadImportPageRequest) {
+			req.StreamId, req.Checkpoint = "leads", []byte(`{"at":"2026-12-01T10:30:00.000Z","id":"`+id(7)+`"}`)
+			req.Window = &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z", UpdatedUntil: "2026-12-01T11:00:00Z"}
+		})
+		want := "SELECT Id, SystemModstamp FROM Lead WHERE IsConverted = false AND SystemModstamp < 2026-12-01T11:00:00.000Z" +
+			" AND SystemModstamp >= 2026-12-01T10:30:00.000Z AND (SystemModstamp > 2026-12-01T10:30:00.000Z OR Id > '" + id(7) + "')" +
+			" ORDER BY SystemModstamp, Id LIMIT 100"
+		if query != want {
+			t.Errorf("query = %s\nwant    %s", query, want)
+		}
+	})
+}
+
+// 100 people with 60 full fields make more than one answer of the executor may carry.
+func TestAPageOfFullRecordsIsSplit(t *testing.T) {
+	var fields, values strings.Builder
+	for n := range 60 {
+		fmt.Fprintf(&fields, `,{"name":"Text_%d__c","type":"string","custom":true}`, n)
+		fmt.Fprintf(&values, `,"Text_%d__c":%q`, n, strings.Repeat("a", 512))
+	}
+	org := people(t, make([]time.Time, 150))
+	org[contactPath] = says(200, `{"fields":[`+personFields+fields.String()+`]}`)
+	org[readContacts] = func(_ *http.Request, body string) (int, string) {
+		var asked struct{ IDs []string }
+		_ = json.Unmarshal([]byte(body), &asked)
+		var records []string
+		for _, id := range asked.IDs {
+			records = append(records, fmt.Sprintf(`{"Id":%q%s}`, id, values.String()))
+		}
+		return 200, `[` + strings.Join(records, ",") + `]`
+	}
+	each(t, org, func(t *testing.T, executor integrations.Executor) {
+		if seen := readAll(t, executor, nil, func(int) {}); len(seen) != 150 {
+			t.Errorf("read %d of 150", len(seen))
 		}
 	})
 }
@@ -325,6 +386,8 @@ func TestCheckConnection(t *testing.T) {
 		"a host made to match": {"example.com/.my.salesforce.com", tokenAnswer, 200, ``, 200, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
 		"a wrong secret":       {"", `{"error":"invalid_client"}`, 400, ``, 200, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
 		"no user to run as":    {"", `{"error":"invalid_grant"}`, 400, ``, 200, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 0},
+		"too many logins":      {"", `{"error":"invalid_grant","error_description":"login rate exceeded"}`, 400, ``, 200, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
+		"a hidden opt-out":     {"", tokenAnswer, 200, `[{"errorCode":"INVALID_FIELD"}]`, 400, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
 		"Salesforce is down":   {"", ``, 503, ``, 200, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
 		"no access to objects": {"", tokenAnswer, 200, `[{"errorCode":"INVALID_TYPE"}]`, 400, 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
 		"out of requests":      {"", tokenAnswer, 200, `[{"errorCode":"REQUEST_LIMIT_EXCEEDED"}]`, 403, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
