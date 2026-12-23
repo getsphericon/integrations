@@ -1,6 +1,7 @@
 package segmentformat_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,28 +46,44 @@ func TestBatchExecutorContract(t *testing.T) {
 					}
 					return res
 				}
-				got := normalize(`{"batch":[{"type":"identify","messageId":"identify","userId":"u"},null,{"type":"track","messageId":"track","userId":"u","event":"Finished","properties":{"id":9007199254740993}}]}`)
-				want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{identify, bad, track}}
-				if !proto.Equal(want, got) {
-					t.Fatalf("normalized batch differs from expectation: %v", got)
+				items := []string{
+					`{"type":"identify","messageId":"identify","userId":"u"}`, `null`,
+					`{"type":"track","messageId":"track","userId":"u","event":"Finished","properties":{"id":9007199254740993}}`,
 				}
-				entry := `{"type":"identify","messageId":"identify","userId":"u"}`
-				atLimit := normalize(`{"batch":[` + strings.Repeat(entry+",", 99) + entry + `]}`)
-				wantAtLimit := &v1.NormalizeEventSourceResponse{}
-				for range 100 {
-					wantAtLimit.Results = append(wantAtLimit.Results, identify)
-				}
-				if !proto.Equal(wantAtLimit, atLimit) {
-					t.Fatal("100 items should all normalize")
-				}
-				overLimit := normalize(`{"batch":[` + strings.Repeat(entry+",", 100) + entry + `]}`)
-				wantRefused := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{{
-					Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
-						Reason: "batch exceeds the limit of 100 messages", InvalidBody: true,
-					}},
-				}}}
-				if !proto.Equal(wantRefused, overLimit) {
-					t.Fatalf("oversized batch should yield one envelope refusal: %v", overLimit)
+				entry := items[0]
+				// A batch is an object's "batch" array or, as Segment posts it, the array alone.
+				for shape, wrap := range map[string]func([]string) string{
+					"batch": func(items []string) string { return `{"batch":[` + strings.Join(items, ",") + `]}` },
+					"array": func(items []string) string { return " \n[" + strings.Join(items, ",") + `]` },
+				} {
+					t.Run(shape, func(t *testing.T) {
+						got := normalize(wrap(items))
+						want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{identify, bad, track}}
+						if !proto.Equal(want, got) {
+							t.Fatalf("normalized batch differs from expectation: %v", got)
+						}
+						atLimit := normalize(wrap(slices.Repeat([]string{entry}, 100)))
+						if !proto.Equal(&v1.NormalizeEventSourceResponse{Results: slices.Repeat([]*v1.EventSourceResult{identify}, 100)}, atLimit) {
+							t.Fatal("100 items should all normalize")
+						}
+						for name, refused := range map[string]struct {
+							items  []string
+							reason string
+						}{
+							"over the limit": {slices.Repeat([]string{entry}, 101), "batch exceeds the limit of 100 messages"},
+							"empty":          {nil, "batch must be a nonempty array of messages"},
+						} {
+							got := normalize(wrap(refused.items))
+							want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{{
+								Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
+									Reason: refused.reason, InvalidBody: true,
+								}},
+							}}}
+							if !proto.Equal(want, got) {
+								t.Fatalf("%s: batch should yield one envelope refusal: %v", name, got)
+							}
+						}
+					})
 				}
 
 			})

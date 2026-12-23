@@ -213,6 +213,7 @@ func FuzzSegmentExecutorNormalization(f *testing.F) {
 	}
 	f.Add([]byte(""))
 	f.Add([]byte("null"))
+	f.Add([]byte(`[{"type":"identify","messageId":"m","userId":"u"},null]`))
 	f.Add([]byte(`{"type":"track","userId":"u","timestamp":"not a time"}`))
 
 	registry := integrations.NewRegistry()

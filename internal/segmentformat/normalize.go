@@ -17,13 +17,18 @@ func Normalize(body []byte) []*v1.EventSourceResult {
 	if !json.Valid(body) {
 		return invalidEnvelope("the body is not valid JSON")
 	}
-	raw := object(body)
-	if raw == nil {
-		return invalidEnvelope("the body is not a JSON object")
-	}
-	batch, hasBatch := raw["batch"]
-	if !hasBatch && messageType(raw) != "batch" {
-		return []*v1.EventSourceResult{normalizeMessage(raw, true)}
+	// Segment's webhook destination posts a batch as a bare array of messages:
+	// https://github.com/segmentio/action-destinations/blob/55b8b1dc075ca741e3de2da49eb5195a1e9b88de/packages/destination-actions/src/destinations/webhook/send/index.ts
+	batch := json.RawMessage(body)
+	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+		raw := object(body)
+		if raw == nil {
+			return invalidEnvelope("the body is not a JSON object or array")
+		}
+		var hasBatch bool
+		if batch, hasBatch = raw["batch"]; !hasBatch && messageType(raw) != "batch" {
+			return []*v1.EventSourceResult{normalizeMessage(raw, true)}
+		}
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(batch, &items); err != nil || len(items) == 0 {

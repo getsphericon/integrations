@@ -387,8 +387,8 @@ Sources for the bundled marks:
 
 ## Event source deliveries
 
-Segment and RudderStack normalize a single message or an object with a nonempty
-`batch` array of up to 100 messages. Each entry yields one result in input order.
+Segment and RudderStack normalize a single message, or a nonempty array of up to 100 messages,
+sent bare or as the `batch` array of an object. Each entry yields one result in input order.
 Track and Identify messages need a stable `messageId`; reuse it on retries.
 Invalid entries yield permanent refusals while other entries still normalize.
 An invalid envelope yields one refusal with `invalid_body` set. The caller caps
