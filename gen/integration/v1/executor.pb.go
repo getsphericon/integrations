@@ -4142,8 +4142,13 @@ type VerifyCallbackResponse struct {
 	// The response the provider expects once the normalized facts of the result are durably
 	// accepted. It accompanies a result instead of replacing it, so it is not part of the oneof.
 	Acknowledgement *CallbackChallenge `protobuf:"bytes,6,opt,name=acknowledgement,proto3" json:"acknowledgement,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The value the provider signed in place of the body, set on every VERIFIED callback whose
+	// signature does not cover the body. Whoever saw one such callback can sign any body with it, so
+	// the caller remembers it per account for a day at least and accepts one body with it: the same
+	// body again is a retry, and another body is not authentic.
+	SignedNonce   string `protobuf:"bytes,10,opt,name=signed_nonce,json=signedNonce,proto3" json:"signed_nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *VerifyCallbackResponse) Reset() {
@@ -4258,6 +4263,13 @@ func (x *VerifyCallbackResponse) GetAcknowledgement() *CallbackChallenge {
 		return x.Acknowledgement
 	}
 	return nil
+}
+
+func (x *VerifyCallbackResponse) GetSignedNonce() string {
+	if x != nil {
+		return x.SignedNonce
+	}
+	return ""
 }
 
 type isVerifyCallbackResponse_Result interface {
@@ -8935,7 +8947,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\fexpected_url\x18\x03 \x01(\tR\vexpectedUrl\"<\n" +
 	"\x0eCallbackHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\fR\x06values\"\xed\x04\n" +
+	"\x06values\x18\x02 \x03(\fR\x06values\"\x90\x05\n" +
 	"\x16VerifyCallbackResponse\x129\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1f.integration.v1.CallbackOutcomeR\aoutcome\x12;\n" +
 	"\anotices\x18\x02 \x01(\v2\x1f.integration.v1.DeliveryNoticesH\x00R\anotices\x12A\n" +
@@ -8946,7 +8958,9 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10confirmation_url\x18\a \x01(\tH\x00R\x0fconfirmationUrl\x12I\n" +
 	"\x0fbusiness_events\x18\b \x01(\v2\x1e.integration.v1.BusinessEventsH\x00R\x0ebusinessEvents\x12<\n" +
 	"\bwhatsapp\x18\t \x01(\v2\x1e.integration.v1.WhatsAppEventsH\x00R\bwhatsapp\x12K\n" +
-	"\x0facknowledgement\x18\x06 \x01(\v2!.integration.v1.CallbackChallengeR\x0facknowledgementB\b\n" +
+	"\x0facknowledgement\x18\x06 \x01(\v2!.integration.v1.CallbackChallengeR\x0facknowledgement\x12!\n" +
+	"\fsigned_nonce\x18\n" +
+	" \x01(\tR\vsignedNonceB\b\n" +
 	"\x06result\"K\n" +
 	"\x0fDeliveryNotices\x128\n" +
 	"\anotices\x18\x01 \x03(\v2\x1e.integration.v1.DeliveryNoticeR\anotices\"K\n" +

@@ -549,6 +549,11 @@ message VerifyCallbackResponse {
   // The response the provider expects once the normalized facts of the result are durably
   // accepted. It accompanies a result instead of replacing it, so it is not part of the oneof.
   CallbackChallenge acknowledgement = 6;
+  // The value the provider signed in place of the body, set on every VERIFIED callback whose
+  // signature does not cover the body. Whoever saw one such callback can sign any body with it, so
+  // the caller remembers it per account for a day at least and accepts one body with it: the same
+  // body again is a retry, and another body is not authentic.
+  string signed_nonce = 10;
 }
 
 message DeliveryNotices {
