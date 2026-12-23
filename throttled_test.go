@@ -13,6 +13,7 @@ import (
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/telegram"
@@ -57,6 +58,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"authId": "MAEXAMPLEEXAMPLE1234", "authToken": "example-token"}}},
 		"twilio": {twilio.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: twilio.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"accountSid": "AC" + strings.Repeat("01234567", 4), "authToken": "example-token"}}},
+		"salesforce": {salesforce.New(throttled), &v1.CheckConnectionRequest{ProviderId: salesforce.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"domain": "example.my.salesforce.com", "consumerKey": "example-key", "consumerSecret": "example-secret"}}},
 		"ses": {ses.New(throttled), &v1.CheckConnectionRequest{ProviderId: ses.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "AKIAEXAMPLE", "secretAccessKey": "example-secret"}}},
 		"telegram": {telegram.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: telegram.ID, SettingsVersion: 1,

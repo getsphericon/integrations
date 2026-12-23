@@ -1,0 +1,260 @@
+package salesforce
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/phonenumber"
+	"google.golang.org/protobuf/types/known/structpb"
+)
+
+const (
+	// pageSize and maxValueLength keep a page with long texts in many fields within one answer of the
+	// executor.
+	pageSize       = 100
+	maxValueLength = 512
+
+	modifiedField = "SystemModstamp"
+	optOutField   = "HasOptedOutOfEmail"
+	momentLayout  = "2006-01-02T15:04:05.000Z"
+	// answeredLayout is how Salesforce writes a moment in its answers.
+	answeredLayout = "2006-01-02T15:04:05.000-0700"
+)
+
+// object is a kind of record people are kept in. A converted lead goes on as a contact, so it is not
+// read as a lead.
+type object struct {
+	stream, title, name, where string
+	fields                     []string
+}
+
+var (
+	objects = []object{
+		{stream: "contacts", title: "Contacts", name: "Contact", fields: []string{"Title", "Department", "LeadSource", "OwnerId", "AccountId"}},
+		{stream: "leads", title: "Leads", name: "Lead", where: "IsConverted = false", fields: []string{"Title", "Company", "Industry", "Status", "LeadSource", "OwnerId"}},
+	}
+
+	recordID     = regexp.MustCompile(`^[a-zA-Z0-9]{15,18}$`)
+	propertyName = regexp.MustCompile(`^[a-zA-Z0-9_]{1,40}$`)
+	// readableTypes are the types of the custom fields that hold one plain value.
+	readableTypes = []string{"string", "picklist", "multipicklist", "textarea", "email", "phone", "url", "date", "datetime", "boolean", "int", "double", "currency", "percent"}
+)
+
+type record map[string]any
+
+func (r record) text(name string) string {
+	value, _ := r[name].(string)
+	return value
+}
+
+// position is the last record read. Records are read in the order of the moment they changed and of
+// their ids, so a record that changes during the read moves to the end and hides no other.
+type position struct {
+	At string `json:"at,omitempty"`
+	ID string `json:"id"`
+}
+
+type field struct {
+	Name, Type string
+	Custom     bool
+}
+
+func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	index := slices.IndexFunc(objects, func(o object) bool { return o.stream == req.GetStreamId() })
+	if index < 0 {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+	object := objects[index]
+	statement, ok := pageQuery(object, req.GetWindow(), req.GetCheckpoint())
+	if !ok {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+	s, issue, err := a.open(ctx, req.GetCredentials())
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ReadImportPageResponse{Issue: issue}, err
+	}
+	// The token may open another organization than the one the records are kept under.
+	if s.organization != req.GetAccountId() {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+	}
+	found, issue, err := a.query(ctx, s, statement)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ReadImportPageResponse{Issue: issue}, err
+	}
+	if len(found) == 0 {
+		return &v1.ReadImportPageResponse{Complete: true}, nil
+	}
+	consent := strings.TrimSpace(req.GetParameters()[consentField])
+	names, imported, issue, err := a.fields(ctx, s, object, consent)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ReadImportPageResponse{Issue: issue}, err
+	}
+	ids := make([]string, 0, len(found))
+	for _, row := range found {
+		ids = append(ids, row.text("Id"))
+	}
+	var records []record
+	issue, err = a.read(ctx, s, http.MethodPost, "/composite/sobjects/"+object.name, map[string][]string{"ids": ids, "fields": names}, &records)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ReadImportPageResponse{Issue: issue}, err
+	}
+	out := &v1.ReadImportPageResponse{Complete: len(found) < pageSize}
+	if !out.Complete {
+		if out.Checkpoint, err = nextPosition(req.GetWindow(), found[len(found)-1]); err != nil {
+			return nil, err
+		}
+	}
+	for _, row := range records {
+		// A record deleted since the query is null.
+		if row == nil {
+			continue
+		}
+		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
+			ExternalId: row.text("Id"), Email: row.text("Email"), Phone: phonenumber.Pick(row.text("Phone"), row.text("MobilePhone")),
+			FirstName: row.text("FirstName"), LastName: row.text("LastName"), Properties: row.properties(imported), EmailSubscription: row.subscription(consent),
+		}}})
+	}
+	return out, nil
+}
+
+// pageQuery asks for the ids of the next page: of every record in the order of ids, or of those
+// changed in the window's period.
+func pageQuery(object object, window *v1.ImportReadWindow, checkpoint []byte) (string, bool) {
+	var after position
+	if len(checkpoint) != 0 && (json.Unmarshal(checkpoint, &after) != nil || !recordID.MatchString(after.ID)) {
+		return "", false
+	}
+	var conditions []string
+	if object.where != "" {
+		conditions = append(conditions, object.where)
+	}
+	order := "Id"
+	if changes(window) {
+		from, fromErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
+		until, untilErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
+		if fromErr != nil || untilErr != nil || !from.Before(until) {
+			return "", false
+		}
+		order = modifiedField + ", Id"
+		conditions = append(conditions, modifiedField+" < "+until.UTC().Add(time.Millisecond-time.Nanosecond).Format(momentLayout))
+		if after.ID == "" {
+			conditions = append(conditions, modifiedField+" >= "+from.UTC().Format(momentLayout))
+		} else {
+			at, err := time.Parse(momentLayout, after.At)
+			if err != nil {
+				return "", false
+			}
+			moment := at.Format(momentLayout)
+			conditions = append(conditions, "("+modifiedField+" > "+moment+" OR ("+modifiedField+" = "+moment+" AND Id > '"+after.ID+"'))")
+		}
+	} else if after.ID != "" {
+		conditions = append(conditions, "Id > '"+after.ID+"'")
+	}
+	statement := "SELECT Id, " + modifiedField + " FROM " + object.name
+	if len(conditions) != 0 {
+		statement += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	return statement + " ORDER BY " + order + " LIMIT " + strconv.Itoa(pageSize), true
+}
+
+func changes(window *v1.ImportReadWindow) bool {
+	return window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != ""
+}
+
+func nextPosition(window *v1.ImportReadWindow, last record) ([]byte, error) {
+	next := position{ID: last.text("Id")}
+	if changes(window) {
+		at, err := time.Parse(answeredLayout, last.text(modifiedField))
+		if err != nil {
+			return nil, errResponse
+		}
+		next.At = at.UTC().Format(momentLayout)
+	}
+	return json.Marshal(next)
+}
+
+func (a *Adapter) query(ctx context.Context, s session, statement string) ([]record, v1.CheckIssue, error) {
+	var page struct{ Records []record }
+	issue, err := a.read(ctx, s, http.MethodGet, "/query?"+url.Values{"q": {statement}}.Encode(), nil, &page)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return nil, issue, err
+	}
+	for _, row := range page.Records {
+		if !recordID.MatchString(row.text("Id")) {
+			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		}
+	}
+	return page.Records, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+}
+
+// fields are the names to read and, of them, those imported as custom fields. Salesforce describes
+// only what the user may read and refuses a read that names anything else.
+func (a *Adapter) fields(ctx context.Context, s session, object object, consent string) (names, imported []string, issue v1.CheckIssue, err error) {
+	var description struct{ Fields []field }
+	issue, err = a.read(ctx, s, http.MethodGet, "/sobjects/"+object.name+"/describe", nil, &description)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return nil, nil, issue, err
+	}
+	person := []string{"Id", "Email", "Phone", "MobilePhone", "FirstName", "LastName", optOutField}
+	readable := map[string]string{}
+	for _, field := range description.Fields {
+		readable[field.Name] = field.Type
+		switch {
+		case slices.Contains(object.fields, field.Name),
+			field.Custom && field.Name != consent && propertyName.MatchString(field.Name) && slices.Contains(readableTypes, field.Type):
+			names, imported = append(names, field.Name), append(imported, field.Name)
+		case slices.Contains(person, field.Name):
+			names = append(names, field.Name)
+		}
+	}
+	// Without the opt-out a person who refused email would come as one who never answered.
+	if readable[optOutField] == "" || (consent != "" && readable[consent] != "boolean") {
+		return nil, nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+	}
+	if consent != "" && !slices.Contains(names, consent) {
+		names = append(names, consent)
+	}
+	return names, imported, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+}
+
+func (r record) properties(names []string) map[string]*structpb.Value {
+	properties := make(map[string]*structpb.Value)
+	for _, name := range names {
+		switch value := r[name].(type) {
+		case string:
+			if value != "" && len(value) <= maxValueLength {
+				properties["custom."+name] = structpb.NewStringValue(value)
+			}
+		case float64:
+			properties["custom."+name] = structpb.NewNumberValue(value)
+		case bool:
+			properties["custom."+name] = structpb.NewBoolValue(value)
+		}
+	}
+	return properties
+}
+
+// subscription is what the record says of the person's answer, without its time: Salesforce keeps
+// none. An unchecked box is no answer.
+func (r record) subscription(consent string) *v1.EmailSubscription {
+	refused, _ := r[optOutField].(bool)
+	agreed, _ := r[consent].(bool)
+	switch {
+	case r.text("Email") == "":
+		return nil
+	case refused:
+		return &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED}
+	case agreed:
+		return &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED}
+	default:
+		return nil
+	}
+}

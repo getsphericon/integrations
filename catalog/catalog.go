@@ -12,6 +12,7 @@ import (
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/rudderstack"
+	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/segment"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -52,6 +53,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		pipedrive.New(options.HTTPClient),
 		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
 		rudderstack.New(),
+		salesforce.New(options.HTTPClient),
 		segment.New(),
 		ses.New(options.AccountHTTPClient),
 		shopify.New(options.HTTPClient),

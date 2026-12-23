@@ -14,6 +14,7 @@ import (
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/smtp"
@@ -67,9 +68,10 @@ func readSetupSchema(t *testing.T, raw string) setupSchema {
 // where to find it, and each listed choice has a name.
 func TestSetupFieldsExplainThemselves(t *testing.T) {
 	for name, manifest := range map[string]*integrationv1.ProviderManifest{
-		"pipedrive": pipedrive.New(nil).Manifest(),
-		"hubspot":   hubspot.New(nil).Manifest(),
-		"meta":      meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
+		"salesforce": salesforce.New(nil).Manifest(),
+		"pipedrive":  pipedrive.New(nil).Manifest(),
+		"hubspot":    hubspot.New(nil).Manifest(),
+		"meta":       meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
 		"smtp":         smtp.New(smtp.Connection{}, false).Manifest(),
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),
 		"mailgun":      smtp.NewMailgun(smtp.Connection{}, false).Manifest(),

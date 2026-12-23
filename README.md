@@ -338,6 +338,23 @@ deal, and `ResolveNotification` reads the person's email and the names of the st
 Pipedrive pauses a webhook that fails ten times and loses what happens in that half hour, and no
 stream recovers it.
 
+## Salesforce
+
+The account is an external client app of the organization with the client credentials flow: its My
+Domain (`domain`), `consumerKey` and `consumerSecret`. The app runs as a user the organization
+chooses, and an import reads what that user may see. An adapter keeps no state, so each call opens a
+session of its own. `CheckConnection` returns the organization's ID as `account_id`, and an import
+stops when the app opens another organization.
+
+The `contacts` and `leads` streams read every record, or those changed in a period, with a few of
+Salesforce's own fields and the custom fields that hold one plain value, each under its API name, such
+as `custom.Score__c`. A name longer than 40 characters and a text longer than 512 bytes are left out.
+A converted lead is read as the contact it became.
+
+A record with Email Opt Out is `UNSUBSCRIBED`. An import stops with `SETUP_REQUIRED` when the user may
+not read that field. To learn who agreed, name a checkbox in the stream's `consentField` parameter: a
+checked one is `SUBSCRIBED`, an unchecked one is no answer. Salesforce keeps no time of either.
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where
@@ -414,6 +431,7 @@ Sources for the bundled marks:
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [hubspot](https://avatars.githubusercontent.com/u/326419?v=4&s=192)
 - [pipedrive](https://avatars.githubusercontent.com/u/191836?v=4&s=192)
+- [salesforce](https://avatars.githubusercontent.com/u/453694?v=4&s=192)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - whatsapp: a generated green mark, not Meta's logo
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
