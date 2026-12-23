@@ -72,7 +72,7 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 			matched = hmac.Equal(mac.Sum(nil), signature) || matched
 		}
 	}
-	// A replay inside the bound verifies again: the caller deduplicates reports by event ID.
+	// The signature leaves the body out, so the caller holds the token to one body (signed_nonce).
 	if !matched || !mailgunFresh(sig.Timestamp) {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
@@ -80,7 +80,11 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	if err := json.Unmarshal(env.EventData, &event); err != nil {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 	}
-	return verifiedFeedback(event.notice())
+	out := verifiedFeedback(event.notice())
+	if out.GetOutcome() == v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
+		out.SignedNonce = sig.Token
+	}
+	return out
 }
 
 // mailgunFresh reports whether a signed Unix time in seconds is within the bounds around now.

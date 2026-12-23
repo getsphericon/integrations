@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,35 @@ func TestSMTPProviderFeedback(t *testing.T) {
 				t.Fatalf("plain SMTP reports feedback: %v %v", reply, err)
 			}
 		})
+	}
+}
+
+// The signature leaves the body out, so a verified callback names the token its caller holds to one
+// body, one that reports nothing included, and a refused one names none.
+func TestMailgunCallbackNamesItsSignedToken(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(smtp.NewMailgun(smtp.Connection{}, false)); err != nil {
+		t.Fatal(err)
+	}
+	failed := signedMailgunBody("key", strconv.FormatInt(time.Now().Unix(), 10))
+	for mode, executor := range map[string]integrations.CallbackExecutor{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
+	} {
+		for _, test := range []struct{ name, key, body, want string }{
+			{"a report", "key", failed, "token"},
+			{"nothing to report", "key", strings.Replace(failed, `"event":"failed"`, `"event":"opened"`, 1), "token"},
+			{"another key", "other", failed, ""},
+		} {
+			t.Run(mode+"/"+test.name, func(t *testing.T) {
+				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+					ProviderId: smtp.MailgunID, SettingsVersion: 1, Method: "POST",
+					Credentials: map[string]string{"signingKey": test.key}, Body: []byte(test.body),
+				})
+				if err != nil || reply.GetSignedNonce() != test.want {
+					t.Fatalf("got %q %v, want %q", reply.GetSignedNonce(), err, test.want)
+				}
+			})
+		}
 	}
 }
 
