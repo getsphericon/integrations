@@ -46,14 +46,14 @@ operations the adapter lacks.
 ## Standalone use
 
 A release tag versions both the Go module and the Linux `amd64` and `arm64` container image.
-Developers can choose a version with `go get github.com/getsphericon/integrations@v0.2.0`.
-Operators can run the matching `ghcr.io/getsphericon/integrations:v0.2.0` image or install
-`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.2.0`.
+Developers can choose a version with `go get github.com/getsphericon/integrations@v0.3.0`.
+Operators can run the matching `ghcr.io/getsphericon/integrations:v0.3.0` image or install
+`go install github.com/getsphericon/integrations/cmd/integrationsd@v0.3.0`.
 
 ```sh
 docker run --rm --stop-timeout 40 -p 127.0.0.1:8443:8443 \
   --mount type=bind,source="$PWD/tls",target=/tls,readonly \
-  ghcr.io/getsphericon/integrations:v0.2.0 \
+  ghcr.io/getsphericon/integrations:v0.3.0 \
   -tls-cert /tls/server.pem -tls-key /tls/server-key.pem -client-ca /tls/client-ca.pem
 ```
 
