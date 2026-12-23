@@ -1007,13 +1007,24 @@ message Customer {
   string locale = 6;
   // Provider-approved business properties only. Names are qualified by provider namespace.
   map<string, google.protobuf.Value> properties = 7;
-  // The store records active marketing consent for this exact email address.
+  // What the store records of email marketing to this exact address. Absent when the store says
+  // neither: a customer who never answered is not one who unsubscribed.
   EmailSubscription email_subscription = 8;
 }
 
 message EmailSubscription {
-  // When the store last recorded the consent, if known.
+  // When the store last recorded the state, if known.
   google.protobuf.Timestamp recorded_at = 1;
+  EmailSubscriptionState state = 2;
+}
+
+enum EmailSubscriptionState {
+  EMAIL_SUBSCRIPTION_STATE_UNSPECIFIED = 0;
+  // The customer agreed to email marketing.
+  EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED = 1;
+  // The customer agreed before and then refused. An adapter whose store cannot tell this from a
+  // customer who never answered reports no subscription.
+  EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED = 2;
 }
 
 // Reconcile a topic subscription for this exact URL. Repeating the same

@@ -12,6 +12,8 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func TestShopifyCustomerPage(t *testing.T) {
@@ -57,5 +59,43 @@ func TestShopifyCustomerPage(t *testing.T) {
 				t.Fatal("customer data was not normalized to the expected safe fields")
 			}
 		})
+	}
+}
+
+func TestShopifyCustomerEmailSubscription(t *testing.T) {
+	recorded := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	for state, want := range map[string]*v1.EmailSubscription{
+		"SUBSCRIBED":     {State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED, RecordedAt: timestamppb.New(recorded)},
+		"UNSUBSCRIBED":   {State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED, RecordedAt: timestamppb.New(recorded)},
+		"NOT_SUBSCRIBED": nil,
+		"PENDING":        nil,
+		"INVALID":        nil,
+	} {
+		for _, mode := range []string{"embedded", "grpc"} {
+			t.Run(state+" "+mode, func(t *testing.T) {
+				client := &http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
+						`{"data":{"customers":{"nodes":[{"id":"gid://shopify/Customer/42","defaultEmailAddress":{"emailAddress":"ada@example.com","marketingState":"` + state + `","marketingUpdatedAt":"2026-05-01T10:00:00Z"},"metafields":{"nodes":[]}}],"pageInfo":{"hasNextPage":false}}}}`))}, nil
+				})}
+				registry := integrations.NewRegistry()
+				if err := registry.Register(shopify.New(client)); err != nil {
+					t.Fatal(err)
+				}
+				var executor integrations.ImportStreamReader = registry
+				if mode == "grpc" {
+					executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
+				}
+				page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+					ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
+					Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"},
+				})
+				if err != nil || len(page.GetOperations()) != 1 {
+					t.Fatalf("expected one customer, issue=%v error=%v", page.GetIssue(), err)
+				}
+				if got := page.GetOperations()[0].GetCustomer().GetEmailSubscription(); !proto.Equal(got, want) {
+					t.Fatalf("expected %v, got %v", want, got)
+				}
+			})
+		}
 	}
 }

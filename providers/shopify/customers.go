@@ -131,14 +131,22 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 
 func (row customer) emailSubscription() *v1.EmailSubscription {
 	address := row.DefaultEmailAddress
-	if address.EmailAddress == "" || address.MarketingState != "SUBSCRIBED" {
+	if address.EmailAddress == "" {
 		return nil
 	}
-	evidence := &v1.EmailSubscription{}
-	if !address.MarketingUpdatedAt.IsZero() {
-		evidence.RecordedAt = timestamppb.New(address.MarketingUpdatedAt)
+	subscription := &v1.EmailSubscription{}
+	switch address.MarketingState {
+	case "SUBSCRIBED":
+		subscription.State = v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED
+	case "UNSUBSCRIBED":
+		subscription.State = v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED
+	default:
+		return nil // never asked, waiting for the confirmation, or an address Shopify calls invalid
 	}
-	return evidence
+	if !address.MarketingUpdatedAt.IsZero() {
+		subscription.RecordedAt = timestamppb.New(address.MarketingUpdatedAt)
+	}
+	return subscription
 }
 
 func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
