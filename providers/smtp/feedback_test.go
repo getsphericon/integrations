@@ -206,7 +206,7 @@ func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
 	for _, a := range smtp.New(smtp.Connection{}, false).Manifest().GetInboundAdapters() {
 		relay = append(relay, a.GetName())
 	}
-	if len(relay) != 6 {
+	if len(relay) != 7 {
 		t.Fatalf("plain SMTP lists %v", relay)
 	}
 }

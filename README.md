@@ -95,7 +95,7 @@ Provider account credentials in the calling application.
 | --- | --- | --- |
 | `telegram` | `apiURL` | Telegram's public Bot API. Set an HTTP(S) base URL for an operator-run Bot API server. |
 | `twilio` | `endpoint` | Twilio's public REST and Messaging Services APIs. An HTTP(S) base URL override can serve both APIs. |
-| `smtp` | `allowPrivateHosts` | `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where callers may reach private hosts and arbitrary ports. Also applies to the SMTP-based Mailgun and Postmark adapters. |
+| `smtp` | `allowPrivateHosts` | `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where callers may reach private hosts and arbitrary ports. Also applies to the SMTP-based Mailgun and Postmark adapters. Brevo, Resend and SendGrid have fixed relays. |
 | `meta`, `plivo`, `vonage` | `endpoint` | The Provider's production endpoint. Set an HTTP(S) URL for a controlled fixture. |
 
 Endpoint options omit credentials, query strings and fragments. Malformed and unrecognized options
@@ -431,6 +431,19 @@ or configure EventBridge event publishing with HTTP Basic authentication. Route 
 through the application so it can persist verified delivery, bounce and complaint notices. A
 verified SNS subscription confirmation asks the caller to confirm the subscription.
 
+## SendGrid, Resend and Brevo
+
+`smtp.NewSendGrid`, `smtp.NewResend` and `smtp.NewBrevo` send through each service's relay.
+SendGrid takes a `region` (`global` or `eu`). SendGrid's and Resend's SMTP username is fixed, so
+the account holds only an API key, with an `accountId` for SendGrid and a `domain` for Resend to
+tell accounts apart.
+
+Each reads its own delivery callbacks, and the plain SMTP adapter reads them too. SendGrid's are
+verified with the webhook's ECDSA public key, Resend's with its Svix signing secret, and Brevo,
+which signs nothing, with the HTTP Basic credential set on the webhook. A SendGrid callback can
+carry more than one notice. Opens and clicks are not reported: turn SendGrid's tracking off, and
+ask Brevo to turn off its own.
+
 ## Executor telemetry
 
 Set `OTEL_CONFIG_FILE` to an OpenTelemetry declarative SDK configuration
@@ -451,6 +464,9 @@ Sources for the bundled marks:
 - [ses](https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/main/dist/BusinessApplications/SimpleEmailService.png)
 - [mailgun](https://www.mailgun.com/wp-content/themes/simpletexting-theme-blank/assets/favicon/android-chrome-192x192.png?format=png)
 - [postmark](https://postmarkapp.com/images/apple-touch-icon.png)
+- [sendgrid](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png), Twilio's mark, which SendGrid's site uses
+- [resend](https://resend.com/static/favicons/favicon-marketing@152x152.png)
+- [brevo](https://www.brevo.com/favicon.ico), its largest image saved as PNG
 - [plivo](https://www.plivo.com/favicon/apple-touch-icon.png)
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)

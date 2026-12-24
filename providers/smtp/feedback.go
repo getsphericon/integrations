@@ -28,11 +28,15 @@ var sendgridLogo string
 //go:embed resend.png
 var resendLogo string
 
+//go:embed brevo.png
+var brevoLogo string
+
 const (
 	MailgunID  = "mailgun"
 	PostmarkID = "postmark"
 	SendGridID = "sendgrid"
 	ResendID   = "resend"
+	BrevoID    = "brevo"
 )
 
 func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
@@ -49,6 +53,10 @@ func NewSendGrid(conn Connection, allowPrivate bool) *Adapter {
 
 func NewResend(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: ResendID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewBrevo(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: BrevoID, connection: conn, allowPrivate: allowPrivate}
 }
 
 // feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
@@ -106,6 +114,22 @@ var feedbackProviders = map[string]struct {
 			{Title: "Report deliveries", Body: "Under Webhooks, add a webhook with the callback URL and select email.delivered, email.bounced, email.delivery_delayed, email.complained, email.suppressed and email.failed. Copy its signing secret."},
 		},
 	},
+	BrevoID: {
+		logo:     brevoLogo,
+		maturity: v1.Maturity_MATURITY_BETA,
+		signing:  "basic-auth",
+		// Brevo's events carry X-Mailin-custom and the tags of X-Mailin-Tag back.
+		messageIDHeaders: []*v1.EchoHeader{{Name: "X-Mailin-custom", Value: "{message_id}"}},
+		originHeaders:    []*v1.EchoHeader{{Name: "X-Mailin-Tag", Value: brevoOriginTag + "{origin}"}},
+		name:             "Brevo",
+		instructions:     "Send email through Brevo SMTP. Its webhooks report deliveries, bounces, delays, drops and complaints.",
+		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username","description":"A name you make up and enter on the webhook in Brevo."},"password":{"type":"string","title":"Webhook password","description":"A long random password you make up and enter on the webhook in Brevo.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Create an SMTP key", Body: "In Brevo, open SMTP & API, SMTP. Copy the Login and generate an SMTP key, which is not an API key. If Brevo blocks unknown IP addresses for SMTP keys, authorize the address your mail is sent from."},
+			{Title: "Check Brevo's tracking", Body: "Brevo tracks opens and clicks of SMTP mail by default and rewrites its links. Ask Brevo support to turn this off for transactional email, since opens and clicks are tracked for you."},
+			{Title: "Report deliveries", Body: "Under Integrations, Webhooks, add an outbound webhook with the callback URL, choose basic authentication and enter a username and a password you make up. Select the transactional email events Delivered, Soft bounce, Hard bounce, Invalid email, Deferred, Blocked, Error and Spam."},
+		},
+	},
 	PostmarkID: {
 		logo:    postmarkLogo,
 		signing: "basic-auth",
@@ -134,6 +158,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return verifySendGrid(req), nil
 	case ResendID:
 		return verifyResend(req), nil
+	case BrevoID:
+		return verifyBrevo(req), nil
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -235,6 +261,8 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 		return verifySendGrid(req), nil
 	case ResendID:
 		return verifyResend(req), nil
+	case BrevoID:
+		return verifyBrevo(req), nil
 	case "sns", "eventPublishing":
 		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
 		delegated.ProviderId = ses.ID
@@ -253,5 +281,6 @@ func relayAdapters() []*v1.InboundAdapter {
 		feedbackAdapter(MailgunID),
 		feedbackAdapter(SendGridID),
 		feedbackAdapter(ResendID),
+		feedbackAdapter(BrevoID),
 	}
 }

@@ -60,6 +60,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		ses.New(options.AccountHTTPClient),
 		shopify.New(options.HTTPClient),
 		smtp.New(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewBrevo(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewMailgun(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewPostmark(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewResend(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
