@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/smtp"
+	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -71,6 +72,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.NewPostmark(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewResend(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSendGrid(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		stripe.New(options.HTTPClient),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		telnyx.New(options.HTTPClient),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
