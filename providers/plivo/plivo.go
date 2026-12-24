@@ -7,12 +7,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 

@@ -4,12 +4,12 @@ package telegram
 import (
 	_ "embed"
 	"errors"
-	"github.com/getsphericon/integrations"
 	"net"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"

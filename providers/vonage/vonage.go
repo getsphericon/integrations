@@ -6,12 +6,12 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
