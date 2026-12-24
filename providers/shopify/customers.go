@@ -114,7 +114,10 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 	for _, row := range list.Nodes {
 		match := customerID.FindStringSubmatch(row.ID)
 		if match == nil {
-			return nil, errResponse
+			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
+				Skipped: &v1.SkippedRecord{ExternalId: row.ID, Reason: invalid},
+			}})
+			continue
 		}
 		props, issue, err := a.customerProperties(ctx, req.GetOauth(), row)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {

@@ -18,7 +18,7 @@ func TestBundledAdaptersDeclareTheHeadersTheyRead(t *testing.T) {
 		"meta": {"X-Hub-Signature-256"}, "meta-lead-ads": {"X-Hub-Signature-256"}, "pipedrive": {"Authorization"},
 		"plivo":    {"X-Plivo-Signature-V2", "X-Plivo-Signature-V2-Nonce"},
 		"postmark": {"Authorization"}, "resend": resend, "sendgrid": sendgrid, "ses": {"Authorization"},
-		"shopify": {"X-Shopify-Hmac-Sha256", "X-Shopify-Shop-Domain", "X-Shopify-Topic", "X-Shopify-Event-Id"},
+		"shopify": {"X-Shopify-Hmac-Sha256", "X-Shopify-Shop-Domain", "X-Shopify-Topic"},
 		"smtp":    slices.Concat([]string{"Authorization"}, sendgrid, resend),
 		"stripe":  {"Stripe-Signature"}, "telegram": {"X-Telegram-Bot-Api-Secret-Token"},
 		"telnyx": {"Telnyx-Signature-Ed25519", "Telnyx-Timestamp"}, "twilio": {"X-Twilio-Signature"},

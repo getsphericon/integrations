@@ -26,11 +26,11 @@ func TestShopifyOrderPage(t *testing.T) {
 				}
 				if req.URL.Host != "sample-store.myshopify.com" || req.Header.Get("X-Shopify-Access-Token") != "fixture-access" ||
 					request.Variables["after"] != "previous-page" ||
-					request.Variables["filter"] != "financial_status:paid updated_at:>='2026-12-01T00:00:00Z' updated_at:<'2026-12-02T00:00:00Z'" {
+					request.Variables["filter"] != "(financial_status:paid OR financial_status:partially_refunded OR financial_status:refunded) updated_at:>='2026-12-01T00:00:00Z' updated_at:<'2026-12-02T00:00:00Z'" {
 					t.Fatal("unexpected order request")
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
-					`{"data":{"orders":{"nodes":[{"id":"gid://shopify/Order/42","processedAt":"2026-12-01T10:00:00-05:00","updatedAt":"2026-12-01T12:30:00-05:00","email":"ada@example.com","totalPriceSet":{"shopMoney":{"amount":"28.50","currencyCode":"USD"}},"lineItems":{"nodes":[{"product":{"id":"gid://shopify/Product/7"},"variant":{"id":"gid://shopify/ProductVariant/8"},"title":"Notebook","sku":"N1","quantity":2,"originalUnitPriceSet":{"shopMoney":{"amount":"12.50","currencyCode":"USD"}}}],"pageInfo":{"hasNextPage":false}}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
+					`{"data":{"orders":{"nodes":[{"id":"gid://shopify/Order/42","displayFinancialStatus":"PAID","processedAt":"2026-12-01T10:00:00-05:00","updatedAt":"2026-12-01T12:30:00-05:00","email":"ada@example.com","totalPriceSet":{"shopMoney":{"amount":"28.50","currencyCode":"USD"}},"lineItems":{"nodes":[{"product":{"id":"gid://shopify/Product/7"},"variant":{"id":"gid://shopify/ProductVariant/8"},"title":"Notebook","sku":"N1","quantity":2,"originalUnitPriceSet":{"shopMoney":{"amount":"12.50","currencyCode":"USD"}}}],"pageInfo":{"hasNextPage":false}}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
 			})}
 			registry := integrations.NewRegistry()
 			if err := registry.Register(shopify.New(client)); err != nil {
@@ -51,12 +51,12 @@ func TestShopifyOrderPage(t *testing.T) {
 			}
 			order := page.GetOperations()[0].GetEvent().GetOrder()
 			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-01T15:00:00Z" ||
-				order.GetEmail() != "ada@example.com" || order.GetCurrency() != "USD" || order.GetTotal() != "28.50" {
+				order.GetEmail() != "ada@example.com" || order.GetCurrency() != "USD" || order.GetTotal() != "28.5" {
 				t.Fatal("order was not normalized")
 			}
 			if len(order.GetLines()) != 1 || order.GetLines()[0].GetProductId() != "gid://shopify/Product/7" ||
 				order.GetLines()[0].GetVariantId() != "gid://shopify/ProductVariant/8" || order.GetLines()[0].GetName() != "Notebook" ||
-				order.GetLines()[0].GetSku() != "N1" || order.GetLines()[0].GetQuantity() != "2" || order.GetUpdatedAt() != "2026-12-01T17:30:00Z" || order.GetLines()[0].GetUnitPrice() != "12.50" {
+				order.GetLines()[0].GetSku() != "N1" || order.GetLines()[0].GetQuantity() != "2" || order.GetUpdatedAt() != "2026-12-01T17:30:00Z" || order.GetLines()[0].GetUnitPrice() != "12.5" {
 				t.Fatal("order line was not normalized")
 			}
 		})
