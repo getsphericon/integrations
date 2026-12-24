@@ -10,6 +10,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/hubspot"
+	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
@@ -54,6 +55,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"serviceKey": "example-key"}}},
 		"intercom": {intercom.New(throttled), &v1.CheckConnectionRequest{ProviderId: intercom.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"region": "us", "accessToken": "example-token"}}},
+		"infobip": {infobip.New(throttled), &v1.CheckConnectionRequest{ProviderId: infobip.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"baseUrl": "example.api.infobip.com", "apiKey": "example-key"}}},
 		"meta leads": {metaleads.New(throttled), &v1.CheckConnectionRequest{ProviderId: metaleads.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"pageId": "1001", "accessToken": "example-token"}}},
 		"pipedrive": {pipedrive.New(throttled), &v1.CheckConnectionRequest{ProviderId: pipedrive.ID, SettingsVersion: 1,
