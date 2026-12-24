@@ -168,12 +168,14 @@ some Providers authenticate their webhooks with it.
   when it is false.
 - A Notification reference holds no personal data in `kind`, `id` and `delivery_id`. What the callback
   said and a later read cannot tell goes in `facts`, at most 16 KiB, with whom it is about in
-  `person`. Keep `facts` sealed, pass it back unchanged, and drop the reference on an erasure of that
-  person.
+  `person` by email address and phone number; facts that hold no more than a service's id of someone
+  name no `person`. Keep `facts` sealed, pass it back unchanged, and drop the reference on an erasure
+  of that person.
 - `verification_settings` in a subscription's answer are settings the service made, such as a signing
   secret. Seal them with the subscription, use them over the reception settings to verify callbacks of
-  that address and pass them back. They are secrets: keep them out of logs and telemetry.
-  `previous_parameters` lists every set of parameters asked for since the last success.
+  that address and pass them back. Keep them when the answer has an `issue` too. They are secrets:
+  keep them out of logs and telemetry. `previous_parameters` lists every set of parameters asked for
+  since the last success, each once, and the request is at most 256 KiB.
 - `account_id` of a connection check is the account the Connection is bound to. An adapter whose
   credentials reach several answers for that one while they still reach it.
 - An order is the paid order as it stands now, with `updated_at`, `cancelled_at` and `refunds`. An

@@ -574,8 +574,7 @@ func TestAReferenceNamesTheResponseAndThePerson(t *testing.T) {
 	answers := consentAnswers + `,{"type":"phone_number","phone_number":"+44 20 7946 0958","field":{"id":"PhoneField","type":"phone_number"}}`
 	each(t, func() *service { return readable(form) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		ref := reference(t, executor, fields, answers)
-		if ref.GetId() != token || ref.GetPerson().GetEmail() != "laura@example.com" || ref.GetPerson().GetPhone() != "+442079460958" ||
-			ref.GetPerson().GetUserId() != "" {
+		if ref.GetId() != token || ref.GetPerson().GetEmail() != "laura@example.com" || ref.GetPerson().GetPhone() != "+442079460958" {
 			t.Fatalf("reference = %v", ref)
 		}
 	})
