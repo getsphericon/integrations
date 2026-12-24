@@ -1,6 +1,7 @@
 package smtp_test
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -112,6 +113,8 @@ type reported struct {
 	id     string
 	status v1.DeliveryStatus
 	hard   bool
+	// messageID is sentID when empty.
+	messageID string
 }
 
 func assertNotices(t *testing.T, out *v1.VerifyCallbackResponse, want ...reported) {
@@ -121,8 +124,10 @@ func assertNotices(t *testing.T, out *v1.VerifyCallbackResponse, want ...reporte
 		t.Fatalf("got %v", out)
 	}
 	for i, n := range notices {
-		got := reported{n.GetEventId(), n.GetStatus(), n.GetEmail().GetHardBounce()}
-		if got != want[i] || n.GetDestination() != "member@example.com" || n.GetMessageId() != sentID {
+		expected := want[i]
+		expected.messageID = cmp.Or(expected.messageID, sentID)
+		got := reported{n.GetEventId(), n.GetStatus(), n.GetEmail().GetHardBounce(), n.GetMessageId()}
+		if got != expected || n.GetDestination() != "member@example.com" {
 			t.Errorf("notice %d is %v, want %v", i, n, want[i])
 		}
 	}
@@ -141,16 +146,16 @@ func TestSendGridCallbacks(t *testing.T) {
 	eachExecutor(t, smtp.NewSendGrid(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
 		out := verify(h.sendgrid(t, sendgridBatch, time.Now()))
 		assertNotices(t, out,
-			reported{"delivered-1", delivered, false}, reported{"bounce-1", bounced, true},
-			reported{"blocked-1", bounced, false}, reported{"deferred-1", delayed, false},
-			reported{"dropped-1", dropped, false}, reported{"spam-1", complained, false})
+			reported{id: "delivered-1", status: delivered, hard: false}, reported{id: "bounce-1", status: bounced, hard: true},
+			reported{id: "blocked-1", status: bounced, hard: false}, reported{id: "deferred-1", status: delayed, hard: false},
+			reported{id: "dropped-1", status: dropped, hard: false}, reported{id: "spam-1", status: complained, hard: false})
 		first := out.GetNotices().GetNotices()
 		if !first[0].GetEmail().GetTestSend() || first[1].GetEmail().GetTestSend() || first[1].GetEmail().GetEnhancedStatusCode() != "5.0.0" {
 			t.Errorf("unexpected details: %v", first[:2])
 		}
 		// A retry is the same callback again.
 		assertNotices(t, verify(h.sendgrid(t, `[{"email":"member@example.com","event":"delivered","sg_event_id":"e","smtp-id":"om-7@example.com"}]`, time.Now().Add(-24*time.Hour))),
-			reported{"e", delivered, false})
+			reported{id: "e", status: delivered, hard: false})
 
 		forged := h.sendgrid(t, sendgridBatch, time.Now())
 		forged.Body = []byte(strings.Replace(sendgridBatch, "delivered-1", "delivered-2", 1))

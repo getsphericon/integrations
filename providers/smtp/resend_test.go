@@ -16,6 +16,15 @@ import (
 // The sample of Resend's email.bounced reference, with an example.com person.
 const resendBounce = `{"type":"email.bounced","created_at":"2026-11-22T23:41:12.126Z","data":{"broadcast_id":"8b146471-e88e-4322-86af-016cd36fd216","created_at":"2026-11-22T23:41:11.894Z","email_id":"56761188-7520-42d8-8898-ff6fc54ce618","message_id":"<om-7@example.com>","from":"Acme <news@example.com>","to":["Member@example.com"],"subject":"Sending this example","bounce":{"message":"The recipient's email address is on the suppression list.","subType":"General","type":"Permanent"},"tags":{"category":"confirm_email"}}}`
 
+// The samples of the email.failed and email.suppressed references, which carry no message_id.
+const (
+	resendEmail = "56761188-7520-42d8-8898-ff6fc54ce618"
+
+	resendFailed = `{"type":"email.failed","created_at":"2026-11-22T23:41:12.126Z","data":{"broadcast_id":"8b146471-e88e-4322-86af-016cd36fd216","created_at":"2026-11-22T23:41:11.894Z","email_id":"56761188-7520-42d8-8898-ff6fc54ce618","from":"Acme <news@example.com>","to":["member@example.com"],"subject":"Sending this example","template_id":"43f68331-0622-4e15-8202-246a0388854b","failed":{"reason":"reached_daily_quota"},"tags":{"category":"confirm_email"}}}`
+
+	resendSuppressed = `{"type":"email.suppressed","created_at":"2026-11-22T23:41:11.894Z","data":{"broadcast_id":"8b146471-e88e-4322-86af-016cd36fd216","created_at":"2026-11-22T23:41:11.894Z","email_id":"56761188-7520-42d8-8898-ff6fc54ce618","from":"Acme <news@example.com>","to":["member@example.com"],"subject":"Sending this example","template_id":"43f68331-0622-4e15-8202-246a0388854b","suppressed":{"message":"Resend has suppressed sending to this address because it is on the account-level suppression list. This does not count toward your bounce rate metric","type":"OnAccountSuppressionList"},"tags":{"category":"confirm_email"}}}`
+)
+
 const resendSecretKey = "an example signing key, 32 bytes"
 
 func signedResend(body string, at time.Time) *v1.VerifyCallbackRequest {
@@ -30,19 +39,20 @@ func signedResend(body string, at time.Time) *v1.VerifyCallbackRequest {
 
 func TestResendCallbacks(t *testing.T) {
 	eachExecutor(t, smtp.NewResend(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
-		assertNotices(t, verify(signedResend(resendBounce, time.Now())), reported{"msg_1", bounced, true})
+		assertNotices(t, verify(signedResend(resendBounce, time.Now())), reported{id: "msg_1", status: bounced, hard: true, messageID: resendEmail})
+		for _, sample := range []string{resendFailed, resendSuppressed} {
+			assertNotices(t, verify(signedResend(sample, time.Now())), reported{id: "msg_1", status: dropped, messageID: resendEmail})
+		}
 		for _, test := range []struct {
 			old, new string
 			want     reported
 		}{
-			{`"Permanent"`, `"Transient"`, reported{"msg_1", bounced, false}},
-			{`"Permanent"`, `"Undetermined"`, reported{"msg_1", bounced, false}},
-			{`"General"`, `"Suppressed"`, reported{"msg_1", dropped, false}},
-			{"email.bounced", "email.delivered", reported{"msg_1", delivered, false}},
-			{"email.bounced", "email.delivery_delayed", reported{"msg_1", delayed, false}},
-			{"email.bounced", "email.complained", reported{"msg_1", complained, false}},
-			{"email.bounced", "email.suppressed", reported{"msg_1", dropped, false}},
-			{"email.bounced", "email.failed", reported{"msg_1", dropped, false}},
+			{`"Permanent"`, `"Transient"`, reported{id: "msg_1", status: bounced, hard: false, messageID: resendEmail}},
+			{`"Permanent"`, `"Undetermined"`, reported{id: "msg_1", status: bounced, hard: false, messageID: resendEmail}},
+			{`"General"`, `"Suppressed"`, reported{id: "msg_1", status: dropped, hard: false, messageID: resendEmail}},
+			{"email.bounced", "email.delivered", reported{id: "msg_1", status: delivered, hard: false, messageID: resendEmail}},
+			{"email.bounced", "email.delivery_delayed", reported{id: "msg_1", status: delayed, hard: false, messageID: resendEmail}},
+			{"email.bounced", "email.complained", reported{id: "msg_1", status: complained, hard: false, messageID: resendEmail}},
 		} {
 			assertNotices(t, verify(signedResend(strings.Replace(resendBounce, test.old, test.new, 1), time.Now())), test.want)
 		}

@@ -562,6 +562,10 @@ which signs nothing, with the HTTP Basic credential set on the webhook. A SendGr
 carry more than one notice. Opens and clicks are not reported: turn SendGrid's tracking off, and
 ask Brevo to turn off its own.
 
+Resend replaces the Message-ID of a message. `SendEmail` therefore returns Resend's email id as
+`message_id` when the relay's reply names it, and Resend's events are matched by that id. The
+plain SMTP adapter does the same for `smtp.resend.com`.
+
 ## WooCommerce
 
 The account is a store's address (`storeUrl`) and a REST API key (`consumerKey`, `consumerSecret`)
