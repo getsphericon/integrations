@@ -72,18 +72,17 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Create an API key", Body: "In the Infobip web interface, create an API key with the scope sms:message:send and copy the base URL of your account."},
 			{Title: "Sign the callbacks", Body: "Under Developer Tools, Subscriptions Management, create HMAC authentication settings with the algorithm HMAC_SHA_256 and keep the signature header X-Hub-Signature. Create a notification profile for the callback URL of the sender that uses them. Infobip signs nothing without it."},
-			{Title: "Receive replies", Body: "Add an SMS subscription for inbound messages with that notification profile, and set the inbound action of your number to apply the subscription."},
+			{Title: "Receive replies", Body: "Add an SMS subscription for inbound messages with that notification profile, add a resource filter with the number of the sender to it, and set the inbound action of that number to apply the subscription."},
 		},
 	}
 }
 
 // host is the account's API host, or empty when the base URL is not one of Infobip's.
 func host(baseURL string) string {
-	name := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(baseURL, "https://"), "/"))
-	if !apiHost.MatchString(name) {
+	if !apiHost.MatchString(baseURL) {
 		return ""
 	}
-	return name
+	return baseURL
 }
 
 func (a *Adapter) request(ctx context.Context, host, key, method, path string, payload []byte) (int, []byte, error) {
@@ -201,16 +200,18 @@ func statusFailure(name string) v1.FailureKind {
 	switch name {
 	case "REJECTED_NOT_ENOUGH_CREDITS", "REJECTED_PREPAID_PACKAGE_EXPIRED":
 		return v1.FailureKind_FAILURE_KIND_QUOTA
-	case "REJECTED_NETWORK", "REJECTED_SOURCE", "REJECTED_SENDER", "REJECTED_ROUTE_NOT_AVAILABLE",
-		"REJECTED_DESTINATION_NOT_REGISTERED":
+	// REJECTED_ROUTE_NOT_AVAILABLE is left unclassified: it speaks of the account's routes without
+	// saying whether another recipient has one.
+	case "REJECTED_SOURCE", "REJECTED_SENDER":
 		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	// A block list and a do-not-disturb registry hold more than the person's own opt-out.
-	case "REJECTED_DESTINATION", "REJECTED_PREFIX_MISSING", "REJECTED_DESTINATION_BLOCKLISTED", "REJECTED_DND":
+	// A block list and a do-not-disturb registry hold more than the person's own opt-out. The network
+	// of one recipient, a test account's unregistered number and the flooding filter, which counts
+	// the messages to one number, refuse that recipient alone.
+	case "REJECTED_DESTINATION", "REJECTED_PREFIX_MISSING", "REJECTED_DESTINATION_BLOCKLISTED", "REJECTED_DND",
+		"REJECTED_NETWORK", "REJECTED_DESTINATION_NOT_REGISTERED", "REJECTED_FLOODING_FILTER":
 		return v1.FailureKind_FAILURE_KIND_DESTINATION
 	case "REJECTED_MESSAGE_TOO_LONG":
 		return v1.FailureKind_FAILURE_KIND_CONTENT
-	case "REJECTED_FLOODING_FILTER":
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
 	default:
 		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
 	}

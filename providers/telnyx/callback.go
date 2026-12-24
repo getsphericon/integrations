@@ -29,7 +29,6 @@ type event struct {
 		Payload struct {
 			ID        string  `json:"id"`
 			Direction string  `json:"direction"`
-			Profile   string  `json:"messaging_profile_id"`
 			Text      string  `json:"text"`
 			From      party   `json:"from"`
 			To        []party `json:"to"`
@@ -89,7 +88,9 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 		notice.Destination = payload.To[0].PhoneNumber
 		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{notice}}}
 	case "message.received":
-		if payload.Direction != "inbound" || !forSender(req.GetSettings(), payload.Profile, payload.To) {
+		// The sender is not compared: one webhook serves every number of a messaging profile, and a
+		// reply that asks to stop must not be lost.
+		if payload.Direction != "inbound" {
 			return response, nil
 		}
 		if !uuid.MatchString(payload.ID) || payload.From.PhoneNumber == "" || len(payload.From.PhoneNumber) > 64 {
@@ -100,22 +101,6 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 		}}}}
 	}
 	return response, nil
-}
-
-// forSender tells whether an inbound message answers the sender: it reached the sender's number, or
-// the messaging profile the sender sends through, where Telnyx also keeps its STOP block rules.
-func forSender(settings map[string]string, profile string, to []party) bool {
-	from := settings["from"]
-	switch settings["senderKind"] {
-	case senderNumber:
-		return slices.ContainsFunc(to, func(p party) bool { return p.PhoneNumber == from })
-	case senderProfile:
-		return strings.EqualFold(profile, from)
-	case senderAlphanumeric:
-		return strings.EqualFold(profile, settings["messagingProfileId"])
-	default:
-		return false
-	}
 }
 
 // validSignature checks Telnyx's Ed25519 signature of the timestamp, a bar and the raw body.

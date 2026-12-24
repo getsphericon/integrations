@@ -428,7 +428,8 @@ which Intercom checks an address, is answered without a signature.
 Settings version 1 uses an API key (`apiKey`) and the account's public key (`publicKey`). A sender is
 a number or short code, an alphanumeric sender ID with its messaging profile (`messagingProfileId`),
 or a messaging profile with a number pool (`senderKind`, `from`). A send carries the delivery callback
-URL; set the messaging profile's inbound webhook to it to receive replies.
+URL; set the messaging profile's inbound webhook to it to receive replies. That webhook serves every
+number of the profile, so a reply is returned whatever sender it was sent to.
 
 `VerifyCallback` checks the Ed25519 signature in `Telnyx-Signature-Ed25519` over `Telnyx-Timestamp` and
 the raw body, and rejects a timestamp more than five minutes off. `CheckConnection` returns the
@@ -439,14 +440,15 @@ organization of the account's messaging profiles as `account_id`, and its balanc
 
 Settings version 1 uses the account's base URL (`baseUrl`), an API key (`apiKey`) with the
 `sms:message:send` scope and, for callbacks, the secret of HMAC authentication settings
-(`webhookSecret`). The adapter accepts only a host under `api.infobip.com` or a regional one, so the key
-goes nowhere else. Infobip signs a delivery report of a send only when a notification profile for its
+(`webhookSecret`). The adapter accepts only a bare lowercase host under `api.infobip.com` or a regional
+one, so the key goes nowhere else. Infobip signs a delivery report of a send only when a notification profile for its
 URL uses HMAC authentication with `HMAC_SHA_256`; replies come through an SMS subscription with the same
-profile.
+profile and a resource filter with the sender's number. A reply is returned whatever sender it was sent
+to.
 
 `VerifyCallback` checks `X-Hub-Signature` over the raw body. Infobip signs no time, so deduplicate by
-`event_id`. `CheckConnection` returns the base URL's host as `account_id`, and the balance when the key
-also has `account-management:manage`.
+`event_id`. `CheckConnection` returns no `account_id`, since Infobip names no account, and the balance
+when the key also has `account-management:manage`.
 [Infobip webhooks](https://www.infobip.com/docs/developer-resources/api-fundamentals/webhooks)
 
 ## Stripe
