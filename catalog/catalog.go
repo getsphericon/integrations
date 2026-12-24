@@ -8,6 +8,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/hubspot"
+	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/getsphericon/integrations/providers/pipedrive"
@@ -51,6 +52,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
 		hubspot.New(options.HTTPClient),
+		intercom.New(options.HTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
 		metaleads.New(options.HTTPClient),
 		pipedrive.New(options.HTTPClient),

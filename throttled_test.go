@@ -10,6 +10,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/hubspot"
+	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/getsphericon/integrations/providers/pipedrive"
@@ -50,6 +51,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 		"shopify graphql": {shopify.New(graphql), &v1.CheckConnectionRequest{ProviderId: shopify.ID, SettingsVersion: 1, Oauth: shop}},
 		"hubspot": {hubspot.New(throttled), &v1.CheckConnectionRequest{ProviderId: hubspot.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"serviceKey": "example-key"}}},
+		"intercom": {intercom.New(throttled), &v1.CheckConnectionRequest{ProviderId: intercom.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"region": "us", "accessToken": "example-token"}}},
 		"meta leads": {metaleads.New(throttled), &v1.CheckConnectionRequest{ProviderId: metaleads.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"pageId": "1001", "accessToken": "example-token"}}},
 		"pipedrive": {pipedrive.New(throttled), &v1.CheckConnectionRequest{ProviderId: pipedrive.ID, SettingsVersion: 1,

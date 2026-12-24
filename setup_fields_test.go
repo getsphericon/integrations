@@ -11,6 +11,7 @@ import (
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/hubspot"
+	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/getsphericon/integrations/providers/pipedrive"
@@ -74,6 +75,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"pipedrive":  pipedrive.New(nil).Manifest(),
 		"meta leads": metaleads.New(nil).Manifest(),
 		"hubspot":    hubspot.New(nil).Manifest(),
+		"intercom":   intercom.New(nil).Manifest(),
 		"meta":       meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
 		"smtp":         smtp.New(smtp.Connection{}, false).Manifest(),
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),

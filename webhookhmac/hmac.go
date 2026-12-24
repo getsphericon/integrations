@@ -3,9 +3,11 @@ package webhookhmac
 
 import (
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"hash"
 	"net/url"
 	"strconv"
 	"strings"
@@ -38,12 +40,23 @@ const (
 	RFC3339AndBody
 )
 
-// Scheme describes an HMAC-SHA256 signature and the headers a provider sends.
+// Hash selects the hash of the HMAC.
+type Hash uint8
+
+const (
+	SHA256 Hash = iota
+	// SHA1 is for a provider that offers nothing stronger.
+	SHA1
+)
+
+// Scheme describes an HMAC signature, HMAC-SHA256 unless Hash says otherwise, and the headers a
+// provider sends.
 type Scheme struct {
 	SignatureHeader string
 	Encoding        Encoding
 	Prefix          string
 	Input           Input
+	Hash            Hash
 	TimestampHeader string
 	Tolerance       time.Duration
 	IDHeader        string
@@ -70,7 +83,16 @@ func (s Scheme) Verify(req *v1.VerifyCallbackRequest, secret string, now time.Ti
 	if secret == "" {
 		return false
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
+	var newHash func() hash.Hash
+	switch s.Hash {
+	case SHA256:
+		newHash = sha256.New
+	case SHA1:
+		newHash = sha1.New
+	default:
+		return false
+	}
+	mac := hmac.New(newHash, []byte(secret))
 	switch s.Input {
 	case Body:
 	case TimestampAndBody, IDTimestampAndBody:
