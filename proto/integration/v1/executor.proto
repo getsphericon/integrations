@@ -948,6 +948,7 @@ message OAuthRequest {
     OAuthExchange exchange = 7;
     OAuthRefresh refresh = 8;
     OAuthRevoke revoke = 9;
+    OAuthVerifyCallback verify_callback = 11;
   }
   // Settings other than the account identifier, declared by the Provider's account schema.
   map<string, string> settings = 10;
@@ -968,6 +969,20 @@ message OAuthExchange {
   string callback_query = 4;
 }
 
+// Verifies the callback of an authorization without exchanging its code: the checks the exchange
+// makes of it (the Provider's signature, the state, the account and the signed freshness fields),
+// with client_secret. It sends nothing to the Provider and returns no token, so a caller can act on
+// who authorized before the Provider replaces any grant. A callback that fails a check answers
+// INVALID_CREDENTIALS. The exchange checks the callback again.
+//
+// An adapter of a Provider that does not sign its callback answers UNSUPPORTED: nothing in such a
+// callback can be verified before the code is exchanged.
+message OAuthVerifyCallback {
+  string state = 1;
+  // Original callback query, including the provider signature.
+  string callback_query = 2;
+}
+
 message OAuthRefresh {
   string refresh_token = 1;
 }
@@ -980,6 +995,9 @@ message OAuthResponse {
   CheckIssue issue = 1;
   string authorization_url = 2;
   OAuthTokens tokens = 3;
+  // Set only in the answer to verify_callback, when the Provider's signature and every check hold.
+  // A caller treats an answer without it as not verified, whatever its issue.
+  bool callback_verified = 4;
 }
 
 message OAuthTokens {

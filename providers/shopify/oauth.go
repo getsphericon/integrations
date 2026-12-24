@@ -23,6 +23,8 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 		return begin(req), nil
 	case *v1.OAuthRequest_Exchange:
 		return a.exchange(ctx, req)
+	case *v1.OAuthRequest_VerifyCallback:
+		return verifyCallback(req), nil
 	case *v1.OAuthRequest_Refresh:
 		return a.tokens(ctx, req, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {req.GetRefresh().GetRefreshToken()}})
 	case *v1.OAuthRequest_Revoke:
@@ -45,14 +47,30 @@ func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
 }
 
 func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	exchange := req.GetExchange()
-	query, err := url.ParseQuery(exchange.GetCallbackQuery())
-	if err != nil || req.GetClientSecret() == "" || exchange.GetState() == "" ||
-		query.Get("state") != exchange.GetState() || query.Get("shop") != req.GetAccount() ||
-		query.Get("timestamp") == "" || query.Get("code") == "" || !validCallback(query, req.GetClientSecret()) {
+	code, ok := authorizationCode(req, req.GetExchange().GetState(), req.GetExchange().GetCallbackQuery())
+	if !ok {
 		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
 	}
-	return a.tokens(ctx, req, url.Values{"code": {query.Get("code")}, "expiring": {"1"}})
+	return a.tokens(ctx, req, url.Values{"code": {code}, "expiring": {"1"}})
+}
+
+func verifyCallback(req *v1.OAuthRequest) *v1.OAuthResponse {
+	if _, ok := authorizationCode(req, req.GetVerifyCallback().GetState(), req.GetVerifyCallback().GetCallbackQuery()); !ok {
+		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+	}
+	return &v1.OAuthResponse{CallbackVerified: true}
+}
+
+// authorizationCode is the code of a callback Shopify signed for the attempt of state and the shop of
+// req.
+func authorizationCode(req *v1.OAuthRequest, state, callbackQuery string) (string, bool) {
+	query, err := url.ParseQuery(callbackQuery)
+	if err != nil || req.GetClientSecret() == "" || state == "" ||
+		query.Get("state") != state || query.Get("shop") != req.GetAccount() ||
+		query.Get("timestamp") == "" || query.Get("code") == "" || !validCallback(query, req.GetClientSecret()) {
+		return "", false
+	}
+	return query.Get("code"), true
 }
 
 func validCallback(query url.Values, secret string) bool {
