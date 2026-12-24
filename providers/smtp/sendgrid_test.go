@@ -187,3 +187,39 @@ func assertOutcomes(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.Ver
 		}
 	}
 }
+
+// An event that cannot be read does not hold back the ones beside it.
+func TestSendGridReadsEachEventByItself(t *testing.T) {
+	h := newRelayHarness(t)
+	const complaint = `{"email":"member@example.com","smtp-id":"<om-7@example.com>","event":"spamreport","sg_event_id":"spam-1"}`
+	eachExecutor(t, smtp.NewSendGrid(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
+		for _, bad := range []string{
+			`{"event":"delivered","email":"member@example.com","sg_event_id":7}`,
+			`{"event":"delivered","email":"member@example.com"}`,
+			`{"event":"delivered","email":"redacted","sg_event_id":"e"}`,
+			`{"event":42}`, `"text"`,
+			// Nothing of an ignored event is read but its name.
+			`{"event":"open","sg_event_id":7,"email":["x"]}`,
+		} {
+			assertNotices(t, verify(h.sendgrid(t, "["+bad+","+complaint+"]", time.Now())),
+				reported{id: "spam-1", status: complained})
+		}
+		if out := verify(h.sendgrid(t, `[{"event":"delivered"},{"event":42}]`, time.Now())); out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE {
+			t.Errorf("a batch nothing can be read of: %v", out)
+		}
+	})
+}
+
+// A bounce is hard only when nothing says it is about the sender or the content.
+func TestSendGridBounceClassification(t *testing.T) {
+	h := newRelayHarness(t)
+	eachExecutor(t, smtp.NewSendGrid(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
+		for classification, hard := range map[string]bool{
+			"": true, "Invalid Address": true, "Technical": false, "Content": false, "Reputation": false,
+			"Frequency/Volume": false, "Mailbox Unavailable": false, "Unclassified": false,
+		} {
+			body := `[{"email":"member@example.com","smtp-id":"<om-7@example.com>","event":"bounce","type":"bounce","sg_event_id":"b","bounce_classification":"` + classification + `"}]`
+			assertNotices(t, verify(h.sendgrid(t, body, time.Now())), reported{id: "b", status: bounced, hard: hard})
+		}
+	})
+}
