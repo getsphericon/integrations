@@ -297,7 +297,8 @@ func TestWhichEventsAreReported(t *testing.T) {
 					return
 				}
 				reference := references[0]
-				if reference.GetKind() != test.kind || reference.GetDeliveryId() != "cbe4028c-7239-495d-b020-f22348516046" || strings.Contains(reference.GetId(), "private") {
+				if reference.GetKind() != test.kind || reference.GetDeliveryId() != "cbe4028c-7239-495d-b020-f22348516046" || reference.GetId() != "5158" ||
+					strings.Contains(string(reference.GetFacts()), "private") || reference.GetPerson() != nil {
 					t.Errorf("reference = %v", reference)
 				}
 			})
