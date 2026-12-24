@@ -23,6 +23,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
+	"github.com/getsphericon/integrations/providers/typeform"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -73,6 +74,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"apiKey": "example-key"}}},
 		"twilio": {twilio.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: twilio.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"accountSid": "AC" + strings.Repeat("01234567", 4), "authToken": "example-token"}}},
+		"typeform": {typeform.New(throttled), &v1.CheckConnectionRequest{ProviderId: typeform.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"accessToken": "example-token"}}},
 		"salesforce": {salesforce.New(throttled), &v1.CheckConnectionRequest{ProviderId: salesforce.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"domain": "example.my.salesforce.com", "consumerKey": "example-key", "consumerSecret": "example-secret"}}},
 		"ses": {ses.New(throttled), &v1.CheckConnectionRequest{ProviderId: ses.ID, SettingsVersion: 1,

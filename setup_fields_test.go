@@ -25,6 +25,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
+	"github.com/getsphericon/integrations/providers/typeform"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -77,6 +78,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 	for name, manifest := range map[string]*integrationv1.ProviderManifest{
 		"salesforce": salesforce.New(nil).Manifest(),
 		"pipedrive":  pipedrive.New(nil).Manifest(),
+		"typeform":   typeform.New(nil).Manifest(),
 		"meta leads": metaleads.New(nil).Manifest(),
 		"hubspot":    hubspot.New(nil).Manifest(),
 		"infobip":    infobip.New(nil).Manifest(),
