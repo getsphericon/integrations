@@ -32,9 +32,10 @@ var (
 )
 
 // ticketFacts are what an event says of a ticket, kept in the reference: a read made later would see
-// the ticket as it has become. The subject and the description are never kept.
+// the ticket as it has become. The subject and the description are never kept, so they hold no
+// personal data. The ticket is the reference's id.
 type ticketFacts struct {
-	Ticket    string    `json:"i"`
+	Ticket    string    `json:"-"`
 	Requester string    `json:"r"`
 	Channel   string    `json:"c,omitempty"`
 	At        time.Time `json:"t"`
@@ -96,7 +97,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}
 	facts, err := json.Marshal(ticketFacts{
-		Ticket: event.Detail.ID, Requester: event.Detail.RequesterID, Channel: event.Detail.Via.Channel, At: event.Time.UTC(),
+		Requester: event.Detail.RequesterID, Channel: event.Detail.Via.Channel, At: event.Time.UTC(),
 	})
 	if err != nil {
 		return nil, errResponse
@@ -104,7 +105,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			NotificationReferences: []*v1.NotificationReference{{Kind: kind, Id: string(facts), DeliveryId: event.ID}},
+			NotificationReferences: []*v1.NotificationReference{{Kind: kind, Id: event.Detail.ID, DeliveryId: event.ID, Facts: facts}},
 		}},
 		Acknowledgement: &v1.CallbackChallenge{StatusCode: http.StatusOK},
 	}, nil
@@ -119,8 +120,9 @@ func outcome(value v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	reference := req.GetReference()
 	action, known := ticketActions[reference.GetKind()]
-	var facts ticketFacts
-	if !known || reference.GetDeliveryId() == "" || json.Unmarshal([]byte(reference.GetId()), &facts) != nil || !objectID.MatchString(facts.Requester) {
+	facts := ticketFacts{Ticket: reference.GetId()}
+	if !known || reference.GetDeliveryId() == "" || json.Unmarshal(reference.GetFacts(), &facts) != nil ||
+		!objectID.MatchString(facts.Ticket) || !objectID.MatchString(facts.Requester) {
 		return nil, errResponse
 	}
 	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
