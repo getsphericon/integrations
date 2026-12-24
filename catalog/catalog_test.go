@@ -31,8 +31,8 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	remote := listByID(t, integrationstest.Remote(t, remoteRegistry))
 	want := []string{
 		"brevo", "hubspot", "intercom", "mailgun", "make", "meta", "meta-lead-ads", "n8n", "pipedrive", "plivo", "postmark",
-		"resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "smtp", "telegram", "twilio",
-		"vonage", "zapier", "zendesk",
+		"resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "smtp", "telegram", "telnyx",
+		"twilio", "vonage", "zapier", "zendesk",
 	}
 	if ids := slices.Sorted(maps.Keys(local)); !slices.Equal(ids, want) {
 		t.Fatalf("bundled provider IDs = %v, want %v", ids, want)
