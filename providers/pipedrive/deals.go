@@ -211,7 +211,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	case http.StatusForbidden:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	default:
-		return nil, errResponse
+		return &v1.ResolveNotificationResponse{Issue: statusIssue(status)}, nil
 	}
 	email := contact.Data.email()
 	if email == "" {
@@ -226,9 +226,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	for name, path := range map[string]string{
 		"stage": "/api/v2/stages/" + strconv.FormatInt(facts.Stage, 10), "pipeline": "/api/v2/pipelines/" + strconv.FormatInt(facts.Pipeline, 10),
 	} {
-		title, err := a.name(ctx, token, path)
+		title, issue, err := a.name(ctx, token, path)
 		if err != nil {
 			return nil, err
+		}
+		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return &v1.ResolveNotificationResponse{Issue: issue}, nil
 		}
 		if title != "" {
 			properties[name] = title
@@ -259,19 +262,16 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 }
 
 // name is what a stage or a pipeline is called, empty when it is gone.
-func (a *Adapter) name(ctx context.Context, token, path string) (string, error) {
+func (a *Adapter) name(ctx context.Context, token, path string) (string, v1.CheckIssue, error) {
 	var object struct{ Data struct{ Name string } }
 	status, err := a.call(ctx, token, http.MethodGet, path, nil, &object)
 	if err != nil {
-		return "", err
+		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
 	}
 	if status == http.StatusNotFound || status == http.StatusForbidden {
-		return "", nil
+		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 	}
-	if !succeeded(status) {
-		return "", errResponse
-	}
-	return object.Data.Name, nil
+	return object.Data.Name, statusIssue(status), nil
 }
 
 func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {

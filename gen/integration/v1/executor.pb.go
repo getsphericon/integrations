@@ -4826,7 +4826,9 @@ type ResolveNotificationResponse struct {
 	//
 	//	*ResolveNotificationResponse_Operations
 	//	*ResolveNotificationResponse_Ignored
-	Result        isResolveNotificationResponse_Result `protobuf_oneof:"result"`
+	Result isResolveNotificationResponse_Result `protobuf_oneof:"result"`
+	// The occurrence could not be read for now, and result is absent: read it again later.
+	Issue         CheckIssue `protobuf:"varint,3,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4884,6 +4886,13 @@ func (x *ResolveNotificationResponse) GetIgnored() NotificationIgnoreReason {
 		}
 	}
 	return NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_UNSPECIFIED
+}
+
+func (x *ResolveNotificationResponse) GetIssue() CheckIssue {
+	if x != nil {
+		return x.Issue
+	}
+	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
 }
 
 type isResolveNotificationResponse_Result interface {
@@ -9185,12 +9194,13 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\treference\x18\x06 \x01(\v2%.integration.v1.NotificationReferenceR\treference\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb7\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe9\x01\n" +
 	"\x1bResolveNotificationResponse\x12H\n" +
 	"\n" +
 	"operations\x18\x01 \x01(\v2&.integration.v1.NotificationOperationsH\x00R\n" +
 	"operations\x12D\n" +
-	"\aignored\x18\x02 \x01(\x0e2(.integration.v1.NotificationIgnoreReasonH\x00R\aignoredB\b\n" +
+	"\aignored\x18\x02 \x01(\x0e2(.integration.v1.NotificationIgnoreReasonH\x00R\aignored\x120\n" +
+	"\x05issue\x18\x03 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issueB\b\n" +
 	"\x06result\"Q\n" +
 	"\x16NotificationOperations\x127\n" +
 	"\x05items\x18\x01 \x03(\v2!.integration.v1.EventSourceResultR\x05items\"\x84\x01\n" +
@@ -10060,128 +10070,129 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	64,  // 80: integration.v1.ResolveNotificationRequest.reference:type_name -> integration.v1.NotificationReference
 	67,  // 81: integration.v1.ResolveNotificationResponse.operations:type_name -> integration.v1.NotificationOperations
 	13,  // 82: integration.v1.ResolveNotificationResponse.ignored:type_name -> integration.v1.NotificationIgnoreReason
-	112, // 83: integration.v1.NotificationOperations.items:type_name -> integration.v1.EventSourceResult
-	70,  // 84: integration.v1.WhatsAppEvents.notices:type_name -> integration.v1.DeliveryNotice
-	54,  // 85: integration.v1.WhatsAppEvents.updates:type_name -> integration.v1.WhatsAppUpdate
-	15,  // 86: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
-	12,  // 87: integration.v1.DeliveryNotice.failure_kind:type_name -> integration.v1.FailureKind
-	71,  // 88: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
-	136, // 89: integration.v1.SendTelegramRequest.credentials:type_name -> integration.v1.SendTelegramRequest.CredentialsEntry
-	74,  // 90: integration.v1.SendTelegramRequest.buttons:type_name -> integration.v1.TelegramButton
-	11,  // 91: integration.v1.SendTelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	10,  // 92: integration.v1.SendTelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
-	137, // 93: integration.v1.AcknowledgeTelegramRequest.credentials:type_name -> integration.v1.AcknowledgeTelegramRequest.CredentialsEntry
-	11,  // 94: integration.v1.AcknowledgeTelegramResponse.outcome:type_name -> integration.v1.SendOutcome
-	10,  // 95: integration.v1.AcknowledgeTelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
-	138, // 96: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
-	139, // 97: integration.v1.CheckConnectionRequest.use_settings:type_name -> integration.v1.CheckConnectionRequest.UseSettingsEntry
-	80,  // 98: integration.v1.CheckConnectionRequest.oauth:type_name -> integration.v1.OAuthConnection
-	140, // 99: integration.v1.OAuthConnection.settings:type_name -> integration.v1.OAuthConnection.SettingsEntry
-	19,  // 100: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
-	20,  // 101: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
-	86,  // 102: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
-	88,  // 103: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
-	87,  // 104: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
-	84,  // 105: integration.v1.CheckConnectionResponse.send_quota:type_name -> integration.v1.SendQuota
-	85,  // 106: integration.v1.CheckConnectionResponse.mail_from:type_name -> integration.v1.MailFromCheck
-	83,  // 107: integration.v1.CheckConnectionResponse.warnings:type_name -> integration.v1.CheckWarning
-	82,  // 108: integration.v1.CheckConnectionResponse.import_streams:type_name -> integration.v1.ResourceAccess
-	82,  // 109: integration.v1.CheckConnectionResponse.subscription_topics:type_name -> integration.v1.ResourceAccess
-	19,  // 110: integration.v1.ResourceAccess.availability:type_name -> integration.v1.CheckState
-	20,  // 111: integration.v1.ResourceAccess.issue:type_name -> integration.v1.CheckIssue
-	16,  // 112: integration.v1.CheckWarning.code:type_name -> integration.v1.CheckWarningCode
-	17,  // 113: integration.v1.MailFromCheck.status:type_name -> integration.v1.MailFromStatus
-	18,  // 114: integration.v1.MailFromCheck.mx_failure_behavior:type_name -> integration.v1.MxFailureBehavior
-	3,   // 115: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
-	19,  // 116: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
-	20,  // 117: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
-	21,  // 118: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
-	141, // 119: integration.v1.FeatureCheck.use_settings:type_name -> integration.v1.FeatureCheck.UseSettingsEntry
-	22,  // 120: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
-	19,  // 121: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
-	142, // 122: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
-	143, // 123: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
-	91,  // 124: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
-	20,  // 125: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
-	93,  // 126: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
-	94,  // 127: integration.v1.OAuthRequest.exchange:type_name -> integration.v1.OAuthExchange
-	95,  // 128: integration.v1.OAuthRequest.refresh:type_name -> integration.v1.OAuthRefresh
-	96,  // 129: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
-	144, // 130: integration.v1.OAuthRequest.settings:type_name -> integration.v1.OAuthRequest.SettingsEntry
-	20,  // 131: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
-	98,  // 132: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
-	145, // 133: integration.v1.ReadImportPageRequest.credentials:type_name -> integration.v1.ReadImportPageRequest.CredentialsEntry
-	80,  // 134: integration.v1.ReadImportPageRequest.oauth:type_name -> integration.v1.OAuthConnection
-	146, // 135: integration.v1.ReadImportPageRequest.parameters:type_name -> integration.v1.ReadImportPageRequest.ParametersEntry
-	101, // 136: integration.v1.ReadImportPageRequest.window:type_name -> integration.v1.ImportReadWindow
-	103, // 137: integration.v1.ReadImportPageResponse.operations:type_name -> integration.v1.ImportOperation
-	20,  // 138: integration.v1.ReadImportPageResponse.issue:type_name -> integration.v1.CheckIssue
-	104, // 139: integration.v1.ImportOperation.customer:type_name -> integration.v1.Customer
-	112, // 140: integration.v1.ImportOperation.event:type_name -> integration.v1.EventSourceResult
-	147, // 141: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
-	105, // 142: integration.v1.Customer.email_subscription:type_name -> integration.v1.EmailSubscription
-	152, // 143: integration.v1.EmailSubscription.recorded_at:type_name -> google.protobuf.Timestamp
-	23,  // 144: integration.v1.EmailSubscription.state:type_name -> integration.v1.EmailSubscriptionState
-	148, // 145: integration.v1.TopicSubscriptionRequest.parameters:type_name -> integration.v1.TopicSubscriptionRequest.ParametersEntry
-	149, // 146: integration.v1.TopicSubscriptionRequest.credentials:type_name -> integration.v1.TopicSubscriptionRequest.CredentialsEntry
-	80,  // 147: integration.v1.TopicSubscriptionRequest.oauth:type_name -> integration.v1.OAuthConnection
-	150, // 148: integration.v1.TopicSubscriptionRequest.verification_settings:type_name -> integration.v1.TopicSubscriptionRequest.VerificationSettingsEntry
-	20,  // 149: integration.v1.TopicSubscriptionResponse.issue:type_name -> integration.v1.CheckIssue
-	109, // 150: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
-	20,  // 151: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.CheckIssue
-	112, // 152: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
-	24,  // 153: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
-	152, // 154: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
-	113, // 155: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
-	116, // 156: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
-	117, // 157: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
-	118, // 158: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
-	108, // 159: integration.v1.EventSourceResult.order:type_name -> integration.v1.Order
-	152, // 160: integration.v1.EventSourceResult.properties_as_of:type_name -> google.protobuf.Timestamp
-	114, // 161: integration.v1.EventSourceTrack.consent_submission:type_name -> integration.v1.ConsentSubmission
-	115, // 162: integration.v1.ConsentSubmission.answers:type_name -> integration.v1.ConsentAnswer
-	153, // 163: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	79,  // 164: integration.v1.ExecutorV4Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	30,  // 165: integration.v1.ExecutorV4Service.ListConsentForms:input_type -> integration.v1.ListConsentFormsRequest
-	89,  // 166: integration.v1.ExecutorV4Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	25,  // 167: integration.v1.ExecutorV4Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	39,  // 168: integration.v1.ExecutorV4Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	92,  // 169: integration.v1.ExecutorV4Service.OAuth:input_type -> integration.v1.OAuthRequest
-	100, // 170: integration.v1.ExecutorV4Service.ReadImportPage:input_type -> integration.v1.ReadImportPageRequest
-	106, // 171: integration.v1.ExecutorV4Service.TopicSubscription:input_type -> integration.v1.TopicSubscriptionRequest
-	41,  // 172: integration.v1.ExecutorV4Service.SendEmail:input_type -> integration.v1.SendEmailRequest
-	45,  // 173: integration.v1.ExecutorV4Service.InspectHook:input_type -> integration.v1.InspectHookRequest
-	43,  // 174: integration.v1.ExecutorV4Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
-	47,  // 175: integration.v1.ExecutorV4Service.SendSMS:input_type -> integration.v1.SendSMSRequest
-	49,  // 176: integration.v1.ExecutorV4Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
-	73,  // 177: integration.v1.ExecutorV4Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
-	76,  // 178: integration.v1.ExecutorV4Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
-	110, // 179: integration.v1.ExecutorV4Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	65,  // 180: integration.v1.ExecutorV4Service.ResolveNotification:input_type -> integration.v1.ResolveNotificationRequest
-	56,  // 181: integration.v1.ExecutorV4Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	81,  // 182: integration.v1.ExecutorV4Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	31,  // 183: integration.v1.ExecutorV4Service.ListConsentForms:output_type -> integration.v1.ListConsentFormsResponse
-	90,  // 184: integration.v1.ExecutorV4Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	26,  // 185: integration.v1.ExecutorV4Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	40,  // 186: integration.v1.ExecutorV4Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	97,  // 187: integration.v1.ExecutorV4Service.OAuth:output_type -> integration.v1.OAuthResponse
-	102, // 188: integration.v1.ExecutorV4Service.ReadImportPage:output_type -> integration.v1.ReadImportPageResponse
-	107, // 189: integration.v1.ExecutorV4Service.TopicSubscription:output_type -> integration.v1.TopicSubscriptionResponse
-	42,  // 190: integration.v1.ExecutorV4Service.SendEmail:output_type -> integration.v1.SendEmailResponse
-	46,  // 191: integration.v1.ExecutorV4Service.InspectHook:output_type -> integration.v1.InspectHookResponse
-	44,  // 192: integration.v1.ExecutorV4Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
-	48,  // 193: integration.v1.ExecutorV4Service.SendSMS:output_type -> integration.v1.SendSMSResponse
-	53,  // 194: integration.v1.ExecutorV4Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
-	75,  // 195: integration.v1.ExecutorV4Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
-	77,  // 196: integration.v1.ExecutorV4Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
-	111, // 197: integration.v1.ExecutorV4Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	66,  // 198: integration.v1.ExecutorV4Service.ResolveNotification:output_type -> integration.v1.ResolveNotificationResponse
-	59,  // 199: integration.v1.ExecutorV4Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	182, // [182:200] is the sub-list for method output_type
-	164, // [164:182] is the sub-list for method input_type
-	164, // [164:164] is the sub-list for extension type_name
-	164, // [164:164] is the sub-list for extension extendee
-	0,   // [0:164] is the sub-list for field type_name
+	20,  // 83: integration.v1.ResolveNotificationResponse.issue:type_name -> integration.v1.CheckIssue
+	112, // 84: integration.v1.NotificationOperations.items:type_name -> integration.v1.EventSourceResult
+	70,  // 85: integration.v1.WhatsAppEvents.notices:type_name -> integration.v1.DeliveryNotice
+	54,  // 86: integration.v1.WhatsAppEvents.updates:type_name -> integration.v1.WhatsAppUpdate
+	15,  // 87: integration.v1.DeliveryNotice.status:type_name -> integration.v1.DeliveryStatus
+	12,  // 88: integration.v1.DeliveryNotice.failure_kind:type_name -> integration.v1.FailureKind
+	71,  // 89: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
+	136, // 90: integration.v1.SendTelegramRequest.credentials:type_name -> integration.v1.SendTelegramRequest.CredentialsEntry
+	74,  // 91: integration.v1.SendTelegramRequest.buttons:type_name -> integration.v1.TelegramButton
+	11,  // 92: integration.v1.SendTelegramResponse.outcome:type_name -> integration.v1.SendOutcome
+	10,  // 93: integration.v1.SendTelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
+	137, // 94: integration.v1.AcknowledgeTelegramRequest.credentials:type_name -> integration.v1.AcknowledgeTelegramRequest.CredentialsEntry
+	11,  // 95: integration.v1.AcknowledgeTelegramResponse.outcome:type_name -> integration.v1.SendOutcome
+	10,  // 96: integration.v1.AcknowledgeTelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
+	138, // 97: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	139, // 98: integration.v1.CheckConnectionRequest.use_settings:type_name -> integration.v1.CheckConnectionRequest.UseSettingsEntry
+	80,  // 99: integration.v1.CheckConnectionRequest.oauth:type_name -> integration.v1.OAuthConnection
+	140, // 100: integration.v1.OAuthConnection.settings:type_name -> integration.v1.OAuthConnection.SettingsEntry
+	19,  // 101: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
+	20,  // 102: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.CheckIssue
+	86,  // 103: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
+	88,  // 104: integration.v1.CheckConnectionResponse.account_balance:type_name -> integration.v1.AccountBalance
+	87,  // 105: integration.v1.CheckConnectionResponse.permissions:type_name -> integration.v1.PermissionCheck
+	84,  // 106: integration.v1.CheckConnectionResponse.send_quota:type_name -> integration.v1.SendQuota
+	85,  // 107: integration.v1.CheckConnectionResponse.mail_from:type_name -> integration.v1.MailFromCheck
+	83,  // 108: integration.v1.CheckConnectionResponse.warnings:type_name -> integration.v1.CheckWarning
+	82,  // 109: integration.v1.CheckConnectionResponse.import_streams:type_name -> integration.v1.ResourceAccess
+	82,  // 110: integration.v1.CheckConnectionResponse.subscription_topics:type_name -> integration.v1.ResourceAccess
+	19,  // 111: integration.v1.ResourceAccess.availability:type_name -> integration.v1.CheckState
+	20,  // 112: integration.v1.ResourceAccess.issue:type_name -> integration.v1.CheckIssue
+	16,  // 113: integration.v1.CheckWarning.code:type_name -> integration.v1.CheckWarningCode
+	17,  // 114: integration.v1.MailFromCheck.status:type_name -> integration.v1.MailFromStatus
+	18,  // 115: integration.v1.MailFromCheck.mx_failure_behavior:type_name -> integration.v1.MxFailureBehavior
+	3,   // 116: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
+	19,  // 117: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
+	20,  // 118: integration.v1.FeatureCheck.issue:type_name -> integration.v1.CheckIssue
+	21,  // 119: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
+	141, // 120: integration.v1.FeatureCheck.use_settings:type_name -> integration.v1.FeatureCheck.UseSettingsEntry
+	22,  // 121: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
+	19,  // 122: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
+	142, // 123: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
+	143, // 124: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
+	91,  // 125: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
+	20,  // 126: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.CheckIssue
+	93,  // 127: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
+	94,  // 128: integration.v1.OAuthRequest.exchange:type_name -> integration.v1.OAuthExchange
+	95,  // 129: integration.v1.OAuthRequest.refresh:type_name -> integration.v1.OAuthRefresh
+	96,  // 130: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
+	144, // 131: integration.v1.OAuthRequest.settings:type_name -> integration.v1.OAuthRequest.SettingsEntry
+	20,  // 132: integration.v1.OAuthResponse.issue:type_name -> integration.v1.CheckIssue
+	98,  // 133: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
+	145, // 134: integration.v1.ReadImportPageRequest.credentials:type_name -> integration.v1.ReadImportPageRequest.CredentialsEntry
+	80,  // 135: integration.v1.ReadImportPageRequest.oauth:type_name -> integration.v1.OAuthConnection
+	146, // 136: integration.v1.ReadImportPageRequest.parameters:type_name -> integration.v1.ReadImportPageRequest.ParametersEntry
+	101, // 137: integration.v1.ReadImportPageRequest.window:type_name -> integration.v1.ImportReadWindow
+	103, // 138: integration.v1.ReadImportPageResponse.operations:type_name -> integration.v1.ImportOperation
+	20,  // 139: integration.v1.ReadImportPageResponse.issue:type_name -> integration.v1.CheckIssue
+	104, // 140: integration.v1.ImportOperation.customer:type_name -> integration.v1.Customer
+	112, // 141: integration.v1.ImportOperation.event:type_name -> integration.v1.EventSourceResult
+	147, // 142: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
+	105, // 143: integration.v1.Customer.email_subscription:type_name -> integration.v1.EmailSubscription
+	152, // 144: integration.v1.EmailSubscription.recorded_at:type_name -> google.protobuf.Timestamp
+	23,  // 145: integration.v1.EmailSubscription.state:type_name -> integration.v1.EmailSubscriptionState
+	148, // 146: integration.v1.TopicSubscriptionRequest.parameters:type_name -> integration.v1.TopicSubscriptionRequest.ParametersEntry
+	149, // 147: integration.v1.TopicSubscriptionRequest.credentials:type_name -> integration.v1.TopicSubscriptionRequest.CredentialsEntry
+	80,  // 148: integration.v1.TopicSubscriptionRequest.oauth:type_name -> integration.v1.OAuthConnection
+	150, // 149: integration.v1.TopicSubscriptionRequest.verification_settings:type_name -> integration.v1.TopicSubscriptionRequest.VerificationSettingsEntry
+	20,  // 150: integration.v1.TopicSubscriptionResponse.issue:type_name -> integration.v1.CheckIssue
+	109, // 151: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
+	20,  // 152: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.CheckIssue
+	112, // 153: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
+	24,  // 154: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
+	152, // 155: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
+	113, // 156: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
+	116, // 157: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
+	117, // 158: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
+	118, // 159: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
+	108, // 160: integration.v1.EventSourceResult.order:type_name -> integration.v1.Order
+	152, // 161: integration.v1.EventSourceResult.properties_as_of:type_name -> google.protobuf.Timestamp
+	114, // 162: integration.v1.EventSourceTrack.consent_submission:type_name -> integration.v1.ConsentSubmission
+	115, // 163: integration.v1.ConsentSubmission.answers:type_name -> integration.v1.ConsentAnswer
+	153, // 164: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
+	79,  // 165: integration.v1.ExecutorV4Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	30,  // 166: integration.v1.ExecutorV4Service.ListConsentForms:input_type -> integration.v1.ListConsentFormsRequest
+	89,  // 167: integration.v1.ExecutorV4Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	25,  // 168: integration.v1.ExecutorV4Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	39,  // 169: integration.v1.ExecutorV4Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	92,  // 170: integration.v1.ExecutorV4Service.OAuth:input_type -> integration.v1.OAuthRequest
+	100, // 171: integration.v1.ExecutorV4Service.ReadImportPage:input_type -> integration.v1.ReadImportPageRequest
+	106, // 172: integration.v1.ExecutorV4Service.TopicSubscription:input_type -> integration.v1.TopicSubscriptionRequest
+	41,  // 173: integration.v1.ExecutorV4Service.SendEmail:input_type -> integration.v1.SendEmailRequest
+	45,  // 174: integration.v1.ExecutorV4Service.InspectHook:input_type -> integration.v1.InspectHookRequest
+	43,  // 175: integration.v1.ExecutorV4Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
+	47,  // 176: integration.v1.ExecutorV4Service.SendSMS:input_type -> integration.v1.SendSMSRequest
+	49,  // 177: integration.v1.ExecutorV4Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
+	73,  // 178: integration.v1.ExecutorV4Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
+	76,  // 179: integration.v1.ExecutorV4Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
+	110, // 180: integration.v1.ExecutorV4Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	65,  // 181: integration.v1.ExecutorV4Service.ResolveNotification:input_type -> integration.v1.ResolveNotificationRequest
+	56,  // 182: integration.v1.ExecutorV4Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	81,  // 183: integration.v1.ExecutorV4Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	31,  // 184: integration.v1.ExecutorV4Service.ListConsentForms:output_type -> integration.v1.ListConsentFormsResponse
+	90,  // 185: integration.v1.ExecutorV4Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	26,  // 186: integration.v1.ExecutorV4Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	40,  // 187: integration.v1.ExecutorV4Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	97,  // 188: integration.v1.ExecutorV4Service.OAuth:output_type -> integration.v1.OAuthResponse
+	102, // 189: integration.v1.ExecutorV4Service.ReadImportPage:output_type -> integration.v1.ReadImportPageResponse
+	107, // 190: integration.v1.ExecutorV4Service.TopicSubscription:output_type -> integration.v1.TopicSubscriptionResponse
+	42,  // 191: integration.v1.ExecutorV4Service.SendEmail:output_type -> integration.v1.SendEmailResponse
+	46,  // 192: integration.v1.ExecutorV4Service.InspectHook:output_type -> integration.v1.InspectHookResponse
+	44,  // 193: integration.v1.ExecutorV4Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
+	48,  // 194: integration.v1.ExecutorV4Service.SendSMS:output_type -> integration.v1.SendSMSResponse
+	53,  // 195: integration.v1.ExecutorV4Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
+	75,  // 196: integration.v1.ExecutorV4Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
+	77,  // 197: integration.v1.ExecutorV4Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
+	111, // 198: integration.v1.ExecutorV4Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	66,  // 199: integration.v1.ExecutorV4Service.ResolveNotification:output_type -> integration.v1.ResolveNotificationResponse
+	59,  // 200: integration.v1.ExecutorV4Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	183, // [183:201] is the sub-list for method output_type
+	165, // [165:183] is the sub-list for method input_type
+	165, // [165:165] is the sub-list for extension type_name
+	165, // [165:165] is the sub-list for extension extendee
+	0,   // [0:165] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }

@@ -92,6 +92,9 @@ func validNotificationRequest(req *v1.ResolveNotificationRequest) bool {
 }
 
 func validNotificationResult(result *v1.ResolveNotificationResponse) bool {
+	if result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return result.GetResult() == nil
+	}
 	switch result.GetIgnored() {
 	case v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED:

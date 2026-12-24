@@ -183,8 +183,8 @@ func TestARefusalOfTheEdgeIsThrottling(t *testing.T) {
 		reference := deliver(t, executor, password, deal("create", "open", "7", "null", 1)).GetBusinessEvents().GetNotificationReferences()[0]
 		if reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
-		}); err == nil {
-			t.Errorf("the event was settled as %v", reply)
+		}); err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || reply.GetResult() != nil {
+			t.Errorf("reply = %v, %v", reply, err)
 		}
 	})
 }
@@ -349,8 +349,8 @@ func TestADealEventIsAboutItsPerson(t *testing.T) {
 			}
 		}},
 		"while Pipedrive is down": {`{}`, 502, func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-			if err == nil {
-				t.Errorf("a failed read was settled as %v", reply)
+			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || reply.GetResult() != nil {
+				t.Errorf("reply = %v, %v", reply, err)
 			}
 		}},
 	} {

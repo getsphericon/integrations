@@ -332,7 +332,8 @@ elsewhere is answered as `SETUP_REQUIRED` and keeps its address.
 A webhook names up to a thousand leads by ID, and each becomes a Notification reference of its own.
 `ResolveNotification` reads the lead and its form, and returns an Identify by email and a `Lead Form
 Submitted` Track with the ad and the other answers. A lead without an email address is ignored. Meta
-answers for a lead it cannot load for a while as for a deleted one, so both are errors to retry.
+answers for a lead it cannot load for a while as for a deleted one, so both are answered with an
+`issue`, which leaves the lead to be read again.
 Without access to the ads the lead comes without the names of its ad and campaign.
 
 `ListConsentForms` lists the Page's active forms with the checkboxes of their custom disclaimer. The

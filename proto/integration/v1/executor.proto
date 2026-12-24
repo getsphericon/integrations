@@ -625,6 +625,8 @@ message ResolveNotificationResponse {
     NotificationOperations operations = 1;
     NotificationIgnoreReason ignored = 2;
   }
+  // The occurrence could not be read for now, and result is absent: read it again later.
+  CheckIssue issue = 3;
 }
 
 message NotificationOperations {
