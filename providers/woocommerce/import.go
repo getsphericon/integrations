@@ -21,8 +21,9 @@ const (
 
 // position is where a read of rows in the order of their ids stands: the offset of the next page and
 // the last id read. The API pages by offset only, so a row deleted or leaving the period moves the
-// later ones back. Each page therefore starts at the last row read, and a page that starts past it is
-// read again from further back.
+// later ones back. Each page therefore starts no further than the last row read, and a page that
+// starts past it is read again from further back. A page can also hold fewer rows than asked, as
+// WooCommerce leaves out those it cannot show after paging, so only the total says where the list ends.
 type position struct {
 	Offset int   `json:"o"`
 	After  int64 `json:"a"`
@@ -76,17 +77,27 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, q
 	case at.Offset > 0 && (len(rows) == 0 || rows[0].recordID() > at.After):
 		at.Offset = max(0, at.Offset-(pageSize-1))
 	default:
+		if reply.total < 0 {
+			return nil, nil, errResponse
+		}
 		for _, row := range rows {
 			if row.recordID() > at.After {
 				fresh = append(fresh, row)
 			}
 		}
-		if len(rows) < pageSize {
+		complete := at.Offset+pageSize >= reply.total
+		// A store or a cache that ignores the offset answers the same rows again, and a page left
+		// with nothing new before the end would be asked for again for ever.
+		if len(fresh) == 0 && (!complete || (at.Offset > 0 && len(rows) == pageSize)) {
+			return nil, nil, errResponse
+		}
+		if complete {
 			out.Complete = true
 			return fresh, out, nil
 		}
+		// By the rows received, not those asked for: the last one received is then on the next page.
 		at.Offset += len(rows) - 1
-		at.After = max(at.After, rows[len(rows)-1].recordID())
+		at.After = rows[len(rows)-1].recordID()
 	}
 	if out.Checkpoint, err = json.Marshal(at); err != nil {
 		return nil, nil, errResponse

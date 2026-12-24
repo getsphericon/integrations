@@ -580,7 +580,17 @@ period, and guests appear in orders only. The `orders` stream reads paid orders:
 date that are not refunded, cancelled or failed. The total is the order's own, with tax and shipping
 after discounts and before refunds, so a partly refunded order stays. A line's unit price is its
 price before discounts, with tax when the store's prices include it; a line with a fractional quantity
-is left out. An order with a currency code or total the contract cannot hold is skipped.
+is left out. An order with a currency code or total the contract cannot hold is skipped. Lines carry
+the product and variation ids and no SKU: the API reads it from the product as it is now, so changing
+it would restate a past order.
+
+Cash on delivery is dated paid when the order is completed, and bank transfer and cheque when the
+store moves the order on from on hold. A third-party offline gateway cannot be recognized: if it moves
+an unpaid order to processing, WooCommerce dates it paid and it is reported.
+
+`CheckConnection` also reads the site's own addresses from the REST API index, without the key, and
+answers `SETUP_REQUIRED` when the typed address is neither of them, such as one without the site's
+`www`.
 
 The `orders` topic creates the `order.created` and `order.updated` webhooks, signed with the
 `webhookSecret` of the reception settings, as WooCommerce has no topic for a paid order. A paid order

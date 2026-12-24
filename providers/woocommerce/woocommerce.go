@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -35,6 +36,8 @@ const (
 	secretSetting = "consumerSecret"
 	webhookSecret = "webhookSecret"
 
+	// WordPress describes the site at its REST API's index.
+	indexPath       = "/wp-json/"
 	apiPath         = "/wp-json/wc/v3"
 	maxResponseSize = 16 << 20
 )
@@ -97,6 +100,7 @@ type answer struct {
 	status int
 	api    bool
 	code   string // WordPress's error code.
+	total  int    // How many rows a list has on all its pages, -1 when the store does not say.
 }
 
 func (a answer) issue() v1.CheckIssue {
@@ -133,8 +137,9 @@ func storeOf(credentials map[string]string) (store, bool) {
 	return s, ok && s.key != "" && s.secret != ""
 }
 
-// call sends one request with the store's key and decodes a successful answer into output. The error
-// is set only when the context ended or a successful answer cannot be read.
+// call sends one request to the API with the store's key, or to the index without it, and decodes a
+// successful answer into output. The error is set only when the context ended or a successful answer
+// cannot be read.
 func (a *Adapter) call(ctx context.Context, s store, method, path string, query url.Values, input, output any) (answer, error) {
 	var body io.Reader
 	if input != nil {
@@ -145,6 +150,9 @@ func (a *Adapter) call(ctx context.Context, s store, method, path string, query 
 		body = bytes.NewReader(payload)
 	}
 	target := "https://" + s.address + apiPath + path
+	if path == indexPath {
+		target = "https://" + s.address + indexPath
+	}
 	if len(query) != 0 {
 		target += "?" + query.Encode()
 	}
@@ -152,7 +160,10 @@ func (a *Adapter) call(ctx context.Context, s store, method, path string, query 
 	if err != nil {
 		return answer{}, errResponse
 	}
-	req.SetBasicAuth(s.key, s.secret)
+	// WordPress takes a key sent to the index for an Application Password and refuses it.
+	if path != indexPath {
+		req.SetBasicAuth(s.key, s.secret)
+	}
 	req.Header.Set("Accept", "application/json")
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -162,7 +173,10 @@ func (a *Adapter) call(ctx context.Context, s store, method, path string, query 
 		return answer{}, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
-	result := answer{status: resp.StatusCode}
+	result := answer{status: resp.StatusCode, total: -1}
+	if total, err := strconv.Atoi(resp.Header.Get("X-WP-Total")); err == nil && total >= 0 {
+		result.total = total
+	}
 	content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	if err != nil || len(content) > maxResponseSize {
 		return answer{status: resp.StatusCode}, ctx.Err()

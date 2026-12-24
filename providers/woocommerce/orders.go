@@ -35,7 +35,6 @@ type orderRecord struct {
 		Quantity    json.Number
 		Subtotal    string
 		SubtotalTax string `json:"subtotal_tax"`
-		SKU         string
 	} `json:"line_items"`
 }
 
@@ -57,6 +56,8 @@ func (o orderRecord) normalized() (*v1.Order, time.Time) {
 		ExternalId: strconv.FormatInt(o.ID, 10), OccurredAt: paid.Format(time.RFC3339Nano),
 		Currency: o.Currency, Total: o.Total, Email: o.Billing.Email,
 	}
+	// A line's SKU is left out: the API reads it from the product as it is now, so changing it would
+	// make a later delivery another fact about the same order.
 	for _, line := range o.LineItems {
 		// A plugin may sell by weight; a part of a unit has no place in the contract.
 		quantity, err := line.Quantity.Int64()
@@ -73,7 +74,7 @@ func (o orderRecord) normalized() (*v1.Order, time.Time) {
 		}
 		order.Lines = append(order.Lines, &v1.OrderLine{
 			ProductId: optionalID(line.ProductID), VariantId: optionalID(line.VariationID),
-			Name: line.Name, Sku: line.SKU, Quantity: quantity, UnitPrice: price,
+			Name: line.Name, Quantity: quantity, UnitPrice: price,
 		})
 	}
 	return order, paid
