@@ -269,3 +269,23 @@ func TestInboundAdaptersNameTheHeadersTheirCallbacksEcho(t *testing.T) {
 		t.Fatalf("a relay's sns adapter echoes %v", origin)
 	}
 }
+
+// Two Authorization values are not one credential: neither is taken.
+func TestPostmarkRefusesARepeatedAuthorization(t *testing.T) {
+	basic := &http.Request{Header: http.Header{}}
+	basic.SetBasicAuth("callback", "secret")
+	value := []byte(basic.Header.Get("Authorization"))
+	adapter := smtp.NewPostmark(smtp.Connection{}, false)
+	for name, headers := range map[string][]*v1.CallbackHeader{
+		"two values":  {{Name: "Authorization", Values: [][]byte{value, value}}},
+		"two headers": {{Name: "Authorization", Values: [][]byte{value}}, {Name: "authorization", Values: [][]byte{value}}},
+	} {
+		out, err := adapter.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+			ProviderId: smtp.PostmarkID, SettingsVersion: 1, Method: "POST", Headers: headers,
+			Credentials: map[string]string{"user": "callback", "password": "secret"}, Body: []byte(`{}`),
+		})
+		if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
+			t.Errorf("%s: %v %v", name, out, err)
+		}
+	}
+}
