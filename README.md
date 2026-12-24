@@ -631,16 +631,22 @@ client that refuses private addresses. It follows no redirect, reads at most 16 
 reports an answer that is not JSON as temporarily unavailable.
 
 The `customers` stream reads the registered customers; WooCommerce cannot list those changed in a
-period, and guests appear in orders only. The `orders` stream reads paid orders: those with a payment
-date that are not refunded, cancelled or failed. The total is the order's own, with tax and shipping
-after discounts and before refunds, so a partly refunded order stays. A line's unit price is its
-price before discounts, with tax when the store's prices include it; a line sold by weight keeps its
-fractional quantity, and one without a positive quantity is left out. An order with a currency code or total the contract cannot hold is skipped. Lines carry
-the product and variation ids and no SKU: the API reads it from the product as it is now, so changing
-it would restate a past order.
+period, and guests appear in orders only.
 
-Cash on delivery is dated paid when the order is completed, and bank transfer and cheque when the
-store moves the order on from on hold. A third-party offline gateway cannot be recognized: if it moves
+The `orders` stream and the webhooks report each order that was paid, one with a payment date, as it
+stands now, its refunds and cancellation included. An order in the trash is left out: the store's list
+does not show it. The total is the order's own, with tax and shipping after discounts, which a refund
+does not change and an edit of the order does. A refund is one of the order's refunds that returns
+money; a `cancelled` order is reported as cancelled, and so is one that `failed` after it was dated
+paid. WooCommerce lists no time of a refund or a cancellation, so both carry the order's
+`updated_at`. A line's unit price is its price before discounts, with tax when the store's prices
+include it; a line sold by weight keeps its fractional quantity, and one without a positive quantity is
+left out. A paid order with a currency, amount or date the contract cannot hold is `skipped` in the
+import and ignored in a webhook. Lines carry the product and variation ids and no SKU: the API reads
+it from the product as it is now, so changing it would restate a past order.
+
+Cash on delivery is paid when the order is completed, and stays paid when it is refunded or cancelled
+afterwards; bank transfer and cheque are paid when the store moves the order on from on hold. A third-party offline gateway cannot be recognized: if it moves
 an unpaid order to processing, WooCommerce dates it paid and it is reported.
 
 `CheckConnection` also reads the site's own addresses from the REST API index, without the key, and
@@ -648,8 +654,9 @@ answers `SETUP_REQUIRED` when the typed address is neither of them, such as one 
 `www`.
 
 The `orders` topic creates the `order.created` and `order.updated` webhooks, signed with the
-`webhookSecret` of the reception settings, as WooCommerce has no topic for a paid order. A paid order
-is one fact through its later updates and the same fact in the import. No consent is reported.
+`webhookSecret` of the reception settings, as WooCommerce has no topic for a paid order. The second
+also delivers refunds and cancellations. A delivery's id is a digest of the order it carries. No consent
+is reported.
 
 ## Executor telemetry
 

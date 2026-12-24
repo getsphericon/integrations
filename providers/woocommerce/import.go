@@ -146,7 +146,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s store, req *v1.ReadImport
 	return out, nil
 }
 
-// readOrders reads the paid orders of a Backfill or of a period of changes.
+// readOrders reads the paid orders of a Backfill or of a period of changes, as they stand now.
 func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	window := req.GetWindow()
 	query := url.Values{"status": {"any"}, "dates_are_gmt": {"true"}, "_fields": {orderFields}}
@@ -178,13 +178,20 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 		return nil, err
 	}
 	for _, row := range rows {
-		order, at := row.normalized()
-		if order == nil || (!before.IsZero() && !at.Before(before)) {
+		if !row.wasPaid() {
 			continue
 		}
-		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{
-			Event: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: order}},
-		}})
+		order, at, reason := row.normalized()
+		switch {
+		case order == nil:
+			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
+				Skipped: &v1.SkippedRecord{ExternalId: strconv.FormatInt(row.ID, 10), Reason: reason},
+			}})
+		case before.IsZero() || at.Before(before):
+			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{
+				Event: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: order}},
+			}})
+		}
 	}
 	return out, nil
 }
