@@ -558,13 +558,13 @@ tell accounts apart.
 
 Each reads its own delivery callbacks, and the plain SMTP adapter reads them too. SendGrid's are
 verified with the webhook's ECDSA public key, Resend's with its Svix signing secret, and Brevo,
-which signs nothing, with the HTTP Basic credential set on the webhook. A SendGrid callback can
-carry more than one notice. Opens and clicks are not reported: turn SendGrid's tracking off, and
-ask Brevo to turn off its own.
+which signs nothing, with the HTTP Basic credential set on the webhook. A SendGrid callback, and
+a batched one of Brevo, can carry more than one notice.
 
 Resend replaces the Message-ID of a message. `SendEmail` therefore returns Resend's email id as
 `message_id` when the relay's reply names it, and Resend's events are matched by that id. The
-plain SMTP adapter does the same for `smtp.resend.com`.
+plain SMTP adapter does the same for `smtp.resend.com`. Opens and clicks are not reported: turn SendGrid's tracking off, and
+ask Brevo to turn off its own.
 
 ## WooCommerce
 
