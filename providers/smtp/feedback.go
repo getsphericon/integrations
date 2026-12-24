@@ -128,7 +128,7 @@ var feedbackProviders = map[string]struct {
 		setup: []*v1.SetupSection{
 			{Title: "Create an SMTP key", Body: "In Brevo, open SMTP & API, SMTP. Copy the Login and generate an SMTP key, which is not an API key. If Brevo blocks unknown IP addresses for SMTP keys, authorize the address your mail is sent from."},
 			{Title: "Check Brevo's tracking", Body: "Brevo tracks opens and clicks of SMTP mail by default and rewrites its links. Ask Brevo support to turn this off for transactional email, since opens and clicks are tracked for you."},
-			{Title: "Report deliveries", Body: "Under Integrations, Webhooks, add an outbound webhook with the callback URL, choose basic authentication and enter a username and a password you make up. Select the transactional email events Delivered, Soft bounce, Hard bounce, Invalid email, Deferred, Blocked, Error and Spam."},
+			{Title: "Report deliveries", Body: "Under Integrations, Webhooks, add an outbound webhook for the callback URL. Choose basic authentication and enter a username and a password you make up; if your console does not offer it, write them into the URL, as in https://username:password@example.com/. Select the transactional email events Delivered, Soft bounce, Hard bounce, Invalid email, Deferred, Blocked, Error and Spam, and Complaint if it is listed apart."},
 		},
 	},
 	PostmarkID: {

@@ -38,6 +38,7 @@ func TestBrevoCallbacks(t *testing.T) {
 			"invalid_email": {status: dropped},
 			"error":         {status: dropped},
 			"spam":          {status: complained},
+			"complaint":     {status: complained},
 		} {
 			want.id = id(event(name))
 			assertNotices(t, verify(brevo(event(name))), want)
@@ -62,5 +63,32 @@ func TestBrevoCallbacks(t *testing.T) {
 			forged:     unauthentic,
 			brevo(`{`): malformed,
 		})
+	})
+}
+
+// An event that cannot be read does not hold back the ones beside it.
+func TestBrevoReadsEachEventByItself(t *testing.T) {
+	complaint := strings.Replace(brevoHardBounce, "hard_bounce", "spam", 1)
+	eachExecutor(t, smtp.NewBrevo(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
+		for _, bad := range []string{
+			strings.Replace(brevoHardBounce, `"ts":1604933619`, `"ts":{}`, 1),
+			`{"event":"delivered","email":"member@example.com"}`,
+			`{"event":"delivered","ts":1}`,
+			`{"event":42}`,
+			`{"event":"opened","email":["x"],"tags":"y"}`,
+		} {
+			notices := verify(brevo("[" + bad + "," + complaint + "]")).GetNotices().GetNotices()
+			if len(notices) != 1 || notices[0].GetStatus() != complained {
+				t.Errorf("beside %s the batch reports %v", bad, notices)
+			}
+		}
+		// A tag that is not a string does not lose the event.
+		tagged := strings.Replace(complaint, `"tags":["sphericon-origin-test"]`, `"tag":["sphericon-origin-test"]`, 1)
+		if notices := verify(brevo(tagged)).GetNotices().GetNotices(); len(notices) != 1 || !notices[0].GetEmail().GetTestSend() {
+			t.Errorf("a list tag: %v", notices)
+		}
+		if out := verify(brevo(`[{"event":"delivered"}]`)); out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE {
+			t.Errorf("a batch nothing can be read of: %v", out)
+		}
 	})
 }
