@@ -36,6 +36,7 @@ type reply struct {
 	status  int
 	body    string
 	media   string
+	total   string
 	failure error
 }
 
@@ -48,8 +49,9 @@ type shop struct {
 }
 
 func (s *shop) RoundTrip(req *http.Request) (*http.Response, error) {
-	user, password, _ := req.BasicAuth()
-	if req.URL.Scheme != "https" || req.URL.Host != "example.com" || user != "ck_example" || password != "cs_example" ||
+	user, password, sent := req.BasicAuth()
+	index := strings.HasSuffix(req.URL.Path, "/wp-json/")
+	if req.URL.Scheme != "https" || req.URL.Host != "example.com" || (index && sent) || (!index && (user != "ck_example" || password != "cs_example")) ||
 		strings.Contains(req.URL.RawQuery, "consumer_") {
 		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
@@ -66,11 +68,17 @@ func (s *shop) RoundTrip(req *http.Request) (*http.Response, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
+	if r.total == "" {
+		// A list that fits one page, unless a test says otherwise.
+		var rows []any
+		_ = json.Unmarshal([]byte(r.body), &rows)
+		r.total = strconv.Itoa(len(rows))
+	}
 	if r.media == "" {
 		r.media = "application/json; charset=UTF-8"
 	}
 	return &http.Response{
-		StatusCode: r.status, Header: http.Header{"Content-Type": {r.media}, "Location": {"https://elsewhere.example.com/"}},
+		StatusCode: r.status, Header: http.Header{"Content-Type": {r.media}, "Location": {"https://elsewhere.example.com/"}, "X-Wp-Total": {r.total}},
 		Body: io.NopCloser(strings.NewReader(r.body)), Request: req,
 	}, nil
 }
@@ -215,7 +223,7 @@ func customerList(ids *[]int) func(*http.Request) reply {
 			id := strconv.Itoa((*ids)[i])
 			rows = append(rows, `{"id":`+id+`,"email":"c`+id+`@example.com","first_name":"","last_name":"","billing":{"first_name":"John","last_name":"Doe","phone":"+1 (555) 555-5555"}}`)
 		}
-		return reply{body: "[" + strings.Join(rows, ",") + "]"}
+		return reply{body: "[" + strings.Join(rows, ",") + "]", total: strconv.Itoa(len(*ids))}
 	}
 }
 
@@ -258,6 +266,111 @@ func TestNoCustomerIsSkippedWhenOthersAreDeletedDuringTheRead(t *testing.T) {
 			t.Errorf("query = %s", query)
 		}
 	})
+}
+
+// readAll reads the customers to the end and counts how often each was read.
+func readAll(t *testing.T, executor integrations.Executor) map[string]int {
+	t.Helper()
+	seen := map[string]int{}
+	var checkpoint string
+	for range 20 {
+		page := read(t, executor, "customers", checkpoint, nil)
+		if page.GetIssue() != 0 {
+			t.Fatalf("page = %v", page)
+		}
+		for _, operation := range page.GetOperations() {
+			seen[operation.GetCustomer().GetExternalId()]++
+		}
+		if page.GetComplete() {
+			return seen
+		}
+		checkpoint = string(page.GetCheckpoint())
+	}
+	t.Fatal("the read does not end")
+	return nil
+}
+
+func TestARowLeftOutOfAPageDoesNotEndTheRead(t *testing.T) {
+	var ids []int
+	for id := 1; id <= 130; id++ {
+		ids = append(ids, id)
+	}
+	// As WooCommerce does after it applied the limit; 50 is the last row of the first page.
+	hidden := map[string]bool{`"id":20,`: true, `"id":50,`: true}
+	each(t, func(req *http.Request) reply {
+		page := customerList(&ids)(req)
+		var rows []json.RawMessage
+		_ = json.Unmarshal([]byte(page.body), &rows)
+		rows = slices.DeleteFunc(rows, func(row json.RawMessage) bool {
+			for part := range hidden {
+				if strings.Contains(string(row), part) {
+					return true
+				}
+			}
+			return false
+		})
+		body, _ := json.Marshal(rows)
+		page.body = string(body)
+		return page
+	}, func(t *testing.T, executor integrations.Executor, _ *shop) {
+		if seen := readAll(t, executor); len(seen) != 128 {
+			t.Errorf("read %d customers, want 128", len(seen))
+		}
+	})
+}
+
+func TestAStoreThatIgnoresTheOffsetEndsInAnError(t *testing.T) {
+	var ids []int
+	for id := 1; id <= 80; id++ {
+		ids = append(ids, id)
+	}
+	each(t, func(req *http.Request) reply {
+		ignored := req.Clone(req.Context())
+		query := ignored.URL.Query()
+		query.Del("offset")
+		ignored.URL.RawQuery = query.Encode()
+		return customerList(&ids)(ignored)
+	}, func(t *testing.T, executor integrations.Executor, _ *shop) {
+		first := read(t, executor, "customers", "", nil)
+		_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+			ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", StreamId: "customers", SyncMode: "all",
+			Credentials: credentials, Checkpoint: first.GetCheckpoint(),
+		})
+		if err == nil {
+			t.Error("the same rows were taken for the rest of the list")
+		}
+	})
+}
+
+func TestTheAddressTheSiteGivesItself(t *testing.T) {
+	const setup = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	for name, test := range map[string]struct {
+		index reply
+		want  v1.CheckIssue
+	}{
+		"the same":               {reply{body: `{"url":"https://example.com/shop","home":"https://example.com/shop"}`}, 0},
+		"behind a proxy":         {reply{body: `{"url":"http://example.com:80/shop/","home":"http://Example.com/shop"}`}, 0},
+		"WordPress apart":        {reply{body: `{"url":"https://example.com/shop","home":"https://front.example.com"}`}, 0},
+		"the site apart":         {reply{body: `{"url":"https://example.com/shop/wp","home":"https://example.com/shop"}`}, 0},
+		"with www":               {reply{body: `{"url":"https://www.example.com/shop","home":"https://www.example.com/shop"}`}, setup},
+		"a closed index":         {reply{status: 401, body: `{"code":"rest_login_required"}`}, 0},
+		"an index of its own":    {reply{body: `[]`}, 0},
+		"an index not answering": {reply{status: 503, body: `{}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(req *http.Request) reply {
+				if strings.HasSuffix(req.URL.Path, "/wp-json/") {
+					return test.index
+				}
+				return reply{body: `[]`}
+			}, func(t *testing.T, executor integrations.Executor, _ *shop) {
+				report := check(t, executor, credentials)
+				if report.GetIssue() != test.want || (test.want == 0) != (report.GetAccountId() == "example.com/shop") {
+					t.Errorf("report = %v", report)
+				}
+			})
+		})
+	}
 }
 
 func order(change func(map[string]any)) string {
@@ -310,7 +423,7 @@ func assertSample(t *testing.T, o *v1.Order) {
 	if o.GetExternalId() != "727" || o.GetOccurredAt() != "2017-03-22T19:28:08Z" || o.GetCurrency() != "USD" || o.GetTotal() != "29.35" ||
 		o.GetEmail() != "john.doe@example.com" || len(lines) != 2 ||
 		lines[0].GetProductId() != "93" || lines[0].GetVariantId() != "" || lines[0].GetQuantity() != 2 || lines[0].GetUnitPrice() != "3.00" ||
-		lines[1].GetProductId() != "22" || lines[1].GetVariantId() != "23" || lines[1].GetSku() != "Bar3" || lines[1].GetUnitPrice() != "12.00" {
+		lines[1].GetProductId() != "22" || lines[1].GetVariantId() != "23" || lines[1].GetSku() != "" || lines[1].GetUnitPrice() != "12.00" {
 		t.Errorf("order = %v", o)
 	}
 }

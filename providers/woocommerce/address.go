@@ -44,6 +44,23 @@ func normalizeAddress(typed string) (string, bool) {
 	return address, len(address) <= maxAddress
 }
 
+// reportedAddress is an address a site gives itself, written as a typed one is. A WordPress behind a
+// proxy that ends TLS may say "http".
+func reportedAddress(value any) (string, bool) {
+	raw, _ := value.(string)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	if u.Scheme == "http" {
+		u.Scheme = "https"
+		if u.Port() == "80" {
+			u.Host = u.Hostname()
+		}
+	}
+	return normalizeAddress(u.String())
+}
+
 func isSiteSuffix(segment string) bool {
 	for _, suffix := range siteSuffixes {
 		if strings.EqualFold(segment, suffix) {
