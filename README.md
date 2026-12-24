@@ -397,6 +397,10 @@ adapter reports Ticket Opened for a new ticket and Ticket Closed for one that be
 without having been solved. `ResolveNotification` reads the requester, and ignores one who is not an
 end user. Neither the subject nor any text of a ticket is kept.
 
+A ticket merged into another is closed by Zendesk and tagged `closed_by_merge`; a closing that carries
+the tag is not reported. Zendesk does not document whether the status event of a merge carries the tag
+already.
+
 ## Intercom
 
 The account is the access token of the workspace's own Intercom app (`accessToken`) and its `region`

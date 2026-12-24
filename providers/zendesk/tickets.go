@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 const (
 	opened = "opened"
 	closed = "closed"
+	// mergedTag is what Zendesk tags a ticket with that it closed by merging it into another.
+	mergedTag = "closed_by_merge"
 )
 
 var (
@@ -44,6 +47,7 @@ type ticketEvent struct {
 	Detail struct {
 		ID          string
 		RequesterID string `json:"requester_id"`
+		Tags        []string
 		Via         struct{ Channel string }
 	}
 	// The values are of the type the event changes, so they are read only for a change of status.
@@ -51,7 +55,8 @@ type ticketEvent struct {
 }
 
 // kind is opened or closed, empty for any other event. A ticket is closed when it is solved: Zendesk
-// later moves a solved ticket to Closed by itself, which is not another closing.
+// later moves a solved ticket to Closed by itself, which is not another closing. A ticket closed by a
+// merge is not one either: its matter goes on in the ticket it was merged into.
 func (e ticketEvent) kind() string {
 	switch e.Type {
 	case "zen:event-type:ticket.created":
@@ -65,7 +70,7 @@ func (e ticketEvent) kind() string {
 		done := func(status string) bool {
 			return strings.EqualFold(status, "SOLVED") || strings.EqualFold(status, "CLOSED")
 		}
-		if done(current) && !done(previous) {
+		if done(current) && !done(previous) && !slices.Contains(e.Detail.Tags, mergedTag) {
 			return closed
 		}
 	}
