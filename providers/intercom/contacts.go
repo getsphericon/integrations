@@ -117,7 +117,13 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			out.Checkpoint, out.Complete = nil, true
 			break
 		}
-		if !row.person() || row.Email == "" && row.Phone == "" || !until.IsZero() && !changed.Before(until) {
+		if !row.person() || !until.IsZero() && !changed.Before(until) {
+			continue
+		}
+		if row.Email == "" && row.Phone == "" {
+			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{
+				ExternalId: row.ID, Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID,
+			}}})
 			continue
 		}
 		first, last := row.names()

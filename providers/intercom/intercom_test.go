@@ -158,8 +158,12 @@ func TestContactsAreRead(t *testing.T) {
 	each(t, func() *workspace { return &workspace{answers: map[string]string{search: contacts}} },
 		func(t *testing.T, executor integrations.Executor, w *workspace) {
 			page := read(t, executor, "", nil)
-			if page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 3 {
+			if page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 4 {
 				t.Fatalf("page = %v", page)
+			}
+			// A lead with no way to reach them is named.
+			if skipped := page.GetOperations()[3].GetSkipped(); skipped.GetExternalId() != "d" || skipped.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID {
+				t.Errorf("skipped = %v", skipped)
 			}
 			ada, bob, cyd := page.GetOperations()[0].GetCustomer(), page.GetOperations()[1].GetCustomer(), page.GetOperations()[2].GetCustomer()
 			if ada.GetEmail() != "ada@example.com" || ada.GetPhone() != "+442079460958" || ada.GetFirstName() != "Ada" || ada.GetLastName() != "Lovelace" ||
