@@ -362,14 +362,17 @@ func TestManySignaturesCostOneDigest(t *testing.T) {
 	}
 }
 
-func TestACustomerWithoutAnIdIsNamedAsSkipped(t *testing.T) {
+// Stripe gives every customer an id, so an answer without one is broken.
+func TestACustomerWithoutAnIdFailsThePage(t *testing.T) {
 	each(t, func() *account {
-		return &account{answers: map[string]string{"/v1/customers": `{"has_more":false,"data":[{"email":"ada@example.com"},{"id":"cus_2"}]}`}}
+		return &account{answers: map[string]string{"/v1/customers": `{"has_more":false,"data":[{"email":"ada@example.com"}]}`}}
 	}, func(t *testing.T, executor integrations.Executor, _ *account) {
-		operations := read(t, executor, "", nil).GetOperations()
-		if len(operations) != 2 || operations[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID ||
-			operations[1].GetCustomer().GetExternalId() != "cus_2" {
-			t.Fatalf("operations = %v", operations)
+		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+			ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion, AccountId: "acct_1", StreamId: "customers", SyncMode: "all",
+			Credentials: map[string]string{"apiKey": liveKey},
+		})
+		if err == nil {
+			t.Fatalf("page = %v", page)
 		}
 	})
 }
