@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -29,11 +32,15 @@ const (
 	tokenSetting    = "accessToken"
 	centerSetting   = "dataCenter"
 	secretSetting   = "webhookSecret"
+	orgSetting      = "organizationId"
 	formsParameter  = "formIds"
 
-	formsPageSize   = 200
+	pageSize        = 200
 	maxFormPages    = 10
 	maxResponseSize = 16 << 20
+	// throttlePause is waited out before a throttled request is tried again: Typeform takes two
+	// requests a second.
+	throttlePause = 500 * time.Millisecond
 )
 
 // hosts are the API of each data center a Typeform account can keep its responses in.
@@ -83,12 +90,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Receive the responses to your Typeform forms as they are submitted, with each person's own answer to your consent question.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/typeform",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create a personal token", Body: "In Typeform, open your account menu, Account, Personal tokens, and generate a token with the scopes workspaces:read, forms:read, responses:read and webhooks:write. Choose the data center your account keeps its responses in."},
+			{Title: "Create a personal token", Body: "In Typeform, open your account menu, Account, Personal tokens, and generate a token with the scopes workspaces:read, forms:read, responses:read and webhooks:write. Choose the data center your account keeps its responses in. If you belong to several organizations, enter the ID of the one to connect."},
 			{Title: "Ask for the email address", Body: "A form needs exactly one email question, the respondent's own. A response to a form with several of them, or without an answer to it, is ignored. Hidden fields are not read."},
 			{Title: "Choose the consent question", Body: "A response gets no marketing email until the person has agreed to it. Add an optional Legal, Yes/No or Checkbox question with Required turned off, and choose it here before you receive responses."},
 			{Title: "Receive responses", Body: "Set a webhook secret, list the IDs of your forms and turn on Form responses. The webhooks are created in Typeform for you. A form you create later is not received until you add its ID to the list."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["accessToken"],"properties":{"accessToken":{"type":"string","title":"Personal token","description":"A Typeform personal token. Create it in Typeform under Account, Personal tokens.","minLength":1,"maxLength":512,"writeOnly":true},"dataCenter":{"type":"string","title":"Data center","description":"Where your Typeform account keeps its responses. Ask Typeform if you are not sure.","default":"us","oneOf":[{"const":"us","title":"United States (api.typeform.com)"},{"const":"eu","title":"European Union (api.eu.typeform.com)"},{"const":"typeform.eu","title":"European Union, typeform.eu accounts (api.typeform.eu)"}]}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["accessToken"],"properties":{"accessToken":{"type":"string","title":"Personal token","description":"A Typeform personal token. Create it in Typeform under Account, Personal tokens.","minLength":1,"maxLength":512,"writeOnly":true},"organizationId":{"type":"string","title":"Organization ID","description":"Needed only when your token sees several organizations. In Typeform, open the Organization menu, Admin settings: the ID follows /accounts/ in the address bar.","maxLength":64},"dataCenter":{"type":"string","title":"Data center","description":"Where your Typeform account keeps its responses. Ask Typeform if you are not sure.","default":"us","oneOf":[{"const":"us","title":"United States (api.typeform.com)"},{"const":"eu","title":"European Union (api.eu.typeform.com)"},{"const":"typeform.eu","title":"European Union, typeform.eu accounts (api.typeform.eu)"}]}}}`,
 	}
 }
 
@@ -162,10 +169,25 @@ func (a *Adapter) call(ctx context.Context, acc account, method, path string, in
 	}
 }
 
+// patient is call, tried again while Typeform throttles it and there is time left before until.
+func (a *Adapter) patient(ctx context.Context, until time.Time, acc account, method, path string, input, output any) (int, v1.CheckIssue, error) {
+	for {
+		status, issue, err := a.call(ctx, acc, method, path, input, output)
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED || time.Until(until) <= throttlePause {
+			return status, issue, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, 0, ctx.Err()
+		case <-time.After(throttlePause):
+		}
+	}
+}
+
 type listedForm struct {
-	ID    string
-	Title string
-	Links struct{ Responses string } `json:"_links"`
+	ID      string
+	Updated string                     `json:"last_updated_at"`
+	Links   struct{ Responses string } `json:"_links"`
 }
 
 type formsPage struct {
@@ -173,13 +195,17 @@ type formsPage struct {
 	Items []listedForm
 }
 
-// forms reads every form the token sees.
-func (a *Adapter) forms(ctx context.Context, acc account) ([]listedForm, v1.CheckIssue, error) {
+// forms reads every form the token sees, the most recently updated first. A throttled page is waited
+// for until the given time.
+func (a *Adapter) forms(ctx context.Context, acc account, until time.Time) ([]listedForm, v1.CheckIssue, error) {
 	var all []listedForm
 	for page := 1; page <= maxFormPages; page++ {
 		var list formsPage
-		query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(formsPageSize)}}
-		_, issue, err := a.call(ctx, acc, http.MethodGet, "/forms?"+query.Encode(), nil, &list)
+		query := url.Values{
+			"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)},
+			"sort_by": {"last_updated_at"}, "order_by": {"desc"},
+		}
+		_, issue, err := a.patient(ctx, until, acc, http.MethodGet, "/forms?"+query.Encode(), nil, &list)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return nil, issue, err
 		}
@@ -195,8 +221,35 @@ func (a *Adapter) forms(ctx context.Context, acc account) ([]listedForm, v1.Chec
 	return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }
 
+// organizations reads the organizations that own the workspaces of the token.
+func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, v1.CheckIssue, error) {
+	var owners []string
+	for page := 1; ; page++ {
+		var list struct {
+			Pages int `json:"page_count"`
+			Items []struct {
+				Account string `json:"account_id"`
+			}
+		}
+		query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)}}
+		_, issue, err := a.call(ctx, acc, http.MethodGet, "/workspaces?"+query.Encode(), nil, &list)
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return nil, issue, err
+		}
+		for _, workspace := range list.Items {
+			if workspace.Account != "" && !slices.Contains(owners, workspace.Account) {
+				owners = append(owners, workspace.Account)
+			}
+		}
+		if page >= list.Pages {
+			return owners, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		}
+	}
+}
+
 // CheckConnection names the organization that owns the workspaces of the token, which stays the same
-// when the token is replaced. A token that sees several is named by the first of their ids.
+// when the token is replaced. A token that sees several is connected to the one the Member names, so
+// that joining another does not rename the account.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
@@ -209,26 +262,23 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return refused(issue), nil
 	}
-	var workspaces struct {
-		Items []struct {
-			Account string `json:"account_id"`
-		}
-	}
-	_, issue, err := a.call(ctx, acc, http.MethodGet, "/workspaces?page_size="+strconv.Itoa(formsPageSize), nil, &workspaces)
+	owners, issue, err := a.organizations(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
 	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return refused(issue), nil
 	}
-	owner := ""
-	for _, workspace := range workspaces.Items {
-		if workspace.Account != "" && (owner == "" || workspace.Account < owner) {
-			owner = workspace.Account
-		}
-	}
-	if owner == "" {
+	owner := strings.TrimSpace(req.GetCredentials()[orgSetting])
+	switch {
+	case len(owners) == 0:
 		return nil, errResponse
+	case owner == "" && len(owners) > 1:
+		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+	case owner == "":
+		owner = owners[0]
+	case !slices.Contains(owners, owner):
+		return refused(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
 	}
 	_, issue, err = a.call(ctx, acc, http.MethodGet, "/forms?page_size=1", nil, nil)
 	if err != nil {

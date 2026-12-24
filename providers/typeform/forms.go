@@ -11,13 +11,8 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-const (
-	// formsTime leaves the rest of the call's time for the answer to a caller far away.
-	formsTime = 10 * time.Second
-	// throttlePause is waited out before a throttled read of a form is tried again: Typeform takes two
-	// requests a second.
-	throttlePause = 500 * time.Millisecond
-)
+// formsTime leaves the rest of the call's time for the answer to a caller far away.
+const formsTime = 10 * time.Second
 
 type choice struct{ Label string }
 
@@ -30,8 +25,9 @@ type field struct {
 	// A webhook lists the choices beside the title, the Forms API among the properties.
 	Choices    []choice
 	Properties struct {
-		Choices []choice
-		Fields  []field
+		Description string
+		Choices     []choice
+		Fields      []field
 	}
 	Validations struct{ Required *bool }
 }
@@ -64,8 +60,9 @@ func (f field) label() string {
 	return choices[0].Label
 }
 
-// wording is what a person is asked by a question that takes a yes or a no, empty for any other
-// question and for one whose text differs from person to person.
+// wording is the title and the box label of a question that takes a yes or a no, which a webhook and
+// the Forms API both give. It is empty for any other question and for one whose text differs from
+// person to person.
 func wording(kind, title, label string) string {
 	title, label = strings.TrimSpace(title), strings.TrimSpace(label)
 	var text string
@@ -84,6 +81,24 @@ func wording(kind, title, label string) string {
 	return text
 }
 
+// consentWording is all the person is asked, with the description under the title, which only the
+// Forms API gives.
+func (f field) consentWording() string {
+	asked, description := wording(f.Type, f.Title, f.label()), strings.TrimSpace(f.Properties.Description)
+	switch {
+	case asked == "" || strings.Contains(description, "{{"):
+		return ""
+	case description == "":
+		return asked
+	}
+	title := strings.TrimSpace(f.Title)
+	rest, found := strings.CutPrefix(asked, title)
+	if !found || title == "" {
+		return description + "\n" + asked
+	}
+	return title + "\n" + description + rest
+}
+
 // required reports a question as required unless its definition says otherwise: an answer everyone
 // must give is no choice.
 func (f field) required() bool { return f.Validations.Required == nil || *f.Validations.Required }
@@ -92,7 +107,7 @@ func consentQuestions(fields []field) []*v1.ConsentQuestion {
 	var questions []*v1.ConsentQuestion
 	seen := map[string]bool{}
 	for _, f := range flatten(fields) {
-		text := wording(f.Type, f.Title, f.label())
+		text := f.consentWording()
 		if text == "" || f.ID == "" || len(f.ID) > integrations.MaxConsentID || seen[f.ID] || len(questions) == integrations.MaxConsentQuestions {
 			continue
 		}
@@ -115,39 +130,36 @@ func (a *Adapter) ListConsentForms(ctx context.Context, req *v1.ListConsentForms
 		return &v1.ListConsentFormsResponse{Issue: issue}, nil
 	}
 	started := time.Now()
-	forms, issue, err := a.forms(ctx, acc)
+	until := started.Add(formsTime)
+	forms, issue, err := a.forms(ctx, acc, until)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ListConsentFormsResponse{Issue: issue}, err
 	}
 	reply := &v1.ListConsentFormsResponse{}
-	for i := 0; i < len(forms); {
-		if time.Since(started) >= formsTime || len(reply.Forms) == integrations.MaxConsentForms {
+	for _, listed := range forms {
+		if time.Until(until) <= 0 || len(reply.Forms) == integrations.MaxConsentForms {
 			reply.Incomplete = true
 			break
 		}
-		form, status, issue, err := a.form(ctx, acc, forms[i].ID)
+		var form definition
+		status, issue, err := a.patient(ctx, until, acc, http.MethodGet, "/forms/"+listed.ID, nil, &form)
 		if err != nil {
 			return nil, err
 		}
 		switch {
-		case issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED:
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(throttlePause):
-			}
-			continue
 		// A form deleted since it was listed is left out.
 		case status == http.StatusNotFound:
+		// The time ran out on a throttled read.
+		case issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED && len(reply.Forms) != 0:
+			reply.Incomplete = true
+			return reply, nil
 		case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
 			return &v1.ListConsentFormsResponse{Issue: issue}, nil
 		default:
 			if questions := consentQuestions(form.Fields); len(questions) != 0 {
-				id := forms[i].ID
-				reply.Forms = append(reply.Forms, &v1.ConsentForm{Id: id, DisplayName: cmp.Or(strings.TrimSpace(form.Title), id), Questions: questions})
+				reply.Forms = append(reply.Forms, &v1.ConsentForm{Id: listed.ID, DisplayName: cmp.Or(strings.TrimSpace(form.Title), listed.ID), Questions: questions})
 			}
 		}
-		i++
 	}
 	return reply, nil
 }

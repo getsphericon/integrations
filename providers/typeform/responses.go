@@ -102,6 +102,7 @@ type response struct {
 	Form      string `json:"form_id"`
 	Token     string
 	Submitted string `json:"submitted_at"`
+	Landed    string `json:"landed_at"`
 	Answers   []answer
 }
 
@@ -122,6 +123,7 @@ type record struct {
 	Form     string    `json:"f"`
 	Token    string    `json:"r"`
 	At       int64     `json:"a"`
+	Landed   int64     `json:"s,omitempty"`
 	Email    string    `json:"e"`
 	First    string    `json:"n,omitempty"`
 	Last     string    `json:"l,omitempty"`
@@ -185,6 +187,9 @@ func (r response) read(fields []field) (record, string) {
 		return record{}, "the response has no email address"
 	}
 	out := record{Form: r.Form, Token: r.Token, At: at.Unix(), Email: email}
+	if landed, err := time.Parse(time.RFC3339, r.Landed); err == nil {
+		out.Landed = landed.Unix()
+	}
 	inForm, answered = ofType("phone_number")
 	if id, _ := only(fields, r.Answers, inForm, answered); id != "" {
 		if phone := strings.TrimSpace(answers[id].Phone); phone != "" {
@@ -225,7 +230,7 @@ func (r response) read(fields []field) (record, string) {
 }
 
 // reference writes the record within the bound of a Notification reference's id. What does not fit
-// is left out: answers first, and no consent is made up for a question left out.
+// is left out, a ticked consent question last of all, and no consent is made up for one left out.
 func (r record) reference() (string, error) {
 	for {
 		data, err := json.Marshal(r)
@@ -235,6 +240,9 @@ func (r record) reference() (string, error) {
 		switch {
 		case len(data) <= maxReference:
 			return string(data), nil
+		case slices.ContainsFunc(r.Consents, unticked):
+			i := slices.IndexFunc(r.Consents, unticked)
+			r.Consents = slices.Delete(slices.Clone(r.Consents), i, i+1)
 		case len(r.Answers) != 0:
 			r.Answers, r.Omitted = r.Answers[:len(r.Answers)-1], true
 		case r.First != "" || r.Last != "" || r.Phone != "":
@@ -246,6 +254,8 @@ func (r record) reference() (string, error) {
 		}
 	}
 }
+
+func unticked(c consent) bool { return !c.Ticked }
 
 func parseReference(id string) (record, bool) {
 	var r record
@@ -319,13 +329,18 @@ func (r record) events(title string, fields []field, submission *v1.ConsentSubmi
 	return []*v1.EventSourceResult{identify, track}, nil
 }
 
-// submission is the person's answers to the questions of the form that take a yes or a no. A question
-// reworded since it was answered is left out: what the person saw is no longer known.
+// submission is the person's answers to the questions of the form that take a yes or a no, as the
+// form asks them. The caller has made sure that the form is the one they answered. A title or label
+// other than the webhook's, as a translation would give, is left out.
 func (r record) submission(form definition) *v1.ConsentSubmission {
+	asked := map[string]string{}
+	for _, f := range flatten(form.Fields) {
+		asked[f.ID] = wording(f.Type, f.Title, f.label())
+	}
 	out := &v1.ConsentSubmission{FormId: r.Form, FormName: cmp.Or(strings.TrimSpace(form.Title), r.Form)}
 	for _, question := range consentQuestions(form.Fields) {
 		index := slices.IndexFunc(r.Consents, func(c consent) bool { return c.Field == question.GetId() })
-		if index < 0 || r.Consents[index].Wording != digest(question.GetWording()) {
+		if index < 0 || r.Consents[index].Wording != digest(asked[question.GetId()]) {
 			continue
 		}
 		out.Answers = append(out.Answers, &v1.ConsentAnswer{
