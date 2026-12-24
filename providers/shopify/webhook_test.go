@@ -48,18 +48,13 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				},
 			}
 			response, err := executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetBusinessEvents().GetOperations()) != 1 {
-				t.Fatalf("expected verified normalized order, outcome=%v error=%v", response.GetOutcome(), err)
+			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetBusinessEvents().GetNotificationReferences()) != 1 {
+				t.Fatalf("expected a verified order reference, outcome=%v error=%v", response.GetOutcome(), err)
 			}
-			if response.GetBusinessEvents().GetDeliveryId() == "" {
-				t.Fatal("missing delivery ID")
-			}
-			order := response.GetBusinessEvents().GetOperations()[0].GetOrder()
-			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-16T15:00:00Z" || order.GetUpdatedAt() != "2026-12-16T15:05:00Z" ||
-				order.GetLines()[0].GetQuantity() != "2" ||
-				order.GetTotal() != "7.5" || order.GetCurrency() != "USD" || order.GetEmail() != "buyer@example.com" ||
-				len(order.GetLines()) != 1 || order.GetLines()[0].GetProductId() != "gid://shopify/Product/23" {
-				t.Fatal("unexpected order")
+			reference := response.GetBusinessEvents().GetNotificationReferences()[0]
+			if reference.GetKind() != "order" || reference.GetId() != "gid://shopify/Order/42" || reference.GetDeliveryId() == "" ||
+				reference.GetPerson() != nil || len(reference.GetFacts()) != 0 || len(response.GetBusinessEvents().GetOperations()) != 0 {
+				t.Fatalf("reference = %v", reference)
 			}
 			req.Headers[1].Values[0] = []byte("other.myshopify.com")
 			response, err = executor.VerifyCallback(t.Context(), req)
@@ -169,7 +164,7 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 					t.Fatalf("writes = %v", writes)
 				}
 				for _, kept := range stored[1:] {
-					for _, field := range []string{"updated_at", "cancelled_at", "refunds"} {
+					for _, field := range []string{"updated_at", "cancelled_at", "financial_status", "refunds"} {
 						if !slices.Contains(kept.IncludeFields, field) {
 							t.Errorf("%s lacks %s", kept.Topic, field)
 						}
@@ -188,7 +183,7 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 // The request a caller's tests build is one the adapter takes for a paid order.
 func TestShopifyPaidOrderFixture(t *testing.T) {
 	const secret, url = "fixture-callback-secret", "https://app.example.com/hooks/commerce/fixture-key"
-	fixture := integrationstest.ShopifyPaidOrder(t.Context(), url, secret, "fixture.myshopify.com", "42", "7.50", "2026-12-16T10:00:00Z", "buyer@example.com")
+	fixture := integrationstest.ShopifyPaidOrder(t.Context(), url, secret, "fixture.myshopify.com", "42", "2026-12-16T10:00:00Z")
 	body, err := io.ReadAll(fixture.Body)
 	if err != nil {
 		t.Fatal(err)
