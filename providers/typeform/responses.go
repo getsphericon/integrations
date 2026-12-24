@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -27,8 +28,6 @@ const (
 	maxEmail   = 254
 	maxName    = 64
 	maxPhone   = 32
-	// maxReference is what the contract keeps of a Notification reference's id.
-	maxReference = 512
 )
 
 var responseToken = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -109,7 +108,7 @@ type response struct {
 type consent struct {
 	Field  string `json:"f"`
 	Ticked bool   `json:"t"`
-	// Wording is the digest of what the person was asked: the text itself does not fit in a reference.
+	// Wording is the digest of what the person was asked, matched against what the form asks now.
 	Wording string `json:"h"`
 }
 
@@ -118,10 +117,11 @@ type entry struct {
 	Value any    `json:"v"`
 }
 
-// record is what is kept of a response: all of an event but the titles of the form.
+// record is what is kept of a response: all of an event but the titles of the form. It is the facts of
+// a Notification reference, whose id is the token.
 type record struct {
 	Form     string    `json:"f"`
-	Token    string    `json:"r"`
+	Token    string    `json:"-"`
 	At       int64     `json:"a"`
 	Landed   int64     `json:"s,omitempty"`
 	Email    string    `json:"e"`
@@ -164,10 +164,11 @@ func ofType(kind string) (func(field) bool, func(answer) bool) {
 	return func(f field) bool { return f.Type == kind }, func(a answer) bool { return a.Field.Type == kind }
 }
 
-// read takes from a response what is kept of it. A reason says why no one person can be named. The
-// person is whoever the form's one email question names: with several, one may ask for someone else,
-// and a hidden field can be set by anyone who has the link.
-func (r response) read(fields []field) (record, string) {
+// read takes from a response what is kept of it. A reason says why no event can be made of it, and
+// skipped is that reason as an import reports it. The person is whoever the form's one email question
+// names: with several, one may ask for someone else, and a hidden field can be set by anyone who has
+// the link.
+func (r response) read(fields []field) (kept record, reason string, skipped v1.SkippedRecordReason) {
 	fields = flatten(fields)
 	answers := map[string]answer{}
 	for _, a := range r.Answers {
@@ -175,16 +176,16 @@ func (r response) read(fields []field) (record, string) {
 	}
 	at, err := time.Parse(time.RFC3339, r.Submitted)
 	if err != nil {
-		return record{}, "the response has no submission time"
+		return record{}, "the response has no submission time", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
 	}
 	inForm, answered := ofType("email")
 	id, questions := only(fields, r.Answers, inForm, answered)
 	if questions > 1 {
-		return record{}, "the form has several email questions"
+		return record{}, "the form has several email questions", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE
 	}
 	email := strings.TrimSpace(answers[id].Email)
 	if id == "" || !strings.Contains(email, "@") || len(email) > maxEmail {
-		return record{}, "the response has no email address"
+		return record{}, "the response has no email address", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
 	}
 	out := record{Form: r.Form, Token: r.Token, At: at.Unix(), Email: email}
 	if landed, err := time.Parse(time.RFC3339, r.Landed); err == nil {
@@ -226,40 +227,39 @@ func (r response) read(fields []field) (record, string) {
 			out.Consents = append(out.Consents, consent{Field: a.Field.ID, Ticked: ticked, Wording: digest(text)})
 		}
 	}
-	return out, ""
+	return out, "", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED
 }
 
-// reference writes the record within the bound of a Notification reference's id. What does not fit
-// is left out, a ticked consent question last of all, and no consent is made up for one left out.
-func (r record) reference() (string, error) {
+// reference keeps the record until the form is read. What does not fit in the facts is left out: the
+// answers kept as properties first, then questions left unticked. A ticked one never is.
+func (r record) reference() (*v1.NotificationReference, error) {
 	for {
-		data, err := json.Marshal(r)
+		facts, err := json.Marshal(r)
 		if err != nil {
-			return "", errResponse
+			return nil, errResponse
 		}
 		switch {
-		case len(data) <= maxReference:
-			return string(data), nil
+		case len(facts) <= integrations.MaxNotificationFactsBytes:
+			return &v1.NotificationReference{
+				Kind: responseKind, Id: r.Token, DeliveryId: r.messageID(), Facts: facts,
+				Person: &v1.NotificationPerson{Email: r.Email, Phone: r.Phone},
+			}, nil
+		case len(r.Answers) != 0:
+			r.Answers, r.Omitted = r.Answers[:len(r.Answers)-1], true
 		case slices.ContainsFunc(r.Consents, unticked):
 			i := slices.IndexFunc(r.Consents, unticked)
 			r.Consents = slices.Delete(slices.Clone(r.Consents), i, i+1)
-		case len(r.Answers) != 0:
-			r.Answers, r.Omitted = r.Answers[:len(r.Answers)-1], true
-		case r.First != "" || r.Last != "" || r.Phone != "":
-			r.First, r.Last, r.Phone = "", "", ""
-		case len(r.Consents) != 0:
-			r.Consents = r.Consents[:len(r.Consents)-1]
 		default:
-			return "", errResponse
+			return nil, errResponse
 		}
 	}
 }
 
 func unticked(c consent) bool { return !c.Ticked }
 
-func parseReference(id string) (record, bool) {
-	var r record
-	decoder := json.NewDecoder(bytes.NewReader([]byte(id)))
+func parseReference(ref *v1.NotificationReference) (record, bool) {
+	r := record{Token: ref.GetId()}
+	decoder := json.NewDecoder(bytes.NewReader(ref.GetFacts()))
 	decoder.UseNumber()
 	ok := decoder.Decode(&r) == nil && formID.MatchString(r.Form) && responseToken.MatchString(r.Token) && r.Email != ""
 	return r, ok

@@ -22,7 +22,7 @@ type position struct {
 }
 
 // ReadImportPage reads the completed responses of the named forms, one form after another and newest
-// first. A past response carries no consent.
+// first. A past response carries no consent. One no event can be made of is named as skipped.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	refuse := func(issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
@@ -69,8 +69,14 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			return nil, errResponse
 		}
 		item.Form = at.Form
-		kept, reason := item.read(form.Fields)
-		if reason != "" || (!end.IsZero() && !time.Unix(kept.At, 0).Before(end)) {
+		if submitted, err := time.Parse(time.RFC3339, item.Submitted); err == nil && !end.IsZero() && !submitted.Before(end) {
+			continue
+		}
+		kept, _, skipped := item.read(form.Fields)
+		if skipped != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED {
+			reply.Operations = append(reply.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
+				Skipped: &v1.SkippedRecord{ExternalId: item.Token, Reason: skipped},
+			}})
 			continue
 		}
 		track, err := kept.track(strings.TrimSpace(form.Title), form.Fields, nil)
