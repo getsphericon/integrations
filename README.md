@@ -397,6 +397,25 @@ adapter reports Ticket Opened for a new ticket and Ticket Closed for one that be
 without having been solved. `ResolveNotification` reads the requester, and ignores one who is not an
 end user. Neither the subject nor any text of a ticket is kept.
 
+## Intercom
+
+The account is the access token of the workspace's own Intercom app (`accessToken`) and its `region`
+(`us`, `eu` or `au`). The app needs to read users and companies, conversations and tickets.
+`CheckConnection` returns the workspace's id as `account_id`.
+
+The `contacts` stream reads the users and leads with an email address or a phone number through the
+contact search, with the role as `custom.role`. One who unsubscribed from emails or marked one as spam
+is unsubscribed; no one is subscribed. The search of a period is two days wider than the period on each
+side, since Intercom documents its date filters both as exact and as cut to the day, and the answer is
+cut to the period again, reaching ten minutes further back.
+
+The Member subscribes the app to `conversation.user.created`, `conversation.admin.closed`,
+`ticket.created` and `ticket.closed`, and saves the app's client secret as the `clientSecret` reception
+setting. These report Ticket Opened and Ticket Closed, with `object` telling a conversation from a
+ticket. A conversation with several contacts and a ticket that is not a customer's are not reported.
+Intercom signs no time, so a repeated delivery is told by the notification's id. A HEAD request, with
+which Intercom checks an address, is answered without a signature.
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where
@@ -491,6 +510,7 @@ Sources for the bundled marks:
 - [hubspot](https://avatars.githubusercontent.com/u/326419?v=4&s=192)
 - [pipedrive](https://avatars.githubusercontent.com/u/191836?v=4&s=192)
 - [zendesk](https://avatars.githubusercontent.com/u/11525?v=4&s=192)
+- [intercom](https://avatars.githubusercontent.com/u/6585?v=4&s=192)
 - [salesforce](https://avatars.githubusercontent.com/u/453694?v=4&s=192)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - whatsapp: a generated green mark, not Meta's logo

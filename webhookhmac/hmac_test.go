@@ -96,6 +96,22 @@ func TestIDTimestampedSignatureList(t *testing.T) {
 	}
 }
 
+func TestSHA1BodySignature(t *testing.T) {
+	// RFC 2202 test case 2.
+	scheme := webhookhmac.Scheme{Hash: webhookhmac.SHA1, SignatureHeader: "X-Hub-Signature", Prefix: "sha1="}
+	req := &v1.VerifyCallbackRequest{
+		Body:    []byte("what do ya want for nothing?"),
+		Headers: []*v1.CallbackHeader{{Name: "X-Hub-Signature", Values: [][]byte{[]byte("sha1=effcdf6ae5eb2fa2d27416d5f184df9c259a7c79")}}},
+	}
+	if !scheme.Verify(req, "Jefe", time.Time{}) {
+		t.Fatal("known signature was refused")
+	}
+	req.Body = append(req.Body, ' ')
+	if scheme.Verify(req, "Jefe", time.Time{}) {
+		t.Fatal("altered body was accepted")
+	}
+}
+
 func TestRFC3339TimestampedSignature(t *testing.T) {
 	scheme := webhookhmac.Scheme{
 		Input: webhookhmac.RFC3339AndBody, Encoding: webhookhmac.Base64, SignatureHeader: "X-Signature",
