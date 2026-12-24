@@ -308,16 +308,17 @@ func TestWhichNotificationsAreReported(t *testing.T) {
 		body    string
 		outcome v1.CallbackOutcome
 		kind    string
+		id      string
 	}{
-		"a conversation opened": {note("conversation.user.created", talk), verified, "opened"},
-		"a conversation closed": {note("conversation.admin.closed", talk), verified, "closed"},
-		"a ticket opened":       {note("ticket.created", ticket), verified, "opened"},
-		"a ticket closed":       {note("ticket.closed", `{"type":"notification_event_data","ticket":`+ticket+`}`), verified, "closed"},
-		"a ticket of the team":  {note("ticket.created", strings.Replace(ticket, "Customer", "Back-office", 1)), unsupported, ""},
-		"the test ping":         {`{"type":"notification_event","topic":"ping","data":{"item":{"type":"ping"}}}`, unsupported, ""},
-		"a reply":               {note("conversation.user.replied", talk), unsupported, ""},
-		"not JSON":              {`ping`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED, ""},
-		"no id":                 {`{"topic":"ticket.created","created_at":1,"data":{"item":` + ticket + `}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED, ""},
+		"a conversation opened": {note("conversation.user.created", talk), verified, "opened", "147"},
+		"a conversation closed": {note("conversation.admin.closed", talk), verified, "closed", "147"},
+		"a ticket opened":       {note("ticket.created", ticket), verified, "opened", "200"},
+		"a ticket closed":       {note("ticket.closed", `{"type":"notification_event_data","ticket":`+ticket+`}`), verified, "closed", "200"},
+		"a ticket of the team":  {note("ticket.created", strings.Replace(ticket, "Customer", "Back-office", 1)), unsupported, "", ""},
+		"the test ping":         {`{"type":"notification_event","topic":"ping","data":{"item":{"type":"ping"}}}`, unsupported, "", ""},
+		"a reply":               {note("conversation.user.replied", talk), unsupported, "", ""},
+		"not JSON":              {`ping`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED, "", ""},
+		"no id":                 {`{"topic":"ticket.created","created_at":1,"data":{"item":` + ticket + `}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *workspace { return &workspace{} }, func(t *testing.T, executor integrations.Executor, _ *workspace) {
@@ -329,7 +330,8 @@ func TestWhichNotificationsAreReported(t *testing.T) {
 				if test.kind == "" {
 					return
 				}
-				if reference := references[0]; reference.GetKind() != test.kind || reference.GetDeliveryId() != "notif_78c122d0" || strings.Contains(reference.GetId(), "private") {
+				if reference := references[0]; reference.GetKind() != test.kind || reference.GetDeliveryId() != "notif_78c122d0" || reference.GetId() != test.id ||
+					strings.Contains(string(reference.GetFacts()), "private") || reference.GetPerson() != nil {
 					t.Errorf("reference = %v", reference)
 				}
 				retry := deliver(t, executor, strings.Replace(test.body, `"delivery_attempts":1`, `"delivery_attempts":2`, 1))
