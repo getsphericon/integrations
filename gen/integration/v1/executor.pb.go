@@ -302,19 +302,25 @@ const (
 	Category_CATEGORY_COMMERCE    Category = 5
 	Category_CATEGORY_CRM         Category = 6
 	Category_CATEGORY_ADVERTISING Category = 7
+	Category_CATEGORY_PAYMENTS    Category = 8
+	Category_CATEGORY_SUPPORT     Category = 9
+	Category_CATEGORY_FORMS       Category = 10
 )
 
 // Enum value maps for Category.
 var (
 	Category_name = map[int32]string{
-		0: "CATEGORY_UNSPECIFIED",
-		1: "CATEGORY_MESSAGING",
-		2: "CATEGORY_SMS",
-		3: "CATEGORY_EMAIL",
-		4: "CATEGORY_CHAT",
-		5: "CATEGORY_COMMERCE",
-		6: "CATEGORY_CRM",
-		7: "CATEGORY_ADVERTISING",
+		0:  "CATEGORY_UNSPECIFIED",
+		1:  "CATEGORY_MESSAGING",
+		2:  "CATEGORY_SMS",
+		3:  "CATEGORY_EMAIL",
+		4:  "CATEGORY_CHAT",
+		5:  "CATEGORY_COMMERCE",
+		6:  "CATEGORY_CRM",
+		7:  "CATEGORY_ADVERTISING",
+		8:  "CATEGORY_PAYMENTS",
+		9:  "CATEGORY_SUPPORT",
+		10: "CATEGORY_FORMS",
 	}
 	Category_value = map[string]int32{
 		"CATEGORY_UNSPECIFIED": 0,
@@ -325,6 +331,9 @@ var (
 		"CATEGORY_COMMERCE":    5,
 		"CATEGORY_CRM":         6,
 		"CATEGORY_ADVERTISING": 7,
+		"CATEGORY_PAYMENTS":    8,
+		"CATEGORY_SUPPORT":     9,
+		"CATEGORY_FORMS":       10,
 	}
 )
 
@@ -9639,7 +9648,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x0fMATURITY_STABLE\x10\x01\x12\x11\n" +
 	"\rMATURITY_BETA\x10\x02\x12\x19\n" +
 	"\x15MATURITY_EXPERIMENTAL\x10\x03\x12\x17\n" +
-	"\x13MATURITY_DEPRECATED\x10\x04*\xb8\x01\n" +
+	"\x13MATURITY_DEPRECATED\x10\x04*\xf9\x01\n" +
 	"\bCategory\x12\x18\n" +
 	"\x14CATEGORY_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12CATEGORY_MESSAGING\x10\x01\x12\x10\n" +
@@ -9648,7 +9657,11 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\rCATEGORY_CHAT\x10\x04\x12\x15\n" +
 	"\x11CATEGORY_COMMERCE\x10\x05\x12\x10\n" +
 	"\fCATEGORY_CRM\x10\x06\x12\x18\n" +
-	"\x14CATEGORY_ADVERTISING\x10\a*\\\n" +
+	"\x14CATEGORY_ADVERTISING\x10\a\x12\x15\n" +
+	"\x11CATEGORY_PAYMENTS\x10\b\x12\x14\n" +
+	"\x10CATEGORY_SUPPORT\x10\t\x12\x12\n" +
+	"\x0eCATEGORY_FORMS\x10\n" +
+	"*\\\n" +
 	"\n" +
 	"HookAction\x12\x1b\n" +
 	"\x17HOOK_ACTION_UNSPECIFIED\x10\x00\x12\x18\n" +
