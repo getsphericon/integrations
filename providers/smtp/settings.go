@@ -15,10 +15,12 @@ var hosts = map[string]struct {
 	SendGridID: {"region", map[string]string{
 		"global": "smtp.sendgrid.net", "eu": "smtp.eu.sendgrid.net",
 	}},
+	// A Provider with one server has no setting to choose it by.
+	ResendID: {"", map[string]string{"": "smtp.resend.com"}},
 }
 
 // fixedUsernames are the logins a Provider gives every account, so nobody is asked for them.
-var fixedUsernames = map[string]string{SendGridID: "apikey"}
+var fixedUsernames = map[string]string{SendGridID: "apikey", ResendID: "resend"}
 
 // Host returns the relay a Connection's settings name, or an empty string when they name none.
 func Host(providerID string, credentials map[string]string) string {
@@ -33,6 +35,8 @@ func (a *Adapter) validPort(port int) bool {
 	switch a.providerID {
 	case MailgunID, SendGridID:
 		return ValidPort(port, false)
+	case ResendID:
+		return ValidPort(port, false) && port != 2525
 	case PostmarkID:
 		return ValidPort(port, false) && port != implicitTLSPort
 	default:
@@ -62,6 +66,11 @@ func (a *Adapter) accountSchema() string {
 			`"accountId":{"type":"string","title":"Account ID","description":"Tells this account apart from others. Find it in SendGrid under Settings, Account Details."},` +
 			`"port":` + listedPorts + `,` +
 			`"password":{"type":"string","title":"API key","description":"An API key with the Mail Send permission, from Settings, API Keys. SendGrid shows it only once.","writeOnly":true}}}`
+	case ResendID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["domain","port","password"],"x-identity":["domain"],"properties":{` +
+			`"domain":{"type":"string","title":"Sending domain","description":"A domain verified in this Resend account, such as mail.example.com. It tells this account apart from others."},` +
+			`"port":{"type":"string","title":"SMTP port","description":"Keep 587. If your network blocks it, try 465.","default":"587","oneOf":[{"const":"587","title":"587 (STARTTLS)"},{"const":"465","title":"465 (TLS from the start)"},{"const":"25","title":"25 (STARTTLS, often blocked)"}]},` +
+			`"password":{"type":"string","title":"API key","description":"A Resend API key that may send, from API Keys. Resend shows it only once.","writeOnly":true}}}`
 	}
 	port := listedPorts
 	if a.anyPort() {
