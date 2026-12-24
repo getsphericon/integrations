@@ -62,7 +62,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		query.Set("start_time", strconv.FormatInt(from.Unix(), 10))
 	}
-	s, issue, err := a.authorize(ctx, req.GetCredentials())
+	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -89,8 +89,13 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		if row.ID <= 0 {
 			return nil, errResponse
 		}
-		if row.Role != endUser || !row.Active || row.Suspended || row.Email == "" && row.Phone == "" ||
-			!until.IsZero() && !row.UpdatedAt.Before(until) {
+		if row.Role != endUser || !row.Active || row.Suspended || !until.IsZero() && !row.UpdatedAt.Before(until) {
+			continue
+		}
+		if row.Email == "" && row.Phone == "" {
+			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{
+				ExternalId: strconv.FormatInt(row.ID, 10), Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID,
+			}}})
 			continue
 		}
 		first, last := row.names()
