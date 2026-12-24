@@ -3,7 +3,6 @@ package woocommerce
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/orderfact"
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
@@ -22,8 +22,9 @@ const (
 	webhooksPerPage = 100
 )
 
-// WooCommerce has no topic for a paid order. These two together see every order that becomes paid:
-// one can be created already paid, and one can be paid later.
+// WooCommerce has no topic for a paid order. These two together see every order that becomes paid,
+// one created already paid or paid later, and every later change of it, a refund or a cancellation
+// included.
 var orderTopics = []string{"order.created", "order.updated"}
 
 var (
@@ -43,8 +44,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if req.GetMethod() == http.MethodPost && ping.Match(req.GetBody()) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
 	}
-	// WooCommerce signs no time. A delivery sent again states the same order, which the caller
-	// keeps once.
+	// WooCommerce signs no time. A delivery sent again states the order as it was then, and the caller
+	// records nothing of it twice.
 	if !signature.Verify(req, req.GetSettings()[webhookSecret], time.Time{}) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
@@ -58,17 +59,25 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if json.Unmarshal(req.GetBody(), &row) != nil || row.ID <= 0 || row.Status == "" {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
-	// Failures in a row turn the webhook off, so an order that is not a paid fact is not one.
-	order, _ := row.normalized()
+	// Failures in a row turn the webhook off, so an order that is not a paid fact, or one the contract
+	// cannot hold, is not one. The import names the latter.
+	if !row.wasPaid() {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
+	}
+	order, _, _ := row.normalized()
 	if order == nil {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
+	}
+	// WooCommerce gives every delivery a new id, so what it carries identifies it.
+	deliveryID, err := orderfact.DeliveryID(order)
+	if err != nil {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 	}
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
 			Operations: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Order{Order: order}}},
-			// WooCommerce gives every delivery a new id, so the order and its payment identify it.
-			DeliveryId: fmt.Sprintf("order:%d:%s", row.ID, row.DatePaidGMT),
+			DeliveryId: deliveryID,
 		}},
 	}, nil
 }

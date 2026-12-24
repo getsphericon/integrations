@@ -1,5 +1,5 @@
 // Package woocommerce imports the customers and orders of a WooCommerce store and receives its paid
-// orders.
+// orders, with their later refunds and cancellations.
 package woocommerce
 
 import (

@@ -18,6 +18,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/woocommerce"
+	"google.golang.org/protobuf/proto"
 )
 
 // sampleOrder is the order the REST API's documentation retrieves.
@@ -391,7 +392,7 @@ func TestPastOrders(t *testing.T) {
 	rows := "[" + strings.Join([]string{
 		sampleOrder,
 		order(func(o map[string]any) { o["id"] = 728; o["date_paid_gmt"] = nil }),
-		order(func(o map[string]any) { o["id"] = 729; o["status"] = "refunded" }),
+		order(func(o map[string]any) { o["id"] = 729; o["status"] = "trash" }),
 		order(func(o map[string]any) { o["id"] = 730; o["date_paid_gmt"] = "2026-12-02T00:00:00" }),
 	}, ",") + "]"
 	each(t, fixed(reply{body: rows}), func(t *testing.T, executor integrations.Executor, s *shop) {
@@ -450,10 +451,10 @@ func TestAPaidOrderDelivery(t *testing.T) {
 	each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, _ *shop) {
 		first := deliver(t, executor, secret, "order.created", sampleOrder).GetBusinessEvents()
 		assertSample(t, first.GetOperations()[0].GetOrder())
-		later := deliver(t, executor, secret, "order.updated", order(set("status", "completed"))).GetBusinessEvents()
-		if first.GetDeliveryId() == "" || later.GetDeliveryId() != first.GetDeliveryId() ||
-			later.GetOperations()[0].GetOrder().String() != first.GetOperations()[0].GetOrder().String() {
-			t.Errorf("a later change is another fact: %v, %v", first, later)
+		again := deliver(t, executor, secret, "order.updated", order(set("status", "completed"))).GetBusinessEvents()
+		if first.GetDeliveryId() == "" || again.GetDeliveryId() != first.GetDeliveryId() ||
+			again.GetOperations()[0].GetOrder().String() != first.GetOperations()[0].GetOrder().String() {
+			t.Errorf("the same snapshot is another delivery: %v, %v", first, again)
 		}
 		collected := order(func(o map[string]any) { o["payment_method"] = "cod"; o["status"] = "completed" })
 		assertSample(t, deliver(t, executor, secret, "order.updated", collected).GetBusinessEvents().GetOperations()[0].GetOrder())
@@ -464,7 +465,7 @@ func TestAPaidOrderDelivery(t *testing.T) {
 			"forged":         {"another-secret-value", "order.created", sampleOrder, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 			"ping":           {"another-secret-value", "", "webhook_id=12", v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"unpaid":         {secret, "order.created", order(set("date_paid_gmt", nil)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-			"cancelled":      {secret, "order.updated", order(set("status", "cancelled")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"trashed":        {secret, "order.updated", order(set("status", "trash")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"cash to come":   {secret, "order.created", order(set("payment_method", "cod")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"another topic":  {secret, "product.updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"not JSON":       {secret, "order.created", `{`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
@@ -473,6 +474,133 @@ func TestAPaidOrderDelivery(t *testing.T) {
 		} {
 			if got := deliver(t, executor, test.key, test.topic, test.body); got.GetOutcome() != test.want || got.GetBusinessEvents() != nil {
 				t.Errorf("%s = %v", name, got)
+			}
+		}
+	})
+}
+
+func refunds(values ...map[string]any) func(map[string]any) {
+	return func(o map[string]any) { o["refunds"] = values }
+}
+
+// An order reads the same through a webhook and the import, with its refunds and its cancellation.
+func TestAnOrderAsItStandsNow(t *testing.T) {
+	const changed = "2017-04-01T08:00:00"
+	stand := func(status string, more ...func(map[string]any)) string {
+		return order(func(o map[string]any) {
+			o["status"], o["date_modified_gmt"] = status, changed
+			for _, change := range more {
+				change(o)
+			}
+		})
+	}
+	returned := refunds(
+		map[string]any{"id": 731, "reason": "", "total": "-4.35"},
+		map[string]any{"id": 730, "reason": "", "total": "-10.00"},
+		map[string]any{"id": 732, "reason": "restocked", "total": "-0.00"},
+	)
+	cashLater := func(o map[string]any) { o["payment_method"], o["date_completed_gmt"] = "cod", "2017-03-25T10:00:00" }
+	for name, test := range map[string]struct {
+		body      string
+		cancelled bool
+		refunds   []string
+	}{
+		"partly refunded":        {stand("completed", returned), false, []string{"730 10.00", "731 4.35"}},
+		"refunded":               {stand("refunded", returned), false, []string{"730 10.00", "731 4.35"}},
+		"cancelled":              {stand("cancelled"), true, nil},
+		"failed after payment":   {stand("failed"), true, nil},
+		"cash refunded":          {stand("refunded", returned, cashLater), false, []string{"730 10.00", "731 4.35"}},
+		"cash taken then undone": {stand("processing", cashLater), false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{body: "[" + test.body + "]"}), func(t *testing.T, executor integrations.Executor, s *shop) {
+				page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"})
+				delivery := deliver(t, executor, secret, "order.updated", test.body).GetBusinessEvents()
+				if len(page.GetOperations()) != 1 || len(delivery.GetOperations()) != 1 {
+					t.Fatalf("page = %v, delivery = %v", page, delivery)
+				}
+				got := delivery.GetOperations()[0].GetOrder()
+				if !proto.Equal(got, page.GetOperations()[0].GetEvent().GetOrder()) {
+					t.Errorf("imported %v, delivered %v", page, got)
+				}
+				const at = "2017-04-01T08:00:00Z"
+				if got.GetTotal() != "29.35" || got.GetUpdatedAt() != at || got.GetOccurredAt() != "2017-03-22T19:28:08Z" ||
+					(got.GetCancelledAt() == at) != test.cancelled || (got.GetCancelledAt() == "") == test.cancelled {
+					t.Errorf("order = %v", got)
+				}
+				var listed []string
+				for _, refund := range got.GetRefunds() {
+					listed = append(listed, refund.GetExternalId()+" "+refund.GetTotal())
+					if refund.GetOccurredAt() != at {
+						t.Errorf("refund = %v", refund)
+					}
+				}
+				if !slices.Equal(listed, test.refunds) {
+					t.Errorf("refunds = %v", listed)
+				}
+				if !strings.Contains(s.queries[0], "refunds") || !strings.Contains(s.queries[0], "date_completed_gmt") {
+					t.Errorf("query = %s", s.queries[0])
+				}
+			})
+		})
+	}
+}
+
+// Every change of the snapshot is a delivery of its own, so that a caller that drops repeats keeps it.
+func TestEachSnapshotIsItsOwnDelivery(t *testing.T) {
+	each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+		seen := map[string]bool{}
+		for _, body := range []string{
+			sampleOrder,
+			order(refunds(map[string]any{"id": 730, "total": "-10.00"})),
+			order(refunds(map[string]any{"id": 730, "total": "-10.00"}, map[string]any{"id": 731, "total": "-1.00"})),
+			order(set("status", "cancelled")),
+			order(set("total", "30.00")),
+		} {
+			id := deliver(t, executor, secret, "order.updated", body).GetBusinessEvents().GetDeliveryId()
+			if id == "" || seen[id] {
+				t.Errorf("delivery id %q of %s", id, body)
+			}
+			seen[id] = true
+		}
+	})
+}
+
+func TestAnOrderTheImportCannotReturnIsNamed(t *testing.T) {
+	const (
+		invalid         = v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
+		unrepresentable = v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE
+	)
+	tests := []struct {
+		body string
+		want v1.SkippedRecordReason
+	}{
+		{order(set("currency", "POINTS")), unrepresentable},
+		{order(set("currency", "")), invalid},
+		{order(set("total", "-1.00")), unrepresentable},
+		{order(set("total", "")), invalid},
+		{order(set("date_modified_gmt", nil)), invalid},
+		{order(set("date_paid_gmt", "yesterday")), invalid},
+		{order(set("line_items", []any{map[string]any{"quantity": 1}})), invalid},
+		{order(refunds(map[string]any{"id": 730})), invalid},
+	}
+	// An unpaid order is not the stream's, however broken.
+	rows := []string{order(func(o map[string]any) { o["date_paid_gmt"], o["currency"] = nil, "POINTS" })}
+	for i, test := range tests {
+		var value map[string]any
+		_ = json.Unmarshal([]byte(test.body), &value)
+		value["id"] = i + 1
+		body, _ := json.Marshal(value)
+		rows = append(rows, string(body))
+	}
+	each(t, fixed(reply{body: "[" + strings.Join(rows[1:], ",") + "," + rows[0] + "]"}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+		page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"})
+		if len(page.GetOperations()) != len(tests) {
+			t.Fatalf("page = %v", page)
+		}
+		for i, operation := range page.GetOperations() {
+			if got := operation.GetSkipped(); got.GetExternalId() != strconv.Itoa(i+1) || got.GetReason() != tests[i].want {
+				t.Errorf("row %d = %v", i+1, operation)
 			}
 		}
 	})
