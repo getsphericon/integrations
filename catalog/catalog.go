@@ -62,6 +62,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.New(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewMailgun(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewPostmark(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewResend(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSendGrid(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),

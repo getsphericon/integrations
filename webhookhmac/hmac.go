@@ -31,6 +31,9 @@ const (
 	TimestampAndBody
 	// MethodQueryAndBody signs the method, a newline, the raw query, a newline and the raw body.
 	MethodQueryAndBody
+	// IDTimestampAndBody signs the message id header, a dot, the Unix seconds header, a dot and the
+	// raw body, as Svix does.
+	IDTimestampAndBody
 )
 
 // Scheme describes an HMAC-SHA256 signature and the headers a provider sends.
@@ -41,14 +44,21 @@ type Scheme struct {
 	Input           Input
 	TimestampHeader string
 	Tolerance       time.Duration
+	IDHeader        string
+	// List reads the signature header as signatures separated by spaces, one of which must match.
+	List bool
 }
 
 // RequestHeaders names the headers the caller must pass through unchanged.
 func (s Scheme) RequestHeaders() []string {
-	if s.Input == TimestampAndBody {
+	switch s.Input {
+	case TimestampAndBody:
 		return []string{s.SignatureHeader, s.TimestampHeader}
+	case IDTimestampAndBody:
+		return []string{s.SignatureHeader, s.IDHeader, s.TimestampHeader}
+	default:
+		return []string{s.SignatureHeader}
 	}
-	return []string{s.SignatureHeader}
 }
 
 // Verify reports whether the request carries the expected signature. Timestamped
@@ -58,28 +68,18 @@ func (s Scheme) Verify(req *v1.VerifyCallbackRequest, secret string, now time.Ti
 	if secret == "" {
 		return false
 	}
-	encoded, ok := strings.CutPrefix(string(singleHeader(req, s.SignatureHeader)), s.Prefix)
-	if !ok {
-		return false
-	}
-	var digest []byte
-	var err error
-	switch s.Encoding {
-	case Hex:
-		digest, err = hex.DecodeString(encoded)
-	case Base64:
-		digest, err = base64.StdEncoding.Strict().DecodeString(encoded)
-	default:
-		return false
-	}
-	if err != nil || len(digest) != sha256.Size {
-		return false
-	}
-
 	mac := hmac.New(sha256.New, []byte(secret))
 	switch s.Input {
 	case Body:
-	case TimestampAndBody:
+	case TimestampAndBody, IDTimestampAndBody:
+		if s.Input == IDTimestampAndBody {
+			id := singleHeader(req, s.IDHeader)
+			if len(id) == 0 {
+				return false
+			}
+			_, _ = mac.Write(id)
+			_, _ = mac.Write([]byte("."))
+		}
 		timestamp := singleHeader(req, s.TimestampHeader)
 		seconds, err := strconv.ParseInt(string(timestamp), 10, 64)
 		at := time.Unix(seconds, 0)
@@ -99,7 +99,35 @@ func (s Scheme) Verify(req *v1.VerifyCallbackRequest, secret string, now time.Ti
 		return false
 	}
 	_, _ = mac.Write(req.GetBody())
-	return hmac.Equal(digest, mac.Sum(nil))
+	return s.matches(string(singleHeader(req, s.SignatureHeader)), mac.Sum(nil))
+}
+
+// matches reports whether the signature header carries the digest.
+func (s Scheme) matches(header string, sum []byte) bool {
+	signatures := []string{header}
+	if s.List {
+		signatures = strings.Fields(header)
+	}
+	for _, signature := range signatures {
+		encoded, ok := strings.CutPrefix(signature, s.Prefix)
+		if !ok {
+			continue
+		}
+		var digest []byte
+		var err error
+		switch s.Encoding {
+		case Hex:
+			digest, err = hex.DecodeString(encoded)
+		case Base64:
+			digest, err = base64.StdEncoding.Strict().DecodeString(encoded)
+		default:
+			return false
+		}
+		if err == nil && hmac.Equal(digest, sum) {
+			return true
+		}
+	}
+	return false
 }
 
 func singleHeader(req *v1.VerifyCallbackRequest, name string) []byte {

@@ -20,6 +20,8 @@ func TestRelayHost(t *testing.T) {
 		"sendgrid global":          {NewSendGrid(Connection{}, false), map[string]string{"region": "global", "port": "2525"}, "smtp.sendgrid.net"},
 		"sendgrid eu":              {NewSendGrid(Connection{}, false), map[string]string{"region": "eu", "port": "465"}, "smtp.eu.sendgrid.net"},
 		"sendgrid unknown region":  {NewSendGrid(Connection{}, false), map[string]string{"region": "us", "port": "587"}, ""},
+		"resend":                   {NewResend(Connection{}, false), map[string]string{"port": "465"}, "smtp.resend.com"},
+		"resend has no 2525":       {NewResend(Connection{}, false), map[string]string{"port": "2525"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			relay, ok := tc.adapter.relay(tc.adapter.providerID, 1, tc.credentials)
@@ -37,6 +39,7 @@ func TestRelayHost(t *testing.T) {
 func TestRelayUsername(t *testing.T) {
 	for adapter, want := range map[*Adapter]string{
 		NewSendGrid(Connection{}, false): "apikey",
+		NewResend(Connection{}, false):   "resend",
 	} {
 		relay, ok := adapter.relay(adapter.providerID, 1, map[string]string{
 			"region": "global", "port": "587", "username": "login@smtp-brevo.com", "password": "key",

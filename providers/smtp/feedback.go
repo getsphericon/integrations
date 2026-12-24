@@ -25,10 +25,14 @@ var postmarkLogo string
 //go:embed sendgrid.png
 var sendgridLogo string
 
+//go:embed resend.png
+var resendLogo string
+
 const (
 	MailgunID  = "mailgun"
 	PostmarkID = "postmark"
 	SendGridID = "sendgrid"
+	ResendID   = "resend"
 )
 
 func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
@@ -41,6 +45,10 @@ func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
 
 func NewSendGrid(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: SendGridID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewResend(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: ResendID, connection: conn, allowPrivate: allowPrivate}
 }
 
 // feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
@@ -85,6 +93,19 @@ var feedbackProviders = map[string]struct {
 			{Title: "Report deliveries", Body: "Under Settings, Mail Settings, Event Webhooks, create a webhook with the callback URL and select Delivered, Deferred, Dropped, Bounced and Spam Reports. Under Security features turn on the signed Event Webhook, save, open the webhook again and copy the verification key."},
 		},
 	},
+	ResendID: {
+		logo:         resendLogo,
+		maturity:     v1.Maturity_MATURITY_BETA,
+		signing:      "hmac-sha256",
+		name:         "Resend",
+		instructions: "Send email through Resend SMTP. Its signed webhooks report deliveries, bounces, delays, drops and complaints.",
+		schema:       `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingSecret"],"properties":{"signingSecret":{"type":"string","title":"Webhook signing secret","description":"The secret of the webhook in Resend. It starts with whsec_.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Create an API key", Body: "In Resend, verify your sending domain, then open API Keys and create a key that may send. It is the SMTP password. The username is the same for every account, so it is not asked."},
+			{Title: "Keep Resend's tracking off", Body: "On the domain's page leave open and click tracking disabled, which is Resend's default. Opens and clicks are tracked for you."},
+			{Title: "Report deliveries", Body: "Under Webhooks, add a webhook with the callback URL and select email.delivered, email.bounced, email.delivery_delayed, email.complained, email.suppressed and email.failed. Copy its signing secret."},
+		},
+	},
 	PostmarkID: {
 		logo:    postmarkLogo,
 		signing: "basic-auth",
@@ -111,6 +132,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return verifyPostmark(req), nil
 	case SendGridID:
 		return verifySendGrid(req), nil
+	case ResendID:
+		return verifyResend(req), nil
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -210,6 +233,8 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 		return verifyMailgun(req), nil
 	case SendGridID:
 		return verifySendGrid(req), nil
+	case ResendID:
+		return verifyResend(req), nil
 	case "sns", "eventPublishing":
 		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
 		delegated.ProviderId = ses.ID
@@ -227,5 +252,6 @@ func relayAdapters() []*v1.InboundAdapter {
 		feedbackAdapter(PostmarkID),
 		feedbackAdapter(MailgunID),
 		feedbackAdapter(SendGridID),
+		feedbackAdapter(ResendID),
 	}
 }

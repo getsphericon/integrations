@@ -1,6 +1,7 @@
 package webhookhmac_test
 
 import (
+	"encoding/base64"
 	"testing"
 	"time"
 
@@ -60,5 +61,35 @@ func TestTimestampedSignature(t *testing.T) {
 	req.Headers[0].Values[0] = []byte("1700000001")
 	if scheme.Verify(req, "secret", at) {
 		t.Fatal("callback with altered timestamp was accepted")
+	}
+}
+
+// The example of Svix's manual verification guide, with a second signature beside it.
+func TestIDTimestampedSignatureList(t *testing.T) {
+	scheme := webhookhmac.Scheme{
+		Input: webhookhmac.IDTimestampAndBody, Encoding: webhookhmac.Base64, Prefix: "v1,", List: true,
+		SignatureHeader: "svix-signature", IDHeader: "svix-id", TimestampHeader: "svix-timestamp", Tolerance: time.Minute,
+	}
+	key, err := base64.StdEncoding.DecodeString("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := func(name, value string) *v1.CallbackHeader {
+		return &v1.CallbackHeader{Name: name, Values: [][]byte{[]byte(value)}}
+	}
+	req := &v1.VerifyCallbackRequest{
+		Body: []byte(`{"test": 2432232314}`),
+		Headers: []*v1.CallbackHeader{
+			header("svix-id", "msg_p5jXN8AQM9LWM0D4loKWxJek"), header("svix-timestamp", "1614265330"),
+			header("svix-signature", "v1,c2lnbmVkIHdpdGggYW4gb2xkIGtleQ== v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="),
+		},
+	}
+	at := time.Unix(1_614_265_330, 0)
+	if !scheme.Verify(req, string(key), at) {
+		t.Fatal("known signature was refused")
+	}
+	req.Headers[0] = header("svix-id", "msg_other")
+	if scheme.Verify(req, string(key), at) {
+		t.Fatal("another message id was accepted")
 	}
 }
