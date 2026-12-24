@@ -140,6 +140,30 @@ func TestAnOrganizationIsNamedWhenTheTokenSeesSeveral(t *testing.T) {
 	}
 }
 
+func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
+	two := `{"page_count":1,"items":[{"account_id":"01HZ000000000000000000000A"},{"account_id":"01HZ000000000000000000000B"}]}`
+	for _, tc := range []struct {
+		bound, named, account string
+		issue                 v1.CheckIssue
+	}{
+		{"01HZ000000000000000000000B", "", "01HZ000000000000000000000B", 0},
+		{"01HZ000000000000000000000B", "01HZ000000000000000000000A", "01HZ000000000000000000000A", 0},
+		{"01HZ000000000000000000000C", "", "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+	} {
+		each(t, func() *service {
+			return open(map[string]string{"GET /workspaces": two, "GET /forms": `{"items":[]}`})
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: tc.bound,
+				Credentials: map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named},
+			})
+			if err != nil || report.GetAccountId() != tc.account || report.GetIssue() != tc.issue {
+				t.Fatalf("%q, %q: report = %v, %v", tc.bound, tc.named, report, err)
+			}
+		})
+	}
+}
+
 func TestConnectionIsNamedByTheOrganization(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{"GET /workspaces": workspaces, "GET /forms": `{"items":[]}`})
@@ -543,21 +567,43 @@ func TestATickedAnswerOutlastsTheRestInAReference(t *testing.T) {
 	})
 }
 
-func TestAReferenceStaysWithinItsBound(t *testing.T) {
-	fields, answers := consentFields, consentAnswers
-	for i := range 40 {
-		id := "Choice" + strconv.Itoa(i)
-		fields += `,{"id":"` + id + `","title":"Question ` + strconv.Itoa(i) + `","type":"dropdown"}`
-		answers += `,{"type":"choice","choice":{"label":"A rather long choice label"},"field":{"id":"` + id + `","type":"dropdown"}}`
-	}
-	current := strings.Replace(form, `"fields":[`, `"fields":[{"id":"Choice0","title":"Question 0","type":"dropdown"},`, 1)
-	each(t, func() *service { return readable(current) }, func(t *testing.T, executor integrations.Executor, _ *service) {
-		items := resolve(t, executor, reference(t, executor, fields, answers)).GetOperations().GetItems()
-		properties := object(t, items[1].GetTrack().GetPropertiesJson())
-		if len(items[1].GetTrack().GetConsentSubmission().GetAnswers()) != 2 || !strings.Contains(properties, `"answersOmitted":true`) {
-			t.Fatalf("items = %v", items)
+func TestAReferenceNamesTheResponseAndThePerson(t *testing.T) {
+	fields := consentFields + `,{"id":"PhoneField","title":"Phone","type":"phone_number"}`
+	answers := consentAnswers + `,{"type":"phone_number","phone_number":"+44 20 7946 0958","field":{"id":"PhoneField","type":"phone_number"}}`
+	each(t, func() *service { return readable(form) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		ref := reference(t, executor, fields, answers)
+		if ref.GetId() != token || ref.GetPerson().GetEmail() != "laura@example.com" || ref.GetPerson().GetPhone() != "+442079460958" ||
+			ref.GetPerson().GetUserId() != "" {
+			t.Fatalf("reference = %v", ref)
 		}
 	})
+}
+
+// labelled is the given number of picture choice questions, each answered with twenty long labels.
+func labelled(questions int) (fields, answers string) {
+	labels := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("l", 200)+`",`, 20), ",")
+	for i := range questions {
+		id := "Picture" + strconv.Itoa(i)
+		fields += `,{"id":"` + id + `","title":"Picture ` + strconv.Itoa(i) + `","type":"picture_choice"}`
+		answers += `,{"type":"choices","choices":{"labels":[` + labels + `]},"field":{"id":"` + id + `","type":"picture_choice"}}`
+	}
+	return fields, answers
+}
+
+func TestAReferenceStaysWithinItsBound(t *testing.T) {
+	for questions, omitted := range map[int]bool{2: false, 6: true} {
+		fields, answers := labelled(questions)
+		each(t, func() *service { return readable(form) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+			// The long answers come first, so that the consent answers are the ones given up if any are.
+			ref := reference(t, executor, consentFields+fields, emailAnswer+answers+strings.TrimPrefix(consentAnswers, emailAnswer))
+			items := resolve(t, executor, ref).GetOperations().GetItems()
+			properties := object(t, items[1].GetTrack().GetPropertiesJson())
+			if len(items[1].GetTrack().GetConsentSubmission().GetAnswers()) != 3 ||
+				strings.Contains(properties, `"answersOmitted":true`) != omitted {
+				t.Fatalf("%d: items = %v", questions, items)
+			}
+		})
+	}
 }
 
 func TestAFormThatCannotBeReadSettlesOrWaits(t *testing.T) {
@@ -585,12 +631,16 @@ func TestAFormThatCannotBeReadSettlesOrWaits(t *testing.T) {
 	}
 }
 
-func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string) *v1.TopicSubscriptionResponse {
+func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string, earlier ...string) *v1.TopicSubscriptionResponse {
 	t.Helper()
+	var previous []*v1.TopicParameters
+	for _, ids := range earlier {
+		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
+	}
 	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", TopicId: "responses",
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms}, Credentials: credentials,
-		VerificationSettings: map[string]string{"webhookSecret": secret},
+		VerificationSettings: map[string]string{"webhookSecret": secret}, PreviousParameters: previous,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -624,7 +674,7 @@ const twoPages = `{"total_items":3,"page_count":1,"items":[
 	{"id":"aaa","title":"A","_links":{"responses":"https://api.typeform.com/forms/aaa/responses"}},
 	{"id":"bbb","title":"B"},{"id":"ccc","title":"C"}]}`
 
-func TestTheNamedFormsAndNoOthersHaveAWebhook(t *testing.T) {
+func TestTheNamedFormsHaveAWebhookAndThoseNoLongerNamedDoNot(t *testing.T) {
 	each(t, func() *service {
 		s := open(map[string]string{"GET /forms": twoPages})
 		s.answers["PUT /forms/aaa/webhooks/"+tag] = `{}`
@@ -634,8 +684,8 @@ func TestTheNamedFormsAndNoOthersHaveAWebhook(t *testing.T) {
 		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
-		// The webhook of ccc is not there to remove, which is success.
-		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE ccc", "PUT aaa"}) {
+		// Nothing was registered before, so no other form of the account is touched.
+		if got := changes(s); !slices.Equal(got, []string{"PUT aaa"}) {
 			t.Fatalf("changes = %v", got)
 		}
 		want := `{"enabled":true,"event_types":{"form_response":true},"secret":"` + secret + `","url":"` + address + `","verify_ssl":true}`
@@ -643,11 +693,20 @@ func TestTheNamedFormsAndNoOthersHaveAWebhook(t *testing.T) {
 			t.Errorf("body = %s", got)
 		}
 		s.sent = nil
-		if reply := subscribe(t, executor, false, "aaa, zzz"); reply.GetIssue() != 0 {
+		// The webhook of zzz is not there to remove, which is success.
+		if reply := subscribe(t, executor, true, "aaa", "aaa,bbb", "bbb, zzz"); reply.GetIssue() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
-		if got := changes(s); !slices.Equal(got, []string{"DELETE aaa", "DELETE bbb", "DELETE ccc", "DELETE zzz"}) {
+		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE zzz", "PUT aaa"}) {
 			t.Fatalf("changes = %v", got)
+		}
+		s.sent = nil
+		if reply := subscribe(t, executor, false, "aaa", "aaa,bbb"); reply.GetIssue() != 0 {
+			t.Fatalf("reply = %v", reply)
+		}
+		// Removing reads nothing: the forms are known.
+		if got := changes(s); len(s.sent) != 2 || !slices.Equal(got, []string{"DELETE aaa", "DELETE bbb"}) {
+			t.Fatalf("sent = %v", s.sent)
 		}
 	})
 }
@@ -689,7 +748,7 @@ func TestAThrottledSubscriptionIsTriedAgain(t *testing.T) {
 		s.answers["DELETE /forms/bbb/webhooks/"+tag] = ``
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, true, "aaa", "bbb,ccc"); reply.GetIssue() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
 		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE bbb", "DELETE ccc", "PUT aaa", "PUT aaa"}) {
@@ -702,7 +761,7 @@ func TestEveryPageOfFormsIsRead(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{"GET /forms": `{"page_count":3,"items":[{"id":"bbb"}]}`})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		subscribe(t, executor, false, "")
+		subscribe(t, executor, true, "bbb")
 		// The most recently updated come first, so that a form just edited is among those read in time.
 		const order = "order_by=desc&page=%d&page_size=200&sort_by=last_updated_at"
 		if want := []string{fmt.Sprintf(order, 1), fmt.Sprintf(order, 2), fmt.Sprintf(order, 3)}; !slices.Equal(s.queries[:3], want) {
@@ -787,6 +846,37 @@ func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 		last := read(t, executor, third.GetCheckpoint())
 		if third.GetComplete() || !last.GetComplete() || len(last.GetOperations()) != 0 {
 			t.Fatalf("third = %v, last = %v", third, last)
+		}
+	})
+}
+
+func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
+	const friendly = `{"title":"Plain","fields":[` + emailField + `,{"id":"Friend","type":"email"}]}`
+	lone := func(id, submitted, answers string) string {
+		return `{"token":"` + id + `","submitted_at":"` + submitted + `","answers":[` + answers + `]}`
+	}
+	items := []string{
+		lone("nameless", "2018-01-18T18:17:02Z", ""),
+		lone("undated", "", emailAnswer),
+		// Past the window, so the read is not about it.
+		lone("later", "2018-01-19T00:00:00Z", ""),
+	}
+	each(t, func() *service {
+		return open(map[string]string{
+			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": `{"items":[` + strings.Join(items, ",") + `]}`,
+			"GET /forms/plain": friendly, "GET /forms/plain/responses": `{"items":[` + lone("two", "2018-01-18T18:17:02Z", emailAnswer) + `]}`,
+		})
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		first := read(t, executor, nil)
+		var got []string
+		for _, operation := range append(first.GetOperations(), read(t, executor, first.GetCheckpoint()).GetOperations()...) {
+			got = append(got, operation.GetSkipped().GetExternalId()+" "+operation.GetSkipped().GetReason().String())
+		}
+		want := []string{
+			"nameless SKIPPED_RECORD_REASON_INVALID", "undated SKIPPED_RECORD_REASON_INVALID", "two SKIPPED_RECORD_REASON_UNREPRESENTABLE",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("skipped = %v", got)
 		}
 	})
 }

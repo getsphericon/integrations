@@ -18,7 +18,7 @@ import (
 
 const (
 	responseKind = "response"
-	// removals is how many webhooks are removed at once: an account can have many forms.
+	// removals is how many webhooks are removed at once.
 	removals = 8
 	// subscribeTime is how long throttled requests of a subscription are waited for, within the
 	// caller's time for the whole call.
@@ -58,8 +58,8 @@ func elsewhere(form listedForm, host string) bool {
 	return false
 }
 
-// SetTopicSubscription keeps a webhook to the address on each form the Member names, and none on any
-// other form of the account.
+// SetTopicSubscription keeps a webhook to the address on each form the Member names, and removes it
+// from those an earlier call named and this one does not. An inactive one removes them all.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
@@ -76,21 +76,24 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
 	}
 	until := time.Now().Add(subscribeTime)
-	forms, issue, err := a.forms(ctx, acc, until)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
 	hook := func(id string) string { return "/forms/" + id + "/webhooks/" + webhookTag(req.GetUrl()) }
 	var remove []string
-	for _, form := range forms {
-		switch {
-		case !slices.Contains(named, form.ID):
-			remove = append(remove, form.ID)
-		case req.GetActive() && elsewhere(form, acc.host):
-			return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+	for _, earlier := range req.GetPreviousParameters() {
+		for _, id := range formIDs(earlier.GetValues()[formsParameter]) {
+			if !slices.Contains(named, id) && !slices.Contains(remove, id) {
+				remove = append(remove, id)
+			}
 		}
 	}
 	if req.GetActive() {
+		// Only the list of forms says where each keeps its responses.
+		forms, issue, err := a.forms(ctx, acc, until)
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return &v1.TopicSubscriptionResponse{Issue: issue}, err
+		}
+		if slices.ContainsFunc(forms, func(form listedForm) bool { return slices.Contains(named, form.ID) && elsewhere(form, acc.host) }) {
+			return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		}
 		for _, id := range named {
 			_, issue, err := a.patient(ctx, until, acc, http.MethodPut, hook(id), map[string]any{
 				"url": req.GetUrl(), "secret": secret, "enabled": true, "verify_ssl": true,
@@ -101,12 +104,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			}
 		}
 	} else {
-		// A named form may be missing from the list.
-		for _, id := range named {
-			if !slices.Contains(remove, id) {
-				remove = append(remove, id)
-			}
-		}
+		remove = append(remove, named...)
 	}
 	var (
 		wait    sync.WaitGroup
@@ -115,7 +113,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		failed  error
 		slots   = make(chan struct{}, removals)
 	)
-	// Typeform lists no webhooks of an account, so each other form is asked to remove its own.
 	for _, id := range remove {
 		slots <- struct{}{}
 		if time.Until(until) <= 0 {
@@ -182,7 +179,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if !formID.MatchString(sent.Form) || !responseToken.MatchString(sent.Token) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}
-	kept, reason := sent.read(form.Fields)
+	kept, reason, _ := sent.read(form.Fields)
 	delivery := record{Form: sent.Form, Token: sent.Token}.messageID()
 	if reason != "" {
 		return verified(&v1.BusinessEvents{DeliveryId: delivery, Operations: []*v1.EventSourceResult{
@@ -190,13 +187,11 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		}}), nil
 	}
 	if len(kept.Consents) != 0 {
-		id, err := kept.reference()
+		ref, err := kept.reference()
 		if err != nil {
 			return nil, err
 		}
-		return verified(&v1.BusinessEvents{NotificationReferences: []*v1.NotificationReference{
-			{Kind: responseKind, Id: id, DeliveryId: delivery},
-		}}), nil
+		return verified(&v1.BusinessEvents{NotificationReferences: []*v1.NotificationReference{ref}}), nil
 	}
 	events, err := kept.events(strings.TrimSpace(form.Title), form.Fields, nil)
 	if err != nil {
@@ -224,7 +219,7 @@ func (a *Adapter) unchanged(ctx context.Context, acc account, kept record) (bool
 // required and what they are called. A form updated since records no consent. The response itself is not read: Typeform gives a new one to the
 // Responses API only after a while.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	kept, ok := parseReference(req.GetReference().GetId())
+	kept, ok := parseReference(req.GetReference())
 	if req.GetReference().GetKind() != responseKind || !ok {
 		return nil, errResponse
 	}

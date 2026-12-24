@@ -249,8 +249,8 @@ func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, v1.
 }
 
 // CheckConnection names the organization that owns the workspaces of the token, which stays the same
-// when the token is replaced. A token that sees several is connected to the one the Member names, so
-// that joining another does not rename the account.
+// when the token is replaced. A token that sees several is connected to the one the Member names, or
+// else stays with the one it is bound to, so that joining another does not rename the account.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
@@ -274,10 +274,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	switch {
 	case len(owners) == 0:
 		return nil, errResponse
-	case owner == "" && len(owners) > 1:
-		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
-	case owner == "":
+	case owner == "" && len(owners) == 1:
 		owner = owners[0]
+	case owner == "" && slices.Contains(owners, req.GetAccountId()):
+		owner = req.GetAccountId()
+	case owner == "":
+		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
 	case !slices.Contains(owners, owner):
 		return refused(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
 	}
