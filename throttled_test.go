@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -75,6 +76,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"domain": "example.my.salesforce.com", "consumerKey": "example-key", "consumerSecret": "example-secret"}}},
 		"ses": {ses.New(throttled), &v1.CheckConnectionRequest{ProviderId: ses.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "AKIAEXAMPLE", "secretAccessKey": "example-secret"}}},
+		"stripe": {stripe.New(throttled), &v1.CheckConnectionRequest{ProviderId: stripe.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"apiKey": "rk_live_example"}}},
 		"telegram": {telegram.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: telegram.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"token": "123456789:" + strings.Repeat("a", 35)}}},
 		"zendesk": {zendesk.New(throttled), &v1.CheckConnectionRequest{ProviderId: zendesk.ID, SettingsVersion: 1,

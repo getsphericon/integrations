@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/smtp"
+	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -85,9 +86,10 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),
 		"mailgun":      smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
 		"postmark":     smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
-		"resend":       smtp.NewResend(smtp.Connection{}, false).Manifest(),
 		"brevo":        smtp.NewBrevo(smtp.Connection{}, false).Manifest(),
+		"resend":       smtp.NewResend(smtp.Connection{}, false).Manifest(),
 		"sendgrid":     smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
+		"stripe":       stripe.New(nil).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
 		"zendesk": zendesk.New(nil).Manifest(),
 	} {
