@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -190,6 +191,35 @@ func verifiedFeedback(notices ...*v1.DeliveryNotice) *v1.VerifyCallbackResponse 
 		out.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: reported}}
 	}
 	return out
+}
+
+// batchFeedback answers a callback of several events, each read by itself, so that one that cannot
+// be read does not hold back the others. The callback is unreadable only when none can be.
+func batchFeedback(events []json.RawMessage, read func(json.RawMessage) (*v1.DeliveryNotice, bool)) *v1.VerifyCallbackResponse {
+	notices := make([]*v1.DeliveryNotice, 0, len(events))
+	for _, event := range events {
+		if notice, ok := read(event); ok {
+			notices = append(notices, notice)
+		}
+	}
+	if len(events) > 0 && len(notices) == 0 {
+		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
+	}
+	return verifiedFeedback(notices...)
+}
+
+// eventName reads which event of a batch one is, before anything else of it is read.
+func eventName(event json.RawMessage) (string, bool) {
+	var named struct {
+		Event string `json:"event"`
+	}
+	err := json.Unmarshal(event, &named)
+	return named.Event, err == nil && named.Event != ""
+}
+
+// addressed reports whether a notice has what its caller cannot do without.
+func addressed(notice *v1.DeliveryNotice) bool {
+	return notice.GetEventId() != "" && strings.Contains(notice.GetDestination(), "@")
 }
 
 // verifyBasicAuth holds a callback to the username and password set on its webhook.
