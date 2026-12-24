@@ -17,6 +17,8 @@ type ReferenceSupportDesk struct {
 	OccurredAt      time.Time
 	ReadAt          time.Time
 	ReadUnavailable func() bool
+	// ReadThrottled limits how often a ticket is read.
+	ReadThrottled func() bool
 }
 
 func (d ReferenceSupportDesk) Manifest() *v1.ProviderManifest {
@@ -83,6 +85,9 @@ func (d ReferenceSupportDesk) ResolveNotification(ctx context.Context, req *v1.R
 	}
 	if ref.GetId() == "outage" || (d.ReadUnavailable != nil && d.ReadUnavailable()) {
 		return nil, errors.New("example support desk unavailable")
+	}
+	if ref.GetId() == "throttled" || (d.ReadThrottled != nil && d.ReadThrottled()) {
+		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
 	}
 	claims, err := json.Marshal(map[string]string{"email": d.PersonEmail})
 	if err != nil {

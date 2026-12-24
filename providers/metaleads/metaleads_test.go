@@ -490,9 +490,8 @@ func TestAWorkEmailNamesThePersonWhenThereIsNoOther(t *testing.T) {
 
 func TestTheTokenIsNotTakenElsewhere(t *testing.T) {
 	each(t, func() *graph { return &graph{redirect: true} }, func(t *testing.T, executor integrations.Executor, g *graph) {
-		if reply, err := resolve(t, executor, "1001"); err == nil {
-			t.Errorf("reply = %v", reply)
-		}
+		reply, err := resolve(t, executor, "1001")
+		retriedFor(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)(t, reply, err)
 		if calls := g.calls(); !slices.Equal(calls, []string{getPage}) {
 			t.Errorf("calls = %v", calls)
 		}
@@ -531,7 +530,7 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 		lead     string
 		check    func(t *testing.T, reply *v1.ResolveNotificationResponse, err error)
 	}{
-		"gone, or not loaded for now": {refusals: map[string]string{getLead: "100"}, check: retried},
+		"gone, or not loaded for now": {refusals: map[string]string{getLead: "100"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)},
 		"withheld": {refusals: map[string]string{getLead: "10"}, check: func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
 			if err != nil || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 				t.Errorf("reply = %v, %v", reply, err)
@@ -547,11 +546,11 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 			}
 			same(t, items[1].GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","answers":{"cake":"Lemon, Plum"}}`)
 		}},
-		"of a form not loaded for now": {refusals: map[string]string{getForm: "100"}, check: retried},
-		"of a form withheld":           {refusals: map[string]string{getForm: "10"}, check: retried},
-		"an expired token":             {refusals: map[string]string{getPage: "190"}, check: retried},
-		"a limit":                      {refusals: map[string]string{getLead: "80005"}, check: retried},
-		"an outage":                    {refusals: map[string]string{getLead: "down"}, check: retried},
+		"of a form not loaded for now": {refusals: map[string]string{getForm: "100"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)},
+		"of a form withheld":           {refusals: map[string]string{getForm: "10"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)},
+		"an expired token":             {refusals: map[string]string{getPage: "190"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)},
+		"a limit":                      {refusals: map[string]string{getLead: "80005"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_THROTTLED)},
+		"an outage":                    {refusals: map[string]string{getLead: "down"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph {
@@ -582,10 +581,13 @@ func skippedAs(reason string) func(*testing.T, *v1.ResolveNotificationResponse, 
 	}
 }
 
-func retried(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-	t.Helper()
-	if err == nil {
-		t.Errorf("a failed read was settled as %v", reply)
+// retriedFor tells that the lead was left to be read again, and why.
+func retriedFor(issue v1.CheckIssue) func(*testing.T, *v1.ResolveNotificationResponse, error) {
+	return func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
+		t.Helper()
+		if err != nil || reply.GetIssue() != issue || reply.GetResult() != nil {
+			t.Errorf("reply = %v, %v", reply, err)
+		}
 	}
 }
 

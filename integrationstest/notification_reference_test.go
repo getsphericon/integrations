@@ -41,7 +41,7 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1,
 				AccountId: "desk-42", Credentials: map[string]string{"apiKey": "desk-key"}, Reference: batch.GetNotificationReferences()[0],
 			}
-			for _, id := range []string{"stored", "current", "missing", "closed", "outage"} {
+			for _, id := range []string{"stored", "current", "missing", "closed", "outage", "throttled"} {
 				read.Reference.Id = id
 				resolution, err := resolver.ResolveNotification(t.Context(), read)
 				switch id {
@@ -52,6 +52,10 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 				case "closed":
 					if err != nil || resolution.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 						t.Fatalf("inaccessible occurrence: %v, %v", resolution, err)
+					}
+				case "throttled":
+					if err != nil || resolution.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || resolution.GetResult() != nil {
+						t.Fatalf("throttled read: %v, %v", resolution, err)
 					}
 				case "outage":
 					if err == nil || resolution != nil {

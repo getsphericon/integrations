@@ -163,7 +163,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, err
 	}
 	if !answer.ok() {
-		return nil, errResponse
+		return unread(answer.issue()), nil
 	}
 	// Meta says of a lead it fails to load for a while the same as of one that is gone, so neither is
 	// settled here: the caller retries, then keeps it as failed.
@@ -174,7 +174,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	case answer.issue() == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	case !answer.ok():
-		return nil, errResponse
+		return unread(answer.issue()), nil
 	}
 	created, err := time.Parse(timeLayout, l.Created)
 	if err != nil {
@@ -188,7 +188,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		}
 		// Without its form a lead would lose the person's consent, and a form is archived, never deleted.
 		if !answer.ok() {
-			return nil, errResponse
+			return unread(answer.issue()), nil
 		}
 	}
 	traits, answers := l.sort(f)
@@ -289,6 +289,10 @@ func (l lead) consent(f form, brand string) *v1.ConsentSubmission {
 
 func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
 	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
+}
+
+func unread(issue v1.CheckIssue) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Issue: issue}
 }
 
 func skipped(reason string) *v1.ResolveNotificationResponse {
