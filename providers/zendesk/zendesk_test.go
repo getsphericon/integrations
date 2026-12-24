@@ -68,17 +68,21 @@ func each(t *testing.T, open func() *desk, run func(t *testing.T, executor integ
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			d := open()
-			registry := integrations.NewRegistry()
-			if err := registry.Register(zendesk.New(&http.Client{Transport: d})); err != nil {
-				t.Fatal(err)
-			}
-			var executor integrations.Executor = registry
-			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry)
-			}
-			run(t, executor, d)
+			run(t, executorOf(t, mode, &http.Client{Transport: d}), d)
 		})
 	}
+}
+
+func executorOf(t *testing.T, mode string, client *http.Client) integrations.Executor {
+	t.Helper()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(zendesk.New(client)); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "grpc" {
+		return integrationstest.Remote(t, registry)
+	}
+	return registry
 }
 
 var credentials = map[string]string{"subdomain": "example", "clientId": "example-client", "clientSecret": "example-secret"}
@@ -172,8 +176,12 @@ func TestEndUsersAreRead(t *testing.T) {
 	each(t, func() *desk { return &desk{answers: map[string]string{export: users}} },
 		func(t *testing.T, executor integrations.Executor, d *desk) {
 			page := read(t, executor, "", nil)
-			if page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 || d.queries[export] != "per_page=500&start_time=0" {
+			if page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 2 || d.queries[export] != "per_page=500&start_time=0" {
 				t.Fatalf("page = %v after %q", page, d.queries[export])
+			}
+			// An end user with no way to reach them is named; staff, deleted and suspended users are not.
+			if skipped := page.GetOperations()[1].GetSkipped(); skipped.GetExternalId() != "12" || skipped.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID {
+				t.Errorf("skipped = %v", skipped)
 			}
 			person := page.GetOperations()[0].GetCustomer()
 			if person.GetExternalId() != "7" || person.GetEmail() != "ada@example.com" || person.GetPhone() != "+442079460958" || person.GetFirstName() != "Ada" ||

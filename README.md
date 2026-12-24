@@ -424,18 +424,22 @@ withdraws nothing. One of Salesforce's own, a formula and one checked by default
 ## Zendesk
 
 The account is the `subdomain` of a Zendesk account and the identifier and secret of a confidential
-OAuth client (`clientId`, `clientSecret`). Each operation takes a token of five minutes with the
-`users:read` scope by the client credentials grant. The token acts as the person who created the
-client, who must be an administrator. `CheckConnection` returns the subdomain as `account_id`, since
+OAuth client (`clientId`, `clientSecret`). Each operation takes a token of five minutes by the client
+credentials grant, with the `users:read` scope to read and with `webhooks:read webhooks:write` to manage
+the webhook. The token acts as the person who created the client, who must be an administrator. `CheckConnection` returns the subdomain as `account_id`, since
 the API names no id of an account.
 
 The `users` stream reads the end users with an email address or a phone number through the
-incremental user export, without agents, deleted and suspended users. The export takes no end of a
-period, so a user changed at or after it is left for the next read.
+incremental user export, without agents, deleted and suspended users. An end user with neither an email
+address nor a phone number is returned as `skipped`. The export takes no end of a period, so a user
+changed at or after it is left for the next read.
 
-Zendesk generates a webhook's signing secret, so the Member creates the webhook of the `Ticket created`
-and `Ticket status changed` events and saves its secret as the `signingSecret` reception setting. The
-adapter reports Ticket Opened for a new ticket and Ticket Closed for one that becomes solved, or closed
+Subscribing to the `tickets` topic creates the webhook of the `Ticket created` and
+`Ticket status changed` events at the address and returns the secret Zendesk signs it with as
+`signingSecret` in `verification_settings`. Each repeat returns the secret again, activates a
+deactivated webhook, creates a missing one and replaces one that does not send both events. A
+subscription that ends removes the webhooks of its address alone. `CheckConnection` marks the topic
+unavailable when the client's allowed scopes leave the webhook ones out. The adapter reports Ticket Opened for a new ticket and Ticket Closed for one that becomes solved, or closed
 without having been solved. `ResolveNotification` reads the requester, and ignores one who is not an
 end user. Neither the subject nor any text of a ticket is kept.
 

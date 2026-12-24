@@ -123,7 +123,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if !known || reference.GetDeliveryId() == "" || json.Unmarshal([]byte(reference.GetId()), &facts) != nil || !objectID.MatchString(facts.Requester) {
 		return nil, errResponse
 	}
-	s, issue, err := a.authorize(ctx, req.GetCredentials())
+	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
 	if err != nil {
 		return nil, err
 	}

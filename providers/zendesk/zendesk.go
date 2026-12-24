@@ -1,4 +1,5 @@
-// Package zendesk imports the end users of a Zendesk account and receives the changes of its tickets.
+// Package zendesk imports the end users of a Zendesk account and receives the changes of its tickets
+// through a webhook it creates.
 package zendesk
 
 import (
@@ -31,8 +32,8 @@ const (
 	clientSecretSetting = "clientSecret"
 	signingSetting      = "signingSecret"
 
-	// scope is all the adapter reads with: end users, listed and one at a time.
-	scope = "users:read"
+	// readScope is all the adapter reads with: end users, listed and one at a time.
+	readScope = "users:read"
 	// tokenSeconds is the shortest life Zendesk gives a token: each operation asks for its own.
 	tokenSeconds    = 300
 	maxResponseSize = 16 << 20
@@ -70,8 +71,9 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
-				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["signingSecret"],"properties":{"signingSecret":{"type":"string","title":"Webhook signing secret","description":"The signing secret of the webhook you create in Zendesk. Open the webhook in Admin Center and reveal the secret.","minLength":1,"maxLength":256,"writeOnly":true}}}`,
+				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"signingSecret":{"type":"string","title":"Webhook signing secret","description":"Turning on the Tickets subscription creates the webhook in Zendesk and saves its secret. Leave this empty.","minLength":1,"maxLength":256,"writeOnly":true}}}`,
 			},
+			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: ticketsTopic, DisplayName: "Tickets"}},
 			ImportStreams: []*v1.ImportStream{{
 				Id: usersStream, DisplayName: "End users", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},
 				ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour),
@@ -80,9 +82,9 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Import the end users of a Zendesk account and react when their tickets are opened or solved.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/zendesk",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create an OAuth client", Body: "In Zendesk Admin Center, open Apps and integrations, APIs, OAuth clients and create a confidential client. If you limit its allowed scopes, include users:read. Copy the identifier and the secret, which is shown once. The client acts as the person who creates it, who must stay an administrator."},
+			{Title: "Create an OAuth client", Body: "In Zendesk Admin Center, open Apps and integrations, APIs, OAuth clients and create a confidential client. If you limit its allowed scopes, include users:read, and webhooks:read and webhooks:write for the ticket events. Copy the identifier and the secret, which is shown once. The client acts as the person who creates it, who must stay an administrator."},
 			{Title: "Choose what to import", Body: "End users with an email address or a phone number are imported. Agents, deleted and suspended users are left out. An imported person receives no marketing email without a recorded consent."},
-			{Title: "Receive ticket events", Body: "In Admin Center, open Apps and integrations, Webhooks, Webhooks and create a webhook of the Zendesk events Ticket created and Ticket status changed, with the address shown here as its endpoint. Then open the webhook, reveal its signing secret and save it here."},
+			{Title: "Receive ticket events", Body: "Turn on the Tickets subscription. It creates a webhook of the Ticket created and Ticket status changed events in your account, and turning it off removes that webhook."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["subdomain","clientId","clientSecret"],"properties":{` +
 			`"subdomain":{"type":"string","title":"Subdomain","description":"The first part of your Zendesk address: for example.zendesk.com, enter example.","pattern":"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},` +
@@ -94,8 +96,9 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 // session is one account's address and a token of its own.
 type session struct{ origin, token string }
 
-// authorize exchanges the client's secret for a short-lived token by the client credentials grant.
-func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) (session, v1.CheckIssue, error) {
+// authorize exchanges the client's secret for a short-lived token of the scope by the client
+// credentials grant.
+func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, scope string) (session, v1.CheckIssue, error) {
 	subdomain, id, secret := credentials[subdomainSetting], credentials[clientIDSetting], credentials[clientSecretSetting]
 	if !subdomainLabel.MatchString(subdomain) || id == "" || secret == "" {
 		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
@@ -183,7 +186,7 @@ func statusIssue(status int) v1.CheckIssue {
 // CheckConnection names the account by its subdomain, which stays the same when the client is
 // replaced. Zendesk's API names no id of an account.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, issue, err := a.authorize(ctx, req.GetCredentials())
+	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +213,20 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	case !strings.EqualFold(me.User.Role, "admin"):
 		return unavailable(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
 	}
-	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: req.GetCredentials()[subdomainSetting]}, nil
+	// A client limited to reading users still imports them.
+	topic := &v1.ResourceAccess{Id: ticketsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
+	_, issue, err = a.authorize(ctx, req.GetCredentials(), webhookScope)
+	if err != nil {
+		return nil, err
+	}
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		refused := unavailable(issue)
+		topic.Availability, topic.Issue = refused.GetAccess(), issue
+	}
+	return &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: req.GetCredentials()[subdomainSetting],
+		SubscriptionTopics: []*v1.ResourceAccess{topic},
+	}, nil
 }
 
 func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
