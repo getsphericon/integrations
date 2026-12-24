@@ -7,13 +7,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
