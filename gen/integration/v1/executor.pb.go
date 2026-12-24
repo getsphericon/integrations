@@ -4740,8 +4740,9 @@ type NotificationReference struct {
 	// keeps it sealed until the occurrence is resolved, and passes it back unchanged. Whoever it is
 	// about is named in person.
 	Facts []byte `protobuf:"bytes,4,opt,name=facts,proto3" json:"facts,omitempty"`
-	// The person the facts are about, by every name they give. An Erasure of any of them drops the
-	// reference. Absent when the facts hold no personal data.
+	// The person the facts are about, by the email address and phone number they give. An Erasure of
+	// either drops the reference. Absent when the facts hold neither, nor any other personal data: a
+	// service's id of someone alone needs no person.
 	Person        *NotificationPerson `protobuf:"bytes,5,opt,name=person,proto3" json:"person,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4814,7 +4815,6 @@ func (x *NotificationReference) GetPerson() *NotificationPerson {
 
 type NotificationPerson struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Email         string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
 	Phone         string                 `protobuf:"bytes,3,opt,name=phone,proto3" json:"phone,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4849,13 +4849,6 @@ func (x *NotificationPerson) ProtoReflect() protoreflect.Message {
 // Deprecated: Use NotificationPerson.ProtoReflect.Descriptor instead.
 func (*NotificationPerson) Descriptor() ([]byte, []int) {
 	return file_integration_v1_executor_proto_rawDescGZIP(), []int{41}
-}
-
-func (x *NotificationPerson) GetUserId() string {
-	if x != nil {
-		return x.UserId
-	}
-	return ""
 }
 
 func (x *NotificationPerson) GetEmail() string {
@@ -8093,7 +8086,8 @@ type TopicSubscriptionRequest struct {
 	// The reception settings, with what an earlier answer returned for this topic over them.
 	VerificationSettings map[string]string `protobuf:"bytes,10,rep,name=verification_settings,json=verificationSettings,proto3" json:"verification_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Every set of parameters asked for since the last success, that one's included, so that what an
-	// earlier call registered and parameters no longer names can be removed. Empty on the first call.
+	// earlier call registered and parameters no longer names can be removed. The caller leaves out a set
+	// it has listed already. Empty on the first call. The whole request is at most 256 KiB.
 	PreviousParameters []*TopicParameters `protobuf:"bytes,11,rep,name=previous_parameters,json=previousParameters,proto3" json:"previous_parameters,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -8255,8 +8249,9 @@ type TopicSubscriptionResponse struct {
 	Issue CheckIssue             `protobuf:"varint,1,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
 	// Verification settings the service made for this webhook, such as its signing secret, by the names
 	// of the reception settings schema. The caller seals them with the subscription, verifies callbacks
-	// to this URL with them and passes them back later. An adapter that neither can read the secret
-	// again nor was handed it replaces the webhook, which also covers an answer that was lost.
+	// to this URL with them and passes them back later. They may come beside an issue, and the caller
+	// keeps them then too: a webhook can exist although a later step failed. An adapter that neither can
+	// read the secret again nor was handed it replaces the webhook, which also covers a lost answer.
 	VerificationSettings map[string]string `protobuf:"bytes,2,rep,name=verification_settings,json=verificationSettings,proto3" json:"verification_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -9585,11 +9580,10 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vdelivery_id\x18\x03 \x01(\tR\n" +
 	"deliveryId\x12\x14\n" +
 	"\x05facts\x18\x04 \x01(\fR\x05facts\x12:\n" +
-	"\x06person\x18\x05 \x01(\v2\".integration.v1.NotificationPersonR\x06person\"Y\n" +
-	"\x12NotificationPerson\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x14\n" +
+	"\x06person\x18\x05 \x01(\v2\".integration.v1.NotificationPersonR\x06person\"O\n" +
+	"\x12NotificationPerson\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x14\n" +
-	"\x05phone\x18\x03 \x01(\tR\x05phone\"\xa2\x03\n" +
+	"\x05phone\x18\x03 \x01(\tR\x05phoneJ\x04\b\x01\x10\x02R\auser_id\"\xa2\x03\n" +
 	"\x1aResolveNotificationRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +

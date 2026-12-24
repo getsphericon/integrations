@@ -10,7 +10,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const subscriptionTimeout = 15 * time.Second
+const (
+	subscriptionTimeout = 15 * time.Second
+	// A subscription carries every set of parameters asked for since the last success. Past the bound it
+	// could be neither changed nor removed, so this one is wider than other requests'.
+	maxSubscriptionRequestBytes = 256 << 10
+)
 
 // TopicSubscriber reconciles a declared topic at the exact receiving address.
 type TopicSubscriber interface {
@@ -70,7 +75,7 @@ func (s *server) TopicSubscription(ctx context.Context, req *v1.TopicSubscriptio
 
 func validTopicSubscription(req *v1.TopicSubscriptionRequest) bool {
 	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
-		!sourceResourceID.MatchString(req.GetTopicId()) || proto.Size(req) > 32<<10 {
+		!sourceResourceID.MatchString(req.GetTopicId()) || proto.Size(req) > maxSubscriptionRequestBytes {
 		return false
 	}
 	target, err := url.Parse(req.GetUrl())

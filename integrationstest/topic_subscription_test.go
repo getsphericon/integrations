@@ -1,6 +1,7 @@
 package integrationstest_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -35,6 +36,18 @@ func TestSupportDeskTopicSubscription(t *testing.T) {
 			if err != nil || res == nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 				t.Fatalf("register topic: %v, %v", res, err)
 			}
+			// The sets asked for since the last success can outgrow what other requests may hold.
+			req.PreviousParameters = sets(100)
+			res, err = subscriber.SetTopicSubscription(t.Context(), req)
+			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				t.Fatalf("many earlier parameters: %v, %v", res, err)
+			}
+			req.PreviousParameters = sets(300)
+			res, err = subscriber.SetTopicSubscription(t.Context(), req)
+			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+				t.Fatalf("past the bound: %v, %v", res, err)
+			}
+			req.PreviousParameters = nil
 			req.Active = false
 			res, err = subscriber.SetTopicSubscription(t.Context(), req)
 			if err != nil || res == nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
@@ -42,4 +55,13 @@ func TestSupportDeskTopicSubscription(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sets are parameters of about a kilobyte each.
+func sets(count int) []*v1.TopicParameters {
+	out := make([]*v1.TopicParameters, count)
+	for i := range out {
+		out[i] = &v1.TopicParameters{Values: map[string]string{"queue": strings.Repeat("q", 1000)}}
+	}
+	return out
 }

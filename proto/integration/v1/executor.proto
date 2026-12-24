@@ -618,13 +618,15 @@ message NotificationReference {
   // keeps it sealed until the occurrence is resolved, and passes it back unchanged. Whoever it is
   // about is named in person.
   bytes facts = 4;
-  // The person the facts are about, by every name they give. An Erasure of any of them drops the
-  // reference. Absent when the facts hold no personal data.
+  // The person the facts are about, by the email address and phone number they give. An Erasure of
+  // either drops the reference. Absent when the facts hold neither, nor any other personal data: a
+  // service's id of someone alone needs no person.
   NotificationPerson person = 5;
 }
 
 message NotificationPerson {
-  string user_id = 1;
+  reserved 1;
+  reserved "user_id";
   string email = 2;
   string phone = 3;
 }
@@ -1137,7 +1139,8 @@ message TopicSubscriptionRequest {
   // The reception settings, with what an earlier answer returned for this topic over them.
   map<string, string> verification_settings = 10;
   // Every set of parameters asked for since the last success, that one's included, so that what an
-  // earlier call registered and parameters no longer names can be removed. Empty on the first call.
+  // earlier call registered and parameters no longer names can be removed. The caller leaves out a set
+  // it has listed already. Empty on the first call. The whole request is at most 256 KiB.
   repeated TopicParameters previous_parameters = 11;
 }
 
@@ -1149,8 +1152,9 @@ message TopicSubscriptionResponse {
   CheckIssue issue = 1;
   // Verification settings the service made for this webhook, such as its signing secret, by the names
   // of the reception settings schema. The caller seals them with the subscription, verifies callbacks
-  // to this URL with them and passes them back later. An adapter that neither can read the secret
-  // again nor was handed it replaces the webhook, which also covers an answer that was lost.
+  // to this URL with them and passes them back later. They may come beside an issue, and the caller
+  // keeps them then too: a webhook can exist although a later step failed. An adapter that neither can
+  // read the secret again nor was handed it replaces the webhook, which also covers a lost answer.
   map<string, string> verification_settings = 2;
 }
 
