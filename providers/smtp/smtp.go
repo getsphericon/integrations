@@ -121,8 +121,16 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 		}
 		return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 	}
+	accepted := &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
+	// Resend replaces the Message-ID and names a message by its own id in its events, so the caller
+	// is given that id. It is read for a plain SMTP account of Resend's relay too.
+	if strings.EqualFold(credentials.host, Host(ResendID, nil)) {
+		if reply, ok := data.(interface{ ServerResponse() string }); ok {
+			accepted.MessageId = resendEmailID(reply.ServerResponse())
+		}
+	}
 	_ = conn.Quit()
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
+	return accepted, nil
 }
 
 type relayCredentials struct {

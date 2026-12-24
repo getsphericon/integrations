@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,13 +21,24 @@ var resendScheme = webhookhmac.Scheme{
 	Tolerance: 5 * time.Minute,
 }
 
+var resendID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// resendEmailID is the id of the message in the reply that accepted it. Resend does not document
+// the reply, so only a reply naming exactly one id is read.
+func resendEmailID(reply string) string {
+	if ids := resendID.FindAllString(reply, -1); len(ids) == 1 {
+		return ids[0]
+	}
+	return ""
+}
+
 type resendWebhook struct {
 	Type string `json:"type"`
 	Data struct {
-		MessageID string   `json:"message_id"`
-		From      string   `json:"from"`
-		To        []string `json:"to"`
-		Bounce    struct {
+		EmailID string   `json:"email_id"`
+		From    string   `json:"from"`
+		To      []string `json:"to"`
+		Bounce  struct {
 			Type           string   `json:"type"`
 			SubType        string   `json:"subType"`
 			Message        string   `json:"message"`
@@ -96,7 +108,7 @@ func (w *resendWebhook) notices(id string) []*v1.DeliveryNotice {
 			eventID += ":" + strconv.Itoa(i)
 		}
 		notices[i] = &v1.DeliveryNotice{
-			EventId: eventID, Destination: recipient, MessageId: bracketedID(w.Data.MessageID), Status: status,
+			EventId: eventID, Destination: recipient, MessageId: w.Data.EmailID, Status: status,
 			Email: &v1.EmailDeliveryDetails{HardBounce: hard, Reason: reason, SendingDomain: senderDomain(w.Data.From)},
 		}
 	}
