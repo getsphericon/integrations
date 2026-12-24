@@ -207,13 +207,17 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 				{domain: "default.example.com"},
 				{domain: "denied.example.com"},
 			} {
-				for endpoint, records := range map[string]*v1.MailFromCheck{
-					"": amazon, "https://ses.example.com": {},
+				for _, service := range []struct {
+					name, endpoint string
+					records        *v1.MailFromCheck
+				}{
+					{"Amazon", "", amazon},
+					{"compatible service", "https://ses.example.com", &v1.MailFromCheck{}},
 				} {
-					t.Run(scenario.domain+" "+endpoint, func(t *testing.T) {
+					t.Run(scenario.domain+" "+service.name, func(t *testing.T) {
 						report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 							ProviderId: ses.ID, SettingsVersion: 1, EmailDomain: scenario.domain,
-							Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint},
+							Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": service.endpoint},
 						})
 						if err != nil {
 							t.Fatal(err)
@@ -224,7 +228,7 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 							}
 							return
 						}
-						want := proto.CloneOf(records)
+						want := proto.CloneOf(service.records)
 						want.Domain, want.Status, want.MxFailureBehavior = scenario.owner, scenario.status, scenario.behavior
 						if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || !proto.Equal(want, report.GetMailFrom()) {
 							t.Fatalf("MAIL FROM = %v, want %v", report.GetMailFrom(), want)
@@ -238,13 +242,13 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 
 // An SES-compatible service may have no account call.
 func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
-	const wrongSecret = "wrong-secret"
+	const refusedKey = "signed-with-a-wrong-secret"
 	service := serve(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/email/account" {
 			t.Errorf("unexpected SES operation %s", r.URL.Path)
 		}
 		code, status := "NotFoundException", http.StatusNotFound
-		if strings.Contains(r.Header.Get("Authorization"), "Credential="+wrongSecret+"/") {
+		if strings.Contains(r.Header.Get("Authorization"), "Credential="+refusedKey+"/") {
 			code, status = "SignatureDoesNotMatch", http.StatusForbidden
 		}
 		w.Header().Set("X-Amzn-Errortype", code)
@@ -266,7 +270,7 @@ func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
 				{"compatible service", "https://ses.example.com", "fixture", &v1.CheckConnectionResponse{
 					Access: v1.CheckState_CHECK_STATE_AVAILABLE,
 				}},
-				{"compatible service, wrong secret", "https://ses.example.com", wrongSecret, &v1.CheckConnectionResponse{
+				{"compatible service, wrong secret", "https://ses.example.com", refusedKey, &v1.CheckConnectionResponse{
 					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
 				}},
 				{"Amazon", "", "fixture", &v1.CheckConnectionResponse{
