@@ -84,7 +84,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Create an OAuth client", Body: "In Zendesk Admin Center, open Apps and integrations, APIs, OAuth clients and create a confidential client. If you limit its allowed scopes, include users:read, and webhooks:read and webhooks:write for the ticket events. Copy the identifier and the secret, which is shown once. The client acts as the person who creates it, who must stay an administrator."},
 			{Title: "Choose what to import", Body: "End users with an email address or a phone number are imported. Agents, deleted and suspended users are left out. An imported person receives no marketing email without a recorded consent."},
-			{Title: "Receive ticket events", Body: "Turn on the Tickets subscription. It creates a webhook of the Ticket created and Ticket status changed events in your account, and turning it off removes that webhook."},
+			{Title: "Receive ticket events", Body: "Turn on the Tickets subscription. It creates a webhook of the Ticket created and Ticket status changed events in your account, and turning it off removes that webhook. A trial account has at most ten webhooks."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["subdomain","clientId","clientSecret"],"properties":{` +
 			`"subdomain":{"type":"string","title":"Subdomain","description":"The first part of your Zendesk address: for example.zendesk.com, enter example.","pattern":"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},` +
@@ -215,10 +215,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// A client limited to reading users still imports them.
 	topic := &v1.ResourceAccess{Id: ticketsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-	_, issue, err = a.authorize(ctx, req.GetCredentials(), webhookScope)
-	if err != nil {
-		return nil, err
-	}
+	// Access is proven by now, so a failure of this request is the topic's alone: issue says which.
+	part, cancel := partOf(ctx)
+	defer cancel()
+	_, issue, _ = a.authorize(part, req.GetCredentials(), webhookScope)
 	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		refused := unavailable(issue)
 		topic.Availability, topic.Issue = refused.GetAccess(), issue
@@ -227,6 +227,16 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: req.GetCredentials()[subdomainSetting],
 		SubscriptionTopics: []*v1.ResourceAccess{topic},
 	}, nil
+}
+
+// partOf gives a request half of the time that is left, so that the answer can still be sent when
+// the request gets none.
+func partOf(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/2)
 }
 
 func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {

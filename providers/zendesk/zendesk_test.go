@@ -1,6 +1,7 @@
 package zendesk_test
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -89,7 +90,12 @@ var credentials = map[string]string{"subdomain": "example", "clientId": "example
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	return checkWithin(t.Context(), t, executor, account)
+}
+
+func checkWithin(ctx context.Context, t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.(integrations.ConnectionChecker).CheckConnection(ctx, &v1.CheckConnectionRequest{
 		ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Credentials: account,
 	})
 	if err != nil {

@@ -1,6 +1,7 @@
 package zendesk_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,9 @@ type hooks struct {
 	changes []string
 	scopes  []string
 	refused map[string]int
+	// hangs is the call, or the scope of a token, that is never answered.
+	hangs   string
+	refusal any
 }
 
 func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -56,7 +60,14 @@ func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	call := req.Method + " " + req.URL.Path
+	if h.hangs != "" && (h.hangs == call || h.hangs == input.Scope) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}
 	if status := h.refused[call]; status != 0 {
+		if h.refusal != nil {
+			return answer(status, h.refusal)
+		}
 		return answer(status, map[string]string{"error": "refused"})
 	}
 	switch {
@@ -127,7 +138,12 @@ func against(t *testing.T, open func() *hooks, run func(t *testing.T, executor i
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	return subscribeWithin(t.Context(), t, executor, active)
+}
+
+func subscribeWithin(ctx context.Context, t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
+	t.Helper()
+	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
 		ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, AccountId: "example", TopicId: "tickets",
 		Url: address, Active: active, Credentials: credentials,
 	})
@@ -221,6 +237,86 @@ func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 					response := subscribe(t, executor, true)
 					if response.GetIssue() != test.issue || len(response.GetVerificationSettings()) != 0 {
 						t.Errorf("response = %v", response)
+					}
+				})
+		})
+	}
+}
+
+// A replaced webhook that cannot be removed leaves the new one in use, so its secret comes with the issue.
+func TestTheSecretComesBesideAnIssue(t *testing.T) {
+	partial := ticketHook("partial", address, "active")
+	partial.Subscriptions = partial.Subscriptions[:1]
+	const removal = "DELETE /api/v2/webhooks/partial"
+	for name, test := range map[string]struct {
+		refused map[string]int
+		hangs   string
+		issue   v1.CheckIssue
+	}{
+		"refused":    {refused: map[string]int{removal: 403}, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		"unanswered": {hangs: removal, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			against(t, func() *hooks { return &hooks{list: []hook{partial}, refused: test.refused, hangs: test.hangs} },
+				func(t *testing.T, executor integrations.Executor, _ *hooks) {
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					response := subscribeWithin(ctx, t, executor, true)
+					if response.GetIssue() != test.issue || response.GetVerificationSettings()["signingSecret"] != "secret-new1" {
+						t.Errorf("response = %v", response)
+					}
+				})
+		})
+	}
+}
+
+// A secret Zendesk does not show yet is asked for again, of the webhook already made.
+func TestASecretNotThereYetIsAskedForAgain(t *testing.T) {
+	const shown = "GET /api/v2/webhooks/new1/signing_secret"
+	against(t, func() *hooks { return &hooks{refused: map[string]int{shown: 404}} },
+		func(t *testing.T, executor integrations.Executor, h *hooks) {
+			response := subscribe(t, executor, true)
+			if response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || len(response.GetVerificationSettings()) != 0 {
+				t.Fatalf("response = %v", response)
+			}
+			delete(h.refused, shown)
+			signedWith(t, subscribe(t, executor, true), "secret-new1")
+			changed(t, h, "create new1")
+		})
+}
+
+func TestTheLimitOfWebhooksIsNoRefusedPermission(t *testing.T) {
+	limit := map[string]any{"errors": []map[string]string{{"code": "WebhookLimitExceeded", "title": "Webhook Limit Exceeded"}}}
+	against(t, func() *hooks {
+		return &hooks{refused: map[string]int{"POST /api/v2/webhooks": 403}, refusal: limit}
+	}, func(t *testing.T, executor integrations.Executor, _ *hooks) {
+		if response := subscribe(t, executor, true); response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			t.Errorf("response = %v", response)
+		}
+	})
+}
+
+// A request for the webhook scopes that fails says nothing about the access already proven.
+func TestAFailedWebhookTokenLeavesTheAccountConnected(t *testing.T) {
+	const scopes = "webhooks:read webhooks:write"
+	for name, test := range map[string]struct {
+		refused map[string]int
+		hangs   string
+		issue   v1.CheckIssue
+	}{
+		"unanswered": {hangs: scopes, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"throttled":  {refused: map[string]int{scopes: 429}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			against(t, func() *hooks { return &hooks{refused: test.refused, hangs: test.hangs} },
+				func(t *testing.T, executor integrations.Executor, _ *hooks) {
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					report := checkWithin(ctx, t, executor, credentials)
+					topics := report.GetSubscriptionTopics()
+					if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(topics) != 1 ||
+						topics[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNKNOWN || topics[0].GetIssue() != test.issue {
+						t.Errorf("report = %v", report)
 					}
 				})
 		})
