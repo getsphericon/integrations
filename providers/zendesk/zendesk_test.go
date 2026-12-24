@@ -270,6 +270,7 @@ func TestWhichEventsAreReported(t *testing.T) {
 		"closed outright":  {secret, now, status("OPEN", "CLOSED"), verified, "closed"},
 		"closed by itself": {secret, now, status("SOLVED", "CLOSED"), unsupported, ""},
 		"reopened":         {secret, now, status("SOLVED", "OPEN"), unsupported, ""},
+		"closed by merge":  {secret, now, strings.Replace(status("OPEN", "CLOSED"), `"ticket-info-test-tag"`, `"closed_by_merge"`, 1), unsupported, ""},
 		"tags":             {secret, now, ticket("tags_changed", `{"current":["a"],"previous":[]}`), unsupported, ""},
 		"forged":           {"guess", now, ticket("created", `{}`), unauthentic, ""},
 		"stale":            {secret, now.Add(-6 * time.Minute), ticket("created", `{}`), unauthentic, ""},
