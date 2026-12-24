@@ -84,7 +84,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Connect a WooCommerce store to import customer and order data and react to paid orders.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/woocommerce",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Check the store", Body: "The store needs WooCommerce 5.8 or newer, HTTPS with a valid certificate on the standard port, and permalinks other than Plain (WordPress Settings, Permalinks)."},
+			{Title: "Check the store", Body: "The store needs WooCommerce 7.6 or newer, HTTPS with a valid certificate on the standard port, and permalinks other than Plain (WordPress Settings, Permalinks)."},
 			{Title: "Create an API key", Body: "In the WordPress admin, open WooCommerce, Settings, Advanced, REST API and add a key for a user who is an administrator or shop manager. Choose Read/Write: receiving orders creates a webhook, which needs write access. Copy the consumer key and consumer secret at once, they are shown once."},
 			{Title: "If a correct key is refused", Body: "Some hosts remove the Authorization header before WordPress sees it. Ask the host to pass it on to PHP. The key is never sent in the address instead, where logs would keep it. A security plugin or firewall must also allow requests to /wp-json/."},
 			{Title: "Choose what to import", Body: "Open the store to import customers and past orders. No marketing consent is imported, as WooCommerce records none."},
