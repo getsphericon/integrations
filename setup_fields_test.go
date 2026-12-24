@@ -79,6 +79,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"mailgun":      smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
 		"postmark":     smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
 		"resend":       smtp.NewResend(smtp.Connection{}, false).Manifest(),
+		"brevo":        smtp.NewBrevo(smtp.Connection{}, false).Manifest(),
 		"sendgrid":     smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
 	} {

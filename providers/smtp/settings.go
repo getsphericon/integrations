@@ -17,6 +17,7 @@ var hosts = map[string]struct {
 	}},
 	// A Provider with one server has no setting to choose it by.
 	ResendID: {"", map[string]string{"": "smtp.resend.com"}},
+	BrevoID:  {"", map[string]string{"": "smtp-relay.brevo.com"}},
 }
 
 // fixedUsernames are the logins a Provider gives every account, so nobody is asked for them.
@@ -37,6 +38,8 @@ func (a *Adapter) validPort(port int) bool {
 		return ValidPort(port, false)
 	case ResendID:
 		return ValidPort(port, false) && port != 2525
+	case BrevoID:
+		return ValidPort(port, false) && port != 25
 	case PostmarkID:
 		return ValidPort(port, false) && port != implicitTLSPort
 	default:
@@ -71,6 +74,11 @@ func (a *Adapter) accountSchema() string {
 			`"domain":{"type":"string","title":"Sending domain","description":"A domain verified in this Resend account, such as mail.example.com. It tells this account apart from others."},` +
 			`"port":{"type":"string","title":"SMTP port","description":"Keep 587. If your network blocks it, try 465.","default":"587","oneOf":[{"const":"587","title":"587 (STARTTLS)"},{"const":"465","title":"465 (TLS from the start)"},{"const":"25","title":"25 (STARTTLS, often blocked)"}]},` +
 			`"password":{"type":"string","title":"API key","description":"A Resend API key that may send, from API Keys. Resend shows it only once.","writeOnly":true}}}`
+	case BrevoID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["port","username","password"],"x-identity":["username"],"properties":{` +
+			`"port":{"type":"string","title":"SMTP port","description":"Keep 587. If your network blocks it, try 2525 or 465.","default":"587","oneOf":[{"const":"587","title":"587 (STARTTLS)"},{"const":"465","title":"465 (TLS from the start)"},{"const":"2525","title":"2525 (STARTTLS)"}]},` +
+			`"username":{"type":"string","title":"SMTP login","description":"The Login shown in Brevo under SMTP & API, SMTP, often ending in @smtp-brevo.com."},` +
+			`"password":{"type":"string","title":"SMTP key","description":"An SMTP key from the same page, not an API key. Brevo shows it only once.","writeOnly":true}}}`
 	}
 	port := listedPorts
 	if a.anyPort() {

@@ -30,7 +30,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	local := listByID(t, embedded)
 	remote := listByID(t, integrationstest.Remote(t, remoteRegistry))
 	want := []string{
-		"hubspot", "mailgun", "make", "meta", "meta-lead-ads", "n8n", "pipedrive", "plivo", "postmark", "resend", "rudderstack", "salesforce",
+		"brevo", "hubspot", "mailgun", "make", "meta", "meta-lead-ads", "n8n", "pipedrive", "plivo", "postmark", "resend", "rudderstack", "salesforce",
 		"segment", "sendgrid", "ses", "shopify", "smtp", "telegram", "twilio", "vonage", "zapier",
 	}
 	if ids := slices.Sorted(maps.Keys(local)); !slices.Equal(ids, want) {

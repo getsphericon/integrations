@@ -388,6 +388,7 @@ func TestBundledProviderLogos(t *testing.T) {
 		smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
 		smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
 		smtp.NewResend(smtp.Connection{}, false).Manifest(),
+		smtp.NewBrevo(smtp.Connection{}, false).Manifest(),
 		smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
 		telegram.New(nil, "").Manifest(), twilio.New(nil, "").Manifest(), vonage.New(nil, "").Manifest(),
 	} {
