@@ -12,7 +12,7 @@ import (
 )
 
 // The fields of an order that are read, so that a page of orders stays small.
-const orderFields = "id,status,currency,total,prices_include_tax,date_paid_gmt,billing,line_items"
+const orderFields = "id,status,currency,total,prices_include_tax,date_paid_gmt,payment_method,billing,line_items"
 
 var (
 	currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -27,6 +27,7 @@ type orderRecord struct {
 	Total            string
 	PricesIncludeTax bool   `json:"prices_include_tax"`
 	DatePaidGMT      string `json:"date_paid_gmt"`
+	PaymentMethod    string `json:"payment_method"`
 	Billing          struct{ Email string }
 	LineItems        []struct {
 		Name        string
@@ -46,6 +47,11 @@ func (o orderRecord) recordID() int64 { return o.ID }
 func (o orderRecord) normalized() (*v1.Order, time.Time) {
 	switch o.Status {
 	case "refunded", "cancelled", "failed", "trash":
+		return nil, time.Time{}
+	}
+	// WooCommerce leaves cash on delivery undated until the order is completed, but only through a filter
+	// of the gateway, which a status changed by other code can miss.
+	if o.PaymentMethod == "cod" && o.Status != "completed" {
 		return nil, time.Time{}
 	}
 	paid, err := time.Parse(gmtLayout, o.DatePaidGMT)
