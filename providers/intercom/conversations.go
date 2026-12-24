@@ -41,10 +41,11 @@ var (
 	signature = webhookhmac.Scheme{SignatureHeader: "X-Hub-Signature", Prefix: "sha1=", Hash: webhookhmac.SHA1}
 )
 
-// facts are what a notification says, kept in the reference. No title, subject or message is kept.
+// facts are what a notification says, kept in the reference. No title, subject or message is kept, so
+// they hold no personal data. The conversation or ticket is the reference's id.
 type facts struct {
 	Object  string    `json:"o"`
-	ID      string    `json:"i"`
+	ID      string    `json:"-"`
 	Contact string    `json:"p"`
 	Channel string    `json:"c,omitempty"`
 	At      time.Time `json:"t"`
@@ -122,12 +123,12 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	events := &v1.BusinessEvents{}
 	if person := object.person(); objectID.MatchString(person) {
 		recorded, err := json.Marshal(facts{
-			Object: topic.object, ID: object.ID, Contact: person, Channel: object.Source.Type, At: time.Unix(note.CreatedAt, 0).UTC(),
+			Object: topic.object, Contact: person, Channel: object.Source.Type, At: time.Unix(note.CreatedAt, 0).UTC(),
 		})
 		if err != nil {
 			return nil, errResponse
 		}
-		events.NotificationReferences = []*v1.NotificationReference{{Kind: topic.kind, Id: string(recorded), DeliveryId: note.ID}}
+		events.NotificationReferences = []*v1.NotificationReference{{Kind: topic.kind, Id: object.ID, DeliveryId: note.ID, Facts: recorded}}
 	} else {
 		events.DeliveryId = note.ID
 		events.Operations = []*v1.EventSourceResult{ignore("the " + topic.object + " names no one person")}
@@ -147,8 +148,9 @@ func outcome(value v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 // could be taken for an id of the caller's own.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	reference := req.GetReference()
-	var said facts
-	if reference.GetDeliveryId() == "" || json.Unmarshal([]byte(reference.GetId()), &said) != nil || !objectID.MatchString(said.Contact) {
+	said := facts{ID: reference.GetId()}
+	if reference.GetDeliveryId() == "" || json.Unmarshal(reference.GetFacts(), &said) != nil ||
+		!objectID.MatchString(said.ID) || !objectID.MatchString(said.Contact) {
 		return nil, errResponse
 	}
 	action, known := actions[said.Object][reference.GetKind()]
