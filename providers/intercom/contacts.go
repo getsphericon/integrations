@@ -42,8 +42,8 @@ func (c contact) names() (first, last string) {
 	return first, strings.TrimSpace(last)
 }
 
-// subscription reports the person's refusal. An unset flag is the default of every contact, so it is
-// no consent.
+// subscription reports the person's refusal, without a time since Intercom records none. An unset flag
+// is the default of every contact, so it is no consent.
 func (c contact) subscription() *v1.EmailSubscription {
 	if c.Email == "" || !c.Unsubscribed && !c.Spam {
 		return nil
@@ -79,8 +79,9 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			{Field: "updated_at", Operator: "<", Value: until.Add(dayMargin).Unix()},
 		}}
 	}
-	// Newest first: a contact changed while the pages are read moves to the front, which repeats
-	// others rather than skipping them.
+	// Newest first, so that the read ends at the first contact changed before its start. One changed
+	// while the pages are read moves to the front, behind the cursor: its change is then after the
+	// window's end, and the next window reads it.
 	body := search{Query: query, Sort: map[string]string{"field": "updated_at", "order": "descending"}, Pagination: map[string]any{"per_page": pageSize}}
 	cursor := string(req.GetCheckpoint())
 	if cursor != "" {
@@ -111,7 +112,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			return nil, errResponse
 		}
 		changed := time.Unix(row.UpdatedAt, 0)
-		if !row.person() || row.Email == "" && row.Phone == "" || !until.IsZero() && (changed.Before(from) || !changed.Before(until)) {
+		// The rest of this page and every later one are older still.
+		if !from.IsZero() && changed.Before(from) {
+			out.Checkpoint, out.Complete = nil, true
+			break
+		}
+		if !row.person() || row.Email == "" && row.Phone == "" || !until.IsZero() && !changed.Before(until) {
 			continue
 		}
 		first, last := row.names()
