@@ -54,6 +54,10 @@ var (
 
 const formsSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["formIds"],"properties":{"formIds":{"type":"string","title":"Form IDs","description":"The forms to read, separated by commas, at most 20. A form's ID is the last part of its link, after /to/.","pattern":"^[A-Za-z0-9]{1,32}( *, *[A-Za-z0-9]{1,32}){0,19}$"}}}`
 
+// topicSchema takes fewer forms than the import: at two requests a second, one call has time to list
+// the forms and to add and remove the webhooks of ten.
+const topicSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["formIds"],"properties":{"formIds":{"type":"string","title":"Form IDs","description":"The forms to receive, separated by commas, at most 10. A form's ID is the last part of its link, after /to/.","pattern":"^[A-Za-z0-9]{1,32}( *, *[A-Za-z0-9]{1,32}){0,9}$"}}}`
+
 type Adapter struct {
 	client http.Client
 }
@@ -82,7 +86,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 				AccountConsentForms:    true,
 				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["webhookSecret"],"properties":{"webhookSecret":{"type":"string","title":"Webhook secret","description":"A long random value of your own. Typeform signs every response with it.","minLength":16,"maxLength":128,"writeOnly":true}}}`,
 			},
-			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: responsesTopic, DisplayName: "Form responses", ParametersSchemaJson: formsSchema}},
+			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: responsesTopic, DisplayName: "Form responses", ParametersSchemaJson: topicSchema}},
 			ImportStreams: []*v1.ImportStream{{
 				Id: responsesStream, DisplayName: "Past responses", Reader: v1.ImportReader_IMPORT_READER_EVENTS,
 				SyncModes: []string{"backfill"}, ParametersSchemaJson: formsSchema,
@@ -94,7 +98,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Create a personal token", Body: "In Typeform, open your account menu, Account, Personal tokens, and generate a token with the scopes workspaces:read, forms:read, responses:read and webhooks:write. Choose the data center your account keeps its responses in. If you belong to several organizations, enter the ID of the one to connect."},
 			{Title: "Ask for the email address", Body: "A form needs exactly one email question, the respondent's own. A response to a form with several of them, or without an answer to it, is ignored. Hidden fields are not read."},
 			{Title: "Choose the consent question", Body: "A response gets no marketing email until the person has agreed to it. Add an optional Legal, Yes/No or Checkbox question with Required turned off, and choose it here before you receive responses."},
-			{Title: "Receive responses", Body: "Set a webhook secret, list the IDs of your forms and turn on Form responses. The webhooks are created in Typeform for you. A form you create later is not received until you add its ID to the list."},
+			{Title: "Receive responses", Body: "Set a webhook secret, list the IDs of your forms, at most 10, and turn on Form responses. The webhooks are created in Typeform for you. A form you create later is not received until you add its ID to the list."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["accessToken"],"properties":{"accessToken":{"type":"string","title":"Personal token","description":"A Typeform personal token. Create it in Typeform under Account, Personal tokens.","minLength":1,"maxLength":512,"writeOnly":true},"organizationId":{"type":"string","title":"Organization ID","description":"Needed only when your token sees several organizations. In Typeform, open the Organization menu, Admin settings: the ID follows /accounts/ in the address bar.","maxLength":64},"dataCenter":{"type":"string","title":"Data center","description":"Where your Typeform account keeps its responses. Ask Typeform if you are not sure.","default":"us","oneOf":[{"const":"us","title":"United States (api.typeform.com)"},{"const":"eu","title":"European Union (api.eu.typeform.com)"},{"const":"typeform.eu","title":"European Union, typeform.eu accounts (api.typeform.eu)"}]}}}`,
 	}
