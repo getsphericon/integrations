@@ -36,7 +36,8 @@ func (a *Adapter) customers(ctx context.Context, key, cursor string) (page custo
 }
 
 // ReadImportPage lists the customers, newest first. Stripe filters them by their creation and not by
-// their change, so the stream reads no changes. It records no marketing consent.
+// their change, so the stream reads no changes. It records no marketing consent. A customer without
+// an id is named as skipped.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if !restricted(key) {
@@ -61,7 +62,10 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	out := &v1.ReadImportPageResponse{Complete: !page.HasMore}
 	for _, row := range page.Data {
 		if row.ID == "" {
-			return nil, errResponse
+			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
+				Skipped: &v1.SkippedRecord{Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID},
+			}})
+			continue
 		}
 		properties := map[string]*structpb.Value{}
 		if row.Name != "" {
@@ -72,7 +76,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}}})
 	}
 	if page.HasMore {
-		if len(page.Data) == 0 || page.Data[len(page.Data)-1].ID == cursor {
+		if len(page.Data) == 0 || page.Data[len(page.Data)-1].ID == "" || page.Data[len(page.Data)-1].ID == cursor {
 			return nil, errResponse
 		}
 		out.Checkpoint = []byte(page.Data[len(page.Data)-1].ID)

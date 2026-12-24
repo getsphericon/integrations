@@ -295,7 +295,7 @@ func TestWhichEventsAreReported(t *testing.T) {
 				}
 				references := reply.GetBusinessEvents().GetNotificationReferences()
 				if reply.GetOutcome() != want || (test.kind != "" && (len(references) != 1 || references[0].GetKind() != test.kind ||
-					strings.Contains(references[0].GetId(), "@"))) {
+					strings.Contains(string(references[0].GetFacts()), "@") || references[0].GetPerson() != nil)) {
 					t.Errorf("reply = %v", reply)
 				}
 			})
@@ -362,6 +362,18 @@ func TestManySignaturesCostOneDigest(t *testing.T) {
 	}
 }
 
+func TestACustomerWithoutAnIdIsNamedAsSkipped(t *testing.T) {
+	each(t, func() *account {
+		return &account{answers: map[string]string{"/v1/customers": `{"has_more":false,"data":[{"email":"ada@example.com"},{"id":"cus_2"}]}`}}
+	}, func(t *testing.T, executor integrations.Executor, _ *account) {
+		operations := read(t, executor, "", nil).GetOperations()
+		if len(operations) != 2 || operations[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID ||
+			operations[1].GetCustomer().GetExternalId() != "cus_2" {
+			t.Fatalf("operations = %v", operations)
+		}
+	})
+}
+
 func TestARefusedCursorStartsTheListingOver(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound} {
 		each(t, func() *account {
@@ -424,15 +436,24 @@ func TestAnUnreadableEventIsMalformed(t *testing.T) {
 	}
 }
 
-func TestLongIdsKeepTheReferenceBounded(t *testing.T) {
-	body := event("customer.subscription.created", strings.ReplaceAll(subscription("active", ""), "price_basic", strings.Repeat("p", 500)), "")
-	each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
-		reply := deliver(t, executor, header(time.Now(), body), body)
-		references := reply.GetBusinessEvents().GetNotificationReferences()
-		if len(references) != 1 || len(references[0].GetId()) > 512 || strings.Contains(references[0].GetId(), "ppp") {
-			t.Errorf("reply = %v", reply)
-		}
-	})
+func TestAReferenceIsNamedByTheObjectAndKeepsTheFacts(t *testing.T) {
+	// A business chooses some ids itself, and they can be long.
+	long := strings.Repeat("p", 500)
+	for body, id := range map[string]string{
+		event("customer.subscription.created", strings.ReplaceAll(subscription("active", ""), "price_basic", long), ""): "sub_1MowQVLkdIwHu7ixeRlqHVzs",
+		event("invoice.paid", invoice(2900, 2900, 2900, "eur"), ""):                                                     "in_1MtHbELkdIwHu7ixl4OzzPMv",
+	} {
+		each(t, known, func(t *testing.T, executor integrations.Executor, _ *account) {
+			references := deliver(t, executor, header(time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()
+			if len(references) != 1 || references[0].GetId() != id || !integrations.ValidNotificationReference(references[0]) {
+				t.Fatalf("references = %v", references)
+			}
+			items := resolve(t, executor, liveKey, body).GetOperations().GetItems()
+			if strings.Contains(body, long) && !strings.Contains(string(items[1].GetTrack().GetPropertiesJson()), long) {
+				t.Errorf("properties = %s", items[1].GetTrack().GetPropertiesJson())
+			}
+		})
+	}
 }
 
 func resolve(t *testing.T, executor integrations.Executor, key, body string) *v1.ResolveNotificationResponse {

@@ -1,6 +1,7 @@
 package stripe
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -19,8 +20,6 @@ const (
 	signatureHeader = "Stripe-Signature"
 	// signatureTolerance is the one Stripe's libraries use.
 	signatureTolerance = 5 * time.Minute
-	// maxReferenceID is the longest reference the executor keeps.
-	maxReferenceID = 512
 )
 
 // The kinds of a reference, each with the action it is recorded as.
@@ -35,7 +34,7 @@ var actions = map[string]string{
 }
 
 // facts are what an event says, kept in the reference: a read made later would see the objects as
-// they have become. Amounts are in the currency's minor unit, times in Unix seconds.
+// they have become. They hold no personal data: the customer is named by Stripe's id alone. Amounts are in the currency's minor unit, times in Unix seconds.
 type facts struct {
 	// ID is what tells the fact from another: the delivery's and the message's id.
 	ID       string `json:"e"`
@@ -156,18 +155,16 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	}
 	found.ID, found.At, found.Live = identity(kind, found, delivered.ID), delivered.Created, delivered.Livemode
 	encoded, err := json.Marshal(found)
-	if err == nil && len(encoded) > maxReferenceID {
-		// Ids a business chose itself can be long. The plan is the part an event can do without.
-		found.Price, found.Product = "", ""
-		encoded, err = json.Marshal(found)
-	}
-	if err != nil || len(encoded) > maxReferenceID {
-		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
+	if err != nil {
+		return nil, errResponse
 	}
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			NotificationReferences: []*v1.NotificationReference{{Kind: kind, Id: string(encoded), DeliveryId: found.ID}},
+			// The id is the invoice or the subscription the event is about.
+			NotificationReferences: []*v1.NotificationReference{{
+				Kind: kind, Id: cmp.Or(found.Invoice, found.Subscription), DeliveryId: found.ID, Facts: encoded,
+			}},
 		}},
 	}, nil
 }
@@ -363,7 +360,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	key := req.GetCredentials()[keySetting]
 	action, known := actions[req.GetReference().GetKind()]
 	var found facts
-	if !known || json.Unmarshal([]byte(req.GetReference().GetId()), &found) != nil || found.Customer == "" || found.ID == "" {
+	if !known || json.Unmarshal(req.GetReference().GetFacts(), &found) != nil || found.Customer == "" || found.ID == "" {
 		return nil, errResponse
 	}
 	if !restricted(key) {
