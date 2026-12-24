@@ -90,9 +90,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 }
 
 // dealFacts are what a webhook says of a deal, kept in the reference: a read made later would see the
-// deal as it has become.
+// deal as it has become. They hold no personal data. The deal is the reference's id.
 type dealFacts struct {
-	Deal     int64     `json:"d"`
+	Deal     int64     `json:"-"`
 	Person   int64     `json:"p"`
 	Stage    int64     `json:"s,omitempty"`
 	Pipeline int64     `json:"l,omitempty"`
@@ -161,7 +161,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED}, nil
 	}
 	facts, err := json.Marshal(dealFacts{
-		Deal: deal.ID, Person: deal.PersonID, Stage: deal.StageID, Pipeline: deal.PipelineID,
+		Person: deal.PersonID, Stage: deal.StageID, Pipeline: deal.PipelineID,
 		Value: deal.Value, Currency: deal.Currency, At: deal.UpdateTime.UTC(),
 	})
 	if err != nil {
@@ -171,7 +171,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
 			NotificationReferences: []*v1.NotificationReference{{
-				Kind: change.kind(), Id: string(facts),
+				Kind: change.kind(), Id: strconv.FormatInt(deal.ID, 10), Facts: facts,
 				// Pipedrive does not say whether a retry keeps the id of the event, so the deal's own facts identify the delivery.
 				DeliveryId: fmt.Sprintf("%d:%s:%d:%s", deal.ID, change.kind(), deal.StageID, deal.UpdateTime.UTC().Format(time.RFC3339Nano)),
 			}},
@@ -203,8 +203,9 @@ func authentic(req *v1.VerifyCallbackRequest) bool {
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	token := req.GetCredentials()[tokenSetting]
 	action, known := dealActions[req.GetReference().GetKind()]
-	var facts dealFacts
-	if !known || json.Unmarshal([]byte(req.GetReference().GetId()), &facts) != nil || facts.Person <= 0 {
+	id, err := strconv.ParseInt(req.GetReference().GetId(), 10, 64)
+	facts := dealFacts{Deal: id}
+	if !known || err != nil || id <= 0 || json.Unmarshal(req.GetReference().GetFacts(), &facts) != nil || facts.Person <= 0 {
 		return nil, errResponse
 	}
 	var contact struct{ Data person }
@@ -256,14 +257,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse
 	}
-	id, at := fmt.Sprintf("%d:%s:%s", facts.Deal, req.GetReference().GetKind(), facts.At.Format(time.RFC3339Nano)), timestamppb.New(facts.At)
+	message, at := fmt.Sprintf("%d:%s:%s", facts.Deal, req.GetReference().GetKind(), facts.At.Format(time.RFC3339Nano)), timestamppb.New(facts.At)
 	return operations(
 		&v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: id, OccurredAt: at,
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: at,
 			Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: claim}},
 		},
 		&v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: id, OccurredAt: at,
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: at,
 			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
 		},
 	), nil

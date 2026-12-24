@@ -287,11 +287,14 @@ func TestWhichChangesOfADealAreReported(t *testing.T) {
 			each(t, func() *company { return &company{} }, func(t *testing.T, executor integrations.Executor, _ *company) {
 				reply := deliver(t, executor, test.secret, test.body)
 				reference := named(reply)
-				if reply.GetOutcome() != test.outcome || reference.GetKind() != test.kind || strings.Contains(reference.GetId(), "Secret plan") {
+				if reply.GetOutcome() != test.outcome || reference.GetKind() != test.kind {
 					t.Fatalf("reply = %v", reply)
 				}
 				if test.kind == "" {
 					return
+				}
+				if reference.GetId() != "12" || strings.Contains(string(reference.GetFacts()), "Secret plan") || reference.GetPerson() != nil {
+					t.Fatalf("reference = %v", reference)
 				}
 				retry := deliver(t, executor, test.secret, strings.Replace(test.body, `"attempt":1`, `"attempt":2`, 1))
 				if id := reference.GetDeliveryId(); id == "" || id != named(retry).GetDeliveryId() {

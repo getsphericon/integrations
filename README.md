@@ -395,8 +395,8 @@ company with Campaigns also has a marketing status for each person, which comes 
 The `deals` topic creates one webhook, authenticated by the `webhookPassword` of the reception
 settings. It reports Deal Created, Deal Stage Changed, Deal Won and Deal Lost, each about the deal's
 contact person. One change of a deal is one event: a deal added as won is Deal Created, and one that
-is won while it changes stage is Deal Won. The callback returns a Notification reference holding what the webhook said of the
-deal, and `ResolveNotification` reads the person's email and the names of the stage and pipeline.
+is won while it changes stage is Deal Won. The callback returns a Notification reference named by the deal, with what the webhook said of it
+in `facts`, and `ResolveNotification` reads the person's email and the names of the stage and pipeline.
 Pipedrive pauses a webhook that fails ten times and loses what happens in that half hour, and no
 stream recovers it.
 
