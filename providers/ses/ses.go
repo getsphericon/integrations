@@ -14,9 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
-	"code.dny.dev/ssrf"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -27,6 +25,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/publichttp"
 	"github.com/maypok86/otter/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -53,11 +52,7 @@ type Adapter struct {
 // The optional client supplies the transport for controlled fixtures or operator policy.
 func New(client *http.Client) *Adapter {
 	if client == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil
-		guard := ssrf.New()
-		transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: guard.Safe}).DialContext
-		client = &http.Client{Transport: transport, Timeout: 15 * time.Second}
+		client = publichttp.NewClient()
 	}
 	copy := *client
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

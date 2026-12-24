@@ -526,6 +526,30 @@ which signs nothing, with the HTTP Basic credential set on the webhook. A SendGr
 carry more than one notice. Opens and clicks are not reported: turn SendGrid's tracking off, and
 ask Brevo to turn off its own.
 
+## WooCommerce
+
+The account is a store's address (`storeUrl`) and a REST API key (`consumerKey`, `consumerSecret`)
+with Read/Write access; creating a webhook needs write. `CheckConnection` returns the normalized
+host and path of the address as `account_id`, so a store in a subdirectory is its own account. It
+cannot tell a read-only key: `SetTopicSubscription` answers that one with `PERMISSION_DENIED`. The
+store needs WooCommerce 5.8 or newer and HTTPS on the standard port. The key is sent in the
+`Authorization` header only, never in the address.
+
+A member types the address, so the adapter takes `catalog.Options.AccountHTTPClient`, by default a
+client that refuses private addresses. It follows no redirect, reads at most 16 MiB of an answer and
+reports an answer that is not JSON as temporarily unavailable.
+
+The `customers` stream reads the registered customers; WooCommerce cannot list those changed in a
+period, and guests appear in orders only. The `orders` stream reads paid orders: those with a payment
+date that are not refunded, cancelled or failed. The total is the order's own, with tax and shipping
+after discounts and before refunds, so a partly refunded order stays. A line's unit price is its
+price before discounts, with tax when the store's prices include it; a line with a fractional quantity
+is left out. An order with a currency code or total the contract cannot hold is skipped.
+
+The `orders` topic creates the `order.created` and `order.updated` webhooks, signed with the
+`webhookSecret` of the reception settings, as WooCommerce has no topic for a paid order. A paid order
+is one fact through its later updates and the same fact in the import. No consent is reported.
+
 ## Executor telemetry
 
 Set `OTEL_CONFIG_FILE` to an OpenTelemetry declarative SDK configuration
@@ -551,6 +575,7 @@ Sources for the bundled marks:
 - [brevo](https://www.brevo.com/favicon.ico), its largest image saved as PNG
 - [plivo](https://www.plivo.com/favicon/apple-touch-icon.png)
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
+- [woocommerce](https://woocommerce.com/wp-content/uploads/2024/12/cropped-logo-w-favicon.png?w=192)
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [hubspot](https://avatars.githubusercontent.com/u/326419?v=4&s=192)
 - [pipedrive](https://avatars.githubusercontent.com/u/191836?v=4&s=192)
