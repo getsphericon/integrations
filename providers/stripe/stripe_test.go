@@ -28,6 +28,8 @@ const (
 type account struct {
 	answers map[string]string
 	status  map[string]int
+	// refused is a status for one request with its query.
+	refused map[string]int
 	sent    []string
 }
 
@@ -47,6 +49,9 @@ func (a *account) RoundTrip(req *http.Request) (*http.Response, error) {
 	if set := a.status[req.URL.Path]; set != 0 {
 		status, answer = set, `{"error":{}}`
 		header.Set("Location", "https://example.com/elsewhere")
+	}
+	if set := a.refused[call]; set != 0 {
+		status, answer = set, `{"error":{"code":"resource_missing"}}`
 	}
 	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
 }
@@ -290,10 +295,86 @@ func TestWhichEventsAreReported(t *testing.T) {
 				}
 				references := reply.GetBusinessEvents().GetNotificationReferences()
 				if reply.GetOutcome() != want || (test.kind != "" && (len(references) != 1 || references[0].GetKind() != test.kind ||
-					references[0].GetDeliveryId() != "evt_1NG8Du2eZvKYlo2CUI79vXWy" || strings.Contains(references[0].GetId(), "@"))) {
+					strings.Contains(references[0].GetId(), "@"))) {
 					t.Errorf("reply = %v", reply)
 				}
 			})
+		})
+	}
+}
+
+// Stripe can make two events of one occurrence, which only the object and the type tell apart.
+func TestAFactIsNamedByWhatHappensOnce(t *testing.T) {
+	const subscriptionID, eventID = "sub_1MowQVLkdIwHu7ixeRlqHVzs", "evt_1NG8Du2eZvKYlo2CUI79vXWy"
+	trial := fmt.Sprintf(`"trial_end":%d`, created+259200)
+	for name, test := range map[string]struct {
+		body, id string
+	}{
+		"paid":               {event("invoice.paid", invoice(2900, 2900, 2900, "eur"), ""), "paid:in_1MtHbELkdIwHu7ixl4OzzPMv"},
+		"started":            {event("customer.subscription.created", subscription("active", ""), ""), "started:" + subscriptionID},
+		"first payment made": {event("customer.subscription.updated", subscription("active", ""), `{"status":"incomplete"}`), "started:" + subscriptionID},
+		"canceled":           {event("customer.subscription.deleted", subscription("canceled", ""), ""), "canceled:" + subscriptionID},
+		"trial about to end": {
+			event("customer.subscription.trial_will_end", subscription("trialing", trial), ""),
+			fmt.Sprintf("trial_ending:%s:%d", subscriptionID, created+259200),
+		},
+		"changed":          {event("customer.subscription.updated", subscription("active", ""), `{"items":`+items("price_pro", 1, created)+`}`), eventID},
+		"to be canceled":   {event("customer.subscription.updated", subscription("active", `"cancel_at":1798000000`), `{"cancel_at":null}`), eventID},
+		"a failed payment": {event("invoice.payment_failed", invoice(2900, 0, 2900, "eur"), ""), eventID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, known, func(t *testing.T, executor integrations.Executor, _ *account) {
+				second := strings.Replace(test.body, eventID, "evt_second", 1)
+				want := []string{test.id, test.id}
+				if test.id == eventID {
+					want[1] = "evt_second"
+				}
+				for i, body := range []string{test.body, second} {
+					reference := deliver(t, executor, header(time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()[0]
+					operations := resolve(t, executor, liveKey, body).GetOperations().GetItems()
+					if reference.GetDeliveryId() != want[i] || len(operations) != 2 || operations[1].GetMessageId() != want[i] {
+						t.Errorf("delivery %q, operations %v, want %q", reference.GetDeliveryId(), operations, want[i])
+					}
+				}
+			})
+		})
+	}
+}
+
+// The body is hashed once however many signatures the header lists, or anyone could keep the
+// receiver busy with one request.
+func TestManySignaturesCostOneDigest(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(stripe.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	signatures := fmt.Sprintf("t=%d", time.Now().Unix()) + strings.Repeat(",v1="+strings.Repeat("0", 64), 800)
+	body := strings.Repeat(" ", 1<<20)
+	started := time.Now()
+	for range 10 {
+		if reply := deliver(t, registry, signatures, body); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
+			t.Fatalf("outcome = %v", reply.GetOutcome())
+		}
+	}
+	// 800 digests of a megabyte, ten times over, take seconds. One each takes milliseconds.
+	if spent := time.Since(started); spent > time.Second {
+		t.Errorf("ten forged callbacks took %v", spent)
+	}
+}
+
+func TestARefusedCursorStartsTheListingOver(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound} {
+		each(t, func() *account {
+			return &account{
+				answers: map[string]string{"/v1/customers": `{"has_more":true,"data":[{"id":"cus_first"}]}`},
+				refused: map[string]int{"/v1/customers?limit=100&starting_after=cus_gone": status},
+			}
+		}, func(t *testing.T, executor integrations.Executor, a *account) {
+			page := read(t, executor, "cus_gone", nil)
+			if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || string(page.GetCheckpoint()) != "cus_first" || len(page.GetOperations()) != 1 ||
+				!slices.Equal(a.sent, []string{"/v1/customers?limit=100&starting_after=cus_gone", "/v1/customers?limit=100"}) {
+				t.Errorf("page = %v after %v", page, a.sent)
+			}
 		})
 	}
 }
@@ -382,6 +463,11 @@ func TestAnEventIsAboutItsCustomer(t *testing.T) {
 	for name, test := range map[string]struct {
 		body, action, properties string
 	}{
+		"a price in another currency than the subscription": {
+			event("customer.subscription.created", subscription("active", `"currency":"jpy"`), ""), "Subscription Started",
+			`{"currency":"JPY","currentPeriodEndsAt":"2026-12-02T10:00:00Z","interval":"month","plan":"Pro","priceId":"price_basic",` +
+				`"productId":"prod_NWjs8kKbJWmuuc","quantity":1,"status":"active","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs"}`,
+		},
 		"a subscription": {
 			event("customer.subscription.created", subscription("trialing", fmt.Sprintf(`"trial_end":%d`, created+86400)), ""), "Subscription Started",
 			`{"currency":"EUR","currentPeriodEndsAt":"2026-12-02T10:00:00Z","interval":"month","plan":"Pro","priceId":"price_basic",` +
@@ -413,7 +499,7 @@ func TestAnEventIsAboutItsCustomer(t *testing.T) {
 				track := items[1]
 				if string(items[0].GetIdentify().GetTraitsJson()) != `{"email":"ada@example.com","name":"Ada Lovelace"}` || items[0].GetUserId() != "" ||
 					track.GetTrack().GetAction() != test.action || string(track.GetTrack().GetPropertiesJson()) != test.properties ||
-					track.GetMessageId() != "evt_1NG8Du2eZvKYlo2CUI79vXWy" || track.GetOccurredAt().GetSeconds() != created {
+					track.GetMessageId() == "" || items[0].GetMessageId() != track.GetMessageId() || track.GetOccurredAt().GetSeconds() != created {
 					t.Errorf("items = %v\n%s", items, track.GetTrack().GetPropertiesJson())
 				}
 			})

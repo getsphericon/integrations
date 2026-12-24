@@ -455,7 +455,10 @@ The customer's own webhook endpoint sends snapshot events, verified with its sig
 Subscription Changed, Subscription Cancellation Scheduled, Subscription Canceled, Trial End
 Approached, Invoice Paid and Payment Failed. A renewal is reported by its invoice alone, and an
 invoice that asks for nothing is not reported. A subscription awaiting its first payment has not
-started. The callback returns a Notification reference holding what the event said, and
+started. A plan change made together with a scheduled cancellation is reported as the cancellation. A
+trial that ends with the subscription paused reports nothing, and neither does resuming it, apart from
+the invoices the resumption raises. A fact that happens once is identified by its object, and another
+by its event. An import whose cursor Stripe refuses starts over from the first page. The callback returns a Notification reference holding what the event said, and
 `ResolveNotification` reads the customer's email and name and the product's name. An event of the other
 mode than the key, or of a customer without an email address, is ignored. Objects are read with the
 `Stripe-Version` the adapter is written against; an endpoint older than 2025-03-31 leaves

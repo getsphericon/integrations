@@ -3,6 +3,7 @@ package stripe
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"net/url"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -19,6 +20,21 @@ type customer struct {
 	PreferredLocales []string `json:"preferred_locales"`
 }
 
+type customerPage struct {
+	Data    []customer
+	HasMore bool `json:"has_more"`
+}
+
+// customers is the page of the list after the customer cursor names, the first one without it.
+func (a *Adapter) customers(ctx context.Context, key, cursor string) (page customerPage, status int, err error) {
+	query := url.Values{"limit": {"100"}}
+	if cursor != "" {
+		query.Set("starting_after", cursor)
+	}
+	status, err = a.get(ctx, key, "/v1/customers?"+query.Encode(), &page)
+	return page, status, err
+}
+
 // ReadImportPage lists the customers, newest first. Stripe filters them by their creation and not by
 // their change, so the stream reads no changes. It records no marketing consent.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
@@ -29,16 +45,13 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
-	query := url.Values{"limit": {"100"}}
 	cursor := string(req.GetCheckpoint())
-	if cursor != "" {
-		query.Set("starting_after", cursor)
+	page, status, err := a.customers(ctx, key, cursor)
+	// Stripe does not say that a cursor outlives its customer. A refused one would be refused for
+	// ever, so the listing starts over: the customers read again are the same ones by their ids.
+	if err == nil && cursor != "" && (status == http.StatusBadRequest || status == http.StatusNotFound) {
+		page, status, err = a.customers(ctx, key, "")
 	}
-	var page struct {
-		Data    []customer
-		HasMore bool `json:"has_more"`
-	}
-	status, err := a.get(ctx, key, "/v1/customers?"+query.Encode(), &page)
 	if err != nil {
 		return nil, err
 	}

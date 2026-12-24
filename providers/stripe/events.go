@@ -37,7 +37,8 @@ var actions = map[string]string{
 // facts are what an event says, kept in the reference: a read made later would see the objects as
 // they have become. Amounts are in the currency's minor unit, times in Unix seconds.
 type facts struct {
-	Event    string `json:"e"`
+	// ID is what tells the fact from another: the delivery's and the message's id.
+	ID       string `json:"e"`
 	At       int64  `json:"t"`
 	Live     bool   `json:"l,omitempty"`
 	Customer string `json:"c"`
@@ -153,7 +154,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if kind == "" || found.Customer == "" {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
-	found.Event, found.At, found.Live = delivered.ID, delivered.Created, delivered.Livemode
+	found.ID, found.At, found.Live = identity(kind, found, delivered.ID), delivered.Created, delivered.Livemode
 	encoded, err := json.Marshal(found)
 	if err == nil && len(encoded) > maxReferenceID {
 		// Ids a business chose itself can be long. The plan is the part an event can do without.
@@ -166,10 +167,25 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			// Stripe keeps the event's id when it delivers it again.
-			NotificationReferences: []*v1.NotificationReference{{Kind: kind, Id: string(encoded), DeliveryId: delivered.ID}},
+			NotificationReferences: []*v1.NotificationReference{{Kind: kind, Id: string(encoded), DeliveryId: found.ID}},
 		}},
 	}, nil
+}
+
+// identity names a fact that happens once by its object, since Stripe can make two events of one
+// occurrence. A trial can be extended, and then ends anew. The facts one object can repeat are named
+// by the event, whose id Stripe keeps when it delivers it again.
+func identity(kind string, found facts, eventID string) string {
+	switch kind {
+	case "paid":
+		return kind + ":" + found.Invoice
+	case "started", "canceled":
+		return kind + ":" + found.Subscription
+	case "trial_ending":
+		return kind + ":" + found.Subscription + ":" + strconv.FormatInt(found.TrialEnd, 10)
+	default:
+		return eventID
+	}
 }
 
 func outcome(result v1.CallbackOutcome) *v1.VerifyCallbackResponse {
@@ -199,13 +215,14 @@ func authentic(req *v1.VerifyCallbackRequest, now time.Time) bool {
 			signatures = append(signatures, value)
 		}
 	}
-	// The signed material is the time, a dot and the body, as in webhookhmac.TimestampAndBody.
-	scheme := webhookhmac.Scheme{Input: webhookhmac.TimestampAndBody, TimestampHeader: "t", SignatureHeader: "v1", Tolerance: signatureTolerance}
-	return slices.ContainsFunc(signatures, func(signature string) bool {
-		return scheme.Verify(&v1.VerifyCallbackRequest{Body: req.GetBody(), Headers: []*v1.CallbackHeader{
-			{Name: "t", Values: [][]byte{[]byte(timestamp)}}, {Name: "v1", Values: [][]byte{[]byte(signature)}},
-		}}, req.GetSettings()[secretSetting], now)
-	})
+	// The signed material is the time, a dot and the body, and one digest of it is matched against
+	// every signature.
+	scheme := webhookhmac.Scheme{
+		Input: webhookhmac.TimestampAndBody, TimestampHeader: "t", SignatureHeader: "v1", List: true, Tolerance: signatureTolerance,
+	}
+	return scheme.Verify(&v1.VerifyCallbackRequest{Body: req.GetBody(), Headers: []*v1.CallbackHeader{
+		{Name: "t", Values: [][]byte{[]byte(timestamp)}}, {Name: "v1", Values: [][]byte{[]byte(strings.Join(signatures, " "))}},
+	}}, req.GetSettings()[secretSetting], now)
 }
 
 func handled(eventType string) bool {
@@ -252,7 +269,11 @@ func (e event) read() (kind string, found facts, ok bool) {
 	if len(object.Items.Data) != 0 {
 		first := object.Items.Data[0]
 		found.Price, found.Product, found.Quantity = first.Price.ID, first.Price.Product, first.Quantity
-		found.UnitAmount, found.PeriodEnd = first.Price.UnitAmount, first.CurrentPeriodEnd
+		found.PeriodEnd = first.CurrentPeriodEnd
+		// The price states its amount in its default currency, which need not be the subscription's.
+		if first.Price.Currency == object.Currency {
+			found.UnitAmount = first.Price.UnitAmount
+		}
 		if first.Price.Recurring != nil {
 			found.Interval = first.Price.Recurring.Interval
 		}
@@ -342,7 +363,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	key := req.GetCredentials()[keySetting]
 	action, known := actions[req.GetReference().GetKind()]
 	var found facts
-	if !known || json.Unmarshal([]byte(req.GetReference().GetId()), &found) != nil || found.Customer == "" || found.Event == "" {
+	if !known || json.Unmarshal([]byte(req.GetReference().GetId()), &found) != nil || found.Customer == "" || found.ID == "" {
 		return nil, errResponse
 	}
 	if !restricted(key) {
@@ -399,11 +420,11 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	at := timestamppb.New(time.Unix(found.At, 0))
 	return operations(
 		&v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: found.Event, OccurredAt: at,
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: found.ID, OccurredAt: at,
 			Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: claim}},
 		},
 		&v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: found.Event, OccurredAt: at,
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: found.ID, OccurredAt: at,
 			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
 		},
 	), nil
