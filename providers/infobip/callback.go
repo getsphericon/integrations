@@ -47,16 +47,13 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 
 	var notices []*v1.DeliveryNotice
 	var updates []*v1.SMSUpdate
-	sender := strings.TrimPrefix(req.GetSettings()["from"], "+")
+	// One entry that cannot be used is skipped, so that it does not take the others with it.
 	for _, entry := range body.Results {
 		switch {
 		case entry.Status != nil:
 			verdict, final := deliveryStatus(*entry.Status)
-			if !final {
+			if !final || !messageID.MatchString(entry.MessageID) || !number.MatchString(entry.To) {
 				continue
-			}
-			if !messageID.MatchString(entry.MessageID) || !number.MatchString(entry.To) {
-				return malformed, nil
 			}
 			notice := &v1.DeliveryNotice{
 				EventId: entry.MessageID + "/" + entry.Status.Name, MessageId: entry.MessageID, Status: verdict,
@@ -69,32 +66,27 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 				}
 			}
 			notices = append(notices, notice)
+		// The sender is not compared: Infobip hands an inbound message to one subscription, which
+		// may be another sender's, and a reply that asks to stop must not be lost.
 		case entry.Text != nil:
-			// One subscription can carry the replies to every number of the account.
-			if sender == "" || strings.TrimPrefix(entry.To, "+") != sender {
-				continue
-			}
 			if !messageID.MatchString(entry.MessageID) || !number.MatchString(entry.From) {
-				return malformed, nil
+				continue
 			}
 			updates = append(updates, &v1.SMSUpdate{
 				EventId: entry.MessageID, MessageId: entry.MessageID,
 				Destination: "+" + strings.TrimPrefix(entry.From, "+"), Text: *entry.Text,
 			})
-		default:
-			return malformed, nil
 		}
 	}
 
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
 	switch {
-	// Infobip reports each event type by itself, and a response carries one of them.
-	case notices != nil && updates != nil:
-		return malformed, nil
-	case notices != nil:
-		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: notices}}
+	// A response carries one of them. Infobip reports each event type by itself, and replies would
+	// come first: a lost report costs less than a lost request to stop.
 	case updates != nil:
 		response.Result = &v1.VerifyCallbackResponse_SmsUpdates{SmsUpdates: &v1.SMSUpdates{Updates: updates}}
+	case notices != nil:
+		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: notices}}
 	}
 	return response, nil
 }
@@ -137,14 +129,14 @@ func deliveryFailure(errorName, statusName string) v1.FailureKind {
 	case "EC_UNKNOWN_SUBSCRIBER", "EC_DEACTIVATED_LIST":
 		return v1.FailureKind_FAILURE_KIND_DEAD_NUMBER
 	case "EC_INVALID_DESTINATION_ADDRESS", "EC_INVALID_REQUEST_DESTINATION", "EC_BLACKLISTED_DESTINATIONADDRESS",
-		"EC_DEST_ADDRESS_BLACKLISTED", "EC_DESTINATION_NOT_SMS_PROVISIONED":
+		"EC_DEST_ADDRESS_BLACKLISTED", "EC_DESTINATION_NOT_SMS_PROVISIONED", "EC_DESTINATION_FLOODING":
 		return v1.FailureKind_FAILURE_KIND_DESTINATION
 	case "EC_MSG_TEXT_TOO_LONG", "EC_REJECTED_SPAM_BY_OPERATOR", "EC_CONTENT_BLOCKED_BY_OPERATOR":
 		return v1.FailureKind_FAILURE_KIND_CONTENT
 	case "EC_INVALID_SOURCE_ADDRESS", "EC_CAMPAIGNID_NOT_PROVISIONED", "EC_ACCOUNT_ACCESS_DENIED",
 		"EC_SC_NOT_PROVISIONED", "EC_TF_NUMBER_NOT_VERIFIED":
 		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	case "EC_LIMIT_REACHED", "EC_QUOTA_REACHED", "EC_DESTINATION_FLOODING":
+	case "EC_LIMIT_REACHED", "EC_QUOTA_REACHED":
 		return v1.FailureKind_FAILURE_KIND_THROTTLED
 	case "EC_MONTHLY_LIMIT_REACHED":
 		return v1.FailureKind_FAILURE_KIND_QUOTA

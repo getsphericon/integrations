@@ -8,8 +8,8 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-// CheckConnection reads the account balance, which sends nothing. Infobip names no account in it, so
-// the account is its base URL, which is its own and outlives a replaced API key.
+// CheckConnection reads the account balance, which sends nothing. Infobip names no account in it, and the
+// base URL is what the member typed, which proves nothing about the key, so no account_id is returned.
 //
 // Reading the balance needs a scope that sending does not, so a key that Infobip authenticates and
 // forbids the balance to is available.
@@ -48,7 +48,6 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return report, nil
 	}
 	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
-	report.AccountId = name
 	report.Permissions = []*v1.PermissionCheck{permission}
 	report.Features = []*v1.FeatureCheck{{
 		Capability:   v1.Capability_CAPABILITY_SMS_SEND,

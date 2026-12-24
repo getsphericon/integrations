@@ -106,6 +106,9 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 	}{
 		{"opted out", 400, `{"errors":[{"code":"40300","title":"Blocked due to STOP message"}]}`, refused, v1.FailureKind_FAILURE_KIND_OPTED_OUT, 40300},
 		{"invalid destination", 400, `{"errors":[{"code":"40310"}]}`, refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 40310},
+		{"number types", 400, `{"errors":[{"code":"40301"}]}`, refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 40301},
+		{"region not allowed", 403, `{"errors":[{"code":"40309"}]}`, refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 40309},
+		{"incompatible types", 400, `{"errors":[{"code":"40319"}]}`, refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 40319},
 		{"spend limit", 403, `{"errors":[{"code":"40333"}]}`, refused, v1.FailureKind_FAILURE_KIND_QUOTA, 40333},
 		{"refused credential", 401, `{"errors":[{"code":"10009"}]}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, 10009},
 		{"throttled", 429, `{"errors":[{"code":"10011"}]}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 10011},
@@ -122,6 +125,10 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), sendRequest(map[string]string{"senderKind": "number", "from": "+12025550102"}))
+				// FORBIDDEN makes the caller hold the whole sender.
+				if tc.kind == v1.FailureKind_FAILURE_KIND_DESTINATION && response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED {
+					t.Fatalf("diagnostic = %v", response.GetDiagnostic())
+				}
 				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || response.GetErrorCode() != tc.code {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
@@ -232,10 +239,18 @@ func TestCallbacks(t *testing.T) {
 					t.Fatalf("unexpected updates: %v", updates)
 				}
 			}
-			other := signed(private, public, time.Now(), reply)
-			other.Settings = map[string]string{"senderKind": "number", "from": "+12025550199"}
-			if response := verify(t, other, verified); response.GetResult() != nil {
-				t.Fatalf("a reply to another number: %v", response)
+			// A STOP to another number of the account is still an opt-out.
+			for _, settings := range []map[string]string{
+				{"senderKind": "number", "from": "+12025550199"},
+				{"senderKind": "profile", "from": profile},
+				{"senderKind": "alphanumeric", "from": "Example", "messagingProfileId": profile},
+				nil,
+			} {
+				other := signed(private, public, time.Now(), reply)
+				other.Settings = settings
+				if updates := verify(t, other, verified).GetSmsUpdates().GetUpdates(); len(updates) != 1 {
+					t.Fatalf("a reply to another sender of %v: %v", settings, updates)
+				}
 			}
 		})
 		t.Run("rejections "+mode, func(t *testing.T) {

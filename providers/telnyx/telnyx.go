@@ -79,7 +79,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Prepare a sender", Body: "In the Telnyx portal, create a messaging profile under Messaging and assign your number to it. Add an alphanumeric sender ID to the profile if you send from a name."},
 			{Title: "Copy the keys", Body: "Under Keys & Credentials, create an API key and copy the public key of the account."},
-			{Title: "Receive replies", Body: "In the messaging profile, set the inbound webhook URL to the callback URL of the sender. Delivery reports need no setting: each message carries its own callback URL."},
+			{Title: "Receive replies", Body: "In the messaging profile, set the inbound webhook URL to the callback URL of the sender. That one webhook receives the replies to every number of the profile. Delivery reports need no setting: each message carries its own callback URL."},
 		},
 	}
 }
@@ -204,11 +204,12 @@ func refusalKind(status, code int) v1.FailureKind {
 	switch code {
 	case 40300:
 		return v1.FailureKind_FAILURE_KIND_OPTED_OUT
-	case 40310:
+	// The number types or the country of this recipient, which another recipient does not share.
+	case 40301, 40309, 40310, 40319:
 		return v1.FailureKind_FAILURE_KIND_DESTINATION
 	case 40302, 40316, 40322, 40328:
 		return v1.FailureKind_FAILURE_KIND_CONTENT
-	case 40301, 40305, 40306, 40307, 40309, 40312, 40314, 40315, 40319, 40320, 40321, 40325, 40331,
+	case 40305, 40306, 40307, 40312, 40314, 40315, 40320, 40321, 40325, 40331,
 		20012, 20013, 20014:
 		return v1.FailureKind_FAILURE_KIND_PERMISSION
 	case 20100, 40333:

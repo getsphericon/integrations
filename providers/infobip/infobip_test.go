@@ -83,7 +83,7 @@ func TestSend(t *testing.T) {
 			`"status":{"groupId":1,"groupName":"PENDING","id":26,"name":"PENDING_ACCEPTED"},"destination":"12025550101"}]}`)
 	}) {
 		t.Run(mode, func(t *testing.T) {
-			response, err := executor.SendSMS(t.Context(), sendRequest("https://Example.API.infobip.com/"))
+			response, err := executor.SendSMS(t.Context(), sendRequest(baseURL))
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 				t.Fatalf("unexpected result: %v, %v", response, err)
 			}
@@ -106,6 +106,10 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 	}{
 		{"no credit", 200, rejected("12", "REJECTED_NOT_ENOUGH_CREDITS"), refused, v1.FailureKind_FAILURE_KIND_QUOTA, 12},
 		{"block list", 200, rejected("14", "REJECTED_DESTINATION_BLOCKLISTED"), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 14},
+		{"network", 200, rejected("6", "REJECTED_NETWORK"), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 6},
+		{"test account", 200, rejected("18", "REJECTED_DESTINATION_NOT_REGISTERED"), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 18},
+		{"flooding filter", 200, rejected("20", "REJECTED_FLOODING_FILTER"), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 20},
+		{"no route", 200, rejected("19", "REJECTED_ROUTE_NOT_AVAILABLE"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 19},
 		{"unknown status", 200, rejected("999", "REJECTED_SOMETHING_NEW"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 999},
 		{"invalid request", 400, `{"errorCode":"E400"}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, 0},
 		{"refused credential", 401, `{"errorCode":"E401"}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, 0},
@@ -123,6 +127,11 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), sendRequest(baseURL))
+				// FORBIDDEN and THROTTLED make the caller hold the whole sender.
+				if tc.status == http.StatusOK && tc.kind == v1.FailureKind_FAILURE_KIND_DESTINATION &&
+					response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED {
+					t.Fatalf("diagnostic = %v", response.GetDiagnostic())
+				}
 				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || response.GetErrorCode() != tc.code {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
@@ -138,6 +147,8 @@ func TestAPIKeyGoesOnlyToInfobip(t *testing.T) {
 			"example.com?.api.infobip.com", "example.com#.api.infobip.com", "user@example.api.infobip.com",
 			"example.api.infobip.com:8443", "http://example.api.infobip.com", "example.api.infobip.com/path",
 			"a.example.api.infobip.com", "example.apiinfobip.com", "127.0.0.1",
+			// One account must have one spelling.
+			"https://example.api.infobip.com", "Example.api.infobip.com", "example.api.infobip.com/",
 		} {
 			t.Run(base+" "+mode, func(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), sendRequest(base))
@@ -244,8 +255,13 @@ func TestCallbacks(t *testing.T) {
 			}
 			other := signed(reply)
 			other.Settings = map[string]string{"from": "+12025550199"}
-			if response := verify(t, other, verified); response.GetResult() != nil {
-				t.Fatalf("a reply to another number: %v", response)
+			// A STOP to another number of the account is still an opt-out.
+			if got := verify(t, other, verified).GetSmsUpdates().GetUpdates(); len(got) != 1 {
+				t.Fatalf("a reply to another number: %v", got)
+			}
+			other.Settings = nil
+			if got := verify(t, other, verified).GetSmsUpdates().GetUpdates(); len(got) != 1 {
+				t.Fatalf("a reply without a sender: %v", got)
 			}
 		})
 		t.Run("signatures "+mode, func(t *testing.T) {
@@ -266,9 +282,32 @@ func TestCallbacks(t *testing.T) {
 			verify(t, noSecret, unauthentic)
 		})
 		t.Run("malformed "+mode, func(t *testing.T) {
-			for _, body := range []string{`{"results":`, `{}`, `{"results":[{}]}`,
-				`{"results":[{"status":{"groupName":"DELIVERED","name":"DELIVERED_TO_HANDSET"}}]}`} {
+			for _, body := range []string{`{"results":`, `{}`} {
 				verify(t, signed(body), malformed)
+			}
+		})
+		t.Run("unusable entries "+mode, func(t *testing.T) {
+			const stop = `{"messageId":"817790313235066447","from":"385916242492","to":"385916242493","text":"STOP"}`
+			const unusable = `{},{"messageId":"1","from":"Example","text":"Hello"},{"messageId":"2","from":"12345","text":"Hello"},` +
+				`{"messageId":"3","from":"385916242492"},{"status":{"groupName":"DELIVERED","name":"DELIVERED_TO_HANDSET"}}`
+			updates := verify(t, signed(`{"results":[`+unusable+`,`+stop+`]}`), verified).GetSmsUpdates().GetUpdates()
+			if len(updates) != 1 || updates[0].GetText() != "STOP" {
+				t.Fatalf("unexpected updates: %v", updates)
+			}
+			delivered := report("DELIVERED", "DELIVERED_TO_HANDSET", "NO_ERROR", "0")
+			notices := verify(t, signed(`{"results":[`+unusable+`,`+delivered+`]}`), verified).GetNotices().GetNotices()
+			if len(notices) != 1 {
+				t.Fatalf("unexpected notices: %v", notices)
+			}
+			if got := verify(t, signed(`{"results":[`+delivered+`,`+stop+`]}`), verified).GetSmsUpdates().GetUpdates(); len(got) != 1 {
+				t.Fatalf("a STOP beside a report: %v", got)
+			}
+		})
+		t.Run("flooding report "+mode, func(t *testing.T) {
+			body := `{"results":[` + report("REJECTED", "REJECTED_FLOODING_FILTER", "EC_DESTINATION_FLOODING", "1") + `]}`
+			notices := verify(t, signed(body), verified).GetNotices().GetNotices()
+			if len(notices) != 1 || notices[0].GetFailureKind() != v1.FailureKind_FAILURE_KIND_DESTINATION {
+				t.Fatalf("unexpected notices: %v", notices)
 			}
 		})
 	}
@@ -306,7 +345,8 @@ func TestCheckConnection(t *testing.T) {
 					report.GetAccountBalance().GetAmount() != tc.amount {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}
-				if tc.access == available && report.GetAccountId() != baseURL {
+				// The base URL is what the member typed, so it identifies no account.
+				if report.GetAccountId() != "" {
 					t.Fatalf("account = %q", report.GetAccountId())
 				}
 			})
