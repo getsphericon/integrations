@@ -428,6 +428,20 @@ the raw body, and rejects a timestamp more than five minutes off. `CheckConnecti
 organization of the account's messaging profiles as `account_id`, and its balance.
 [Telnyx messaging webhooks](https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks)
 
+## Infobip SMS
+
+Settings version 1 uses the account's base URL (`baseUrl`), an API key (`apiKey`) with the
+`sms:message:send` scope and, for callbacks, the secret of HMAC authentication settings
+(`webhookSecret`). The adapter accepts only a host under `api.infobip.com` or a regional one, so the key
+goes nowhere else. Infobip signs a delivery report of a send only when a notification profile for its
+URL uses HMAC authentication with `HMAC_SHA_256`; replies come through an SMS subscription with the same
+profile.
+
+`VerifyCallback` checks `X-Hub-Signature` over the raw body. Infobip signs no time, so deduplicate by
+`event_id`. `CheckConnection` returns the base URL's host as `account_id`, and the balance when the key
+also has `account-management:manage`.
+[Infobip webhooks](https://www.infobip.com/docs/developer-resources/api-fundamentals/webhooks)
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where

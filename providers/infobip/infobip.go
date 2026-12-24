@@ -1,0 +1,232 @@
+// Package infobip implements Infobip SMS sending, delivery reports and replies.
+package infobip
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+//go:embed infobip.png
+var logo []byte
+
+//go:embed schema/account.json
+var accountSchema string
+
+//go:embed schema/sms-send.json
+var smsSchema string
+
+const ID = "infobip"
+
+var (
+	// Every account has a subdomain of Infobip's own, with a region after "api" outside Europe.
+	// Nothing else may receive the API key.
+	apiHost      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.api(-[a-z]{2,4}[0-9]?)?\.infobip\.com$`)
+	apiKey       = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	number       = regexp.MustCompile(`^\+?[1-9][0-9]{6,14}$`)
+	shortCode    = regexp.MustCompile(`^[1-9][0-9]{2,7}$`)
+	alphanumeric = regexp.MustCompile(`^[A-Za-z0-9 ]{1,11}$`)
+	hasLetter    = regexp.MustCompile(`[A-Za-z]`)
+	messageID    = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
+)
+
+// validKey tells whether the API key can be sent in a header.
+func validKey(key string) bool {
+	return len(key) <= 4096 && apiKey.MatchString(key)
+}
+
+type Adapter struct {
+	client http.Client
+}
+
+// New creates an adapter that calls the base URL of each account.
+func New(client *http.Client) *Adapter {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Adapter{client: c}
+}
+
+func (*Adapter) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		LogoPng:    logo,
+		ProviderId: ID, DisplayName: "Infobip", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
+		Description:          "Send SMS and receive delivery reports and replies from your Infobip account.",
+		DocumentationUrl:     "https://getsphericon.com/docs/integrations/infobip",
+		Maturity:             v1.Maturity_MATURITY_BETA,
+		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
+		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
+		AccountSchemaJson:    accountSchema,
+		UseSchemasJson:       map[string]string{v1.Capability_CAPABILITY_SMS_SEND.String(): smsSchema},
+		SetupSections: []*v1.SetupSection{
+			{Title: "Create an API key", Body: "In the Infobip web interface, create an API key with the scope sms:message:send and copy the base URL of your account."},
+			{Title: "Sign the callbacks", Body: "Under Developer Tools, Subscriptions Management, create HMAC authentication settings with the algorithm HMAC_SHA_256 and keep the signature header X-Hub-Signature. Create a notification profile for the callback URL of the sender that uses them. Infobip signs nothing without it."},
+			{Title: "Receive replies", Body: "Add an SMS subscription for inbound messages with that notification profile, and set the inbound action of your number to apply the subscription."},
+		},
+	}
+}
+
+// host is the account's API host, or empty when the base URL is not one of Infobip's.
+func host(baseURL string) string {
+	name := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(baseURL, "https://"), "/"))
+	if !apiHost.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+func (a *Adapter) request(ctx context.Context, host, key, method, path string, payload []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+host+path, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "App "+key)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() {
+		// The body is read-only; a failed Close loses nothing.
+		_ = resp.Body.Close()
+	}()
+	const maxResponse = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil || len(body) > maxResponse {
+		return resp.StatusCode, nil, errors.New("cannot read provider response")
+	}
+	return resp.StatusCode, body, nil
+}
+
+func validSender(from string) bool {
+	return number.MatchString(from) || shortCode.MatchString(from) ||
+		(alphanumeric.MatchString(from) && hasLetter.MatchString(from))
+}
+
+type status struct {
+	ID    int32  `json:"id"`
+	Group string `json:"groupName"`
+	Name  string `json:"name"`
+}
+
+func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
+	name, key := host(req.GetCredentials()["baseUrl"]), req.GetCredentials()["apiKey"]
+	from := req.GetSettings()["from"]
+	if name == "" || !validKey(key) || req.GetSettingsVersion() != 1 || !validSender(from) ||
+		!number.MatchString(req.GetTo()) || req.GetBody() == "" {
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
+	message := map[string]any{
+		"sender":       strings.TrimPrefix(from, "+"),
+		"destinations": []map[string]string{{"to": strings.TrimPrefix(req.GetTo(), "+")}},
+		"content":      map[string]string{"text": req.GetBody()},
+	}
+	if callback := req.GetDeliveryCallbackUrl(); callback != "" {
+		message["webhooks"] = map[string]any{
+			"delivery":    map[string]string{"url": callback},
+			"contentType": "application/json",
+		}
+	}
+	payload, _ := json.Marshal(map[string]any{"messages": []any{message}})
+	code, body, err := a.request(ctx, name, key, http.MethodPost, "/sms/3/messages", payload)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if code >= 400 && code < 500 && code != http.StatusRequestTimeout {
+		kind := refusalKind(code)
+		return refused(diagnostic(kind), kind), nil
+	}
+	var response struct {
+		Messages []struct {
+			ID     string `json:"messageId"`
+			Status status `json:"status"`
+		} `json:"messages"`
+	}
+	if err == nil && code == http.StatusOK && json.Unmarshal(body, &response) == nil && len(response.Messages) == 1 {
+		sent := response.Messages[0]
+		switch sent.Status.Group {
+		case "PENDING", "ACCEPTED", "DELIVERED":
+			if messageID.MatchString(sent.ID) {
+				return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.ID}, nil
+			}
+		case "REJECTED", "UNDELIVERABLE":
+			kind := statusFailure(sent.Status.Name)
+			out := refused(diagnostic(kind), kind)
+			out.ErrorCode = sent.Status.ID
+			return out, nil
+		}
+	}
+	return &v1.SendSMSResponse{
+		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
+		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+	}, nil
+}
+
+func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
+	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+}
+
+func refusalKind(code int) v1.FailureKind {
+	switch code {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return v1.FailureKind_FAILURE_KIND_VALIDATION
+	case http.StatusUnauthorized:
+		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
+	case http.StatusForbidden:
+		return v1.FailureKind_FAILURE_KIND_PERMISSION
+	case http.StatusTooManyRequests:
+		return v1.FailureKind_FAILURE_KIND_THROTTLED
+	default:
+		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
+	}
+}
+
+// statusFailure classifies the name of a message status.
+// https://www.infobip.com/docs/developer-resources/api-fundamentals/message-status-codes
+func statusFailure(name string) v1.FailureKind {
+	switch name {
+	case "REJECTED_NOT_ENOUGH_CREDITS", "REJECTED_PREPAID_PACKAGE_EXPIRED":
+		return v1.FailureKind_FAILURE_KIND_QUOTA
+	case "REJECTED_NETWORK", "REJECTED_SOURCE", "REJECTED_SENDER", "REJECTED_ROUTE_NOT_AVAILABLE",
+		"REJECTED_DESTINATION_NOT_REGISTERED":
+		return v1.FailureKind_FAILURE_KIND_PERMISSION
+	// A block list and a do-not-disturb registry hold more than the person's own opt-out.
+	case "REJECTED_DESTINATION", "REJECTED_PREFIX_MISSING", "REJECTED_DESTINATION_BLOCKLISTED", "REJECTED_DND":
+		return v1.FailureKind_FAILURE_KIND_DESTINATION
+	case "REJECTED_MESSAGE_TOO_LONG":
+		return v1.FailureKind_FAILURE_KIND_CONTENT
+	case "REJECTED_FLOODING_FILTER":
+		return v1.FailureKind_FAILURE_KIND_THROTTLED
+	default:
+		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
+	}
+}
+
+func diagnostic(kind v1.FailureKind) v1.Diagnostic {
+	switch kind {
+	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
+		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
+	case v1.FailureKind_FAILURE_KIND_PERMISSION:
+		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
+	case v1.FailureKind_FAILURE_KIND_QUOTA:
+		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
+	case v1.FailureKind_FAILURE_KIND_THROTTLED:
+		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
+	default:
+		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
+	}
+}

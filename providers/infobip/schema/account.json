@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Infobip account",
+  "additionalProperties": false,
+  "x-callback-headers": ["X-Hub-Signature"],
+  "x-identity": ["baseUrl"],
+  "required": ["baseUrl", "apiKey"],
+  "properties": {
+    "baseUrl": {"type": "string", "title": "Base URL", "description": "Shown on the home page of the Infobip web interface and on its API keys page, for example example.api.infobip.com.", "maxLength": 253, "pattern": "^(https://)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.[Aa][Pp][Ii](-[A-Za-z]{2,4}[0-9]?)?\\.[Ii][Nn][Ff][Oo][Bb][Ii][Pp]\\.[Cc][Oo][Mm]/?$"},
+    "apiKey": {"type": "string", "title": "API key", "description": "Create one in the Infobip web interface under API keys with the scope sms:message:send. Add account-management:manage only to show the balance.", "minLength": 1, "maxLength": 4096, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true},
+    "webhookSecret": {"type": "string", "title": "Webhook secret key", "description": "To receive delivery reports and replies, create HMAC authentication settings with the algorithm HMAC_SHA_256 under Developer Tools, Subscriptions Management, and enter their secret key.", "minLength": 1, "maxLength": 4096, "x-callback": true, "x-callback-only": true, "writeOnly": true}
+  }
+}
