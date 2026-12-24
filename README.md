@@ -454,7 +454,7 @@ The account is the access token of the workspace's own Intercom app (`accessToke
 `CheckConnection` returns the workspace's id as `account_id`.
 
 The `contacts` stream reads the users and leads with an email address or a phone number through the
-contact search, with the role as `custom.role`. One who unsubscribed from emails or marked one as spam
+contact search, with the role as `custom.role`; one with neither is returned as `skipped`. One who unsubscribed from emails or marked one as spam
 is unsubscribed; no one is subscribed. The search of a period is two days wider than the period on each
 side, since Intercom documents its date filters both as exact and as cut to the day, and the answer is
 cut to the period again, reaching ten minutes further back. Contacts are read newest first, and the read
