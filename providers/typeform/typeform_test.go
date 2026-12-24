@@ -37,6 +37,8 @@ type service struct {
 	sent    []string
 	bodies  map[string]string
 	queries []string
+	// paged answers GET /workspaces by the page asked for.
+	paged map[string]string
 }
 
 func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -56,6 +58,9 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 		s.bodies[call] = string(body)
 	}
 	status, answer := http.StatusNotFound, `{"code":"NOT_EXISTING_ID"}`
+	if paged, ok := s.paged[req.URL.Query().Get("page")]; ok && call == "GET /workspaces" {
+		status, answer = http.StatusOK, paged
+	}
 	if known, ok := s.answers[call]; ok {
 		status, answer = http.StatusOK, known
 	}
@@ -106,8 +111,34 @@ func check(t *testing.T, executor integrations.Executor, given map[string]string
 }
 
 const workspaces = `{"total_items":2,"page_count":1,"items":[
-	{"id":"w2","account_id":"01HZ000000000000000000000B","name":"Team","shared":true},
+	{"id":"w2","account_id":"01HZ000000000000000000000A","name":"Team","shared":true},
 	{"id":"w1","account_id":"01HZ000000000000000000000A","name":"My workspace","shared":false}]}`
+
+func TestAnOrganizationIsNamedWhenTheTokenSeesSeveral(t *testing.T) {
+	// The second page holds the second organization.
+	first := `{"page_count":2,"items":[{"account_id":"01HZ000000000000000000000B"}]}`
+	second := `{"page_count":2,"items":[{"account_id":"01HZ000000000000000000000A"}]}`
+	for _, tc := range []struct {
+		named, account string
+		issue          v1.CheckIssue
+	}{
+		{"", "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		{"01HZ000000000000000000000B", "01HZ000000000000000000000B", 0},
+		{"01HZ000000000000000000000A", "01HZ000000000000000000000A", 0},
+		{"01HZ000000000000000000000C", "", v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+	} {
+		each(t, func() *service {
+			s := open(map[string]string{"GET /forms": `{"items":[]}`})
+			s.paged = map[string]string{"1": first, "2": second}
+			return s
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			report := check(t, executor, map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named})
+			if report.GetAccountId() != tc.account || report.GetIssue() != tc.issue {
+				t.Fatalf("%q: report = %v", tc.named, report)
+			}
+		})
+	}
+}
 
 func TestConnectionIsNamedByTheOrganization(t *testing.T) {
 	each(t, func() *service {
@@ -381,8 +412,18 @@ func answered(submission *v1.ConsentSubmission) []string {
 	return all
 }
 
+// updated is the list of forms with the form last updated at the given time.
+func updated(at string) string {
+	return `{"page_count":1,"items":[{"id":"lT4Z3j","last_updated_at":"` + at + `"}]}`
+}
+
+// readable is an account whose form is as it was before the response landed.
+func readable(form string) *service {
+	return open(map[string]string{"GET /forms/lT4Z3j": form, "GET /forms": updated("2018-01-18T18:07:01+00:00")})
+}
+
 func TestAConsentAnswerIsReportedAsTheFormAsksIt(t *testing.T) {
-	each(t, func() *service { return open(map[string]string{"GET /forms/lT4Z3j": form}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+	each(t, func() *service { return readable(form) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		items := resolve(t, executor, reference(t, executor, consentFields, consentAnswers)).GetOperations().GetItems()
 		if len(items) != 2 || items[0].GetMessageId() != "response:lT4Z3j:"+token {
 			t.Fatalf("items = %v", items)
@@ -406,12 +447,98 @@ func TestAConsentAnswerIsReportedAsTheFormAsksIt(t *testing.T) {
 
 func TestARewordedQuestionIsNoEvidence(t *testing.T) {
 	reworded := strings.Replace(form, "Send me the newsletter", "Send me everything", 1)
-	each(t, func() *service { return open(map[string]string{"GET /forms/lT4Z3j": reworded}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+	each(t, func() *service { return readable(reworded) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		items := resolve(t, executor, reference(t, executor, consentFields, consentAnswers)).GetOperations().GetItems()
 		for _, a := range items[1].GetTrack().GetConsentSubmission().GetAnswers() {
 			if a.GetQuestionId() == "gFFf3xAkJKsr" {
 				t.Fatalf("answer = %v", a)
 			}
+		}
+	})
+}
+
+func TestTheDescriptionIsPartOfTheWording(t *testing.T) {
+	described := strings.Replace(form, `"type":"legal",`, `"type":"legal","properties":{"description":"We share your data with partners."},`, 1)
+	described = strings.Replace(described, `"properties":{"choices"`, `"properties":{"description":"Once a week.","choices"`, 1)
+	want := []string{"Send me the newsletter\nWe share your data with partners.", "May we call you?", "Marketing\nOnce a week.\nEmail me offers"}
+	each(t, func() *service { return readable(described) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		items := resolve(t, executor, reference(t, executor, consentFields, consentAnswers)).GetOperations().GetItems()
+		var reported, listed []string
+		for _, a := range items[1].GetTrack().GetConsentSubmission().GetAnswers() {
+			reported = append(reported, a.GetWording())
+		}
+		reply, err := executor.(integrations.ConsentFormLister).ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
+			ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", Credentials: credentials,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range reply.GetForms()[0].GetQuestions() {
+			listed = append(listed, q.GetWording())
+		}
+		if !slices.Equal(reported, want) || !slices.Equal(listed, want) {
+			t.Fatalf("reported %q, listed %q", reported, listed)
+		}
+	})
+}
+
+func TestAFormUpdatedSinceTheResponseRecordsNoConsent(t *testing.T) {
+	for name, list := range map[string]string{
+		"updated since":        updated("2018-01-18T18:10:00+00:00"),
+		"in the same second":   updated("2018-01-18T18:07:02+00:00"),
+		"no time of an update": updated(""),
+		"not listed":           `{"page_count":1,"items":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				return open(map[string]string{"GET /forms/lT4Z3j": form, "GET /forms": list})
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				items := resolve(t, executor, reference(t, executor, consentFields, consentAnswers)).GetOperations().GetItems()
+				if len(items) != 2 || items[1].GetTrack().GetConsentSubmission() != nil {
+					t.Fatalf("items = %v", items)
+				}
+			})
+		})
+	}
+	t.Run("no landing time", func(t *testing.T) {
+		each(t, func() *service { return readable(form) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+			body := strings.Replace(payload(consentFields, consentAnswers), `"landed_at":"2018-01-18T18:07:02Z",`, "", 1)
+			ref := callback(t, executor, signed(body)).GetBusinessEvents().GetNotificationReferences()[0]
+			items := resolve(t, executor, ref).GetOperations().GetItems()
+			if items[1].GetTrack().GetConsentSubmission() != nil {
+				t.Fatalf("items = %v", items)
+			}
+		})
+	})
+	t.Run("throttled", func(t *testing.T) {
+		each(t, func() *service {
+			s := readable(form)
+			s.status["GET /forms"] = []int{http.StatusTooManyRequests}
+			return s
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			reply := resolve(t, executor, reference(t, executor, consentFields, consentAnswers))
+			if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || reply.GetOperations() != nil {
+				t.Fatalf("reply = %v", reply)
+			}
+		})
+	})
+}
+
+func TestATickedAnswerOutlastsTheRestInAReference(t *testing.T) {
+	fields, answers, current := emailField, emailAnswer, `{"fields":[`
+	for i := range 20 {
+		id := "Question" + strconv.Itoa(i)
+		question := `{"id":"` + id + `","title":"Question ` + strconv.Itoa(i) + `","type":"yes_no"`
+		fields += "," + question + `}`
+		answers += `,{"type":"boolean","boolean":` + strconv.FormatBool(i == 19) + `,"field":{"id":"` + id + `","type":"yes_no"}}`
+		current += question + `,"validations":{"required":false}},`
+	}
+	current = strings.TrimSuffix(current, ",") + `]}`
+	each(t, func() *service { return readable(current) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		items := resolve(t, executor, reference(t, executor, fields, answers)).GetOperations().GetItems()
+		got := answered(items[1].GetTrack().GetConsentSubmission())
+		if !slices.Contains(got, `Question19 ticked=true required=false "Question 19"`) {
+			t.Fatalf("answers = %v", got)
 		}
 	})
 }
@@ -424,10 +551,10 @@ func TestAReferenceStaysWithinItsBound(t *testing.T) {
 		answers += `,{"type":"choice","choice":{"label":"A rather long choice label"},"field":{"id":"` + id + `","type":"dropdown"}}`
 	}
 	current := strings.Replace(form, `"fields":[`, `"fields":[{"id":"Choice0","title":"Question 0","type":"dropdown"},`, 1)
-	each(t, func() *service { return open(map[string]string{"GET /forms/lT4Z3j": current}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+	each(t, func() *service { return readable(current) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		items := resolve(t, executor, reference(t, executor, fields, answers)).GetOperations().GetItems()
 		properties := object(t, items[1].GetTrack().GetPropertiesJson())
-		if len(items[1].GetTrack().GetConsentSubmission().GetAnswers()) != 3 || !strings.Contains(properties, `"answersOmitted":true`) {
+		if len(items[1].GetTrack().GetConsentSubmission().GetAnswers()) != 2 || !strings.Contains(properties, `"answersOmitted":true`) {
 			t.Fatalf("items = %v", items)
 		}
 	})
@@ -535,7 +662,6 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 		"no forms named":      {"", twoPages, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
 		"a form that is gone": {"gone", twoPages, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
 		"another data center": {"aaa", away, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":           {"aaa", twoPages, http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
 		"no write scope":      {"aaa", twoPages, http.StatusForbidden, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -554,12 +680,32 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 	}
 }
 
+func TestAThrottledSubscriptionIsTriedAgain(t *testing.T) {
+	each(t, func() *service {
+		s := open(map[string]string{"GET /forms": twoPages, "PUT /forms/aaa/webhooks/" + tag: `{}`})
+		for _, call := range []string{"GET /forms", "PUT /forms/aaa/webhooks/" + tag, "DELETE /forms/bbb/webhooks/" + tag} {
+			s.status[call] = []int{http.StatusTooManyRequests}
+		}
+		s.answers["DELETE /forms/bbb/webhooks/"+tag] = ``
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue() != 0 {
+			t.Fatalf("reply = %v", reply)
+		}
+		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE bbb", "DELETE ccc", "PUT aaa", "PUT aaa"}) {
+			t.Fatalf("changes = %v", got)
+		}
+	})
+}
+
 func TestEveryPageOfFormsIsRead(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{"GET /forms": `{"page_count":3,"items":[{"id":"bbb"}]}`})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		subscribe(t, executor, false, "")
-		if want := []string{"page=1&page_size=200", "page=2&page_size=200", "page=3&page_size=200"}; !slices.Equal(s.queries[:3], want) {
+		// The most recently updated come first, so that a form just edited is among those read in time.
+		const order = "order_by=desc&page=%d&page_size=200&sort_by=last_updated_at"
+		if want := []string{fmt.Sprintf(order, 1), fmt.Sprintf(order, 2), fmt.Sprintf(order, 3)}; !slices.Equal(s.queries[:3], want) {
 			t.Fatalf("queries = %v", s.queries)
 		}
 	})

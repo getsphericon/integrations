@@ -20,6 +20,9 @@ const (
 	responseKind = "response"
 	// removals is how many webhooks are removed at once: an account can have many forms.
 	removals = 8
+	// subscribeTime is how long throttled requests of a subscription are waited for, within the
+	// caller's time for the whole call.
+	subscribeTime = 12 * time.Second
 )
 
 var signature = webhookhmac.Scheme{SignatureHeader: "Typeform-Signature", Prefix: "sha256=", Encoding: webhookhmac.Base64}
@@ -72,7 +75,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && (secret == "" || len(named) == 0) {
 		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
 	}
-	forms, issue, err := a.forms(ctx, acc)
+	until := time.Now().Add(subscribeTime)
+	forms, issue, err := a.forms(ctx, acc, until)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
@@ -88,7 +92,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	if req.GetActive() {
 		for _, id := range named {
-			_, issue, err := a.call(ctx, acc, http.MethodPut, hook(id), map[string]any{
+			_, issue, err := a.patient(ctx, until, acc, http.MethodPut, hook(id), map[string]any{
 				"url": req.GetUrl(), "secret": secret, "enabled": true, "verify_ssl": true,
 				"event_types": map[string]bool{"form_response": true},
 			}, nil)
@@ -111,11 +115,18 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		failed  error
 		slots   = make(chan struct{}, removals)
 	)
+	// Typeform lists no webhooks of an account, so each other form is asked to remove its own.
 	for _, id := range remove {
 		slots <- struct{}{}
+		if time.Until(until) <= 0 {
+			mutex.Lock()
+			refused = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+			mutex.Unlock()
+			break
+		}
 		wait.Go(func() {
 			defer func() { <-slots }()
-			status, issue, err := a.call(ctx, acc, http.MethodDelete, hook(id), nil, nil)
+			status, issue, err := a.patient(ctx, until, acc, http.MethodDelete, hook(id), nil, nil)
 			mutex.Lock()
 			defer mutex.Unlock()
 			switch {
@@ -194,8 +205,23 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	return verified(&v1.BusinessEvents{DeliveryId: delivery, Operations: events}), nil
 }
 
+// unchanged tells whether the form was last updated before the response landed, so that what it says
+// now is what the person was shown. Only the list of forms says when a form was updated.
+func (a *Adapter) unchanged(ctx context.Context, acc account, kept record) (bool, v1.CheckIssue, error) {
+	forms, issue, err := a.forms(ctx, acc, time.Time{})
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return false, issue, err
+	}
+	i := slices.IndexFunc(forms, func(f listedForm) bool { return f.ID == kept.Form })
+	if i < 0 || kept.Landed == 0 {
+		return false, issue, nil
+	}
+	updated, err := time.Parse(time.RFC3339, forms[i].Updated)
+	return err == nil && updated.Unix() < kept.Landed, issue, nil
+}
+
 // ResolveNotification reads the form a kept response answered, for which of its questions are
-// required and what they are called. The response itself is not read: Typeform gives a new one to the
+// required and what they are called. A form updated since records no consent. The response itself is not read: Typeform gives a new one to the
 // Responses API only after a while.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	kept, ok := parseReference(req.GetReference().GetId())
@@ -218,7 +244,21 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
-	events, err := kept.events(strings.TrimSpace(form.Title), form.Fields, kept.submission(form))
+	submission := kept.submission(form)
+	if submission != nil {
+		// Asked after the form is read, so that an update between the two counts.
+		same, issue, err := a.unchanged(ctx, acc, kept)
+		if err != nil {
+			return nil, err
+		}
+		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return &v1.ResolveNotificationResponse{Issue: issue}, nil
+		}
+		if !same {
+			submission = nil
+		}
+	}
+	events, err := kept.events(strings.TrimSpace(form.Title), form.Fields, submission)
 	if err != nil {
 		return nil, err
 	}
