@@ -1,6 +1,8 @@
 package webhookhmac_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"testing"
 	"time"
@@ -91,5 +93,35 @@ func TestIDTimestampedSignatureList(t *testing.T) {
 	req.Headers[0] = header("svix-id", "msg_other")
 	if scheme.Verify(req, string(key), at) {
 		t.Fatal("another message id was accepted")
+	}
+}
+
+func TestRFC3339TimestampedSignature(t *testing.T) {
+	scheme := webhookhmac.Scheme{
+		Input: webhookhmac.RFC3339AndBody, Encoding: webhookhmac.Base64, SignatureHeader: "X-Signature",
+		TimestampHeader: "X-Timestamp", Tolerance: time.Minute,
+	}
+	req := &v1.VerifyCallbackRequest{
+		Body: []byte("hello"),
+		Headers: []*v1.CallbackHeader{
+			{Name: "X-Timestamp", Values: [][]byte{[]byte("2023-11-14T22:13:20Z")}},
+			{Name: "X-Signature", Values: [][]byte{nil}},
+		},
+	}
+	mac := hmac.New(sha256.New, []byte("secret"))
+	_, _ = mac.Write([]byte("2023-11-14T22:13:20Zhello"))
+	req.Headers[1].Values[0] = []byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	at := time.Unix(1_700_000_000, 0)
+	if !scheme.Verify(req, "secret", at) {
+		t.Fatal("fresh timestamped callback was refused")
+	}
+	for _, now := range []time.Time{at.Add(-61 * time.Second), at.Add(61 * time.Second)} {
+		if scheme.Verify(req, "secret", now) {
+			t.Fatal("timestamp outside tolerance was accepted")
+		}
+	}
+	req.Headers[0].Values[0] = []byte("2023-11-14T22:13:21Z")
+	if scheme.Verify(req, "secret", at) {
+		t.Fatal("callback with altered timestamp was accepted")
 	}
 }

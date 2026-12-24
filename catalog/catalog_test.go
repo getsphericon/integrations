@@ -30,8 +30,9 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	local := listByID(t, embedded)
 	remote := listByID(t, integrationstest.Remote(t, remoteRegistry))
 	want := []string{
-		"brevo", "hubspot", "mailgun", "make", "meta", "meta-lead-ads", "n8n", "pipedrive", "plivo", "postmark", "resend", "rudderstack", "salesforce",
-		"segment", "sendgrid", "ses", "shopify", "smtp", "telegram", "twilio", "vonage", "zapier",
+		"brevo", "hubspot", "mailgun", "make", "meta", "meta-lead-ads", "n8n", "pipedrive", "plivo", "postmark", "resend",
+		"rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "smtp", "telegram", "twilio", "vonage",
+		"zapier", "zendesk",
 	}
 	if ids := slices.Sorted(maps.Keys(local)); !slices.Equal(ids, want) {
 		t.Fatalf("bundled provider IDs = %v, want %v", ids, want)
@@ -42,7 +43,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 		t.Fatal("embedded and gRPC manifests differ")
 	}
 
-	for _, id := range []string{"hubspot", "meta-lead-ads", "n8n", "pipedrive", "salesforce", "segment", "shopify"} {
+	for _, id := range []string{"hubspot", "meta-lead-ads", "n8n", "pipedrive", "salesforce", "segment", "shopify", "zendesk"} {
 		if local[id].GetDataSource() == nil {
 			t.Errorf("%s does not declare its Data source definition", id)
 		}

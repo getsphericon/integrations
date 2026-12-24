@@ -379,6 +379,24 @@ not read that field. To learn who agreed, name a checkbox of the organization's 
 withdraws nothing. One of Salesforce's own, a formula and one checked by default are refused with
 `SETUP_REQUIRED`. Salesforce keeps no time of either.
 
+## Zendesk
+
+The account is the `subdomain` of a Zendesk account and the identifier and secret of a confidential
+OAuth client (`clientId`, `clientSecret`). Each operation takes a token of five minutes with the
+`users:read` scope by the client credentials grant. The token acts as the person who created the
+client, who must be an administrator. `CheckConnection` returns the subdomain as `account_id`, since
+the API names no id of an account.
+
+The `users` stream reads the end users with an email address or a phone number through the
+incremental user export, without agents, deleted and suspended users. The export takes no end of a
+period, so a user changed at or after it is left for the next read.
+
+Zendesk generates a webhook's signing secret, so the Member creates the webhook of the `Ticket created`
+and `Ticket status changed` events and saves its secret as the `signingSecret` reception setting. The
+adapter reports Ticket Opened for a new ticket and Ticket Closed for one that becomes solved, or closed
+without having been solved. `ResolveNotification` reads the requester, and ignores one who is not an
+end user. Neither the subject nor any text of a ticket is kept.
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where
@@ -472,6 +490,7 @@ Sources for the bundled marks:
 - [shopify](https://shopify-assets.shopifycdn.com/b/shopify-brochure2-assets/8734d76c98437c8ae8a628bbeed3750a.png?format=png)
 - [hubspot](https://avatars.githubusercontent.com/u/326419?v=4&s=192)
 - [pipedrive](https://avatars.githubusercontent.com/u/191836?v=4&s=192)
+- [zendesk](https://avatars.githubusercontent.com/u/11525?v=4&s=192)
 - [salesforce](https://avatars.githubusercontent.com/u/453694?v=4&s=192)
 - [telegram](https://telegram.org/img/apple-touch-icon.png)
 - whatsapp: a generated green mark, not Meta's logo

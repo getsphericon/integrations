@@ -22,6 +22,7 @@ import (
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/workflows"
+	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
 // Options supplies deployment overrides. The zero value uses each adapter's defaults.
@@ -68,6 +69,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
+		zendesk.New(options.HTTPClient),
 	}
 	providers = append(providers, workflows.Providers()...)
 	providers = append(providers, additional...)

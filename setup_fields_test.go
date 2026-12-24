@@ -22,6 +22,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
 type setupSchema struct {
@@ -82,6 +83,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"brevo":        smtp.NewBrevo(smtp.Connection{}, false).Manifest(),
 		"sendgrid":     smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
+		"zendesk": zendesk.New(nil).Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if manifest.GetDocumentationUrl() == "" {

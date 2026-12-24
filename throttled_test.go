@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
 // answering is a service that answers every request with one status and body.
@@ -67,6 +68,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "AKIAEXAMPLE", "secretAccessKey": "example-secret"}}},
 		"telegram": {telegram.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: telegram.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"token": "123456789:" + strings.Repeat("a", 35)}}},
+		"zendesk": {zendesk.New(throttled), &v1.CheckConnectionRequest{ProviderId: zendesk.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"subdomain": "example", "clientId": "example-client", "clientSecret": "example-secret"}}},
 	}
 	for name, check := range checks {
 		registry := integrations.NewRegistry()

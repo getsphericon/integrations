@@ -34,6 +34,8 @@ const (
 	// IDTimestampAndBody signs the message id header, a dot, the Unix seconds header, a dot and the
 	// raw body, as Svix does.
 	IDTimestampAndBody
+	// RFC3339AndBody signs the RFC 3339 time header followed directly by the raw body.
+	RFC3339AndBody
 )
 
 // Scheme describes an HMAC-SHA256 signature and the headers a provider sends.
@@ -52,7 +54,7 @@ type Scheme struct {
 // RequestHeaders names the headers the caller must pass through unchanged.
 func (s Scheme) RequestHeaders() []string {
 	switch s.Input {
-	case TimestampAndBody:
+	case TimestampAndBody, RFC3339AndBody:
 		return []string{s.SignatureHeader, s.TimestampHeader}
 	case IDTimestampAndBody:
 		return []string{s.SignatureHeader, s.IDHeader, s.TimestampHeader}
@@ -82,12 +84,18 @@ func (s Scheme) Verify(req *v1.VerifyCallbackRequest, secret string, now time.Ti
 		}
 		timestamp := singleHeader(req, s.TimestampHeader)
 		seconds, err := strconv.ParseInt(string(timestamp), 10, 64)
-		at := time.Unix(seconds, 0)
-		if err != nil || s.Tolerance <= 0 || at.Before(now.Add(-s.Tolerance)) || at.After(now.Add(s.Tolerance)) {
+		if err != nil || !s.fresh(time.Unix(seconds, 0), now) {
 			return false
 		}
 		_, _ = mac.Write(timestamp)
 		_, _ = mac.Write([]byte("."))
+	case RFC3339AndBody:
+		timestamp := singleHeader(req, s.TimestampHeader)
+		at, err := time.Parse(time.RFC3339, string(timestamp))
+		if err != nil || !s.fresh(at, now) {
+			return false
+		}
+		_, _ = mac.Write(timestamp)
 	case MethodQueryAndBody:
 		address, err := url.Parse(req.GetUrl())
 		// A newline in either component would make the delimiter ambiguous.
@@ -128,6 +136,10 @@ func (s Scheme) matches(header string, sum []byte) bool {
 		}
 	}
 	return false
+}
+
+func (s Scheme) fresh(at, now time.Time) bool {
+	return s.Tolerance > 0 && !at.Before(now.Add(-s.Tolerance)) && !at.After(now.Add(s.Tolerance))
 }
 
 func singleHeader(req *v1.VerifyCallbackRequest, name string) []byte {
