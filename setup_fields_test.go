@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -76,6 +77,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"meta leads": metaleads.New(nil).Manifest(),
 		"hubspot":    hubspot.New(nil).Manifest(),
 		"intercom":   intercom.New(nil).Manifest(),
+		"telnyx":     telnyx.New(nil).Manifest(),
 		"meta":       meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
 		"smtp":         smtp.New(smtp.Connection{}, false).Manifest(),
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),

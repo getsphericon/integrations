@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/workflows"
@@ -69,6 +70,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.NewResend(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSendGrid(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
+		telnyx.New(options.HTTPClient),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
 		zendesk.New(options.HTTPClient),

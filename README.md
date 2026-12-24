@@ -416,6 +416,18 @@ ticket. A conversation with several contacts and a ticket that is not a customer
 Intercom signs no time, so a repeated delivery is told by the notification's id. A HEAD request, with
 which Intercom checks an address, is answered without a signature.
 
+## Telnyx SMS
+
+Settings version 1 uses an API key (`apiKey`) and the account's public key (`publicKey`). A sender is
+a number or short code, an alphanumeric sender ID with its messaging profile (`messagingProfileId`),
+or a messaging profile with a number pool (`senderKind`, `from`). A send carries the delivery callback
+URL; set the messaging profile's inbound webhook to it to receive replies.
+
+`VerifyCallback` checks the Ed25519 signature in `Telnyx-Signature-Ed25519` over `Telnyx-Timestamp` and
+the raw body, and rejects a timestamp more than five minutes off. `CheckConnection` returns the
+organization of the account's messaging profiles as `account_id`, and its balance.
+[Telnyx messaging webhooks](https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks)
+
 ## Setup fields
 
 Each account field of a bundled adapter has a `description` that says what the value is and where

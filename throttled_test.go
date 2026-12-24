@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -63,6 +64,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"accessToken": "example-token", "phoneNumberId": "104000000000001"}}},
 		"plivo": {plivo.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: plivo.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"authId": "MAEXAMPLEEXAMPLE1234", "authToken": "example-token"}}},
+		"telnyx": {telnyx.New(throttled), &v1.CheckConnectionRequest{ProviderId: telnyx.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"apiKey": "example-key"}}},
 		"twilio": {twilio.New(throttled, ""), &v1.CheckConnectionRequest{ProviderId: twilio.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"accountSid": "AC" + strings.Repeat("01234567", 4), "authToken": "example-token"}}},
 		"salesforce": {salesforce.New(throttled), &v1.CheckConnectionRequest{ProviderId: salesforce.ID, SettingsVersion: 1,

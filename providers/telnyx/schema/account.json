@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Telnyx account",
+  "additionalProperties": false,
+  "x-callback-headers": ["Telnyx-Signature-Ed25519", "Telnyx-Timestamp"],
+  "x-identity": ["publicKey"],
+  "required": ["apiKey", "publicKey"],
+  "properties": {
+    "apiKey": {"type": "string", "title": "API key", "description": "Create one in the Telnyx portal under Keys & Credentials. It starts with KEY.", "minLength": 1, "maxLength": 4096, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true},
+    "publicKey": {"type": "string", "title": "Public key", "description": "Copy it from Keys & Credentials, Public Key, in the Telnyx portal. It verifies that delivery reports and replies come from Telnyx.", "pattern": "^[A-Za-z0-9+/]{43}=$", "x-callback": true}
+  }
+}
