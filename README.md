@@ -343,9 +343,26 @@ identified only by `user_id` when WhatsApp withholds the phone number. Deduplica
 ## Shopify
 
 The OAuth application requests `read_customers` and `read_orders` together. Keep authorization
-state, the store identity, encrypted tokens and import checkpoints in the caller. Historical
-reads and live `orders/paid` callbacks may describe the same purchase. Deduplicate by store and
-order ID before applying effects. See [Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).
+state, the store identity, encrypted tokens and import checkpoints in the caller.
+
+The `orders` stream and the webhooks report each order that was paid, with a financial status of
+`paid`, `partially_refunded` or `refunded`, as it stands now. The total is the order's `total_price`
+(`totalPriceSet`): after discounts and before refunds, raised by items an order edit adds and not
+lowered by items it removes, whose money comes back as a refund. A refund's amount is the sum of its
+successful refund transactions in the shop currency. A refund with a pending transaction is not
+reported yet, and one that returned no money is none. Amounts are written without trailing zeros, as
+the webhooks and the Admin API write the same money differently.
+
+The `orders` topic keeps `orders/paid` and `orders/updated` webhook subscriptions of the fields it
+reads; setting it again adds what an earlier subscription lacks. `orders/updated` carries refunds and
+cancellation. A webhook states no order, and the import does, for one whose refund was made in another
+currency than the shop's, as its body gives that amount in the buyer's currency only. A delivery's id
+is a digest of the order it carries. The import names a paid order the contract cannot hold, and a
+customer without a readable id, as `skipped`.
+
+Historical reads and live callbacks describe the same purchase: compare them by store and order ID
+before applying effects. See
+[Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).
 
 ## HubSpot
 

@@ -23,6 +23,8 @@ const (
 	ID              = "shopify"
 	SettingsVersion = 1
 	graphqlPath     = "/admin/api/2026-10/graphql.json"
+	// A page of orders with their lines and refunds is the largest answer.
+	maxResponseSize = 1 << 20
 )
 
 var (
@@ -51,7 +53,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		ProviderId: ID, DisplayName: "Shopify", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
 		Maturity:       v1.Maturity_MATURITY_BETA,
 		Categories:     []*v1.Category{integrations.CategoryCommerce()},
-		RequestHeaders: []string{"X-Shopify-Hmac-Sha256", "X-Shopify-Shop-Domain", "X-Shopify-Topic", "X-Shopify-Event-Id"},
+		RequestHeaders: []string{"X-Shopify-Hmac-Sha256", "X-Shopify-Shop-Domain", "X-Shopify-Topic"},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
@@ -97,7 +99,7 @@ func (a *Adapter) request(ctx context.Context, shop, path, contentType, token st
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(output); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
 			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
 		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
