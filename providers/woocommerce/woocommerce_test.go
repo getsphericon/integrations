@@ -455,6 +455,8 @@ func TestAPaidOrderDelivery(t *testing.T) {
 			later.GetOperations()[0].GetOrder().String() != first.GetOperations()[0].GetOrder().String() {
 			t.Errorf("a later change is another fact: %v, %v", first, later)
 		}
+		collected := order(func(o map[string]any) { o["payment_method"] = "cod"; o["status"] = "completed" })
+		assertSample(t, deliver(t, executor, secret, "order.updated", collected).GetBusinessEvents().GetOperations()[0].GetOrder())
 		for name, test := range map[string]struct {
 			key, topic, body string
 			want             v1.CallbackOutcome
@@ -463,6 +465,7 @@ func TestAPaidOrderDelivery(t *testing.T) {
 			"ping":           {"another-secret-value", "", "webhook_id=12", v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"unpaid":         {secret, "order.created", order(set("date_paid_gmt", nil)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"cancelled":      {secret, "order.updated", order(set("status", "cancelled")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"cash to come":   {secret, "order.created", order(set("payment_method", "cod")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"another topic":  {secret, "product.updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"not JSON":       {secret, "order.created", `{`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 			"not an order":   {secret, "order.created", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
