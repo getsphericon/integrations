@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -166,7 +167,7 @@ func TestSESCheckWarnsOfAMissingConfigurationSet(t *testing.T) {
 }
 
 func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
-	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := serve(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/email/identities/reject.example.com":
 			_, _ = w.Write([]byte(`{"MailFromAttributes":{"MailFromDomain":"bounce.reject.example.com","MailFromDomainStatus":"FAILED","BehaviorOnMxFailure":"REJECT_MESSAGE"}}`))
@@ -182,10 +183,13 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 			t.Errorf("unexpected SES operation %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
-	}))
-	t.Cleanup(endpoint.Close)
+	})
+	amazon := &v1.MailFromCheck{
+		MxTarget: "feedback-smtp.eu-west-1.amazonses.com", MxPreference: 10,
+		SpfInclude: "amazonses.com", RecommendedTxt: "v=spf1 include:amazonses.com ~all",
+	}
 	registry := integrations.NewRegistry()
-	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
+	if err := registry.Register(ses.New(service)); err != nil {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.ConnectionChecker{
@@ -203,30 +207,91 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 				{domain: "default.example.com"},
 				{domain: "denied.example.com"},
 			} {
-				t.Run(scenario.domain, func(t *testing.T) {
-					report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-						ProviderId: ses.ID, SettingsVersion: 1, EmailDomain: scenario.domain,
-						Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if scenario.domain == "denied.example.com" {
-						if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || report.GetMailFrom() != nil {
-							t.Fatalf("expected permission denied and no requirements, got %v", report)
+				for endpoint, records := range map[string]*v1.MailFromCheck{
+					"": amazon, "https://ses.example.com": {},
+				} {
+					t.Run(scenario.domain+" "+endpoint, func(t *testing.T) {
+						report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+							ProviderId: ses.ID, SettingsVersion: 1, EmailDomain: scenario.domain,
+							Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint},
+						})
+						if err != nil {
+							t.Fatal(err)
 						}
-						return
-					}
-					want := &v1.MailFromCheck{
-						Domain: scenario.owner, Status: scenario.status, MxFailureBehavior: scenario.behavior,
-						MxTarget: "feedback-smtp.eu-west-1.amazonses.com", MxPreference: 10,
-						SpfInclude: "amazonses.com", RecommendedTxt: "v=spf1 include:amazonses.com ~all",
-					}
-					if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || !proto.Equal(want, report.GetMailFrom()) {
-						t.Fatalf("MAIL FROM = %v, want %v", report.GetMailFrom(), want)
+						if scenario.domain == "denied.example.com" {
+							if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || report.GetMailFrom() != nil {
+								t.Fatalf("expected permission denied and no requirements, got %v", report)
+							}
+							return
+						}
+						want := proto.CloneOf(records)
+						want.Domain, want.Status, want.MxFailureBehavior = scenario.owner, scenario.status, scenario.behavior
+						if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || !proto.Equal(want, report.GetMailFrom()) {
+							t.Fatalf("MAIL FROM = %v, want %v", report.GetMailFrom(), want)
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
+// An SES-compatible service may have no account call.
+func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
+	const wrongSecret = "wrong-secret"
+	service := serve(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/email/account" {
+			t.Errorf("unexpected SES operation %s", r.URL.Path)
+		}
+		code, status := "NotFoundException", http.StatusNotFound
+		if strings.Contains(r.Header.Get("Authorization"), "Credential="+wrongSecret+"/") {
+			code, status = "SignatureDoesNotMatch", http.StatusForbidden
+		}
+		w.Header().Set("X-Amzn-Errortype", code)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"message":"refused"}`))
+	})
+	registry := integrations.NewRegistry()
+	if err := registry.Register(ses.New(service)); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.ConnectionChecker{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			for _, scenario := range []struct {
+				name, endpoint, key string
+				want                *v1.CheckConnectionResponse
+			}{
+				{"compatible service", "https://ses.example.com", "fixture", &v1.CheckConnectionResponse{
+					Access: v1.CheckState_CHECK_STATE_AVAILABLE,
+				}},
+				{"compatible service, wrong secret", "https://ses.example.com", wrongSecret, &v1.CheckConnectionResponse{
+					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+				}},
+				{"Amazon", "", "fixture", &v1.CheckConnectionResponse{
+					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+				}},
+			} {
+				t.Run(scenario.name, func(t *testing.T) {
+					report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+						ProviderId: ses.ID, SettingsVersion: 1,
+						Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": scenario.key, "secretAccessKey": "fixture-secret", "endpoint": scenario.endpoint},
+					})
+					if err != nil || !proto.Equal(scenario.want, report) {
+						t.Fatalf("check returned %v, %v, want %v", report, err, scenario.want)
 					}
 				})
 			}
 		})
 	}
+}
+
+// serve answers the adapter's calls in process, whatever host they are addressed to.
+func serve(handler http.HandlerFunc) *http.Client {
+	return &http.Client{Transport: accountTransport(func(r *http.Request) (*http.Response, error) {
+		recorder := httptest.NewRecorder()
+		handler(recorder, r)
+		return recorder.Result(), nil
+	})}
 }

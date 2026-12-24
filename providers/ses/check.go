@@ -19,6 +19,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if client == nil || req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
 		return checkFailure(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
 	}
+	// A set endpoint means an SES-compatible service, which may lack calls and records of Amazon SES.
+	compatible := req.GetCredentials()["endpoint"] != ""
 	result := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE}
 	switch domain := req.GetEmailDomain(); {
 	case domain != "":
@@ -26,7 +28,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return checkError(err), nil
 		}
-		result.MailFrom = mailFrom(req.GetCredentials()["region"], out.MailFromAttributes)
+		region := req.GetCredentials()["region"]
+		if compatible {
+			region = ""
+		}
+		result.MailFrom = mailFrom(region, out.MailFromAttributes)
 	case req.GetUseSettings()["configurationSet"] != "":
 		// A sender's setting is inspected alone: it needs its own permission, and an
 		// SES-compatible service may answer it without the account calls.
@@ -40,12 +46,16 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 	default:
 		out, err := client.GetAccount(ctx, &sesv2.GetAccountInput{})
+		// The service has no account call: its quota and whether it may send stay unsaid.
+		if _, missing := errors.AsType[*types.NotFoundException](err); missing && compatible {
+			return result, nil
+		}
 		if err != nil {
 			return checkError(err), nil
 		}
 		result.SendQuota = &v1.SendQuota{
 			Enforcement: aws.ToString(out.EnforcementStatus),
-			Sandbox:     req.GetCredentials()["endpoint"] == "" && !out.ProductionAccessEnabled,
+			Sandbox:     !compatible && !out.ProductionAccessEnabled,
 		}
 		if quota := out.SendQuota; quota != nil {
 			result.SendQuota.PerSecond = limit(quota.MaxSendRate)
@@ -60,12 +70,14 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	return result, nil
 }
 
-func mailFrom(region string, attributes *types.MailFromAttributes) *v1.MailFromCheck {
-	report := &v1.MailFromCheck{
-		MxTarget:       "feedback-smtp." + region + ".amazonses.com",
-		MxPreference:   10,
-		SpfInclude:     "amazonses.com",
-		RecommendedTxt: "v=spf1 include:amazonses.com ~all",
+// mailFrom recommends the records of Amazon SES in amazonRegion, and none without one.
+func mailFrom(amazonRegion string, attributes *types.MailFromAttributes) *v1.MailFromCheck {
+	report := &v1.MailFromCheck{}
+	if amazonRegion != "" {
+		report.MxTarget = "feedback-smtp." + amazonRegion + ".amazonses.com"
+		report.MxPreference = 10
+		report.SpfInclude = "amazonses.com"
+		report.RecommendedTxt = "v=spf1 include:amazonses.com ~all"
 	}
 	if attributes != nil && aws.ToString(attributes.MailFromDomain) != "" {
 		report.Domain = aws.ToString(attributes.MailFromDomain)

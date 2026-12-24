@@ -419,7 +419,9 @@ a private relay.
 ## Amazon SES
 
 The Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
-supports compatible services. Private addresses and redirects are blocked. Sending settings
+supports compatible services. A compatible service without the account call is checked without a
+send quota, and no MAIL FROM records are recommended for any compatible endpoint. Private
+addresses and redirects are blocked. Sending settings
 include the optional configuration set. SES receives raw MIME, including its existing headers
 and signatures. An uncertain result must never be replayed.
 

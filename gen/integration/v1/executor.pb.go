@@ -1623,7 +1623,7 @@ type ProviderManifest struct {
 	// Plain-text operator instructions. The caller supplies the actual URL and Key.
 	SetupInstructions string `protobuf:"bytes,15,opt,name=setup_instructions,json=setupInstructions,proto3" json:"setup_instructions,omitempty"`
 	// Opt in to periodic account checks for changing send limits and account
-	// standing. CheckConnection without a target returns send_quota.
+	// standing. CheckConnection without a target returns send_quota when the Provider tells it.
 	PeriodicSendQuota bool `protobuf:"varint,16,opt,name=periodic_send_quota,json=periodicSendQuota,proto3" json:"periodic_send_quota,omitempty"`
 	// Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
 	LogoPng []byte `protobuf:"bytes,17,opt,name=logo_png,json=logoPng,proto3" json:"logo_png,omitempty"`
@@ -5966,8 +5966,9 @@ type CheckConnectionResponse struct {
 	// Names are stable permission identifiers, never upstream messages.
 	Permissions   []*PermissionCheck `protobuf:"bytes,5,rep,name=permissions,proto3" json:"permissions,omitempty"`
 	GrantedScopes []string           `protobuf:"bytes,6,rep,name=granted_scopes,json=grantedScopes,proto3" json:"granted_scopes,omitempty"`
-	SendQuota     *SendQuota         `protobuf:"bytes,7,opt,name=send_quota,json=sendQuota,proto3" json:"send_quota,omitempty"`
-	MailFrom      *MailFromCheck     `protobuf:"bytes,9,opt,name=mail_from,json=mailFrom,proto3" json:"mail_from,omitempty"`
+	// Absent on a successful account check means that the Provider does not tell its quota.
+	SendQuota *SendQuota     `protobuf:"bytes,7,opt,name=send_quota,json=sendQuota,proto3" json:"send_quota,omitempty"`
+	MailFrom  *MailFromCheck `protobuf:"bytes,9,opt,name=mail_from,json=mailFrom,proto3" json:"mail_from,omitempty"`
 	// What the check found wrong with a sender's setting, never an upstream message.
 	Warnings []*CheckWarning `protobuf:"bytes,10,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// The Provider's stable, non-secret account identifier. Credential-based Data sources supply
@@ -6276,7 +6277,8 @@ func (x *SendQuota) GetEnforcement() string {
 }
 
 // A Provider's custom envelope and the records it expects. An empty domain indicates
-// the Provider's default envelope; the records then describe a recommended custom setup.
+// the Provider's default envelope; the records then describe a recommended custom setup. Empty
+// record fields mean that there is none to recommend.
 type MailFromCheck struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Domain            string                 `protobuf:"bytes,2,opt,name=domain,proto3" json:"domain,omitempty"`

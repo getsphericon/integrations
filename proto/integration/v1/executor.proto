@@ -65,7 +65,7 @@ message ProviderManifest {
   // Plain-text operator instructions. The caller supplies the actual URL and Key.
   string setup_instructions = 15;
   // Opt in to periodic account checks for changing send limits and account
-  // standing. CheckConnection without a target returns send_quota.
+  // standing. CheckConnection without a target returns send_quota when the Provider tells it.
   bool periodic_send_quota = 16;
   // Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
   bytes logo_png = 17;
@@ -787,6 +787,7 @@ message CheckConnectionResponse {
   // Names are stable permission identifiers, never upstream messages.
   repeated PermissionCheck permissions = 5;
   repeated string granted_scopes = 6;
+  // Absent on a successful account check means that the Provider does not tell its quota.
   SendQuota send_quota = 7;
   reserved 8;
   reserved "configuration_set_exists";
@@ -827,7 +828,8 @@ message SendQuota {
 }
 
 // A Provider's custom envelope and the records it expects. An empty domain indicates
-// the Provider's default envelope; the records then describe a recommended custom setup.
+// the Provider's default envelope; the records then describe a recommended custom setup. Empty
+// record fields mean that there is none to recommend.
 message MailFromCheck {
   reserved 1, 3, 4, 5;
   reserved "region", "verified_for_sending";
