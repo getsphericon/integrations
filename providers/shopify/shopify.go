@@ -56,7 +56,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequestHeaders: []string{"X-Shopify-Hmac-Sha256", "X-Shopify-Shop-Domain", "X-Shopify-Topic"},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
-				Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
+				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
+				NotificationReferences: true,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: orderSubscriptionTopic, DisplayName: "Orders"}},
 			ImportStreams: []*v1.ImportStream{

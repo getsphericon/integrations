@@ -8310,10 +8310,16 @@ func (x *TopicSubscriptionResponse) GetVerificationSettings() map[string]string 
 // delivery and backfill. An adapter keeps no state, so it reports the whole order each time; the
 // caller compares it with what it knows and records the completion, a change of the purchase, each
 // refund and the cancellation once.
+//
+// Only total, currency and lines are compared for a change of the purchase, and a product id, variant
+// id or name of a line that became empty is no change. Refunds are only added: the caller merges them
+// by id from any report, an older one too, and a refund stays counted when a later report lacks it. A
+// cancellation is final to the caller, also when a later report no longer has it. Two different
+// reports can have the same updated_at, which has whole seconds.
 type Order struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	ExternalId string                 `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	// When the order was paid.
+	// When the order was paid, or placed where the service tells only that.
 	OccurredAt string `protobuf:"bytes,2,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
 	Currency   string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
 	// The purchase amount, after discounts and before refunds. Amounts are decimal strings in the shop
@@ -8428,7 +8434,8 @@ type OrderRefund struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable within the order.
 	ExternalId string `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	// When the refund was made, under the same rule as cancelled_at.
+	// When the refund was made. A service that keeps no such time, and a callback that does not carry
+	// it, give updated_at, and the caller keeps the first one it was given.
 	OccurredAt string `protobuf:"bytes,2,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
 	// The amount refunded, positive.
 	Total         string `protobuf:"bytes,3,opt,name=total,proto3" json:"total,omitempty"`

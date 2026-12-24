@@ -19,31 +19,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type transaction struct{ kind, status, amount, currency string }
-
-type refund struct {
-	id           string
-	transactions []transaction
-}
-
-type state struct {
-	status, currency, total, cancelled string
-	refunds                            []refund
-}
-
-func paidState(change func(*state)) state {
-	s := state{status: "paid", currency: "USD", total: "30.00"}
-	if change != nil {
-		change(&s)
-	}
-	return s
-}
-
-func encode(value any) string {
-	body, _ := json.Marshal(value)
-	return string(body)
-}
-
 func orNil(value string) any {
 	if value == "" {
 		return nil
@@ -51,60 +26,69 @@ func orNil(value string) any {
 	return value
 }
 
-// posted is the order as a webhook posts it.
-func (s state) posted() string {
-	refunds := []any{}
-	for _, r := range s.refunds {
-		transactions := []any{}
-		for _, t := range r.transactions {
-			transactions = append(transactions, map[string]any{"kind": t.kind, "status": t.status, "amount": t.amount, "currency": t.currency})
-		}
-		refunds = append(refunds, map[string]any{"id": json.Number(r.id), "created_at": "2026-12-03T10:00:00-05:00", "transactions": transactions})
-	}
-	return encode(map[string]any{
-		"admin_graphql_api_id": "gid://shopify/Order/42", "processed_at": "2026-12-01T10:00:00-05:00",
-		"updated_at": "2026-12-04T10:00:00-05:00", "cancelled_at": orNil(s.cancelled), "currency": s.currency,
-		"total_price": s.total, "email": "ada@example.com", "financial_status": s.status, "refunds": refunds,
-		"line_items": []any{map[string]any{"product_id": 7, "variant_id": nil, "title": "Notebook", "sku": nil, "quantity": 2, "price": "15.00"}},
-	})
+func money(value string) map[string]any {
+	return map[string]any{"shopMoney": map[string]any{"amount": value, "currencyCode": "USD"}}
 }
 
-// shopMoneyOf writes an amount as the Admin API does, without the zeros a webhook keeps.
-func shopMoneyOf(value, currency string) map[string]any {
-	if strings.Contains(value, ".") {
-		value = strings.TrimRight(value, "0")
-		if strings.HasSuffix(value, ".") {
-			value += "0"
-		}
+func page(nodes ...any) map[string]any {
+	return map[string]any{"nodes": append([]any{}, nodes...), "pageInfo": map[string]any{}}
+}
+
+func transaction(kind, status, amount string) any {
+	return map[string]any{"kind": kind, "status": status, "amountSet": money(amount)}
+}
+
+func refundOf(id string, units int, transactions ...any) any {
+	lines := page()
+	if units != 0 {
+		lines = page(map[string]any{"quantity": units, "lineItem": map[string]any{"id": "gid://shopify/LineItem/1"}})
 	}
-	return map[string]any{"shopMoney": map[string]any{"amount": value, "currencyCode": currency}}
+	return map[string]any{"id": "gid://shopify/Refund/" + id, "createdAt": "2026-12-03T15:00:00Z",
+		"transactions": page(transactions...), "refundLineItems": lines}
+}
+
+func lineOf(id string, current int, price string) any {
+	return map[string]any{"id": "gid://shopify/LineItem/" + id, "product": map[string]any{"id": "gid://shopify/Product/" + id},
+		"variant": nil, "title": "Notebook", "sku": nil, "currentQuantity": current, "originalUnitPriceSet": money(price)}
+}
+
+type state struct {
+	status, received, cancelled string
+	lines, refunds              []any
+}
+
+func stateOf(change func(*state)) state {
+	s := state{status: "PAID", received: "30.0", lines: []any{lineOf("1", 2, "15.0")}}
+	if change != nil {
+		change(&s)
+	}
+	return s
 }
 
 // node is the order as the Admin API answers it.
 func (s state) node() map[string]any {
-	refunds := []any{}
-	for _, r := range slices.Backward(s.refunds) {
-		transactions := []any{}
-		for _, t := range r.transactions {
-			transactions = append(transactions, map[string]any{"kind": strings.ToUpper(t.kind), "status": strings.ToUpper(t.status), "amountSet": shopMoneyOf(t.amount, s.currency)})
-		}
-		refunds = append(refunds, map[string]any{"id": "gid://shopify/Refund/" + r.id, "createdAt": "2026-12-03T15:00:00Z",
-			"transactions": map[string]any{"nodes": transactions, "pageInfo": map[string]any{}}})
-	}
 	return map[string]any{
 		"id": "gid://shopify/Order/42", "processedAt": "2026-12-01T15:00:00Z", "updatedAt": "2026-12-04T15:00:00Z",
-		"cancelledAt": orNil(s.cancelled), "email": "ada@example.com", "displayFinancialStatus": strings.ToUpper(s.status),
-		"totalPriceSet": shopMoneyOf(s.total, s.currency), "refunds": refunds,
-		"lineItems": map[string]any{"nodes": []any{map[string]any{"product": map[string]any{"id": "gid://shopify/Product/7"}, "variant": nil,
-			"title": "Notebook", "sku": nil, "quantity": 2, "originalUnitPriceSet": shopMoneyOf("15.00", s.currency)}},
-			"pageInfo": map[string]any{}},
+		"cancelledAt": orNil(s.cancelled), "email": "ada@example.com", "displayFinancialStatus": s.status,
+		"totalReceivedSet": money(s.received), "refunds": append([]any{}, s.refunds...), "lineItems": page(s.lines...),
 	}
 }
 
-// readStream returns what the import makes of a page of a stream.
-func readStream(t *testing.T, mode, stream, syncMode string, answer func(query string, variables map[string]any) any) []*v1.ImportOperation {
+func executorFor(t *testing.T, mode string, client *http.Client) any {
 	t.Helper()
-	client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(shopify.New(client)); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "grpc" {
+		return integrationstest.Remote(t, registry)
+	}
+	return registry
+}
+
+func adminAPI(t *testing.T, answer func(query string, variables map[string]any) any) *http.Client {
+	t.Helper()
+	return &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
 		var request struct {
 			Query     string
 			Variables map[string]any
@@ -112,101 +96,107 @@ func readStream(t *testing.T, mode, stream, syncMode string, answer func(query s
 		if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
 			t.Fatal(err)
 		}
-		body := encode(map[string]any{"data": answer(request.Query, request.Variables)})
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		body, _ := json.Marshal(answer(request.Query, request.Variables))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	})}
-	registry := integrations.NewRegistry()
-	if err := registry.Register(shopify.New(client)); err != nil {
-		t.Fatal(err)
-	}
-	var executor integrations.ImportStreamReader = registry
-	if mode == "grpc" {
-		executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
-	}
-	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+}
+
+func data(value map[string]any) any { return map[string]any{"data": value} }
+
+var connection = &v1.OAuthConnection{Account: "fixture.myshopify.com", AccessToken: "fixture-access"}
+
+// readStream returns what the import makes of a page of a stream.
+func readStream(t *testing.T, mode, stream, syncMode string, answer func(query string, variables map[string]any) any) []*v1.ImportOperation {
+	t.Helper()
+	executor := executorFor(t, mode, adminAPI(t, answer)).(integrations.ImportStreamReader)
+	result, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", StreamId: stream, SyncMode: syncMode,
-		Oauth:  &v1.OAuthConnection{Account: "fixture.myshopify.com", AccessToken: "fixture-access"},
-		Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
+		Oauth: connection, Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
 	})
-	if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		t.Fatalf("page = %v, %v", page, err)
+	if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		t.Fatalf("page = %v, %v", result, err)
 	}
-	return page.GetOperations()
+	return result.GetOperations()
 }
 
-func readOrders(t *testing.T, mode string, answer func(query string, variables map[string]any) any) []*v1.ImportOperation {
+func readOrders(t *testing.T, mode string, nodes ...any) []*v1.ImportOperation {
 	t.Helper()
-	return readStream(t, mode, "orders", "backfill", answer)
+	return readStream(t, mode, "orders", "backfill", func(string, map[string]any) any {
+		return data(map[string]any{"orders": page(nodes...)})
+	})
 }
 
-func ordersPage(nodes ...any) any {
-	return map[string]any{"orders": map[string]any{"nodes": nodes, "pageInfo": map[string]any{}}}
-}
-
-func deliver(t *testing.T, mode, topic, body string) *v1.VerifyCallbackResponse {
+func resolve(t *testing.T, mode string, answer func(query string, variables map[string]any) any) *v1.ResolveNotificationResponse {
 	t.Helper()
-	const secret, url = "fixture-callback-secret", "https://app.example.com/hooks/commerce/fixture-key"
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(body))
-	registry := integrations.NewRegistry()
-	if err := registry.Register(shopify.New(nil)); err != nil {
-		t.Fatal(err)
-	}
-	var executor integrations.CallbackExecutor = registry
-	if mode == "grpc" {
-		executor = integrationstest.Remote(t, registry).(integrations.CallbackExecutor)
-	}
-	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body), Url: url,
-		Oauth: &v1.OAuthCallback{Account: "fixture.myshopify.com", ClientSecret: secret, ExpectedUrl: url},
-		Headers: []*v1.CallbackHeader{
-			{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
-			{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},
-			{Name: "x-shopify-topic", Values: [][]byte{[]byte(topic)}},
-		},
+	executor := executorFor(t, mode, adminAPI(t, answer)).(integrations.NotificationResolver)
+	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", Oauth: connection,
+		Reference: &v1.NotificationReference{Kind: "order", Id: "gid://shopify/Order/42", DeliveryId: "order:1"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response
+	return result
+}
+
+func resolveNode(t *testing.T, mode string, node any) []*v1.EventSourceResult {
+	t.Helper()
+	return resolve(t, mode, func(_ string, variables map[string]any) any {
+		if variables["id"] != "gid://shopify/Order/42" {
+			t.Errorf("variables = %v", variables)
+		}
+		return data(map[string]any{"order": node})
+	}).GetOperations().GetItems()
 }
 
 var (
-	returned = []refund{
-		{"1000", []transaction{{"refund", "success", "4.00", "USD"}, {"refund", "failure", "9.00", "USD"}, {"refund", "success", "0.50", "USD"}}},
-		{"999", []transaction{{"refund", "success", "10.00", "USD"}}},
+	// Two of the three units stand, and one was returned.
+	returned = []any{
+		refundOf("1000", 1, transaction("REFUND", "SUCCESS", "4.0"), transaction("REFUND", "FAILURE", "9.0"), transaction("REFUND", "SUCCESS", "0.5")),
+		refundOf("999", 0, transaction("SALE", "SUCCESS", "30.0"), transaction("REFUND", "SUCCESS", "10.0")),
 		// Still on its way, so the sum is not known.
-		{"1001", []transaction{{"refund", "success", "1.00", "USD"}, {"refund", "pending", "2.00", "USD"}}},
+		refundOf("1001", 0, transaction("REFUND", "SUCCESS", "1.0"), transaction("REFUND", "PENDING", "2.0")),
 		// Returned no money.
-		{"1002", nil},
+		refundOf("1002", 0),
 	}
-	states = map[string]struct {
-		state   state
-		refunds []string
-	}{
-		"paid":                 {paidState(nil), nil},
-		"partly refunded":      {paidState(func(s *state) { s.status, s.refunds = "partially_refunded", returned }), []string{"gid://shopify/Refund/999 10", "gid://shopify/Refund/1000 4.5"}},
-		"refunded":             {paidState(func(s *state) { s.status, s.refunds = "refunded", returned[1:2] }), []string{"gid://shopify/Refund/999 10"}},
-		"cancelled unrefunded": {paidState(func(s *state) { s.cancelled = "2026-12-02T15:00:00Z" }), nil},
-	}
+	both = []string{"gid://shopify/Refund/999 10", "gid://shopify/Refund/1000 4.5"}
 )
 
-// An order reads the same through a webhook and the import, with its refunds and its cancellation.
+// An order reads the same when a webhook named it and in the import.
 func TestAShopifyOrderAsItStandsNow(t *testing.T) {
+	states := map[string]struct {
+		state           state
+		total, quantity string
+		refunds         []string
+	}{
+		"paid":            {stateOf(nil), "30", "2", nil},
+		"partly refunded": {stateOf(func(s *state) { s.status, s.refunds = "PARTIALLY_REFUNDED", returned }), "30", "3", both},
+		// An edit removed the units of the second line, and added nothing to the money received.
+		"edited": {stateOf(func(s *state) { s.lines = append(s.lines, lineOf("2", 0, "500.0")) }), "30", "2", nil},
+		// A deposit of 50 on an order of 100, returned in full.
+		"deposit returned": {stateOf(func(s *state) {
+			s.status, s.received, s.refunds = "PARTIALLY_PAID", "50.0", []any{refundOf("999", 0, transaction("REFUND", "SUCCESS", "50.0"))}
+		}), "50", "2", []string{"gid://shopify/Refund/999 50"}},
+		"deposit cancelled": {stateOf(func(s *state) { s.status, s.cancelled = "PARTIALLY_PAID", "2026-12-02T15:00:00Z" }), "30", "2", nil},
+		"cancelled":         {stateOf(func(s *state) { s.cancelled = "2026-12-02T15:00:00Z" }), "30", "2", nil},
+		// A line the contract cannot hold is left out, and the order stays.
+		"with a broken line": {stateOf(func(s *state) { s.lines = append(s.lines, lineOf("2", 1, "-5.0")) }), "30", "2", nil},
+	}
 	for _, mode := range []string{"embedded", "grpc"} {
 		for _, name := range slices.Sorted(maps.Keys(states)) {
 			test := states[name]
 			t.Run(mode+" "+name, func(t *testing.T) {
-				operations := readOrders(t, mode, func(string, map[string]any) any { return ordersPage(test.state.node()) })
-				delivery := deliver(t, mode, "orders/updated", test.state.posted()).GetBusinessEvents()
-				if len(operations) != 1 || len(delivery.GetOperations()) != 1 {
-					t.Fatalf("imported %v, delivered %v", operations, delivery)
+				imported := readOrders(t, mode, test.state.node())
+				resolved := resolveNode(t, mode, test.state.node())
+				if len(imported) != 1 || len(resolved) != 1 {
+					t.Fatalf("imported %v, resolved %v", imported, resolved)
 				}
-				got := delivery.GetOperations()[0].GetOrder()
-				if !proto.Equal(got, operations[0].GetEvent().GetOrder()) {
-					t.Errorf("imported %v, delivered %v", operations, got)
+				got := resolved[0].GetOrder()
+				if !proto.Equal(got, imported[0].GetEvent().GetOrder()) {
+					t.Errorf("imported %v, resolved %v", imported, got)
 				}
-				if got.GetTotal() != "30" || got.GetUpdatedAt() != "2026-12-04T15:00:00Z" || got.GetCancelledAt() != test.state.cancelled {
+				if got.GetTotal() != test.total || got.GetUpdatedAt() != "2026-12-04T15:00:00Z" || got.GetCancelledAt() != test.state.cancelled ||
+					len(got.GetLines()) != 1 || got.GetLines()[0].GetQuantity() != test.quantity || got.GetLines()[0].GetUnitPrice() != "15" {
 					t.Errorf("order = %v", got)
 				}
 				var listed []string
@@ -224,49 +214,16 @@ func TestAShopifyOrderAsItStandsNow(t *testing.T) {
 	}
 }
 
-func TestShopifyDeliveriesThatStateNoOrder(t *testing.T) {
-	foreign := paidState(func(s *state) {
-		s.status, s.refunds = "refunded", []refund{{"999", []transaction{{"refund", "success", "27.00", "EUR"}}}}
-	})
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			// Each snapshot is a delivery of its own, and a retry the same one.
-			seen := map[string]bool{}
-			for _, s := range []state{states["paid"].state, states["partly refunded"].state, states["refunded"].state, states["cancelled unrefunded"].state} {
-				id := deliver(t, mode, "orders/updated", s.posted()).GetBusinessEvents().GetDeliveryId()
-				if id == "" || seen[id] || id != deliver(t, mode, "orders/paid", s.posted()).GetBusinessEvents().GetDeliveryId() {
-					t.Errorf("delivery id %q of %v", id, s)
-				}
-				seen[id] = true
-			}
-			for name, test := range map[string]struct {
-				topic, body string
-				want        v1.CallbackOutcome
-			}{
-				"unpaid":          {"orders/updated", paidState(func(s *state) { s.status = "pending" }).posted(), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"voided":          {"orders/updated", paidState(func(s *state) { s.status = "voided" }).posted(), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"no place for it": {"orders/updated", paidState(func(s *state) { s.currency = "POINTS" }).posted(), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				// The import reads the shop's currency, which the webhook lacks here.
-				"refunded in another currency": {"orders/updated", foreign.posted(), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"another topic":                {"orders/create", paidState(nil).posted(), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"not an order":                 {"orders/updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			} {
-				if got := deliver(t, mode, test.topic, test.body); got.GetOutcome() != test.want || got.GetBusinessEvents() != nil {
-					t.Errorf("%s = %v", name, got)
-				}
-			}
-		})
-	}
-}
-
-func TestShopifyRecordsTheImportCannotReturnAreNamed(t *testing.T) {
-	points := paidState(func(s *state) { s.currency = "POINTS" }).node()
-	undated := paidState(nil).node()
+func TestShopifyOrdersThatAreNotReported(t *testing.T) {
+	unpaid := stateOf(func(s *state) { s.status = "PENDING" }).node()
+	deposit := stateOf(func(s *state) { s.status = "PARTIALLY_PAID" }).node()
+	points := stateOf(nil).node()
+	points["totalReceivedSet"] = map[string]any{"shopMoney": map[string]any{"amount": "30.0", "currencyCode": "POINTS"}}
+	undated := stateOf(nil).node()
 	undated["processedAt"] = nil
-	unpaid := paidState(func(s *state) { s.status, s.currency = "pending", "POINTS" }).node()
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
-			operations := readOrders(t, mode, func(string, map[string]any) any { return ordersPage(points, unpaid, undated) })
+			operations := readOrders(t, mode, points, unpaid, deposit, undated)
 			want := []v1.SkippedRecordReason{v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID}
 			if len(operations) != len(want) {
 				t.Fatalf("operations = %v", operations)
@@ -276,30 +233,109 @@ func TestShopifyRecordsTheImportCannotReturnAreNamed(t *testing.T) {
 					t.Errorf("operation = %v", operation)
 				}
 			}
+			for _, node := range []any{points, unpaid, deposit, undated} {
+				if got := resolveNode(t, mode, node); len(got) != 1 || got[0].GetIgnore() == nil {
+					t.Errorf("resolved %v", got)
+				}
+			}
+			gone := resolve(t, mode, func(string, map[string]any) any { return data(map[string]any{"order": nil}) })
+			if gone.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
+				t.Errorf("gone = %v", gone)
+			}
+			throttled := resolve(t, mode, func(string, map[string]any) any {
+				return map[string]any{"errors": []any{map[string]any{"extensions": map[string]any{"code": "THROTTLED"}}}}
+			})
+			if throttled.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || throttled.GetResult() != nil {
+				t.Errorf("throttled = %v", throttled)
+			}
 		})
 	}
 }
 
-func TestShopifyReadsEveryTransactionOfARefund(t *testing.T) {
-	node := paidState(func(s *state) { s.status, s.refunds = "refunded", returned[1:2] }).node()
-	first := node["refunds"].([]any)[0].(map[string]any)["transactions"].(map[string]any)
-	first["pageInfo"] = map[string]any{"hasNextPage": true, "endCursor": "more"}
+func deliver(t *testing.T, mode, topic, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	const secret, url = "fixture-callback-secret", "https://app.example.com/hooks/commerce/fixture-key"
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(body))
+	response, err := executorFor(t, mode, nil).(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+		ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body), Url: url,
+		Oauth: &v1.OAuthCallback{Account: "fixture.myshopify.com", ClientSecret: secret, ExpectedUrl: url},
+		Headers: []*v1.CallbackHeader{
+			{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
+			{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},
+			{Name: "x-shopify-topic", Values: [][]byte{[]byte(topic)}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestShopifyDeliveriesNameTheOrder(t *testing.T) {
+	const order = `{"admin_graphql_api_id":"gid://shopify/Order/42","financial_status":"paid","updated_at":"2026-12-04T10:00:00-05:00"}`
+	refunded := strings.Replace(order, `"paid"`, `"refunded"`, 1)
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
-			operations := readOrders(t, mode, func(query string, variables map[string]any) any {
-				if !strings.Contains(query, "RefundTransactions") {
-					return ordersPage(node)
+			// Each snapshot is a delivery of its own, and a retry the same one.
+			id := func(topic, body string) string {
+				references := deliver(t, mode, topic, body).GetBusinessEvents().GetNotificationReferences()
+				if len(references) != 1 {
+					t.Fatalf("references = %v", references)
 				}
-				if variables["id"] != "gid://shopify/Refund/999" || variables["after"] != "more" {
-					t.Errorf("variables = %v", variables)
+				return references[0].GetDeliveryId()
+			}
+			if id("orders/updated", order) != id("orders/paid", order) || id("orders/updated", order) == id("orders/updated", refunded) {
+				t.Error("delivery ids do not follow the snapshot")
+			}
+			// An order edit can leave a deposit, so the read decides.
+			id("orders/updated", strings.Replace(order, `"paid"`, `"partially_paid"`, 1))
+			for name, test := range map[string]struct {
+				topic, body string
+				want        v1.CallbackOutcome
+			}{
+				"unpaid":        {"orders/updated", strings.Replace(order, `"paid"`, `"pending"`, 1), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+				"voided":        {"orders/updated", strings.Replace(order, `"paid"`, `"voided"`, 1), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+				"another topic": {"orders/create", order, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+				"not an order":  {"orders/updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+			} {
+				if got := deliver(t, mode, test.topic, test.body); got.GetOutcome() != test.want || got.GetBusinessEvents() != nil {
+					t.Errorf("%s = %v", name, got)
 				}
-				return map[string]any{"node": map[string]any{"transactions": map[string]any{
-					"nodes":    []any{map[string]any{"kind": "REFUND", "status": "SUCCESS", "amountSet": shopMoneyOf("2.50", "USD")}},
-					"pageInfo": map[string]any{},
-				}}}
-			})
-			if refunds := operations[0].GetEvent().GetOrder().GetRefunds(); len(refunds) != 1 || refunds[0].GetTotal() != "12.5" {
-				t.Errorf("refunds = %v", refunds)
+			}
+		})
+	}
+}
+
+func TestShopifyReadsEveryPageOfARefund(t *testing.T) {
+	more := map[string]any{"hasNextPage": true, "endCursor": "more"}
+	refund := refundOf("999", 1, transaction("REFUND", "SUCCESS", "10.0")).(map[string]any)
+	refund["transactions"].(map[string]any)["pageInfo"] = more
+	refund["refundLineItems"].(map[string]any)["pageInfo"] = more
+	node := stateOf(func(s *state) { s.status, s.refunds = "REFUNDED", []any{refund} }).node()
+	answer := func(query string, variables map[string]any) any {
+		switch {
+		case strings.HasPrefix(query, "query Orders"):
+			return data(map[string]any{"orders": page(node)})
+		case strings.HasPrefix(query, "query Order("):
+			return data(map[string]any{"order": node})
+		case variables["id"] != "gid://shopify/Refund/999" || variables["after"] != "more":
+			t.Errorf("variables = %v", variables)
+		}
+		if strings.HasPrefix(query, "query RefundTransactions") {
+			return data(map[string]any{"node": map[string]any{"transactions": page(transaction("REFUND", "SUCCESS", "2.5"))}})
+		}
+		return data(map[string]any{"node": map[string]any{"refundLineItems": page(
+			map[string]any{"quantity": 1, "lineItem": map[string]any{"id": "gid://shopify/LineItem/1"}})}})
+	}
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			imported := readStream(t, mode, "orders", "backfill", answer)[0].GetEvent().GetOrder()
+			resolved := resolve(t, mode, answer).GetOperations().GetItems()[0].GetOrder()
+			for _, order := range []*v1.Order{imported, resolved} {
+				if len(order.GetRefunds()) != 1 || order.GetRefunds()[0].GetTotal() != "12.5" || order.GetLines()[0].GetQuantity() != "4" {
+					t.Errorf("order = %v", order)
+				}
 			}
 		})
 	}
@@ -309,9 +345,9 @@ func TestAShopifyCustomerWithoutAReadableIDIsNamed(t *testing.T) {
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			operations := readStream(t, mode, "customers", "all", func(string, map[string]any) any {
-				return map[string]any{"customers": map[string]any{"nodes": []any{
+				return data(map[string]any{"customers": page(
 					map[string]any{"id": "gid://shopify/Customer/unknown"}, map[string]any{"id": "gid://shopify/Customer/7"},
-				}, "pageInfo": map[string]any{}}}
+				)})
 			})
 			if len(operations) != 2 || operations[0].GetSkipped().GetExternalId() != "gid://shopify/Customer/unknown" ||
 				operations[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID ||

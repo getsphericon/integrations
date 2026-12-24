@@ -9,9 +9,10 @@ import (
 
 const orderLinePage = `{
   nodes {
+    id
     product { id }
     variant { id }
-    title sku quantity
+    title sku currentQuantity
     originalUnitPriceSet { shopMoney { amount currencyCode } }
   }
   pageInfo { hasNextPage endCursor }
@@ -22,16 +23,31 @@ const refundTransactionPage = `{
   pageInfo { hasNextPage endCursor }
 }`
 
+const refundLinePage = `{
+  nodes { quantity lineItem { id } }
+  pageInfo { hasNextPage endCursor }
+}`
+
+const orderFields = `{
+  id processedAt updatedAt cancelledAt email displayFinancialStatus
+  totalReceivedSet { shopMoney { amount currencyCode } }
+  lineItems(first: 10) ` + orderLinePage + `
+  refunds {
+    id createdAt
+    transactions(first: 5) ` + refundTransactionPage + `
+    refundLineItems(first: 5) ` + refundLinePage + `
+  }
+}`
+
 const ordersQuery = `query Orders($after: String, $filter: String!) {
   orders(first: 5, after: $after, sortKey: ID, query: $filter) {
-    nodes {
-      id processedAt updatedAt cancelledAt email displayFinancialStatus
-      totalPriceSet { shopMoney { amount currencyCode } }
-      lineItems(first: 10) ` + orderLinePage + `
-      refunds { id createdAt transactions(first: 5) ` + refundTransactionPage + ` }
-    }
+    nodes ` + orderFields + `
     pageInfo { hasNextPage endCursor }
   }
+}`
+
+const orderQuery = `query Order($id: ID!) {
+  order(id: $id) ` + orderFields + `
 }`
 
 const orderLinesQuery = `query OrderLines($id: ID!, $after: String) {
@@ -46,40 +62,53 @@ const refundTransactionsQuery = `query RefundTransactions($id: ID!, $after: Stri
   }
 }`
 
+const refundLinesQuery = `query RefundLines($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on Refund { refundLineItems(first: 25, after: $after) ` + refundLinePage + ` }
+  }
+}`
+
 type shopMoney struct {
 	ShopMoney struct{ Amount, CurrencyCode string }
 }
 
-type orderLines struct {
-	Nodes []struct {
-		Product, Variant     struct{ ID string }
-		Title, SKU           string
-		Quantity             int64
-		OriginalUnitPriceSet shopMoney
-	}
-	PageInfo pageInfo
+type orderLine struct {
+	ID                   string
+	Product, Variant     struct{ ID string }
+	Title, SKU           string
+	CurrentQuantity      int64
+	OriginalUnitPriceSet shopMoney
 }
 
-type refundTransactions struct {
-	Nodes []struct {
-		Kind, Status string
-		AmountSet    shopMoney
-	}
+type refundTransaction struct {
+	Kind, Status string
+	AmountSet    shopMoney
+}
+
+type refundLine struct {
+	Quantity int64
+	LineItem struct{ ID string }
+}
+
+// connection is a page of rows of an order.
+type connection[T any] struct {
+	Nodes    []T
 	PageInfo pageInfo
 }
 
 type historicalRefund struct {
-	ID           string
-	CreatedAt    time.Time
-	Transactions *refundTransactions
+	ID              string
+	CreatedAt       time.Time
+	Transactions    *connection[refundTransaction]
+	RefundLineItems *connection[refundLine]
 }
 
 type historicalOrder struct {
 	ID, Email, DisplayFinancialStatus string
 	ProcessedAt, UpdatedAt            time.Time
 	CancelledAt                       time.Time
-	TotalPriceSet                     shopMoney
-	LineItems                         *orderLines
+	TotalReceivedSet                  shopMoney
+	LineItems                         *connection[orderLine]
 	Refunds                           []historicalRefund
 }
 
@@ -88,8 +117,11 @@ type orderGraphQLData struct {
 		Nodes    []historicalOrder
 		PageInfo pageInfo
 	}
-	Order *struct{ LineItems *orderLines }
-	Node  *struct{ Transactions *refundTransactions }
+	Order *historicalOrder
+	Node  *struct {
+		Transactions    *connection[refundTransaction]
+		RefundLineItems *connection[refundLine]
+	}
 }
 
 func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
@@ -98,8 +130,8 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 	if window == nil {
 		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
-	// Every status of an order that was paid, a cancelled one included.
-	filter := "(financial_status:paid OR financial_status:partially_refunded OR financial_status:refunded)"
+	// Every status of an order that money was received for, a cancelled one included.
+	filter := "(financial_status:paid OR financial_status:partially_paid OR financial_status:partially_refunded OR financial_status:refunded)"
 	if window.GetOccurredBefore() != "" {
 		before, err := time.Parse(time.RFC3339Nano, window.GetOccurredBefore())
 		if err != nil {
@@ -135,14 +167,17 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 	}
 	for _, row := range list.Nodes {
 		// The search index can be behind the order.
-		if !wasPaid(row.DisplayFinancialStatus) {
+		if !mayBePaid(row.DisplayFinancialStatus) {
 			continue
 		}
-		source, issue, err := a.historicalSource(ctx, req.GetOauth(), row)
+		issue, err := a.readRest(ctx, req.GetOauth(), &row)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
-		order, reason := source.normalized()
+		if !row.wasPaid() {
+			continue
+		}
+		order, reason := row.normalized()
 		if order == nil {
 			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
 				Skipped: &v1.SkippedRecord{ExternalId: row.ID, Reason: reason},
@@ -158,88 +193,112 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 	return out, nil
 }
 
-// historicalSource reads the rest of an order's lines and refund transactions. An order the answer
-// gives no lines of is returned empty, so that it is skipped as invalid.
-func (a *Adapter) historicalSource(ctx context.Context, req *v1.OAuthConnection, row historicalOrder) (sourceOrder, v1.CheckIssue, error) {
-	total := row.TotalPriceSet.ShopMoney
-	order := sourceOrder{
-		id: row.ID, email: row.Email, currency: total.CurrencyCode, total: total.Amount,
-		processed: row.ProcessedAt, updated: row.UpdatedAt, cancelled: row.CancelledAt,
+// ResolveNotification reads the order a webhook named, as the import reads it. An order of more than
+// 60 days ago is not found without the read_all_orders scope.
+func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
+	reference := req.GetReference()
+	if reference.GetKind() != orderReference || !orderID.MatchString(reference.GetId()) {
+		return nil, errResponse
 	}
-	if row.LineItems == nil {
-		return sourceOrder{}, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
-	}
-	lines := *row.LineItems
-	issue, err := readRest(lines.PageInfo, func() {
-		for _, line := range lines.Nodes {
-			price := line.OriginalUnitPriceSet.ShopMoney
-			order.lines = append(order.lines, sourceLine{
-				productID: line.Product.ID, variantID: line.Variant.ID, name: line.Title, sku: line.SKU,
-				quantity: line.Quantity, price: price.Amount, currency: price.CurrencyCode,
-			})
-		}
-	}, func(cursor string) (pageInfo, v1.CheckIssue, error) {
-		page, issue, err := graphql[orderGraphQLData](ctx, a, req, orderLinesQuery, map[string]any{"id": row.ID, "after": cursor})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return pageInfo{}, issue, err
-		}
-		if page.Order == nil || page.Order.LineItems == nil {
-			return pageInfo{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
-		}
-		lines = *page.Order.LineItems
-		return lines.PageInfo, issue, nil
-	})
+	data, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), orderQuery, map[string]any{"id": reference.GetId()})
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return sourceOrder{}, issue, err
+		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
-	for _, refund := range row.Refunds {
-		if refund.Transactions == nil {
-			return sourceOrder{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
-		}
-		read := sourceRefund{id: refund.ID, created: refund.CreatedAt}
-		transactions := *refund.Transactions
-		issue, err := readRest(transactions.PageInfo, func() {
-			for _, t := range transactions.Nodes {
-				money := t.AmountSet.ShopMoney
-				read.transactions = append(read.transactions, sourceTransaction{t.Kind, t.Status, money.Amount, money.CurrencyCode})
-			}
-		}, func(cursor string) (pageInfo, v1.CheckIssue, error) {
-			page, issue, err := graphql[orderGraphQLData](ctx, a, req, refundTransactionsQuery, map[string]any{"id": refund.ID, "after": cursor})
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-				return pageInfo{}, issue, err
-			}
-			if page.Node == nil || page.Node.Transactions == nil {
-				return pageInfo{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
-			}
-			transactions = *page.Node.Transactions
-			return transactions.PageInfo, issue, nil
-		})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return sourceOrder{}, issue, err
-		}
-		order.refunds = append(order.refunds, read)
+	row := data.Order
+	if row == nil {
+		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
+			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
+		}}, nil
 	}
-	return order, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	if row.ID != reference.GetId() {
+		return nil, errResponse
+	}
+	if issue, err = a.readRest(ctx, req.GetOauth(), row); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ResolveNotificationResponse{Issue: issue}, err
+	}
+	if !row.wasPaid() {
+		return ignore("the order was not paid"), nil
+	}
+	order, _ := row.normalized()
+	if order == nil {
+		// The import names it.
+		return ignore("the order cannot be recorded"), nil
+	}
+	return operations(&v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: order}}), nil
 }
 
-// readRest takes the rows of a connection's first page and reads and takes those of the next ones.
-func readRest(page pageInfo, take func(), next func(cursor string) (pageInfo, v1.CheckIssue, error)) (v1.CheckIssue, error) {
-	seen := make(map[string]bool)
-	for {
-		take()
-		if !page.HasNextPage {
-			return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+func ignore(reason string) *v1.ResolveNotificationResponse {
+	return operations(&v1.EventSourceResult{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}})
+}
+
+func operations(item *v1.EventSourceResult) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{
+		Operations: &v1.NotificationOperations{Items: []*v1.EventSourceResult{item}},
+	}}
+}
+
+// readRest reads the further pages of an order's lines and of its refunds' transactions and lines.
+func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *historicalOrder) (v1.CheckIssue, error) {
+	issue, err := readPages(ctx, a, req, row.LineItems, orderLinesQuery, row.ID, func(data orderGraphQLData) *connection[orderLine] {
+		if data.Order == nil {
+			return nil
 		}
-		if page.EndCursor == "" || seen[page.EndCursor] {
+		return data.Order.LineItems
+	})
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return issue, err
+	}
+	for _, refund := range row.Refunds {
+		if refund.Transactions == nil || refund.RefundLineItems == nil {
 			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 		}
-		seen[page.EndCursor] = true
-		following, issue, err := next(page.EndCursor)
+		issue, err := readPages(ctx, a, req, refund.Transactions, refundTransactionsQuery, refund.ID, func(data orderGraphQLData) *connection[refundTransaction] {
+			if data.Node == nil {
+				return nil
+			}
+			return data.Node.Transactions
+		})
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return issue, err
 		}
-		page = following
+		issue, err = readPages(ctx, a, req, refund.RefundLineItems, refundLinesQuery, refund.ID, func(data orderGraphQLData) *connection[refundLine] {
+			if data.Node == nil {
+				return nil
+			}
+			return data.Node.RefundLineItems
+		})
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return issue, err
+		}
 	}
+	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+}
+
+// readPages appends to a connection's first page the rows of the following ones. An absent connection
+// has none.
+func readPages[T any](ctx context.Context, a *Adapter, req *v1.OAuthConnection, rows *connection[T], query, id string,
+	of func(orderGraphQLData) *connection[T]) (v1.CheckIssue, error) {
+	if rows == nil {
+		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	}
+	seen := make(map[string]bool)
+	for rows.PageInfo.HasNextPage {
+		cursor := rows.PageInfo.EndCursor
+		if cursor == "" || seen[cursor] {
+			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		}
+		seen[cursor] = true
+		data, issue, err := graphql[orderGraphQLData](ctx, a, req, query, map[string]any{"id": id, "after": cursor})
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return issue, err
+		}
+		next := of(data)
+		if next == nil {
+			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		}
+		rows.Nodes, rows.PageInfo = append(rows.Nodes, next.Nodes...), next.PageInfo
+	}
+	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }
 
 // updatedFilter is the search query of the records that changed in the window's period, when it

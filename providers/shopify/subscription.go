@@ -17,9 +17,9 @@ type topicCredentials struct {
 func (c topicCredentials) GetAccount() string     { return c.GetAccountId() }
 func (c topicCredentials) GetAccessToken() string { return c.GetOauth().GetAccessToken() }
 
-// includeFields are what a delivery is read from.
-var includeFields = []string{"admin_graphql_api_id", "processed_at", "updated_at", "cancelled_at", "currency",
-	"total_price", "email", "financial_status", "line_items", "refunds"}
+// includeFields are the order's id and status, and what tells one state of it from another.
+var includeFields = []string{"admin_graphql_api_id", "updated_at", "cancelled_at", "financial_status",
+	"total_price", "line_items", "refunds"}
 
 const subscriptionQuery = `query OrderSubscriptions($uri: String!, $after: String) {
   webhookSubscriptions(first: 20, after: $after, topics: [ORDERS_PAID, ORDERS_UPDATED], uri: $uri) {
@@ -73,7 +73,7 @@ type subscriptionData struct {
 }
 
 // SetTopicSubscription keeps one webhook subscription of each order topic at the address, with the
-// fields a delivery is read from, or none.
+// fields above, or none.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != orderSubscriptionTopic {
 		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
