@@ -1,0 +1,232 @@
+package typeform
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
+)
+
+const (
+	responseKind = "response"
+	// removals is how many webhooks are removed at once: an account can have many forms.
+	removals = 8
+)
+
+var signature = webhookhmac.Scheme{SignatureHeader: "Typeform-Signature", Prefix: "sha256=", Encoding: webhookhmac.Base64}
+
+// webhookTag names the webhook of an address, so that another address has one of its own.
+func webhookTag(address string) string {
+	sum := sha256.Sum256([]byte(address))
+	return "sphericon-" + hex.EncodeToString(sum[:8])
+}
+
+func formIDs(parameter string) []string {
+	var ids []string
+	for part := range strings.SplitSeq(parameter, ",") {
+		if id := strings.TrimSpace(part); formID.MatchString(id) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// elsewhere tells whether the responses of the form are kept in another data center, whose webhooks
+// this one would never send.
+func elsewhere(form listedForm, host string) bool {
+	link, err := url.Parse(form.Links.Responses)
+	if err != nil || link.Host == host {
+		return false
+	}
+	for _, other := range hosts {
+		if link.Host == other {
+			return true
+		}
+	}
+	return false
+}
+
+// SetTopicSubscription keeps a webhook to the address on each form the Member names, and none on any
+// other form of the account.
+func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
+	}
+	if req.GetTopicId() != responsesTopic {
+		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+	}
+	acc, issue := accountOf(req.GetCredentials())
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return answer(issue)
+	}
+	secret, named := req.GetVerificationSettings()[secretSetting], formIDs(req.GetParameters()[formsParameter])
+	if req.GetActive() && (secret == "" || len(named) == 0) {
+		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+	}
+	forms, issue, err := a.forms(ctx, acc)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	}
+	hook := func(id string) string { return "/forms/" + id + "/webhooks/" + webhookTag(req.GetUrl()) }
+	var remove []string
+	for _, form := range forms {
+		switch {
+		case !slices.Contains(named, form.ID):
+			remove = append(remove, form.ID)
+		case req.GetActive() && elsewhere(form, acc.host):
+			return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		}
+	}
+	if req.GetActive() {
+		for _, id := range named {
+			_, issue, err := a.call(ctx, acc, http.MethodPut, hook(id), map[string]any{
+				"url": req.GetUrl(), "secret": secret, "enabled": true, "verify_ssl": true,
+				"event_types": map[string]bool{"form_response": true},
+			}, nil)
+			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				return &v1.TopicSubscriptionResponse{Issue: issue}, err
+			}
+		}
+	} else {
+		// A named form may be missing from the list.
+		for _, id := range named {
+			if !slices.Contains(remove, id) {
+				remove = append(remove, id)
+			}
+		}
+	}
+	var (
+		wait    sync.WaitGroup
+		mutex   sync.Mutex
+		refused v1.CheckIssue
+		failed  error
+		slots   = make(chan struct{}, removals)
+	)
+	for _, id := range remove {
+		slots <- struct{}{}
+		wait.Go(func() {
+			defer func() { <-slots }()
+			status, issue, err := a.call(ctx, acc, http.MethodDelete, hook(id), nil, nil)
+			mutex.Lock()
+			defer mutex.Unlock()
+			switch {
+			case err != nil:
+				failed = err
+			case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound:
+				refused = issue
+			}
+		})
+	}
+	wait.Wait()
+	if failed != nil {
+		return nil, failed
+	}
+	return answer(refused)
+}
+
+func outcome(o v1.CallbackOutcome) *v1.VerifyCallbackResponse {
+	return &v1.VerifyCallbackResponse{Outcome: o}
+}
+
+func verified(events *v1.BusinessEvents) *v1.VerifyCallbackResponse {
+	reply := outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
+	reply.Result = &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: events}
+	reply.Acknowledgement = &v1.CallbackChallenge{StatusCode: http.StatusOK}
+	return reply
+}
+
+// VerifyCallback reads one signed response. A response that answers a question taking a yes or a no
+// becomes a reference: whether the form requires that answer is known only from the form itself.
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Typeform signs no time, so a repeated delivery is known by its delivery id alone.
+	if !signature.Verify(req, req.GetSettings()[secretSetting], time.Time{}) {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC), nil
+	}
+	var event struct {
+		Type     string `json:"event_type"`
+		Response struct {
+			response
+			Definition definition
+		} `json:"form_response"`
+	}
+	if req.GetMethod() != http.MethodPost || json.Unmarshal(req.GetBody(), &event) != nil || event.Type == "" {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
+	}
+	if event.Type != "form_response" {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
+	}
+	sent, form := event.Response.response, event.Response.Definition
+	if !formID.MatchString(sent.Form) || !responseToken.MatchString(sent.Token) {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
+	}
+	kept, reason := sent.read(form.Fields)
+	delivery := record{Form: sent.Form, Token: sent.Token}.messageID()
+	if reason != "" {
+		return verified(&v1.BusinessEvents{DeliveryId: delivery, Operations: []*v1.EventSourceResult{
+			{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}},
+		}}), nil
+	}
+	if len(kept.Consents) != 0 {
+		id, err := kept.reference()
+		if err != nil {
+			return nil, err
+		}
+		return verified(&v1.BusinessEvents{NotificationReferences: []*v1.NotificationReference{
+			{Kind: responseKind, Id: id, DeliveryId: delivery},
+		}}), nil
+	}
+	events, err := kept.events(strings.TrimSpace(form.Title), form.Fields, nil)
+	if err != nil {
+		return nil, err
+	}
+	return verified(&v1.BusinessEvents{DeliveryId: delivery, Operations: events}), nil
+}
+
+// ResolveNotification reads the form a kept response answered, for which of its questions are
+// required and what they are called. The response itself is not read: Typeform gives a new one to the
+// Responses API only after a while.
+func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
+	kept, ok := parseReference(req.GetReference().GetId())
+	if req.GetReference().GetKind() != responseKind || !ok {
+		return nil, errResponse
+	}
+	acc, issue := accountOf(req.GetCredentials())
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ResolveNotificationResponse{Issue: issue}, nil
+	}
+	form, status, issue, err := a.form(ctx, acc, kept.Form)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case status == http.StatusNotFound:
+		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
+	case issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
+	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+		return &v1.ResolveNotificationResponse{Issue: issue}, nil
+	}
+	events, err := kept.events(strings.TrimSpace(form.Title), form.Fields, kept.submission(form))
+	if err != nil {
+		return nil, err
+	}
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{
+		Operations: &v1.NotificationOperations{Items: events},
+	}}, nil
+}
+
+func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
+}

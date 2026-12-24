@@ -1,0 +1,674 @@
+package typeform_test
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/typeform"
+)
+
+const (
+	secret  = "a-long-random-secret"
+	address = "https://app.example.com/hooks/example"
+	token   = "a3a12ec67a1365927098a606107fac15"
+)
+
+var credentials = map[string]string{"accessToken": "tfp_example-token"}
+
+// service answers "METHOD /path" and keeps the requests it was sent. A repeated key is answered in turn.
+type service struct {
+	host    string
+	answers map[string]string
+	status  map[string][]int
+	mutex   sync.Mutex
+	sent    []string
+	bodies  map[string]string
+	queries []string
+}
+
+func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != s.host || req.Header.Get("Authorization") != "Bearer tfp_example-token" {
+		return nil, fmt.Errorf("unexpected host or token")
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	call := req.Method + " " + req.URL.Path
+	s.sent = append(s.sent, call)
+	s.queries = append(s.queries, req.URL.RawQuery)
+	if req.Body != nil {
+		body, _ := io.ReadAll(req.Body)
+		if s.bodies == nil {
+			s.bodies = map[string]string{}
+		}
+		s.bodies[call] = string(body)
+	}
+	status, answer := http.StatusNotFound, `{"code":"NOT_EXISTING_ID"}`
+	if known, ok := s.answers[call]; ok {
+		status, answer = http.StatusOK, known
+	}
+	if set := s.status[call]; len(set) != 0 {
+		status, s.status[call] = set[0], set[1:]
+		if status != http.StatusOK {
+			answer = `{"code":"REFUSED","description":"private-value"}`
+			if status == http.StatusForbidden {
+				answer = `{"code":"FORBIDDEN"}`
+			}
+		}
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
+}
+
+func open(answers map[string]string) *service {
+	return &service{host: "api.typeform.com", answers: answers, status: map[string][]int{}}
+}
+
+// each runs a test against the adapter embedded and over gRPC, with a service of its own.
+func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor integrations.Executor, s *service)) {
+	t.Helper()
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			s := fresh()
+			registry := integrations.NewRegistry()
+			if err := registry.Register(typeform.New(&http.Client{Transport: s})); err != nil {
+				t.Fatal(err)
+			}
+			var executor integrations.Executor = registry
+			if mode == "grpc" {
+				executor = integrationstest.Remote(t, registry)
+			}
+			run(t, executor, s)
+		})
+	}
+}
+
+func check(t *testing.T, executor integrations.Executor, given map[string]string) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Credentials: given,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+const workspaces = `{"total_items":2,"page_count":1,"items":[
+	{"id":"w2","account_id":"01HZ000000000000000000000B","name":"Team","shared":true},
+	{"id":"w1","account_id":"01HZ000000000000000000000A","name":"My workspace","shared":false}]}`
+
+func TestConnectionIsNamedByTheOrganization(t *testing.T) {
+	each(t, func() *service {
+		return open(map[string]string{"GET /workspaces": workspaces, "GET /forms": `{"items":[]}`})
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		report := check(t, executor, credentials)
+		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "01HZ000000000000000000000A" ||
+			report.GetSubscriptionTopics()[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
+			t.Fatalf("report = %v", report)
+		}
+	})
+}
+
+func TestEachDataCenterHasItsOwnHost(t *testing.T) {
+	for center, host := range map[string]string{"eu": "api.eu.typeform.com", "typeform.eu": "api.typeform.eu"} {
+		each(t, func() *service {
+			s := open(map[string]string{"GET /workspaces": workspaces})
+			s.host = host
+			return s
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			report := check(t, executor, map[string]string{"accessToken": "tfp_example-token", "dataCenter": center})
+			if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
+				t.Fatalf("report = %v", report)
+			}
+		})
+	}
+}
+
+func TestARefusedCheckSaysWhy(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		state  v1.CheckState
+		issue  v1.CheckIssue
+	}{
+		{http.StatusUnauthorized, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+		{http.StatusForbidden, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		{http.StatusTooManyRequests, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		{http.StatusBadGateway, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{http.StatusFound, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+	} {
+		each(t, func() *service {
+			s := open(nil)
+			s.status["GET /workspaces"] = []int{tc.status}
+			return s
+		}, func(t *testing.T, executor integrations.Executor, s *service) {
+			report := check(t, executor, credentials)
+			if report.GetAccess() != tc.state || report.GetIssue() != tc.issue || len(s.sent) != 1 {
+				t.Fatalf("%d: report = %v", tc.status, report)
+			}
+		})
+	}
+}
+
+func TestAWrongTokenAnsweredWith403IsInvalid(t *testing.T) {
+	registry := integrations.NewRegistry()
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(`{"code":"AUTHENTICATION_ERROR"}`)), Request: req}, nil
+	})}
+	if err := registry.Register(typeform.New(client)); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		if report := check(t, executor, credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			t.Fatalf("report = %v", report)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// The definition and answers follow Typeform's example webhook payload.
+func payload(fields, answers string) string {
+	return `{"event_id":"LtWXD3crgy","event_type":"form_response","form_response":{"form_id":"lT4Z3j","token":"` + token + `",
+	"submitted_at":"2018-01-18T18:17:02Z","landed_at":"2018-01-18T18:07:02Z","hidden":{"email":"hidden@example.com"},
+	"definition":{"id":"lT4Z3j","title":"Webhooks example","fields":[` + fields + `]},"answers":[` + answers + `]}}`
+}
+
+const (
+	emailField  = `{"id":"SMEUb7VJz92Q","title":"Your email address","type":"email","ref":"readable_ref_email"}`
+	emailAnswer = `{"type":"email","email":"laura@example.com","field":{"id":"SMEUb7VJz92Q","type":"email"}}`
+
+	plainFields = emailField + `,
+		{"id":"DlXFaesGBpoF","title":"Tell us more","type":"long_text"},
+		{"id":"PNe8ZKBK8C2Q","title":"Which pictures do you like?","type":"picture_choice"},
+		{"id":"Q7M2XAwY04dW","title":"Rating","type":"number"},
+		{"id":"k6TP9oLGgHjl","title":"Favorite city","type":"multiple_choice"},
+		{"id":"Kkkk","title":"Rating","type":"rating"},
+		{"id":"F9M3CArY00dS","title":"Your file","type":"file_upload"},
+		{"id":"T6E2XAwU83AS","title":"Pay","type":"payment"},
+		{"id":"PhoneField","title":"Phone","type":"phone_number"},
+		{"id":"Contact","title":"About you","type":"contact_info","properties":{"fields":[
+			{"id":"First","title":"First name","type":"short_text","subfield_key":"first_name"},
+			{"id":"Last","title":"Last name","type":"short_text","subfield_key":"last_name"}]}}`
+	plainAnswers = emailAnswer + `,
+		{"type":"text","text":"private-value","field":{"id":"DlXFaesGBpoF","type":"long_text"}},
+		{"type":"choices","choices":{"ids":["a","b"],"labels":["London","Sydney"],"other":"private-value"},"field":{"id":"PNe8ZKBK8C2Q","type":"picture_choice"}},
+		{"type":"number","number":5,"field":{"id":"Q7M2XAwY04dW","type":"number"}},
+		{"type":"choice","choice":{"label":"London"},"field":{"id":"k6TP9oLGgHjl","type":"multiple_choice"}},
+		{"type":"number","number":3,"field":{"id":"Kkkk","type":"rating"}},
+		{"type":"file_url","file_url":"https://example.com/private-value","field":{"id":"F9M3CArY00dS","type":"file_upload"}},
+		{"type":"payment","payment":{"last4":"1234","name":"private-value"},"field":{"id":"T6E2XAwU83AS","type":"payment"}},
+		{"type":"phone_number","phone_number":"+44 20 7946 0958","field":{"id":"PhoneField","type":"phone_number"}},
+		{"type":"text","text":"Laura","field":{"id":"First","type":"short_text"}},
+		{"type":"text","text":"Palmer","field":{"id":"Last","type":"short_text"}}`
+
+	consentFields = emailField + `,
+		{"id":"gFFf3xAkJKsr","title":"Send me the newsletter","type":"legal"},
+		{"id":"RUqkXSeXBXSd","title":"May we call you?","type":"yes_no"},
+		{"id":"OU3E4w2zbpno","title":"Marketing","type":"checkbox","choices":[{"label":"Email me offers"}]}`
+	consentAnswers = emailAnswer + `,
+		{"type":"boolean","boolean":true,"field":{"id":"gFFf3xAkJKsr","type":"legal"}},
+		{"type":"boolean","boolean":false,"field":{"id":"RUqkXSeXBXSd","type":"yes_no"}},
+		{"type":"choices","choices":[{"id":"m3hE6bENFNpI","label":"Email me offers"}],"field":{"id":"OU3E4w2zbpno","type":"checkbox"}}`
+)
+
+func signed(body string) *v1.VerifyCallbackRequest {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(body))
+	return &v1.VerifyCallbackRequest{
+		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Settings: map[string]string{"webhookSecret": secret},
+		Headers: []*v1.CallbackHeader{{Name: "Typeform-Signature", Values: [][]byte{
+			[]byte("sha256=" + base64.StdEncoding.EncodeToString(mac.Sum(nil))),
+		}}},
+	}
+}
+
+func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
+	t.Helper()
+	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+func object(t *testing.T, raw []byte) string {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	normal, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(normal)
+}
+
+func TestAResponseWithoutAConsentAnswerIsAnEventAtOnce(t *testing.T) {
+	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, s *service) {
+		first := callback(t, executor, signed(payload(plainFields, plainAnswers)))
+		events := first.GetBusinessEvents()
+		if first.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(events.GetOperations()) != 2 || len(s.sent) != 0 {
+			t.Fatalf("reply = %v", first)
+		}
+		id := "response:lT4Z3j:" + token
+		identify, track := events.GetOperations()[0], events.GetOperations()[1]
+		if events.GetDeliveryId() != id || identify.GetMessageId() != id || track.GetMessageId() != id || identify.GetUserId() != "" ||
+			track.GetEmail() != "laura@example.com" || track.GetOccurredAt().GetSeconds() != 1516299422 ||
+			track.GetTrack().GetAction() != "Form Submitted" || track.GetTrack().GetConsentSubmission() != nil {
+			t.Fatalf("events = %v", events)
+		}
+		if got, want := object(t, identify.GetIdentify().GetTraitsJson()),
+			`{"email":"laura@example.com","firstName":"Laura","lastName":"Palmer","phone":"+442079460958"}`; got != want {
+			t.Errorf("traits = %s", got)
+		}
+		want := `{"answers":{"Favorite city":"London","Rating":5,"Rating (2)":3,"Which pictures do you like?":["London","Sydney"]},` +
+			`"formId":"lT4Z3j","formTitle":"Webhooks example","responseId":"` + token + `"}`
+		if got := object(t, track.GetTrack().GetPropertiesJson()); got != want {
+			t.Errorf("properties = %s", got)
+		}
+		// Typeform signs no time: a repeated delivery is the same delivery.
+		if again := callback(t, executor, signed(payload(plainFields, plainAnswers))); again.GetBusinessEvents().GetDeliveryId() != id {
+			t.Fatalf("replay = %v", again)
+		}
+	})
+}
+
+func TestAResponseThatNamesNoOnePersonIsIgnored(t *testing.T) {
+	const second = `,{"id":"Friend","title":"A friend's email","type":"email"}`
+	friend := `{"type":"email","email":"friend@example.com","field":{"id":"Friend","type":"email"}}`
+	for name, body := range map[string]string{
+		"two email questions, one answered": payload(emailField+second, emailAnswer),
+		"only the friend's is answered":     payload(emailField+second, friend),
+		"a second one inside contact info":  payload(emailField+`,{"id":"C","type":"contact_info","properties":{"fields":[{"id":"Friend","type":"email"}]}}`, emailAnswer),
+		"an email in a hidden field only":   payload(`{"id":"Kkkk","title":"Rating","type":"rating"}`, `{"type":"number","number":3,"field":{"id":"Kkkk","type":"rating"}}`),
+		"no answer to the email question":   payload(emailField, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				events := callback(t, executor, signed(body)).GetBusinessEvents()
+				if len(events.GetOperations()) != 1 || events.GetOperations()[0].GetIgnore().GetReason() == "" || events.GetDeliveryId() == "" {
+					t.Fatalf("events = %v", events)
+				}
+			})
+		})
+	}
+}
+
+func TestACallbackIsRefused(t *testing.T) {
+	body := payload(plainFields, plainAnswers)
+	forged := signed(body)
+	forged.Body = []byte(strings.Replace(body, "laura@", "other@", 1))
+	unsigned := signed(body)
+	unsigned.Headers = nil
+	unconfigured := signed(body)
+	unconfigured.Settings = nil
+	for name, tc := range map[string]struct {
+		request *v1.VerifyCallbackRequest
+		outcome v1.CallbackOutcome
+	}{
+		"forged":       {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"unsigned":     {unsigned, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no secret":    {unconfigured, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"not JSON":     {signed("{"), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"no token":     {signed(`{"event_type":"form_response","form_response":{"form_id":"lT4Z3j"}}`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"partial form": {signed(`{"event_type":"form_response_partial"}`), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				if reply := callback(t, executor, tc.request); reply.GetOutcome() != tc.outcome || reply.GetBusinessEvents() != nil {
+					t.Fatalf("reply = %v", reply)
+				}
+			})
+		})
+	}
+}
+
+// The form as the Forms API gives it: the choices of a checkbox are among its properties.
+const form = `{"id":"lT4Z3j","title":"Webhooks example","fields":[
+	{"id":"SMEUb7VJz92Q","title":"Your email address","type":"email","validations":{"required":true}},
+	{"id":"gFFf3xAkJKsr","title":"Send me the newsletter","type":"legal","validations":{"required":false}},
+	{"id":"RUqkXSeXBXSd","title":"May we call you?","type":"yes_no"},
+	{"id":"Group","title":"More","type":"group","properties":{"fields":[
+		{"id":"OU3E4w2zbpno","title":"Marketing","type":"checkbox","properties":{"choices":[{"label":"Email me offers"}]},"validations":{"required":false}}]}},
+	{"id":"Recall","title":"Do you agree, {{field:name}}?","type":"yes_no","validations":{"required":false}}]}`
+
+func reference(t *testing.T, executor integrations.Executor, fields, answers string) *v1.NotificationReference {
+	t.Helper()
+	events := callback(t, executor, signed(payload(fields, answers))).GetBusinessEvents()
+	if len(events.GetNotificationReferences()) != 1 {
+		t.Fatalf("events = %v", events)
+	}
+	ref := events.GetNotificationReferences()[0]
+	if !integrations.ValidNotificationReference(ref) || ref.GetDeliveryId() != "response:lT4Z3j:"+token {
+		t.Fatalf("reference = %v", ref)
+	}
+	return ref
+}
+
+func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
+	t.Helper()
+	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A",
+		Credentials: credentials, Reference: ref,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+func answered(submission *v1.ConsentSubmission) []string {
+	var all []string
+	for _, a := range submission.GetAnswers() {
+		all = append(all, fmt.Sprintf("%s ticked=%t required=%t %q", a.GetQuestionId(), a.GetTicked(), a.GetRequired(), a.GetWording()))
+	}
+	return all
+}
+
+func TestAConsentAnswerIsReportedAsTheFormAsksIt(t *testing.T) {
+	each(t, func() *service { return open(map[string]string{"GET /forms/lT4Z3j": form}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		items := resolve(t, executor, reference(t, executor, consentFields, consentAnswers)).GetOperations().GetItems()
+		if len(items) != 2 || items[0].GetMessageId() != "response:lT4Z3j:"+token {
+			t.Fatalf("items = %v", items)
+		}
+		submission := items[1].GetTrack().GetConsentSubmission()
+		want := []string{
+			`gFFf3xAkJKsr ticked=true required=false "Send me the newsletter"`,
+			// A question the form does not say is optional is reported as required.
+			`RUqkXSeXBXSd ticked=false required=true "May we call you?"`,
+			`OU3E4w2zbpno ticked=true required=false "Marketing\nEmail me offers"`,
+		}
+		if submission.GetFormId() != "lT4Z3j" || submission.GetFormName() != "Webhooks example" || !slices.Equal(answered(submission), want) {
+			t.Fatalf("submission = %v", answered(submission))
+		}
+		properties := object(t, items[1].GetTrack().GetPropertiesJson())
+		if !strings.Contains(properties, `"Send me the newsletter":true`) || !strings.Contains(properties, `"Marketing":["Email me offers"]`) {
+			t.Errorf("properties = %s", properties)
+		}
+	})
+}
+
+func TestARewordedQuestionIsNoEvidence(t *testing.T) {
+	reworded := strings.Replace(form, "Send me the newsletter", "Send me everything", 1)
+	each(t, func() *service { return open(map[string]string{"GET /forms/lT4Z3j": reworded}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		items := resolve(t, executor, reference(t, executor, consentFields, consentAnswers)).GetOperations().GetItems()
+		for _, a := range items[1].GetTrack().GetConsentSubmission().GetAnswers() {
+			if a.GetQuestionId() == "gFFf3xAkJKsr" {
+				t.Fatalf("answer = %v", a)
+			}
+		}
+	})
+}
+
+func TestAReferenceStaysWithinItsBound(t *testing.T) {
+	fields, answers := consentFields, consentAnswers
+	for i := range 40 {
+		id := "Choice" + strconv.Itoa(i)
+		fields += `,{"id":"` + id + `","title":"Question ` + strconv.Itoa(i) + `","type":"dropdown"}`
+		answers += `,{"type":"choice","choice":{"label":"A rather long choice label"},"field":{"id":"` + id + `","type":"dropdown"}}`
+	}
+	current := strings.Replace(form, `"fields":[`, `"fields":[{"id":"Choice0","title":"Question 0","type":"dropdown"},`, 1)
+	each(t, func() *service { return open(map[string]string{"GET /forms/lT4Z3j": current}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		items := resolve(t, executor, reference(t, executor, fields, answers)).GetOperations().GetItems()
+		properties := object(t, items[1].GetTrack().GetPropertiesJson())
+		if len(items[1].GetTrack().GetConsentSubmission().GetAnswers()) != 3 || !strings.Contains(properties, `"answersOmitted":true`) {
+			t.Fatalf("items = %v", items)
+		}
+	})
+}
+
+func TestAFormThatCannotBeReadSettlesOrWaits(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		issue  v1.CheckIssue
+		reason v1.NotificationIgnoreReason
+	}{
+		{http.StatusNotFound, 0, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		{http.StatusForbidden, 0, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED},
+		{http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
+		{http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
+		{http.StatusInternalServerError, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
+	} {
+		each(t, func() *service {
+			s := open(nil)
+			s.status["GET /forms/lT4Z3j"] = []int{tc.status}
+			return s
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			reply := resolve(t, executor, reference(t, executor, consentFields, consentAnswers))
+			if reply.GetIssue() != tc.issue || reply.GetIgnored() != tc.reason || reply.GetOperations() != nil {
+				t.Fatalf("%d: reply = %v", tc.status, reply)
+			}
+		})
+	}
+}
+
+func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string) *v1.TopicSubscriptionResponse {
+	t.Helper()
+	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", TopicId: "responses",
+		Url: address, Active: active, Parameters: map[string]string{"formIds": forms}, Credentials: credentials,
+		VerificationSettings: map[string]string{"webhookSecret": secret},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+// tag names the webhook of address.
+const tag = "sphericon-e30728dfaddd44de"
+
+// hook is the path of the webhook of the address on a form.
+const hook = "/webhooks/sphericon-"
+
+func changes(s *service) []string {
+	var all []string
+	for _, call := range s.sent {
+		if !strings.HasPrefix(call, "GET ") {
+			method, rest, _ := strings.Cut(call, " /forms/")
+			id, tag, _ := strings.Cut(rest, "/")
+			if len("/"+tag) != len(hook)+16 || !strings.HasPrefix("/"+tag, hook) {
+				return []string{"unexpected path " + call}
+			}
+			all = append(all, method+" "+id)
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
+const twoPages = `{"total_items":3,"page_count":1,"items":[
+	{"id":"aaa","title":"A","_links":{"responses":"https://api.typeform.com/forms/aaa/responses"}},
+	{"id":"bbb","title":"B"},{"id":"ccc","title":"C"}]}`
+
+func TestTheNamedFormsAndNoOthersHaveAWebhook(t *testing.T) {
+	each(t, func() *service {
+		s := open(map[string]string{"GET /forms": twoPages})
+		s.answers["PUT /forms/aaa/webhooks/"+tag] = `{}`
+		s.answers["DELETE /forms/bbb/webhooks/"+tag] = ``
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue() != 0 {
+			t.Fatalf("reply = %v", reply)
+		}
+		// The webhook of ccc is not there to remove, which is success.
+		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE ccc", "PUT aaa"}) {
+			t.Fatalf("changes = %v", got)
+		}
+		want := `{"enabled":true,"event_types":{"form_response":true},"secret":"` + secret + `","url":"` + address + `","verify_ssl":true}`
+		if got := s.bodies["PUT /forms/aaa/webhooks/"+tag]; got != want {
+			t.Errorf("body = %s", got)
+		}
+		s.sent = nil
+		if reply := subscribe(t, executor, false, "aaa, zzz"); reply.GetIssue() != 0 {
+			t.Fatalf("reply = %v", reply)
+		}
+		if got := changes(s); !slices.Equal(got, []string{"DELETE aaa", "DELETE bbb", "DELETE ccc", "DELETE zzz"}) {
+			t.Fatalf("changes = %v", got)
+		}
+	})
+}
+
+func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
+	away := strings.Replace(twoPages, "api.typeform.com", "api.typeform.eu", 1)
+	for name, tc := range map[string]struct {
+		forms, list string
+		status      int
+		issue       v1.CheckIssue
+	}{
+		"no forms named":      {"", twoPages, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"a form that is gone": {"gone", twoPages, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"another data center": {"aaa", away, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"throttled":           {"aaa", twoPages, http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"no write scope":      {"aaa", twoPages, http.StatusForbidden, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := open(map[string]string{"GET /forms": tc.list})
+				if tc.status != 0 {
+					s.status["PUT /forms/aaa/webhooks/"+tag] = []int{tc.status}
+				}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				if reply := subscribe(t, executor, true, tc.forms); reply.GetIssue() != tc.issue {
+					t.Fatalf("reply = %v", reply)
+				}
+			})
+		})
+	}
+}
+
+func TestEveryPageOfFormsIsRead(t *testing.T) {
+	each(t, func() *service {
+		return open(map[string]string{"GET /forms": `{"page_count":3,"items":[{"id":"bbb"}]}`})
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		subscribe(t, executor, false, "")
+		if want := []string{"page=1&page_size=200", "page=2&page_size=200", "page=3&page_size=200"}; !slices.Equal(s.queries[:3], want) {
+			t.Fatalf("queries = %v", s.queries)
+		}
+	})
+}
+
+func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
+	each(t, func() *service {
+		s := open(map[string]string{
+			"GET /forms":        `{"page_count":1,"items":[{"id":"lT4Z3j"},{"id":"plain"},{"id":"gone"}]}`,
+			"GET /forms/lT4Z3j": form, "GET /forms/plain": `{"title":"Plain","fields":[{"id":"a","title":"Email","type":"email"}]}`,
+		})
+		s.status["GET /forms/lT4Z3j"] = []int{http.StatusTooManyRequests}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		reply, err := executor.(integrations.ConsentFormLister).ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
+			ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", Credentials: credentials,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(reply.GetForms()) != 1 || reply.GetForms()[0].GetId() != "lT4Z3j" || reply.GetIncomplete() || reply.GetIssue() != 0 {
+			t.Fatalf("forms = %v", reply)
+		}
+		var questions []string
+		for _, q := range reply.GetForms()[0].GetQuestions() {
+			questions = append(questions, fmt.Sprintf("%s %t", q.GetId(), q.GetRequired()))
+		}
+		if want := []string{"gFFf3xAkJKsr false", "RUqkXSeXBXSd true", "OU3E4w2zbpno false"}; !slices.Equal(questions, want) {
+			t.Fatalf("questions = %v", questions)
+		}
+	})
+}
+
+func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
+	t.Helper()
+	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", StreamId: "responses",
+		SyncMode: "backfill", Credentials: credentials, Parameters: map[string]string{"formIds": "lT4Z3j,plain"}, Checkpoint: checkpoint,
+		Window: &v1.ImportReadWindow{OccurredBefore: "2018-01-19T00:00:00Z"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+// item is a response as the Responses API lists it.
+func item(id, submitted string) string {
+	return `{"token":"` + id + `","response_id":"` + id + `","submitted_at":"` + submitted + `","answers":[` + consentAnswers + `]}`
+}
+
+func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
+	items := []string{item(token, "2018-01-18T18:17:02Z"), item("later", "2018-01-19T00:00:00Z")}
+	for i := range 98 {
+		items = append(items, item("older"+strconv.Itoa(i), "2017-09-14T22:38:22Z"))
+	}
+	each(t, func() *service {
+		return open(map[string]string{
+			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": `{"items":[` + strings.Join(items, ",") + `]}`,
+			"GET /forms/plain": `{"title":"Plain","fields":[` + emailField + `]}`, "GET /forms/plain/responses": `{"items":[]}`,
+		})
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		first := read(t, executor, nil)
+		if len(first.GetOperations()) != 99 || first.GetComplete() {
+			t.Fatalf("page has %d operations, complete %t", len(first.GetOperations()), first.GetComplete())
+		}
+		event := first.GetOperations()[0].GetEvent()
+		if event.GetMessageId() != "response:lT4Z3j:"+token || event.GetEmail() != "laura@example.com" ||
+			event.GetTrack().GetAction() != "Form Submitted" || event.GetTrack().GetConsentSubmission() != nil {
+			t.Fatalf("event = %v", event)
+		}
+		second := read(t, executor, first.GetCheckpoint())
+		if s.queries[len(s.queries)-1] != "before=older97&page_size=100" {
+			t.Fatalf("query = %v", s.queries)
+		}
+		// The fixture repeats its page, so the cursor stands. The next form follows the last page.
+		s.answers["GET /forms/lT4Z3j/responses"] = `{"items":[]}`
+		third := read(t, executor, second.GetCheckpoint())
+		last := read(t, executor, third.GetCheckpoint())
+		if third.GetComplete() || !last.GetComplete() || len(last.GetOperations()) != 0 {
+			t.Fatalf("third = %v, last = %v", third, last)
+		}
+	})
+}
+
+func TestAThrottledImportIsReadAgain(t *testing.T) {
+	each(t, func() *service {
+		s := open(map[string]string{"GET /forms/lT4Z3j": form})
+		s.status["GET /forms/lT4Z3j/responses"] = []int{http.StatusTooManyRequests}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		if page := read(t, executor, nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || len(page.GetCheckpoint()) != 0 {
+			t.Fatalf("page = %v", page)
+		}
+	})
+}
+
+func TestSavedSettingsVersions(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(typeform.New(&http.Client{Transport: open(map[string]string{"GET /workspaces": workspaces})})); err != nil {
+		t.Fatal(err)
+	}
+	integrationstest.SettingsVersions(t, registry, typeform.ID,
+		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: typeform.ID, SettingsVersion: version, Credentials: example.Account,
+			})
+			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
+				t.Fatalf("check returned %v, %v", report, err)
+			}
+		})
+}
