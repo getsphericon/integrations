@@ -2,9 +2,7 @@ package smtp
 
 import (
 	"cmp"
-	"crypto/subtle"
 	"encoding/json"
-	"net/http"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -24,20 +22,7 @@ type postmarkRecord struct {
 }
 
 func verifyPostmark(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
-	header := make(http.Header)
-	for _, field := range req.GetHeaders() {
-		if strings.EqualFold(field.GetName(), "Authorization") {
-			for _, value := range field.GetValues() {
-				header.Add("Authorization", string(value))
-			}
-		}
-	}
-	user, pass, ok := (&http.Request{Header: header}).BasicAuth()
-	credentials := req.GetCredentials()
-	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(credentials["user"]))
-	passOK := subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["password"])) |
-		subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["previousPassword"]))
-	if !ok || user == "" || pass == "" || userOK&passOK != 1 {
+	if !verifyBasicAuth(req) {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
 	var record postmarkRecord

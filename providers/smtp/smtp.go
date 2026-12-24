@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -58,6 +59,10 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		// The Provider's callbacks are read by its one adapter, named as the Provider is. Its secret
 		// fields are the delivery callback's.
 		manifest.InboundAdapters = []*v1.InboundAdapter{feedbackAdapter(a.providerID)}
+		manifest.SetupSections = feedback.setup
+		if feedback.maturity != v1.Maturity_MATURITY_UNSPECIFIED {
+			manifest.Maturity = feedback.maturity
+		}
 	}
 	return manifest
 }
@@ -127,7 +132,10 @@ type relayCredentials struct {
 
 func (a *Adapter) relay(provider string, version uint32, credentials map[string]string) (relayCredentials, bool) {
 	port, err := strconv.Atoi(credentials["port"])
-	c := relayCredentials{host: Host(a.providerID, credentials), port: port, username: credentials["username"], password: credentials["password"]}
+	c := relayCredentials{
+		host: Host(a.providerID, credentials), port: port,
+		username: cmp.Or(fixedUsernames[a.providerID], credentials["username"]), password: credentials["password"],
+	}
 	return c, provider == a.providerID && version == 1 && c.host != "" &&
 		err == nil && a.validPort(port)
 }

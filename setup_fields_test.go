@@ -78,6 +78,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),
 		"mailgun":      smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
 		"postmark":     smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
+		"sendgrid":     smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {

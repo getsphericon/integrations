@@ -1,0 +1,1 @@
+{"account": {"region": "eu", "accountId": "sg0123456789abcdef", "port": "587", "password": "example-password"}, "sender": {"from": "news@example.com", "fromName": "News"}}

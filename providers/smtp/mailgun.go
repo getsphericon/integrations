@@ -73,7 +73,7 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 		}
 	}
 	// The signature leaves the body out, so the caller holds the token to one body (signed_nonce).
-	if !matched || !mailgunFresh(sig.Timestamp) {
+	if !matched || !fresh(sig.Timestamp.String(), mailgunMaxAge, mailgunMaxAhead) {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
 	var event mailgunEvent
@@ -87,16 +87,6 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	return out
 }
 
-// mailgunFresh reports whether a signed Unix time in seconds is within the bounds around now.
-func mailgunFresh(timestamp json.Number) bool {
-	seconds, err := timestamp.Int64()
-	if err != nil {
-		return false
-	}
-	age := time.Since(time.Unix(seconds, 0))
-	return age <= mailgunMaxAge && age >= -mailgunMaxAhead
-}
-
 func (e *mailgunEvent) notice() *v1.DeliveryNotice {
 	if !strings.Contains(e.Recipient, "@") {
 		return nil // Redacted recipients are not actionable.
@@ -106,9 +96,7 @@ func (e *mailgunEvent) notice() *v1.DeliveryNotice {
 		TestSend:      e.UserVariables["sphericon-origin"] == "test",
 	}
 	n := &v1.DeliveryNotice{EventId: e.ID, Destination: e.Recipient, Email: details}
-	if id := strings.Trim(e.Message.Headers["message-id"], "<>"); id != "" {
-		n.MessageId = "<" + id + ">"
-	}
+	n.MessageId = bracketedID(e.Message.Headers["message-id"])
 	why := cmp.Or(e.DeliveryStatus.Description, e.DeliveryStatus.Message, e.Reason)
 	switch e.Event {
 	case "complained":

@@ -12,7 +12,13 @@ var hosts = map[string]struct {
 	PostmarkID: {"messageType", map[string]string{
 		"transactional": "smtp.postmarkapp.com", "broadcast": "smtp-broadcasts.postmarkapp.com",
 	}},
+	SendGridID: {"region", map[string]string{
+		"global": "smtp.sendgrid.net", "eu": "smtp.eu.sendgrid.net",
+	}},
 }
+
+// fixedUsernames are the logins a Provider gives every account, so nobody is asked for them.
+var fixedUsernames = map[string]string{SendGridID: "apikey"}
 
 // Host returns the relay a Connection's settings name, or an empty string when they name none.
 func Host(providerID string, credentials map[string]string) string {
@@ -25,7 +31,7 @@ func Host(providerID string, credentials map[string]string) string {
 // validPort narrows ValidPort to the ports a named relay listens on.
 func (a *Adapter) validPort(port int) bool {
 	switch a.providerID {
-	case MailgunID:
+	case MailgunID, SendGridID:
 		return ValidPort(port, false)
 	case PostmarkID:
 		return ValidPort(port, false) && port != implicitTLSPort
@@ -50,6 +56,12 @@ func (a *Adapter) accountSchema() string {
 			`"port":{"type":"string","title":"SMTP port","description":"Keep 587. If your network blocks it, try 2525.","default":"587","oneOf":[{"const":"587","title":"587 (STARTTLS)"},{"const":"2525","title":"2525 (STARTTLS)"},{"const":"25","title":"25 (STARTTLS, often blocked)"}]},` +
 			`"username":{"type":"string","title":"Username","description":"The Access Key of the stream's SMTP token. Generate the token in Postmark in the settings of the message stream."},` +
 			`"password":{"type":"string","title":"Password","description":"The Secret Key of the same SMTP token. Postmark shows it only once.","writeOnly":true}}}`
+	case SendGridID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["region","accountId","port","password"],"x-identity":["region","accountId"],"properties":{` +
+			`"region":{"type":"string","title":"Region","description":"Choose EU only if your SendGrid subuser sends with EU data residency.","default":"global","oneOf":[{"const":"global","title":"Global"},{"const":"eu","title":"EU"}]},` +
+			`"accountId":{"type":"string","title":"Account ID","description":"Tells this account apart from others. Find it in SendGrid under Settings, Account Details."},` +
+			`"port":` + listedPorts + `,` +
+			`"password":{"type":"string","title":"API key","description":"An API key with the Mail Send permission, from Settings, API Keys. SendGrid shows it only once.","writeOnly":true}}}`
 	}
 	port := listedPorts
 	if a.anyPort() {

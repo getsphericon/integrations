@@ -2,10 +2,14 @@ package smtp
 
 import (
 	"context"
+	"crypto/subtle"
 	_ "embed"
+	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/ses"
@@ -18,9 +22,13 @@ var mailgunLogo string
 //go:embed postmark.png
 var postmarkLogo string
 
+//go:embed sendgrid.png
+var sendgridLogo string
+
 const (
 	MailgunID  = "mailgun"
 	PostmarkID = "postmark"
+	SendGridID = "sendgrid"
 )
 
 func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
@@ -29,6 +37,10 @@ func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
 
 func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: PostmarkID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewSendGrid(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: SendGridID, connection: conn, allowPrivate: allowPrivate}
 }
 
 // feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
@@ -45,6 +57,10 @@ var feedbackProviders = map[string]struct {
 	name, instructions, schema, logo, signing string
 	// messageIDHeaders and originHeaders are what the Provider's callbacks echo (InboundAdapter).
 	messageIDHeaders, originHeaders []*v1.EchoHeader
+	// maturity is stable when unspecified.
+	maturity v1.Maturity
+	// setup is the guidance a member follows in the Provider's console.
+	setup []*v1.SetupSection
 }{
 	MailgunID: {
 		logo:          mailgunLogo,
@@ -53,6 +69,21 @@ var feedbackProviders = map[string]struct {
 		name:          "Mailgun",
 		instructions:  "Send through Mailgun SMTP. Add the callback URL to the sending domain's delivered, failed and complained webhooks, and enter the webhook signing key. Reports cover deliveries, bounces, delays, drops and complaints.",
 		schema:        `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
+	},
+	SendGridID: {
+		logo:     sendgridLogo,
+		maturity: v1.Maturity_MATURITY_BETA,
+		signing:  "ecdsa-p256-sha256",
+		// SendGrid's events carry the SMTP Message-ID as smtp-id, so only the origin needs a header.
+		originHeaders: []*v1.EchoHeader{{Name: "X-SMTPAPI", Value: `{"unique_args":{"sphericon-origin":"{origin}"}}`}},
+		name:          "SendGrid",
+		instructions:  "Send email through Twilio SendGrid SMTP. Its signed Event Webhook reports deliveries, bounces, delays, drops and spam reports.",
+		schema:        `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["verificationKey"],"properties":{"verificationKey":{"type":"string","title":"Verification key","description":"The public key SendGrid shows for the signed Event Webhook.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Create an API key", Body: "In SendGrid, open Settings, API Keys and create a key with the Mail Send permission. It is the SMTP password. The username is the same for every account, so it is not asked."},
+			{Title: "Turn off SendGrid's tracking", Body: "Under Settings, Tracking, disable Open Tracking, Click Tracking and Subscription Tracking. Opens, clicks and unsubscribes are tracked for you, and SendGrid would rewrite the mail."},
+			{Title: "Report deliveries", Body: "Under Settings, Mail Settings, Event Webhooks, create a webhook with the callback URL and select Delivered, Deferred, Dropped, Bounced and Spam Reports. Under Security features turn on the signed Event Webhook, save, open the webhook again and copy the verification key."},
+		},
 	},
 	PostmarkID: {
 		logo:    postmarkLogo,
@@ -78,6 +109,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return verifyMailgun(req), nil
 	case PostmarkID:
 		return verifyPostmark(req), nil
+	case SendGridID:
+		return verifySendGrid(req), nil
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -87,18 +120,73 @@ func feedbackOutcome(outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 	return &v1.VerifyCallbackResponse{Outcome: outcome}
 }
 
-func verifiedFeedback(notice *v1.DeliveryNotice) *v1.VerifyCallbackResponse {
+// verifiedFeedback answers an authentic callback with the notices it carries; a nil one stands for
+// an event with nothing to report.
+func verifiedFeedback(notices ...*v1.DeliveryNotice) *v1.VerifyCallbackResponse {
 	out := feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
-	if notice != nil {
+	var reported []*v1.DeliveryNotice
+	for _, notice := range notices {
+		if notice == nil {
+			continue
+		}
 		if notice.GetEventId() == "" {
 			return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 		}
 		notice.Destination = strings.ToLower(strings.TrimSpace(notice.Destination))
 		reason := []rune(strings.TrimSpace(notice.GetEmail().GetReason()))
 		notice.Email.Reason = string(reason[:min(len(reason), 500)])
-		out.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{notice}}}
+		reported = append(reported, notice)
+	}
+	if len(reported) > 0 {
+		out.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: reported}}
 	}
 	return out
+}
+
+// verifyBasicAuth holds a callback to the username and password set on its webhook.
+func verifyBasicAuth(req *v1.VerifyCallbackRequest) bool {
+	header := make(http.Header)
+	if value := callbackHeader(req, "Authorization"); value != "" {
+		header.Set("Authorization", value)
+	}
+	user, pass, ok := (&http.Request{Header: header}).BasicAuth()
+	credentials := req.GetCredentials()
+	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(credentials["user"]))
+	passOK := subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["password"])) |
+		subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["previousPassword"]))
+	return ok && user != "" && pass != "" && userOK&passOK == 1
+}
+
+// callbackHeader returns the one value of a header, or nothing when it is absent or repeated.
+func callbackHeader(req *v1.VerifyCallbackRequest, name string) string {
+	var values [][]byte
+	for _, header := range req.GetHeaders() {
+		if strings.EqualFold(header.GetName(), name) {
+			values = append(values, header.GetValues()...)
+		}
+	}
+	if len(values) != 1 {
+		return ""
+	}
+	return string(values[0])
+}
+
+// fresh reports whether a signed Unix time in seconds is within the bounds around now.
+func fresh(timestamp string, maxAge, maxAhead time.Duration) bool {
+	seconds, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil {
+		return false
+	}
+	age := time.Since(time.Unix(seconds, 0))
+	return age <= maxAge && age >= -maxAhead
+}
+
+// bracketedID writes a Message-ID as a message header does, which is how the caller holds it.
+func bracketedID(id string) string {
+	if id = strings.Trim(strings.TrimSpace(id), "<>"); id != "" {
+		return "<" + id + ">"
+	}
+	return ""
 }
 
 var fromDomain = regexp.MustCompile(`@([a-z0-9.-]+)>?\s*$`)
@@ -120,6 +208,8 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 		return verifyPostmark(req), nil
 	case MailgunID:
 		return verifyMailgun(req), nil
+	case SendGridID:
+		return verifySendGrid(req), nil
 	case "sns", "eventPublishing":
 		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
 		delegated.ProviderId = ses.ID
@@ -136,5 +226,6 @@ func relayAdapters() []*v1.InboundAdapter {
 		ses.EventPublishingInboundAdapter(),
 		feedbackAdapter(PostmarkID),
 		feedbackAdapter(MailgunID),
+		feedbackAdapter(SendGridID),
 	}
 }
