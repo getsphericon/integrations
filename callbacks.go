@@ -3,10 +3,12 @@ package integrations
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // CallbackExecutor verifies and normalizes a public callback without storing
@@ -36,16 +38,34 @@ func (r *Registry) VerifyCallback(ctx context.Context, req *integrationv1.Verify
 	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedCallback(), nil
 	}
-	response, err := observeProviderCall(ctx, r, entry, "VerifyCallback", req, provider.VerifyCallback)
+	response, err := observeProviderCall(ctx, r, entry, "VerifyCallback", declaredHeaders(req, entry.manifest), provider.VerifyCallback)
 	if err == nil && !validBusinessEvents(response.GetBusinessEvents()) {
 		return nil, errExecutorOperation
 	}
 	return response, safeOperationError(err)
 }
 
+// declaredHeaders is the request with no header but Content-Type and those the manifest declares, so
+// that an adapter never comes to read one that callers do not pass.
+func declaredHeaders(req *integrationv1.VerifyCallbackRequest, manifest *integrationv1.ProviderManifest) *integrationv1.VerifyCallbackRequest {
+	undeclared := func(header *integrationv1.CallbackHeader) bool {
+		return !strings.EqualFold(header.GetName(), "Content-Type") &&
+			!slices.ContainsFunc(manifest.GetRequestHeaders(), func(name string) bool { return strings.EqualFold(header.GetName(), name) })
+	}
+	if !slices.ContainsFunc(req.GetHeaders(), undeclared) {
+		return req
+	}
+	req = proto.CloneOf(req)
+	req.Headers = slices.DeleteFunc(req.Headers, undeclared)
+	return req
+}
+
 // validBusinessEvents tells whether a delivery holds either operations or references, each reference
-// by itself.
+// by itself, and whether each order is whole.
 func validBusinessEvents(delivery *integrationv1.BusinessEvents) bool {
+	if !validOrders(delivery.GetOperations()) {
+		return false
+	}
 	references := delivery.GetNotificationReferences()
 	if len(references) == 0 {
 		return true

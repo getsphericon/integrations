@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"net/url"
@@ -55,12 +56,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "Meta Lead Ads", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
-		Maturity:   v1.Maturity_MATURITY_BETA,
-		Categories: []v1.Category{v1.Category_CATEGORY_ADVERTISING},
+		Maturity:       v1.Maturity_MATURITY_BETA,
+		Categories:     []*v1.Category{integrations.CategoryAdvertising()},
+		RequestHeaders: []string{signature.SignatureHeader},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
-				RequestHeaders:         []string{signature.SignatureHeader},
 				NotificationReferences: true,
 				AccountConsentForms:    true,
 				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["appId","appSecret"],"properties":{"appId":{"type":"string","title":"App ID","description":"The ID of your Meta app. Find it in the app dashboard under App settings, Basic.","pattern":"^[0-9]{1,32}$"},"appSecret":{"type":"string","title":"App secret","description":"Shown next to the App ID. Meta signs every lead notification with it.","minLength":1,"maxLength":256,"writeOnly":true}}}`,

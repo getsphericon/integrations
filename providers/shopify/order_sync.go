@@ -2,6 +2,7 @@ package shopify
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -20,7 +21,7 @@ const orderLinePage = `{
 const ordersQuery = `query Orders($after: String, $filter: String!) {
   orders(first: 5, after: $after, sortKey: ID, query: $filter) {
     nodes {
-      id processedAt email
+      id processedAt updatedAt email
       totalPriceSet { shopMoney { amount currencyCode } }
       lineItems(first: 10) ` + orderLinePage + `
     }
@@ -51,6 +52,7 @@ type orderLines struct {
 type historicalOrder struct {
 	ID, Email     string
 	ProcessedAt   time.Time
+	UpdatedAt     time.Time
 	TotalPriceSet shopMoney
 	LineItems     *orderLines
 }
@@ -119,13 +121,14 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 
 func (a *Adapter) normalizeHistoricalOrder(ctx context.Context, req *v1.OAuthConnection, row historicalOrder) (*v1.Order, v1.CheckIssue, error) {
 	total := row.TotalPriceSet.ShopMoney
-	if !orderID.MatchString(row.ID) || row.ProcessedAt.IsZero() || !currencyCode.MatchString(total.CurrencyCode) ||
+	if !orderID.MatchString(row.ID) || row.ProcessedAt.IsZero() || row.UpdatedAt.IsZero() || !currencyCode.MatchString(total.CurrencyCode) ||
 		!money.MatchString(total.Amount) || row.LineItems == nil {
 		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 	}
 	order := &v1.Order{
 		ExternalId: row.ID, Email: row.Email, OccurredAt: row.ProcessedAt.UTC().Format(time.RFC3339Nano),
-		Currency: total.CurrencyCode, Total: total.Amount,
+		UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Currency:  total.CurrencyCode, Total: total.Amount,
 	}
 	lines := row.LineItems
 	seen := make(map[string]bool)
@@ -137,7 +140,7 @@ func (a *Adapter) normalizeHistoricalOrder(ctx context.Context, req *v1.OAuthCon
 			}
 			order.Lines = append(order.Lines, &v1.OrderLine{
 				ProductId: line.Product.ID, VariantId: line.Variant.ID,
-				Name: line.Title, Sku: line.SKU, Quantity: line.Quantity, UnitPrice: price.Amount,
+				Name: line.Title, Sku: line.SKU, Quantity: strconv.FormatInt(line.Quantity, 10), UnitPrice: price.Amount,
 			})
 		}
 		if !lines.PageInfo.HasNextPage {

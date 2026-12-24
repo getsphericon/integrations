@@ -18,6 +18,11 @@ import (
 // Telnyx asks receivers to reject a webhook signed more than five minutes ago.
 const tolerance = 5 * time.Minute
 
+const (
+	signatureHeader = "Telnyx-Signature-Ed25519"
+	timestampHeader = "Telnyx-Timestamp"
+)
+
 type party struct {
 	PhoneNumber string `json:"phone_number"`
 	Status      string `json:"status"`
@@ -27,12 +32,13 @@ type event struct {
 	Data struct {
 		Type    string `json:"event_type"`
 		Payload struct {
-			ID        string  `json:"id"`
-			Direction string  `json:"direction"`
-			Text      string  `json:"text"`
-			From      party   `json:"from"`
-			To        []party `json:"to"`
-			Errors    []struct {
+			ID               string  `json:"id"`
+			Direction        string  `json:"direction"`
+			Text             string  `json:"text"`
+			AutoresponseType string  `json:"autoresponse_type"`
+			From             party   `json:"from"`
+			To               []party `json:"to"`
+			Errors           []struct {
 				Code string `json:"code"`
 			} `json:"errors"`
 		} `json:"payload"`
@@ -86,7 +92,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 		notice.MessageId = payload.ID
 		notice.EventId = payload.ID + "/" + status
 		notice.Destination = payload.To[0].PhoneNumber
-		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{notice}}}
+		response.Result = &v1.VerifyCallbackResponse_Sms{Sms: &v1.SMSEvents{Notices: []*v1.DeliveryNotice{notice}}}
 	case "message.received":
 		// The sender is not compared: one webhook serves every number of a messaging profile, and a
 		// reply that asks to stop must not be lost.
@@ -96,8 +102,11 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 		if !uuid.MatchString(payload.ID) || payload.From.PhoneNumber == "" || len(payload.From.PhoneNumber) > 64 {
 			return malformed, nil
 		}
-		response.Result = &v1.VerifyCallbackResponse_SmsUpdates{SmsUpdates: &v1.SMSUpdates{Updates: []*v1.SMSUpdate{{
+		response.Result = &v1.VerifyCallbackResponse_Sms{Sms: &v1.SMSEvents{Updates: []*v1.SMSUpdate{{
 			EventId: payload.ID, MessageId: payload.ID, Destination: payload.From.PhoneNumber, Text: payload.Text,
+			// Telnyx names the keyword it answered itself: STOP, START or HELP.
+			// https://developers.telnyx.com/docs/messaging/messages/advanced-opt-in-out
+			OptedOut: payload.AutoresponseType == "STOP",
 		}}}}
 	}
 	return response, nil
@@ -108,9 +117,9 @@ func validSignature(req *v1.VerifyCallbackRequest, now time.Time) bool {
 	var signatures, timestamps [][]byte
 	for _, header := range req.GetHeaders() {
 		switch {
-		case strings.EqualFold(header.GetName(), "Telnyx-Signature-Ed25519"):
+		case strings.EqualFold(header.GetName(), signatureHeader):
 			signatures = append(signatures, header.GetValues()...)
-		case strings.EqualFold(header.GetName(), "Telnyx-Timestamp"):
+		case strings.EqualFold(header.GetName(), timestampHeader):
 			timestamps = append(timestamps, header.GetValues()...)
 		}
 	}

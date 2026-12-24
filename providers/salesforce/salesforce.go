@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"net/url"
@@ -70,7 +71,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "Salesforce", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
 		Maturity:         v1.Maturity_MATURITY_BETA,
-		Categories:       []v1.Category{v1.Category_CATEGORY_CRM},
+		Categories:       []*v1.Category{integrations.CategoryCRM()},
 		DataSource:       source,
 		Description:      "Import the contacts and leads of a Salesforce organization with their fields and email opt-outs.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/salesforce",

@@ -59,6 +59,12 @@ func (r *Registry) Register(provider Provider) error {
 		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
 		return errors.New("invalid provider manifest")
 	}
+	if err := validateRequestHeaders(manifest.GetRequestHeaders()); err != nil {
+		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
+	}
+	if err := validateCategories(manifest.GetCategories()); err != nil {
+		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
+	}
 	if err := validateSettingsVersions(provider, manifest); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
 	}

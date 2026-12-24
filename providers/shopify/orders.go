@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ var (
 type paidOrder struct {
 	ID              string    `json:"admin_graphql_api_id"`
 	ProcessedAt     time.Time `json:"processed_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 	Currency        string    `json:"currency"`
 	Total           string    `json:"total_price"`
 	Email           string    `json:"email"`
@@ -71,13 +73,14 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 }
 
 func (o paidOrder) normalized() *v1.Order {
-	if !orderID.MatchString(o.ID) || o.ProcessedAt.IsZero() || o.FinancialStatus != "paid" ||
+	if !orderID.MatchString(o.ID) || o.ProcessedAt.IsZero() || o.UpdatedAt.IsZero() || o.FinancialStatus != "paid" ||
 		!currencyCode.MatchString(o.Currency) || !money.MatchString(o.Total) {
 		return nil
 	}
 	order := &v1.Order{
 		ExternalId: o.ID, OccurredAt: o.ProcessedAt.UTC().Format(time.RFC3339Nano),
-		Currency: o.Currency, Total: o.Total, Email: o.Email,
+		UpdatedAt: o.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Currency:  o.Currency, Total: o.Total, Email: o.Email,
 	}
 	for _, line := range o.Lines {
 		if line.Quantity < 1 || !money.MatchString(line.Price) {
@@ -85,7 +88,7 @@ func (o paidOrder) normalized() *v1.Order {
 		}
 		order.Lines = append(order.Lines, &v1.OrderLine{
 			ProductId: gid("Product", line.ProductID), VariantId: gid("ProductVariant", line.VariantID),
-			Name: line.Name, Sku: line.SKU, Quantity: line.Quantity, UnitPrice: line.Price,
+			Name: line.Name, Sku: line.SKU, Quantity: strconv.FormatInt(line.Quantity, 10), UnitPrice: line.Price,
 		})
 	}
 	return order

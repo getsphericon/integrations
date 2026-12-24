@@ -219,7 +219,7 @@ func TestCallbacks(t *testing.T) {
 				report("DELIVERED", "DELIVERED_TO_OPERATOR", "NO_ERROR", "0") + `,` +
 				report("PENDING", "PENDING_ENROUTE", "NO_ERROR", "0") + `,` +
 				report("EXPIRED", "EXPIRED_DLR_UNKNOWN", "NO_ERROR", "0") + `]}`
-			notices := verify(t, signed(body), verified).GetNotices().GetNotices()
+			notices := verify(t, signed(body), verified).GetSms().GetNotices()
 			want := []struct {
 				status v1.DeliveryStatus
 				kind   v1.FailureKind
@@ -244,23 +244,23 @@ func TestCallbacks(t *testing.T) {
 			}
 		})
 		t.Run("replies "+mode, func(t *testing.T) {
-			updates := verify(t, signed(reply), verified).GetSmsUpdates().GetUpdates()
+			updates := verify(t, signed(reply), verified).GetSms().GetUpdates()
 			if len(updates) != 1 || updates[0].GetDestination() != "+385916242492" || updates[0].GetEventId() != "817790313235066447" ||
 				updates[0].GetText() != "QUIZ Correct answer is Paris" {
 				t.Fatalf("unexpected updates: %v", updates)
 			}
 			// A retry is the same event, which the caller deduplicates.
-			if again := verify(t, signed(reply), verified).GetSmsUpdates().GetUpdates(); again[0].GetEventId() != updates[0].GetEventId() {
+			if again := verify(t, signed(reply), verified).GetSms().GetUpdates(); again[0].GetEventId() != updates[0].GetEventId() {
 				t.Fatalf("unstable event: %v", again)
 			}
 			other := signed(reply)
 			other.Settings = map[string]string{"from": "+12025550199"}
 			// A STOP to another number of the account is still an opt-out.
-			if got := verify(t, other, verified).GetSmsUpdates().GetUpdates(); len(got) != 1 {
+			if got := verify(t, other, verified).GetSms().GetUpdates(); len(got) != 1 {
 				t.Fatalf("a reply to another number: %v", got)
 			}
 			other.Settings = nil
-			if got := verify(t, other, verified).GetSmsUpdates().GetUpdates(); len(got) != 1 {
+			if got := verify(t, other, verified).GetSms().GetUpdates(); len(got) != 1 {
 				t.Fatalf("a reply without a sender: %v", got)
 			}
 		})
@@ -290,22 +290,23 @@ func TestCallbacks(t *testing.T) {
 			const stop = `{"messageId":"817790313235066447","from":"385916242492","to":"385916242493","text":"STOP"}`
 			const unusable = `{},{"messageId":"1","from":"Example","text":"Hello"},{"messageId":"2","from":"12345","text":"Hello"},` +
 				`{"messageId":"3","from":"385916242492"},{"status":{"groupName":"DELIVERED","name":"DELIVERED_TO_HANDSET"}}`
-			updates := verify(t, signed(`{"results":[`+unusable+`,`+stop+`]}`), verified).GetSmsUpdates().GetUpdates()
+			updates := verify(t, signed(`{"results":[`+unusable+`,`+stop+`]}`), verified).GetSms().GetUpdates()
 			if len(updates) != 1 || updates[0].GetText() != "STOP" {
 				t.Fatalf("unexpected updates: %v", updates)
 			}
 			delivered := report("DELIVERED", "DELIVERED_TO_HANDSET", "NO_ERROR", "0")
-			notices := verify(t, signed(`{"results":[`+unusable+`,`+delivered+`]}`), verified).GetNotices().GetNotices()
+			notices := verify(t, signed(`{"results":[`+unusable+`,`+delivered+`]}`), verified).GetSms().GetNotices()
 			if len(notices) != 1 {
 				t.Fatalf("unexpected notices: %v", notices)
 			}
-			if got := verify(t, signed(`{"results":[`+delivered+`,`+stop+`]}`), verified).GetSmsUpdates().GetUpdates(); len(got) != 1 {
+			mixed := verify(t, signed(`{"results":[`+delivered+`,`+stop+`]}`), verified).GetSms()
+			if got := mixed.GetUpdates(); len(got) != 1 || len(mixed.GetNotices()) != 1 || got[0].GetOptedOut() {
 				t.Fatalf("a STOP beside a report: %v", got)
 			}
 		})
 		t.Run("flooding report "+mode, func(t *testing.T) {
 			body := `{"results":[` + report("REJECTED", "REJECTED_FLOODING_FILTER", "EC_DESTINATION_FLOODING", "1") + `]}`
-			notices := verify(t, signed(body), verified).GetNotices().GetNotices()
+			notices := verify(t, signed(body), verified).GetSms().GetNotices()
 			if len(notices) != 1 || notices[0].GetFailureKind() != v1.FailureKind_FAILURE_KIND_DESTINATION {
 				t.Fatalf("unexpected notices: %v", notices)
 			}

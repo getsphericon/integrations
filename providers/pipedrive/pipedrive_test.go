@@ -240,9 +240,10 @@ func deliver(t *testing.T, executor integrations.Executor, secret, body string) 
 	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook", Body: []byte(body),
 		Settings: map[string]string{"webhookPassword": password},
-		Headers: []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{
-			[]byte("Basic " + base64.StdEncoding.EncodeToString([]byte("sphericon:"+secret))),
-		}}},
+		Headers: []*v1.CallbackHeader{
+			{Name: "Content-Type", Values: [][]byte{[]byte("application/json")}},
+			{Name: "Authorization", Values: [][]byte{[]byte("Basic " + base64.StdEncoding.EncodeToString([]byte("sphericon:"+secret)))}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

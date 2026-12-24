@@ -12,7 +12,7 @@ import (
 )
 
 // The fields of an order that are read, so that a page of orders stays small.
-const orderFields = "id,status,currency,total,prices_include_tax,date_paid_gmt,payment_method,billing,line_items"
+const orderFields = "id,status,currency,total,prices_include_tax,date_paid_gmt,date_modified_gmt,payment_method,billing,line_items"
 
 var (
 	currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -27,6 +27,7 @@ type orderRecord struct {
 	Total            string
 	PricesIncludeTax bool   `json:"prices_include_tax"`
 	DatePaidGMT      string `json:"date_paid_gmt"`
+	DateModifiedGMT  string `json:"date_modified_gmt"`
 	PaymentMethod    string `json:"payment_method"`
 	Billing          struct{ Email string }
 	LineItems        []struct {
@@ -58,16 +59,22 @@ func (o orderRecord) normalized() (*v1.Order, time.Time) {
 	if err != nil || o.ID <= 0 || !currencyCode.MatchString(o.Currency) || !money.MatchString(o.Total) {
 		return nil, time.Time{}
 	}
+	modified, err := time.Parse(gmtLayout, o.DateModifiedGMT)
+	if err != nil {
+		return nil, time.Time{}
+	}
 	order := &v1.Order{
 		ExternalId: strconv.FormatInt(o.ID, 10), OccurredAt: paid.Format(time.RFC3339Nano),
-		Currency: o.Currency, Total: o.Total, Email: o.Billing.Email,
+		UpdatedAt: modified.Format(time.RFC3339Nano),
+		Currency:  o.Currency, Total: o.Total, Email: o.Billing.Email,
 	}
 	// A line's SKU is left out: the API reads it from the product as it is now, so changing it would
 	// make a later delivery another fact about the same order.
 	for _, line := range o.LineItems {
-		// A plugin may sell by weight; a part of a unit has no place in the contract.
-		quantity, err := line.Quantity.Int64()
-		if err != nil || quantity < 1 {
+		// A plugin may sell by weight, so a quantity can be a part of a unit.
+		text := line.Quantity.String()
+		quantity, ok := new(big.Rat).SetString(text)
+		if !ok || !money.MatchString(text) || quantity.Sign() <= 0 {
 			continue
 		}
 		amounts := []string{line.Subtotal}
@@ -80,7 +87,7 @@ func (o orderRecord) normalized() (*v1.Order, time.Time) {
 		}
 		order.Lines = append(order.Lines, &v1.OrderLine{
 			ProductId: optionalID(line.ProductID), VariantId: optionalID(line.VariationID),
-			Name: line.Name, Quantity: quantity, UnitPrice: price,
+			Name: line.Name, Quantity: text, UnitPrice: price,
 		})
 	}
 	return order, paid
@@ -88,7 +95,7 @@ func (o orderRecord) normalized() (*v1.Order, time.Time) {
 
 // unitPrice is the price of one unit before discounts: WooCommerce gives a line's subtotal, without
 // tax, and no unit price. It has the decimals of the amounts, and four more when they do not divide.
-func unitPrice(quantity int64, amounts ...string) (string, bool) {
+func unitPrice(quantity *big.Rat, amounts ...string) (string, bool) {
 	sum, decimals := new(big.Rat), 0
 	for _, amount := range amounts {
 		value, ok := new(big.Rat).SetString(amount)
@@ -100,7 +107,7 @@ func unitPrice(quantity int64, amounts ...string) (string, bool) {
 			decimals = max(decimals, len(fraction))
 		}
 	}
-	price := sum.Quo(sum, new(big.Rat).SetInt64(quantity)).FloatString(decimals + 4)
+	price := sum.Quo(sum, quantity).FloatString(decimals + 4)
 	whole, fraction, _ := strings.Cut(price, ".")
 	for len(fraction) > decimals && strings.HasSuffix(fraction, "0") {
 		fraction = fraction[:len(fraction)-1]

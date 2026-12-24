@@ -41,7 +41,7 @@ func TestVonageCallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			notices := response.GetNotices().GetNotices()
+			notices := response.GetSms().GetNotices()
 			if response.GetOutcome() != integrationv1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED ||
 				len(notices) != 1 || notices[0].GetMessageId() != "a0bc1c2f-9f4d-4462-bf47-e92be73fe183" ||
 				notices[0].GetStatus() != integrationv1.DeliveryStatus_DELIVERY_STATUS_DELIVERED {
@@ -49,7 +49,7 @@ func TestVonageCallback(t *testing.T) {
 			}
 			req.Body = append(req.Body, '\n')
 			response, err = callbacks.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != integrationv1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetNotices().GetNotices()) != 0 {
+			if err != nil || response.GetOutcome() != integrationv1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetSms().GetNotices()) != 0 {
 				t.Fatalf("expected tampered callback refusal, got %v, %v", response, err)
 			}
 		})

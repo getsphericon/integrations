@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,7 +213,7 @@ func TestCallbacks(t *testing.T) {
 				{"sending_failed", `[{"code":"40300"}]`, v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, 0, "40300"},
 				{"expired", `[]`, v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, 0, ""},
 			} {
-				notices := verify(t, signed(private, public, time.Now(), report(tc.status, tc.errors)), verified).GetNotices().GetNotices()
+				notices := verify(t, signed(private, public, time.Now(), report(tc.status, tc.errors)), verified).GetSms().GetNotices()
 				if len(notices) != 1 || notices[0].GetMessageId() != message || notices[0].GetEventId() != message+"/"+tc.status ||
 					notices[0].GetStatus() != tc.verdict || notices[0].GetFailureKind() != tc.kind || notices[0].GetCode() != tc.code ||
 					notices[0].GetDestination() != "+13125550002" {
@@ -233,11 +234,23 @@ func TestCallbacks(t *testing.T) {
 			} {
 				req := signed(private, public, time.Now(), reply)
 				req.Settings = settings
-				updates := verify(t, req, verified).GetSmsUpdates().GetUpdates()
+				updates := verify(t, req, verified).GetSms().GetUpdates()
 				if len(updates) != 1 || updates[0].GetDestination() != "+13125550001" || updates[0].GetText() != "STOP" ||
 					updates[0].GetEventId() != "84cca175-9755-4859-b67f-4730d7f58aa3" {
 					t.Fatalf("unexpected updates: %v", updates)
 				}
+			}
+			// Only the Provider's own STOP verdict is an opt-out: a reply it did not answer itself, or
+			// answered as HELP or START, is not.
+			for keyword, optedOut := range map[string]bool{"STOP": true, "HELP": false, "START": false} {
+				answered := strings.Replace(reply, `"direction":"inbound",`, `"direction":"inbound","autoresponse_type":"`+keyword+`",`, 1)
+				updates := verify(t, signed(private, public, time.Now(), answered), verified).GetSms().GetUpdates()
+				if len(updates) != 1 || updates[0].GetOptedOut() != optedOut {
+					t.Fatalf("%s: unexpected updates: %v", keyword, updates)
+				}
+			}
+			if updates := verify(t, signed(private, public, time.Now(), reply), verified).GetSms().GetUpdates(); updates[0].GetOptedOut() {
+				t.Fatalf("a reply Telnyx gave no verdict on: %v", updates)
 			}
 			// A STOP to another number of the account is still an opt-out.
 			for _, settings := range []map[string]string{
@@ -248,7 +261,7 @@ func TestCallbacks(t *testing.T) {
 			} {
 				other := signed(private, public, time.Now(), reply)
 				other.Settings = settings
-				if updates := verify(t, other, verified).GetSmsUpdates().GetUpdates(); len(updates) != 1 {
+				if updates := verify(t, other, verified).GetSms().GetUpdates(); len(updates) != 1 {
 					t.Fatalf("a reply to another sender of %v: %v", settings, updates)
 				}
 			}

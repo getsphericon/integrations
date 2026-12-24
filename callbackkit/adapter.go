@@ -43,7 +43,7 @@ func (a Adapter) Manifest() *v1.ProviderManifest {
 		manifest.DataSource.ReceiveEvents = &v1.EventReception{}
 	}
 	manifest.DataSource.ReceiveEvents.Mode = v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT
-	manifest.DataSource.ReceiveEvents.RequestHeaders = a.Signature.RequestHeaders()
+	manifest.RequestHeaders = a.Signature.RequestHeaders()
 	return manifest
 }
 

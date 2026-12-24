@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +73,8 @@ func feedbackAdapter(id string) *v1.InboundAdapter {
 
 var feedbackProviders = map[string]struct {
 	name, instructions, schema, logo, signing string
+	// requestHeaders are what its callbacks are verified by (ProviderManifest.request_headers).
+	requestHeaders []string
 	// messageIDHeaders and originHeaders are what the Provider's callbacks echo (InboundAdapter).
 	messageIDHeaders, originHeaders []*v1.EchoHeader
 	// maturity is stable when unspecified.
@@ -88,9 +91,10 @@ var feedbackProviders = map[string]struct {
 		schema:        `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingKey"],"properties":{"signingKey":{"type":"string","title":"Webhook signing key","writeOnly":true}}}`,
 	},
 	SendGridID: {
-		logo:     sendgridLogo,
-		maturity: v1.Maturity_MATURITY_BETA,
-		signing:  "ecdsa-p256-sha256",
+		requestHeaders: []string{sendgridTimestampHeader, sendgridSignatureHeader},
+		logo:           sendgridLogo,
+		maturity:       v1.Maturity_MATURITY_BETA,
+		signing:        "ecdsa-p256-sha256",
 		// SendGrid's events carry the SMTP Message-ID as smtp-id, so only the origin needs a header.
 		originHeaders: []*v1.EchoHeader{{Name: "X-SMTPAPI", Value: `{"unique_args":{"sphericon-origin":"{origin}"}}`}},
 		name:          "SendGrid",
@@ -103,12 +107,13 @@ var feedbackProviders = map[string]struct {
 		},
 	},
 	ResendID: {
-		logo:         resendLogo,
-		maturity:     v1.Maturity_MATURITY_BETA,
-		signing:      "hmac-sha256",
-		name:         "Resend",
-		instructions: "Send email through Resend SMTP. Its signed webhooks report deliveries, bounces, delays, drops and complaints.",
-		schema:       `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingSecret"],"properties":{"signingSecret":{"type":"string","title":"Webhook signing secret","description":"The secret of the webhook in Resend. It starts with whsec_.","writeOnly":true}}}`,
+		requestHeaders: resendScheme.RequestHeaders(),
+		logo:           resendLogo,
+		maturity:       v1.Maturity_MATURITY_BETA,
+		signing:        "hmac-sha256",
+		name:           "Resend",
+		instructions:   "Send email through Resend SMTP. Its signed webhooks report deliveries, bounces, delays, drops and complaints.",
+		schema:         `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["signingSecret"],"properties":{"signingSecret":{"type":"string","title":"Webhook signing secret","description":"The secret of the webhook in Resend. It starts with whsec_.","writeOnly":true}}}`,
 		setup: []*v1.SetupSection{
 			{Title: "Create an API key", Body: "In Resend, verify your sending domain, then open API Keys and create a key that may send. It is the SMTP password. The username is the same for every account, so it is not asked."},
 			{Title: "Keep Resend's tracking off", Body: "On the domain's page leave open and click tracking disabled, which is Resend's default. Opens and clicks are tracked for you."},
@@ -116,9 +121,10 @@ var feedbackProviders = map[string]struct {
 		},
 	},
 	BrevoID: {
-		logo:     brevoLogo,
-		maturity: v1.Maturity_MATURITY_BETA,
-		signing:  "basic-auth",
+		requestHeaders: []string{"Authorization"},
+		logo:           brevoLogo,
+		maturity:       v1.Maturity_MATURITY_BETA,
+		signing:        "basic-auth",
 		// Brevo's events carry X-Mailin-custom and the tags of X-Mailin-Tag back.
 		messageIDHeaders: []*v1.EchoHeader{{Name: "X-Mailin-custom", Value: "{message_id}"}},
 		originHeaders:    []*v1.EchoHeader{{Name: "X-Mailin-Tag", Value: brevoOriginTag + "{origin}"}},
@@ -132,8 +138,9 @@ var feedbackProviders = map[string]struct {
 		},
 	},
 	PostmarkID: {
-		logo:    postmarkLogo,
-		signing: "basic-auth",
+		requestHeaders: []string{"Authorization"},
+		logo:           postmarkLogo,
+		signing:        "basic-auth",
 		// Postmark assigns its own message id, so its webhook echoes the SMTP Message-ID from metadata.
 		messageIDHeaders: []*v1.EchoHeader{{Name: "X-PM-Metadata-Sphericon-Message-Id", Value: "{message_id}"}},
 		originHeaders:    []*v1.EchoHeader{{Name: "X-PM-Metadata-Sphericon-Origin", Value: "{origin}"}},
@@ -300,6 +307,16 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
+}
+
+// relayRequestHeaders is what any of those adapters reads, as a plain relay's sender can be read by each.
+func relayRequestHeaders() []string {
+	headers := ses.New(nil).Manifest().GetRequestHeaders()
+	for _, adapter := range relayAdapters() {
+		headers = append(headers, feedbackProviders[adapter.GetName()].requestHeaders...)
+	}
+	slices.Sort(headers)
+	return slices.Compact(headers)
 }
 
 // relayAdapters are what the manifest of a plain SMTP relay lists.

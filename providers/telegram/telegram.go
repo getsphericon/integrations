@@ -4,6 +4,7 @@ package telegram
 import (
 	_ "embed"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"net"
 	"net/http"
 	"regexp"
@@ -50,7 +51,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/telegram",
 		Description:          "Send messages and receive replies with your Telegram bot.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,
-		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_CHAT},
+		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryChat()},
+		RequestHeaders:       []string{SecretHeader},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT, v1.Capability_CAPABILITY_HOOK_SETUP},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT},
 		SendersPerAccount:    v1.SendersPerAccount_SENDERS_PER_ACCOUNT_ONE,

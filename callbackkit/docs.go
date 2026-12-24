@@ -53,5 +53,5 @@ func WriteDocs(w io.Writer, manifest *v1.ProviderManifest) error {
 		Manifest *v1.ProviderManifest
 		Headers  []string
 		Schema   string
-	}{manifest, reception.GetRequestHeaders(), schema.String()})
+	}{manifest, manifest.GetRequestHeaders(), schema.String()})
 }

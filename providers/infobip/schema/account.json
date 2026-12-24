@@ -3,7 +3,6 @@
   "type": "object",
   "title": "Infobip account",
   "additionalProperties": false,
-  "x-callback-headers": ["X-Hub-Signature"],
   "x-identity": ["baseUrl"],
   "required": ["baseUrl", "apiKey"],
   "properties": {

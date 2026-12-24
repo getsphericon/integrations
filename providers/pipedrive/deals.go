@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -181,10 +182,17 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 
 func authentic(req *v1.VerifyCallbackRequest) bool {
 	expected := req.GetSettings()[passwordSetting]
-	if expected == "" || len(req.GetHeaders()) != 1 || len(req.GetHeaders()[0].GetValues()) != 1 {
+	header := make(http.Header)
+	for _, field := range req.GetHeaders() {
+		if strings.EqualFold(field.GetName(), "Authorization") {
+			for _, value := range field.GetValues() {
+				header.Add("Authorization", string(value))
+			}
+		}
+	}
+	if expected == "" || len(header.Values("Authorization")) != 1 {
 		return false
 	}
-	header := http.Header{"Authorization": {string(req.GetHeaders()[0].GetValues()[0])}}
 	user, password, ok := (&http.Request{Header: header}).BasicAuth()
 	return ok && subtle.ConstantTimeCompare([]byte(user), []byte(webhookUser))&
 		subtle.ConstantTimeCompare([]byte(password), []byte(expected)) == 1

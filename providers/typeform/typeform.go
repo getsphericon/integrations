@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"net/url"
@@ -71,12 +72,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "Typeform", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
-		Maturity:   v1.Maturity_MATURITY_BETA,
-		Categories: []v1.Category{v1.Category_CATEGORY_FORMS},
+		Maturity:       v1.Maturity_MATURITY_BETA,
+		Categories:     []*v1.Category{integrations.CategoryForms()},
+		RequestHeaders: signature.RequestHeaders(),
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
-				RequestHeaders:         signature.RequestHeaders(),
 				NotificationReferences: true,
 				AccountConsentForms:    true,
 				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["webhookSecret"],"properties":{"webhookSecret":{"type":"string","title":"Webhook secret","description":"A long random value of your own. Typeform signs every response with it.","minLength":16,"maxLength":128,"writeOnly":true}}}`,
