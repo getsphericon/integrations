@@ -465,6 +465,7 @@ func TestAPaidOrderDelivery(t *testing.T) {
 			"forged":         {"another-secret-value", "order.created", sampleOrder, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 			"ping":           {"another-secret-value", "", "webhook_id=12", v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"unpaid":         {secret, "order.created", order(set("date_paid_gmt", nil)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"failed":         {secret, "order.updated", order(set("status", "failed")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"trashed":        {secret, "order.updated", order(set("status", "trash")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"cash to come":   {secret, "order.created", order(set("payment_method", "cod")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"another topic":  {secret, "product.updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
@@ -508,19 +509,31 @@ func TestAnOrderAsItStandsNow(t *testing.T) {
 		"partly refunded":        {stand("completed", returned), false, []string{"730 10.00", "731 4.35"}},
 		"refunded":               {stand("refunded", returned), false, []string{"730 10.00", "731 4.35"}},
 		"cancelled":              {stand("cancelled"), true, nil},
-		"failed after payment":   {stand("failed"), true, nil},
 		"cash refunded":          {stand("refunded", returned, cashLater), false, []string{"730 10.00", "731 4.35"}},
 		"cash taken then undone": {stand("processing", cashLater), false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, fixed(reply{body: "[" + test.body + "]"}), func(t *testing.T, executor integrations.Executor, s *shop) {
+			each(t, func(req *http.Request) reply {
+				if strings.HasSuffix(req.URL.Path, "/orders/727/refunds") {
+					return reply{body: `[{"id":730,"date_created_gmt":"2017-03-28T09:00:00"},{"id":731,"date_created_gmt":"2017-03-29T09:00:00"}]`}
+				}
+				return reply{body: "[" + test.body + "]"}
+			}, func(t *testing.T, executor integrations.Executor, s *shop) {
 				page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"})
 				delivery := deliver(t, executor, secret, "order.updated", test.body).GetBusinessEvents()
 				if len(page.GetOperations()) != 1 || len(delivery.GetOperations()) != 1 {
 					t.Fatalf("page = %v, delivery = %v", page, delivery)
 				}
 				got := delivery.GetOperations()[0].GetOrder()
-				if !proto.Equal(got, page.GetOperations()[0].GetEvent().GetOrder()) {
+				// Only the import reads when a refund was made.
+				imported := proto.CloneOf(page.GetOperations()[0].GetEvent().GetOrder())
+				for i, at := range []string{"2017-03-28T09:00:00Z", "2017-03-29T09:00:00Z"}[:len(imported.GetRefunds())] {
+					if imported.GetRefunds()[i].GetOccurredAt() != at {
+						t.Errorf("imported refunds = %v", imported.GetRefunds())
+					}
+					imported.GetRefunds()[i].OccurredAt = imported.GetUpdatedAt()
+				}
+				if !proto.Equal(got, imported) {
 					t.Errorf("imported %v, delivered %v", page, got)
 				}
 				const at = "2017-04-01T08:00:00Z"
@@ -581,7 +594,6 @@ func TestAnOrderTheImportCannotReturnIsNamed(t *testing.T) {
 		{order(set("total", "")), invalid},
 		{order(set("date_modified_gmt", nil)), invalid},
 		{order(set("date_paid_gmt", "yesterday")), invalid},
-		{order(set("line_items", []any{map[string]any{"quantity": 1}})), invalid},
 		{order(refunds(map[string]any{"id": 730})), invalid},
 	}
 	// An unpaid order is not the stream's, however broken.
@@ -703,4 +715,54 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
+}
+
+// A line the contract cannot hold is left out, and its order stays.
+func TestALineWithoutAPriceIsLeftOut(t *testing.T) {
+	body := order(set("line_items", []any{
+		map[string]any{"name": "free of a subtotal", "quantity": 1},
+		map[string]any{"name": "a credit", "quantity": 1, "subtotal": "-1.00"},
+		map[string]any{"name": "kept", "quantity": 1, "subtotal": "6.00"},
+	}))
+	each(t, fixed(reply{body: "[" + body + "]"}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+		page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"})
+		delivery := deliver(t, executor, secret, "order.updated", body).GetBusinessEvents()
+		for _, got := range []*v1.Order{page.GetOperations()[0].GetEvent().GetOrder(), delivery.GetOperations()[0].GetOrder()} {
+			if len(got.GetLines()) != 1 || got.GetLines()[0].GetName() != "kept" {
+				t.Errorf("lines = %v", got.GetLines())
+			}
+		}
+	})
+}
+
+func TestAPageNamesWhatItCannotReadOfARefund(t *testing.T) {
+	body := "[" + order(refunds(map[string]any{"id": 730, "total": "-1.00"})) + "]"
+	for name, test := range map[string]struct {
+		refunds reply
+		check   func(*v1.ReadImportPageResponse) bool
+	}{
+		"throttled": {reply{status: 429, body: `{}`}, func(page *v1.ReadImportPageResponse) bool {
+			return page.GetIssue() == v1.CheckIssue_CHECK_ISSUE_THROTTLED && len(page.GetOperations()) == 0
+		}},
+		"undated": {reply{body: `[{"id":730}]`}, func(page *v1.ReadImportPageResponse) bool {
+			return page.GetOperations()[0].GetSkipped().GetReason() == v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
+		}},
+		"deleted since": {reply{body: `[]`}, func(page *v1.ReadImportPageResponse) bool {
+			return page.GetOperations()[0].GetEvent().GetOrder().GetRefunds()[0].GetOccurredAt() == "2017-03-22T19:28:08Z"
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(req *http.Request) reply {
+				if strings.HasSuffix(req.URL.Path, "/refunds") {
+					return test.refunds
+				}
+				return reply{body: body}
+			}, func(t *testing.T, executor integrations.Executor, _ *shop) {
+				page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"})
+				if !test.check(page) {
+					t.Errorf("page = %v", page)
+				}
+			})
+		})
+	}
 }

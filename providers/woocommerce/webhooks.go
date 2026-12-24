@@ -12,7 +12,6 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/orderfact"
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
@@ -69,7 +68,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
 	}
 	// WooCommerce gives every delivery a new id, so what it carries identifies it.
-	deliveryID, err := orderfact.DeliveryID(order)
+	id, err := deliveryID(order)
 	if err != nil {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 	}
@@ -77,7 +76,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
 			Operations: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Order{Order: order}}},
-			DeliveryId: deliveryID,
+			DeliveryId: id,
 		}},
 	}, nil
 }

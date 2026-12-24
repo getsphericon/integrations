@@ -2,6 +2,8 @@ package woocommerce
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"regexp"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // The fields of an order that are read, so that a page of orders stays small.
@@ -66,7 +69,8 @@ func (o orderRecord) wasPaid() bool {
 	if o.PaymentMethod == "cod" && o.Status != "completed" && o.DateCompletedGMT == "" {
 		return false
 	}
-	return o.Status != "trash" && o.DatePaidGMT != ""
+	// A failed order can be paid again, so it is neither a paid one nor a cancelled one.
+	return o.Status != "trash" && o.Status != "failed" && o.DatePaidGMT != ""
 }
 
 // normalized is a paid order as it stands now with the time it was paid, or the reason the contract
@@ -94,9 +98,8 @@ func (o orderRecord) normalized() (*v1.Order, time.Time, v1.SkippedRecordReason)
 		UpdatedAt: modified.Format(time.RFC3339Nano),
 		Currency:  o.Currency, Total: o.Total, Email: o.Billing.Email,
 	}
-	// A payment that fails after the order was dated paid takes the purchase back as a cancellation does.
-	// WooCommerce keeps the time of neither.
-	if o.Status == "cancelled" || o.Status == "failed" {
+	// WooCommerce keeps no time of a cancellation.
+	if o.Status == "cancelled" {
 		order.CancelledAt = order.UpdatedAt
 	}
 	// A line's SKU is left out: the API reads it from the product as it is now, so changing it would
@@ -112,14 +115,13 @@ func (o orderRecord) normalized() (*v1.Order, time.Time, v1.SkippedRecordReason)
 		if o.PricesIncludeTax && line.SubtotalTax != "" {
 			amounts = append(amounts, line.SubtotalTax)
 		}
-		for _, amount := range amounts {
-			if reason := amountProblem(amount); reason != 0 {
-				return skip(reason)
-			}
+		price, ok := unitPrice(quantity, amounts...)
+		if !ok {
+			continue
 		}
 		order.Lines = append(order.Lines, &v1.OrderLine{
 			ProductId: optionalID(line.ProductID), VariantId: optionalID(line.VariationID),
-			Name: line.Name, Quantity: text, UnitPrice: unitPrice(quantity, amounts...),
+			Name: line.Name, Quantity: text, UnitPrice: price,
 		})
 	}
 	refunds := slices.Clone(o.Refunds)
@@ -156,10 +158,13 @@ func amountProblem(amount string) v1.SkippedRecordReason {
 
 // unitPrice is the price of one unit before discounts: WooCommerce gives a line's subtotal, without
 // tax, and no unit price. It has the decimals of the amounts, and four more when they do not divide.
-func unitPrice(quantity *big.Rat, amounts ...string) string {
+func unitPrice(quantity *big.Rat, amounts ...string) (string, bool) {
 	sum, decimals := new(big.Rat), 0
 	for _, amount := range amounts {
-		value, _ := new(big.Rat).SetString(amount) // amountProblem found nothing wrong with it.
+		value, ok := new(big.Rat).SetString(amount)
+		if !ok || !money.MatchString(amount) {
+			return "", false
+		}
 		sum.Add(sum, value)
 		if _, fraction, found := strings.Cut(amount, "."); found {
 			decimals = max(decimals, len(fraction))
@@ -171,9 +176,9 @@ func unitPrice(quantity *big.Rat, amounts ...string) string {
 		fraction = fraction[:len(fraction)-1]
 	}
 	if fraction == "" {
-		return whole
+		return whole, true
 	}
-	return whole + "." + fraction
+	return whole + "." + fraction, true
 }
 
 func optionalID(id int64) string {
@@ -181,4 +186,15 @@ func optionalID(id int64) string {
 		return ""
 	}
 	return strconv.FormatInt(id, 10)
+}
+
+// deliveryID names a delivery by the snapshot it carries: a retry of the same snapshot keeps it, and
+// any change, such as another refund, gives another.
+func deliveryID(order *v1.Order) (string, error) {
+	snapshot, err := proto.MarshalOptions{Deterministic: true}.Marshal(order)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(snapshot)
+	return "order:" + hex.EncodeToString(sum[:]), nil
 }

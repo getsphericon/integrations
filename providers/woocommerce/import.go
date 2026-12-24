@@ -15,6 +15,9 @@ import (
 const (
 	// pageSize is below the API's 100: a member's own server builds every row.
 	pageSize = 50
+	// An order with refunds takes a read of its own, so a page of orders is smaller, to stay within the
+	// time a page may take.
+	orderPageSize = 25
 	// WooCommerce's _gmt fields and the dates_are_gmt bounds carry no zone.
 	gmtLayout = "2006-01-02T15:04:05"
 )
@@ -46,14 +49,14 @@ type customerRecord struct {
 func (c customerRecord) recordID() int64 { return c.ID }
 
 // readRows reads the page at the checkpoint and returns the rows not read before.
-func readRows[T record](ctx context.Context, a *Adapter, s store, path string, query url.Values, checkpoint []byte) ([]T, *v1.ReadImportPageResponse, error) {
+func readRows[T record](ctx context.Context, a *Adapter, s store, path string, size int, query url.Values, checkpoint []byte) ([]T, *v1.ReadImportPageResponse, error) {
 	var at position
 	if len(checkpoint) != 0 && (json.Unmarshal(checkpoint, &at) != nil || at.Offset < 0 || at.After < 0) {
 		return nil, nil, errResponse
 	}
 	query.Set("orderby", "id")
 	query.Set("order", "asc")
-	query.Set("per_page", strconv.Itoa(pageSize))
+	query.Set("per_page", strconv.Itoa(size))
 	if at.Offset > 0 {
 		query.Set("offset", strconv.Itoa(at.Offset))
 	}
@@ -75,7 +78,7 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, q
 	var fresh []T
 	switch {
 	case at.Offset > 0 && (len(rows) == 0 || rows[0].recordID() > at.After):
-		at.Offset = max(0, at.Offset-(pageSize-1))
+		at.Offset = max(0, at.Offset-(size-1))
 	default:
 		if reply.total < 0 {
 			return nil, nil, errResponse
@@ -85,10 +88,10 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, q
 				fresh = append(fresh, row)
 			}
 		}
-		complete := at.Offset+pageSize >= reply.total
+		complete := at.Offset+size >= reply.total
 		// A store or a cache that ignores the offset answers the same rows again, and a page left
 		// with nothing new before the end would be asked for again for ever.
-		if len(fresh) == 0 && (!complete || (at.Offset > 0 && len(rows) == pageSize)) {
+		if len(fresh) == 0 && (!complete || (at.Offset > 0 && len(rows) == size)) {
 			return nil, nil, errResponse
 		}
 		if complete {
@@ -129,7 +132,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s store, req *v1.ReadImport
 		return unsupported(), nil
 	}
 	query := url.Values{"_fields": {"id,email,first_name,last_name,billing"}}
-	rows, out, err := readRows[customerRecord](ctx, a, s, "/customers", query, req.GetCheckpoint())
+	rows, out, err := readRows[customerRecord](ctx, a, s, "/customers", pageSize, query, req.GetCheckpoint())
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +176,7 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 	case before.IsZero():
 		return unsupported(), nil
 	}
-	rows, out, err := readRows[orderRecord](ctx, a, s, "/orders", query, req.GetCheckpoint())
+	rows, out, err := readRows[orderRecord](ctx, a, s, "/orders", orderPageSize, query, req.GetCheckpoint())
 	if err != nil {
 		return nil, err
 	}
@@ -184,16 +187,66 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 		order, at, reason := row.normalized()
 		switch {
 		case order == nil:
-			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
-				Skipped: &v1.SkippedRecord{ExternalId: strconv.FormatInt(row.ID, 10), Reason: reason},
-			}})
+			out.Operations = append(out.Operations, skippedOrder(row.ID, reason))
 		case before.IsZero() || at.Before(before):
+			if len(order.Refunds) != 0 {
+				issue, reason, err := a.dateRefunds(ctx, s, order)
+				if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+					return &v1.ReadImportPageResponse{Issue: issue}, err
+				}
+				if reason != 0 {
+					out.Operations = append(out.Operations, skippedOrder(row.ID, reason))
+					continue
+				}
+			}
 			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{
 				Event: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: order}},
 			}})
 		}
 	}
 	return out, nil
+}
+
+func skippedOrder(id int64, reason v1.SkippedRecordReason) *v1.ImportOperation {
+	return &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
+		Skipped: &v1.SkippedRecord{ExternalId: strconv.FormatInt(id, 10), Reason: reason},
+	}}
+}
+
+// dateRefunds gives each refund of the order the time the store made it, which an order does not list.
+// A refund the store no longer has keeps the order's time.
+func (a *Adapter) dateRefunds(ctx context.Context, s store, order *v1.Order) (v1.CheckIssue, v1.SkippedRecordReason, error) {
+	dates := make(map[string]string)
+	// The store lists ten refunds unless asked for more.
+	for page, read := 1, 0; ; page++ {
+		var refunds []struct {
+			ID             int64
+			DateCreatedGMT string `json:"date_created_gmt"`
+		}
+		query := url.Values{"_fields": {"id,date_created_gmt"}, "per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		reply, err := a.call(ctx, s, http.MethodGet, "/orders/"+order.GetExternalId()+"/refunds", query, nil, &refunds)
+		if issue := reply.issue(); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return issue, 0, err
+		}
+		for _, refund := range refunds {
+			dates[strconv.FormatInt(refund.ID, 10)] = refund.DateCreatedGMT
+		}
+		if read += len(refunds); len(refunds) == 0 || read >= reply.total {
+			break
+		}
+	}
+	for _, refund := range order.Refunds {
+		date, listed := dates[refund.ExternalId]
+		if !listed {
+			continue
+		}
+		made, err := time.Parse(gmtLayout, date)
+		if err != nil {
+			return 0, invalid, nil
+		}
+		refund.OccurredAt = made.Format(time.RFC3339Nano)
+	}
+	return 0, 0, nil
 }
 
 func roundUp(at time.Time) string {
