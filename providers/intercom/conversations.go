@@ -21,8 +21,14 @@ const (
 )
 
 var (
-	ticketActions = map[string]string{opened: "Ticket Opened", closed: "Ticket Closed"}
-	// Intercom tells a conversation that became a ticket apart: it fires no conversation topic for one.
+	// A conversation and a ticket have facts of their own: a conversation turned into a ticket is opened
+	// as each.
+	actions = map[string]map[string]string{
+		conversation: {opened: "Conversation Opened", closed: "Conversation Closed"},
+		ticket:       {opened: "Ticket Opened", closed: "Ticket Closed"},
+	}
+	idProperties = map[string]string{conversation: "conversationId", ticket: "ticketId"}
+	// Intercom fires no conversation topic for a ticket.
 	topics = map[string]struct{ kind, object string }{
 		"conversation.user.created": {opened, conversation},
 		"conversation.admin.closed": {closed, conversation},
@@ -30,7 +36,8 @@ var (
 		"ticket.closed":             {closed, ticket},
 	}
 	objectID = regexp.MustCompile(`^[0-9a-zA-Z]{1,64}$`)
-	// Intercom signs the body alone, with no time: a replay is held off by the notification's id.
+	// Intercom signs the body alone and sends no time beside it. The body's created_at is signed with
+	// it, and a replay is held off by the notification's id.
 	signature = webhookhmac.Scheme{SignatureHeader: "X-Hub-Signature", Prefix: "sha1=", Hash: webhookhmac.SHA1}
 )
 
@@ -140,9 +147,12 @@ func outcome(value v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 // could be taken for an id of the caller's own.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	reference := req.GetReference()
-	action, known := ticketActions[reference.GetKind()]
 	var said facts
-	if !known || reference.GetDeliveryId() == "" || json.Unmarshal([]byte(reference.GetId()), &said) != nil || !objectID.MatchString(said.Contact) {
+	if reference.GetDeliveryId() == "" || json.Unmarshal([]byte(reference.GetId()), &said) != nil || !objectID.MatchString(said.Contact) {
+		return nil, errResponse
+	}
+	action, known := actions[said.Object][reference.GetKind()]
+	if !known {
 		return nil, errResponse
 	}
 	var person contact
@@ -170,7 +180,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			traits[name] = value
 		}
 	}
-	properties := map[string]string{"ticketId": said.ID, "object": said.Object}
+	properties := map[string]string{idProperties[said.Object]: said.ID}
 	if said.Channel != "" {
 		properties["channel"] = said.Channel
 	}

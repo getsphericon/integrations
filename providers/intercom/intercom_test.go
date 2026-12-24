@@ -210,6 +210,41 @@ func TestAWindowIsReadWithoutAGap(t *testing.T) {
 	})
 }
 
+// Rows come newest first, so the first one older than the window's start ends the read, whatever
+// pages Intercom still offers.
+func TestAWindowEndsAtTheFirstOlderContact(t *testing.T) {
+	from, until := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	row := func(id string, at time.Time) string {
+		return fmt.Sprintf(`{"id":%q,"role":"user","email":"%s@example.com","updated_at":%d}`, id, id, at.Unix())
+	}
+	page := func(rows ...string) string {
+		return `{"data":[` + strings.Join(rows, ",") + `],"pages":{"next":{"starting_after":"next-page"}}}`
+	}
+	window := &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339), UpdatedUntil: until.Format(time.RFC3339)}
+	const sorted = `"sort":{"field":"updated_at","order":"descending"}`
+	each(t, func() *workspace {
+		return &workspace{answers: map[string]string{search: page(row("new", from), row("old", from.Add(-time.Hour)))}}
+	}, func(t *testing.T, executor integrations.Executor, w *workspace) {
+		got := read(t, executor, "", window)
+		if !got.GetComplete() || len(got.GetCheckpoint()) != 0 || len(got.GetOperations()) != 1 {
+			t.Errorf("page = %v", got)
+		}
+		// A whole import has no start to end at.
+		if all := read(t, executor, "", nil); all.GetComplete() || string(all.GetCheckpoint()) != "next-page" || len(all.GetOperations()) != 2 {
+			t.Errorf("page = %v", all)
+		}
+	})
+	each(t, func() *workspace { return &workspace{answers: map[string]string{search: page(row("new", from))}} },
+		func(t *testing.T, executor integrations.Executor, w *workspace) {
+			if got := read(t, executor, "this-page", window); got.GetComplete() || string(got.GetCheckpoint()) != "next-page" {
+				t.Errorf("page = %v", got)
+			}
+			if !strings.Contains(w.bodies[0], sorted) {
+				t.Errorf("search = %s", w.bodies[0])
+			}
+		})
+}
+
 func TestARefusedReadIsAnIssue(t *testing.T) {
 	for status, want := range map[int]v1.CheckIssue{
 		401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
@@ -343,8 +378,8 @@ func TestAnEventIsAboutItsContact(t *testing.T) {
 			var traits, properties map[string]any
 			_ = json.Unmarshal(items[0].GetIdentify().GetTraitsJson(), &traits)
 			_ = json.Unmarshal(items[1].GetTrack().GetPropertiesJson(), &properties)
-			if fmt.Sprint(traits) != "map[email:ada@example.com firstName:Ada]" || items[0].GetUserId() != "" || items[1].GetTrack().GetAction() != "Ticket Closed" ||
-				fmt.Sprint(properties) != "map[channel:email object:conversation ticketId:147]" || items[1].GetMessageId() != "notif_78c122d0" ||
+			if fmt.Sprint(traits) != "map[email:ada@example.com firstName:Ada]" || items[0].GetUserId() != "" || items[1].GetTrack().GetAction() != "Conversation Closed" ||
+				fmt.Sprint(properties) != "map[channel:email conversationId:147]" || items[1].GetMessageId() != "notif_78c122d0" ||
 				items[1].GetOccurredAt().GetSeconds() != 1392731331 {
 				t.Errorf("items = %v", items)
 			}
@@ -383,6 +418,34 @@ func TestAnEventIsAboutItsContact(t *testing.T) {
 				}
 				test.check(t, reply)
 			})
+		})
+	}
+}
+
+func TestEachObjectHasItsOwnFacts(t *testing.T) {
+	const person = "GET /contacts/5ba682d2"
+	for topic, want := range map[string]struct{ item, action, id string }{
+		"conversation.user.created": {talk, "Conversation Opened", "conversationId"},
+		"conversation.admin.closed": {talk, "Conversation Closed", "conversationId"},
+		"ticket.created":            {ticket, "Ticket Opened", "ticketId"},
+		"ticket.closed":             {`{"ticket":` + ticket + `}`, "Ticket Closed", "ticketId"},
+	} {
+		each(t, func() *workspace {
+			return &workspace{answers: map[string]string{person: `{"id":"5ba682d2","role":"user","email":"ada@example.com"}`}}
+		}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
+			reference := deliver(t, executor, note(topic, want.item)).GetBusinessEvents().GetNotificationReferences()[0]
+			reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+				ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", Credentials: credentials, Reference: reference,
+			})
+			if err != nil || len(reply.GetOperations().GetItems()) != 2 {
+				t.Fatal(reply, err)
+			}
+			track := reply.GetOperations().GetItems()[1].GetTrack()
+			var properties map[string]any
+			_ = json.Unmarshal(track.GetPropertiesJson(), &properties)
+			if track.GetAction() != want.action || properties[want.id] == nil || properties["object"] != nil {
+				t.Errorf("%s: %s %v", topic, track.GetAction(), properties)
+			}
 		})
 	}
 }

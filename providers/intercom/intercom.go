@@ -77,7 +77,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/intercom",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Create an app and copy its token", Body: "In the Intercom Developer Hub, create an app for your own workspace. Give it the permissions Read and list users and companies, Read conversations and Read tickets. Copy the access token from Configure, Authentication, and choose the region your workspace is kept in."},
-			{Title: "Choose what to import", Body: "Users and leads with an email address or a phone number are imported. A contact who unsubscribed from emails or marked one as spam is imported as unsubscribed. No one is imported as subscribed."},
+			{Title: "Choose what to import", Body: "Users and leads with an email address or a phone number are imported. A contact who unsubscribed from emails or marked one as spam is imported as unsubscribed, dated when it is imported. No one is imported as subscribed."},
 			{Title: "Receive conversation and ticket events", Body: "In the Developer Hub, open Configure, Webhooks, enter the address shown here and subscribe to conversation.user.created, conversation.admin.closed, ticket.created and ticket.closed. Save the app's client secret here."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["region","accessToken"],"properties":{` +
