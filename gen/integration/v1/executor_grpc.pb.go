@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	ExecutorV4Service_CheckConnection_FullMethodName      = "/integration.v1.ExecutorV4Service/CheckConnection"
+	ExecutorV4Service_ListConsentForms_FullMethodName     = "/integration.v1.ExecutorV4Service/ListConsentForms"
 	ExecutorV4Service_ListOptions_FullMethodName          = "/integration.v1.ExecutorV4Service/ListOptions"
 	ExecutorV4Service_ListProviders_FullMethodName        = "/integration.v1.ExecutorV4Service/ListProviders"
 	ExecutorV4Service_MigrateSettings_FullMethodName      = "/integration.v1.ExecutorV4Service/MigrateSettings"
@@ -45,6 +46,7 @@ const (
 // The service name gates every operation, including calls on a reconnected transport.
 type ExecutorV4ServiceClient interface {
 	CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error)
+	ListConsentForms(ctx context.Context, in *ListConsentFormsRequest, opts ...grpc.CallOption) (*ListConsentFormsResponse, error)
 	ListOptions(ctx context.Context, in *ListOptionsRequest, opts ...grpc.CallOption) (*ListOptionsResponse, error)
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
 	MigrateSettings(ctx context.Context, in *MigrateSettingsRequest, opts ...grpc.CallOption) (*MigrateSettingsResponse, error)
@@ -75,6 +77,16 @@ func (c *executorV4ServiceClient) CheckConnection(ctx context.Context, in *Check
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CheckConnectionResponse)
 	err := c.cc.Invoke(ctx, ExecutorV4Service_CheckConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorV4ServiceClient) ListConsentForms(ctx context.Context, in *ListConsentFormsRequest, opts ...grpc.CallOption) (*ListConsentFormsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListConsentFormsResponse)
+	err := c.cc.Invoke(ctx, ExecutorV4Service_ListConsentForms_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +260,7 @@ func (c *executorV4ServiceClient) VerifyCallback(ctx context.Context, in *Verify
 // The service name gates every operation, including calls on a reconnected transport.
 type ExecutorV4ServiceServer interface {
 	CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error)
+	ListConsentForms(context.Context, *ListConsentFormsRequest) (*ListConsentFormsResponse, error)
 	ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error)
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
 	MigrateSettings(context.Context, *MigrateSettingsRequest) (*MigrateSettingsResponse, error)
@@ -276,6 +289,9 @@ type UnimplementedExecutorV4ServiceServer struct{}
 
 func (UnimplementedExecutorV4ServiceServer) CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckConnection not implemented")
+}
+func (UnimplementedExecutorV4ServiceServer) ListConsentForms(context.Context, *ListConsentFormsRequest) (*ListConsentFormsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListConsentForms not implemented")
 }
 func (UnimplementedExecutorV4ServiceServer) ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOptions not implemented")
@@ -360,6 +376,24 @@ func _ExecutorV4Service_CheckConnection_Handler(srv interface{}, ctx context.Con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutorV4ServiceServer).CheckConnection(ctx, req.(*CheckConnectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorV4Service_ListConsentForms_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListConsentFormsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV4ServiceServer).ListConsentForms(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV4Service_ListConsentForms_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV4ServiceServer).ListConsentForms(ctx, req.(*ListConsentFormsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -662,6 +696,10 @@ var ExecutorV4Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CheckConnection",
 			Handler:    _ExecutorV4Service_CheckConnection_Handler,
+		},
+		{
+			MethodName: "ListConsentForms",
+			Handler:    _ExecutorV4Service_ListConsentForms_Handler,
 		},
 		{
 			MethodName: "ListOptions",

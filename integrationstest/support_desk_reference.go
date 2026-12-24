@@ -26,8 +26,9 @@ func (d ReferenceSupportDesk) Manifest() *v1.ProviderManifest {
 }
 
 type deskReference struct {
-	Delivery string `json:"delivery_id"`
-	ID       string `json:"reference_id"`
+	Delivery string          `json:"delivery_id"`
+	ID       string          `json:"reference_id"`
+	More     []deskReference `json:"more,omitempty"`
 }
 
 func (d ReferenceSupportDesk) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
@@ -38,10 +39,14 @@ func (d ReferenceSupportDesk) VerifyCallback(ctx context.Context, req *v1.Verify
 	if !supportDeskAdapter.Signature.Verify(req, req.GetSettings()[supportDeskAdapter.SecretSetting], time.Time{}) {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}, nil
 	}
+	references := []*v1.NotificationReference{{Kind: "ticket-closed", Id: ref.ID, DeliveryId: ref.Delivery}}
+	for _, more := range ref.More {
+		references = append(references, &v1.NotificationReference{Kind: "ticket-closed", Id: more.ID, DeliveryId: more.Delivery})
+	}
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			DeliveryId: ref.Delivery, NotificationReference: &v1.NotificationReference{Kind: "ticket-closed", Id: ref.ID},
+			NotificationReferences: references,
 		}},
 		Acknowledgement: &v1.CallbackChallenge{StatusCode: http.StatusNoContent},
 	}, nil
@@ -50,6 +55,17 @@ func (d ReferenceSupportDesk) VerifyCallback(ctx context.Context, req *v1.Verify
 // SupportDeskReference supplies a signed callback containing only a ticket notification.
 func SupportDeskReference(secret, deliveryID, referenceID string) *v1.VerifyCallbackRequest {
 	body, _ := json.Marshal(deskReference{Delivery: deliveryID, ID: referenceID})
+	return supportDeskRequest(secret, http.MethodPost, "", body)
+}
+
+// SupportDeskReferences supplies one signed callback naming several tickets, each by its delivery id
+// and reference id.
+func SupportDeskReferences(secret string, first [2]string, more ...[2]string) *v1.VerifyCallbackRequest {
+	batch := deskReference{Delivery: first[0], ID: first[1]}
+	for _, pair := range more {
+		batch.More = append(batch.More, deskReference{Delivery: pair[0], ID: pair[1]})
+	}
+	body, _ := json.Marshal(batch)
 	return supportDeskRequest(secret, http.MethodPost, "", body)
 }
 

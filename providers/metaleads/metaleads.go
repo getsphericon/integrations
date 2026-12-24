@@ -1,0 +1,213 @@
+// Package metaleads receives the leads of the instant forms of a Facebook Page's ads (Meta Lead Ads).
+package metaleads
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+//go:embed metaleads.png
+var logo string
+
+const (
+	ID              = "meta-lead-ads"
+	SettingsVersion = 1
+
+	leadsTopic       = "leads"
+	pageSetting      = "pageId"
+	tokenSetting     = "accessToken"
+	appSetting       = "appId"
+	appSecretSetting = "appSecret"
+
+	baseURL         = "https://graph.facebook.com/v27.0"
+	maxResponseSize = 4 << 20
+)
+
+var (
+	errResponse = errors.New("invalid Meta response")
+	objectID    = regexp.MustCompile(`^[0-9]{1,32}$`)
+)
+
+type Adapter struct {
+	client http.Client
+}
+
+func New(client *http.Client) *Adapter {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	copy := *client
+	// The access token must never be forwarded to a redirect destination.
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Adapter{client: copy}
+}
+
+func (*Adapter) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		LogoPng:    []byte(logo),
+		ProviderId: ID, DisplayName: "Meta Lead Ads", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
+		Maturity:   v1.Maturity_MATURITY_BETA,
+		Categories: []v1.Category{v1.Category_CATEGORY_ADVERTISING},
+		DataSource: &v1.DataSourceDefinition{
+			ReceiveEvents: &v1.EventReception{
+				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
+				RequestHeaders:         []string{signature.SignatureHeader},
+				NotificationReferences: true,
+				AccountConsentForms:    true,
+				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["appId","appSecret"],"properties":{"appId":{"type":"string","title":"App ID","description":"The ID of your Meta app. Find it in the app dashboard under App settings, Basic.","pattern":"^[0-9]{1,32}$"},"appSecret":{"type":"string","title":"App secret","description":"Shown next to the App ID. Meta signs every lead notification with it.","minLength":1,"maxLength":256,"writeOnly":true}}}`,
+			},
+			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: leadsTopic, DisplayName: "Leads"}},
+		},
+		Description:      "Receive the leads of your Facebook and Instagram lead ads as they come in, with the answers people gave in the form.",
+		DocumentationUrl: "https://getsphericon.com/docs/integrations/meta-lead-ads",
+		SetupSections: []*v1.SetupSection{
+			{Title: "Create a Meta app", Body: "In the Meta app dashboard, create a Business app of your own for this Page. An app has one address for the events of its Pages, so use one app per Page."},
+			{Title: "Create an access token", Body: "In Meta Business Settings, add a system user, assign the Page and the app to it, and generate a token with the permissions leads_retrieval, pages_show_list, pages_read_engagement, pages_manage_metadata, pages_manage_ads and ads_management."},
+			{Title: "Allow access to leads", Body: "If your business limits who may see leads, open Leads access in Business Settings and add both the system user and the app for this Page. Leave Require app secret off in the app's advanced settings."},
+			{Title: "Receive leads", Body: "Save the app's ID and secret and turn on Leads. The webhook is registered in the Meta app for you."},
+			{Title: "Choose the consent question", Body: "A lead gets no marketing email until the person has agreed to it. Add an optional consent checkbox to the form's custom disclaimer and choose it here."},
+		},
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"x-identity":["pageId"],"required":["pageId","accessToken"],"properties":{"pageId":{"type":"string","title":"Page ID","description":"The ID of the Facebook Page your lead ads run for. Find it in the Page's settings under Page transparency, or in Business Settings, Pages.","pattern":"^[0-9]{1,32}$"},"accessToken":{"type":"string","title":"Access token","description":"A system user token that may read the Page and its leads. Create it in Meta Business Settings under Users, System users.","minLength":1,"maxLength":4096,"writeOnly":true}}}`,
+	}
+}
+
+// failure is what Meta answered to a refused request. The zero value is no answer at all.
+type failure struct{ status, code int }
+
+func (f failure) issue() v1.CheckIssue {
+	switch code := f.code; {
+	case f.status >= 200 && f.status < 300:
+		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	case f.status == http.StatusTooManyRequests, code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
+		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+	case code == 190, code == 102, code == 0 && f.status == http.StatusUnauthorized:
+		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	case code == 10, code >= 200 && code < 300, code == 0 && f.status == http.StatusForbidden:
+		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+	case code == 100, code == 803, code == 0 && f.status == http.StatusNotFound:
+		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	default:
+		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	}
+}
+
+func (f failure) ok() bool { return f.issue() == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED }
+
+// call sends one request and decodes a successful answer into output. An error means no answer to
+// judge; a refusal of Meta's is the failure. Meta's error text can repeat the request, so only its
+// codes are read.
+func (a *Adapter) call(ctx context.Context, token, method, path string, params url.Values, output any) (failure, error) {
+	target, body := baseURL+path, io.Reader(nil)
+	if method == http.MethodPost {
+		body = strings.NewReader(params.Encode())
+	} else if len(params) != 0 {
+		target += "?" + params.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return failure{}, errResponse
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return failure{}, ctx.Err()
+	}
+	defer func() { _ = resp.Body.Close() }()
+	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
+	answer := failure{status: resp.StatusCode}
+	if !answer.ok() {
+		var refusal struct{ Error struct{ Code int } }
+		// An answer without the envelope is judged by its status alone.
+		_ = reader.Decode(&refusal)
+		answer.code = refusal.Error.Code
+		return answer, nil
+	}
+	if output != nil && reader.Decode(output) != nil {
+		return answer, errResponse
+	}
+	return answer, nil
+}
+
+type page struct {
+	ID    string
+	Name  string
+	Token string `json:"access_token"`
+}
+
+// page reads the Page with its own token, which reads its forms and leads whoever the given token is of.
+func (a *Adapter) page(ctx context.Context, id, token string) (page, failure, error) {
+	var p page
+	if !objectID.MatchString(id) || token == "" {
+		return p, failure{status: http.StatusUnauthorized}, nil
+	}
+	answer, err := a.call(ctx, token, http.MethodGet, "/"+id, url.Values{"fields": {"id,name,access_token"}}, &p)
+	if err != nil || !answer.ok() {
+		return p, answer, err
+	}
+	if p.ID != id {
+		return p, answer, errResponse
+	}
+	if p.Token == "" {
+		p.Token = token
+	}
+	return p, answer, nil
+}
+
+// CheckConnection reads the Page, then one form and one of its leads: Meta lets a business withhold
+// the leads from a token that may read all the rest.
+func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+	id := req.GetCredentials()[pageSetting]
+	p, answer, err := a.page(ctx, id, req.GetCredentials()[tokenSetting])
+	if err != nil {
+		return nil, err
+	}
+	switch issue := answer.issue(); issue {
+	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
+	default:
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
+	}
+	// The Page itself has answered: a slow read of its leads leaves only them unknown.
+	answer, err = a.readsLeads(ctx, p)
+	if err != nil {
+		answer = failure{}
+	}
+	access := &v1.ResourceAccess{Id: leadsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: answer.issue()}
+	switch access.Issue {
+	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+		access.Availability = v1.CheckState_CHECK_STATE_UNKNOWN
+	default:
+		access.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE
+	}
+	return &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: id, SubscriptionTopics: []*v1.ResourceAccess{access},
+	}, nil
+}
+
+func (a *Adapter) readsLeads(ctx context.Context, p page) (failure, error) {
+	one := url.Values{"fields": {"id"}, "limit": {"1"}}
+	var forms struct{ Data []struct{ ID string } }
+	answer, err := a.call(ctx, p.Token, http.MethodGet, "/"+p.ID+"/leadgen_forms", one, &forms)
+	if err != nil || !answer.ok() || len(forms.Data) == 0 {
+		return answer, err
+	}
+	if !objectID.MatchString(forms.Data[0].ID) {
+		return answer, errResponse
+	}
+	return a.call(ctx, p.Token, http.MethodGet, "/"+forms.Data[0].ID+"/leads", one, nil)
+}

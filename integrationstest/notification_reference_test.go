@@ -31,14 +31,15 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 			reply, err = verifier.VerifyCallback(t.Context(), callback)
 			batch := reply.GetBusinessEvents()
 			if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED ||
-				reply.GetAcknowledgement().GetStatusCode() != 204 || batch.GetDeliveryId() != "delivery-42" ||
-				batch.GetNotificationReference().GetId() != "stored" || len(batch.GetOperations()) != 0 {
+				reply.GetAcknowledgement().GetStatusCode() != 204 || len(batch.GetNotificationReferences()) != 1 ||
+				batch.GetNotificationReferences()[0].GetDeliveryId() != "delivery-42" ||
+				batch.GetNotificationReferences()[0].GetId() != "stored" || len(batch.GetOperations()) != 0 {
 				t.Fatalf("verified reference: %v, %v", reply, err)
 			}
 			resolver := executor.(integrations.NotificationResolver)
 			read := &v1.ResolveNotificationRequest{
 				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1,
-				AccountId: "desk-42", Credentials: map[string]string{"apiKey": "desk-key"}, Reference: batch.GetNotificationReference(),
+				AccountId: "desk-42", Credentials: map[string]string{"apiKey": "desk-key"}, Reference: batch.GetNotificationReferences()[0],
 			}
 			for _, id := range []string{"stored", "current", "missing", "closed", "outage"} {
 				read.Reference.Id = id
@@ -68,6 +69,25 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 						t.Fatalf("%s properties as of: %v", id, asOf)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestSupportDeskNamesSeveralTicketsInOneCallback(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(integrationstest.ReferenceSupportDesk{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, executor := range map[string]integrations.Executor{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
+	} {
+		t.Run(name, func(t *testing.T) {
+			callback := integrationstest.SupportDeskReferences("desk-secret", [2]string{"delivery-1", "stored"}, [2]string{"delivery-2", "missing"})
+			reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback)
+			references := reply.GetBusinessEvents().GetNotificationReferences()
+			if err != nil || len(references) != 2 || references[0].GetDeliveryId() != "delivery-1" || references[1].GetDeliveryId() != "delivery-2" || references[1].GetId() != "missing" {
+				t.Fatalf("references = %v, %v", references, err)
 			}
 		})
 	}
