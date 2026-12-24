@@ -1,0 +1,461 @@
+package woocommerce_test
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/woocommerce"
+)
+
+// sampleOrder is the order the REST API's documentation retrieves.
+//
+//go:embed testdata/order.json
+var sampleOrder string
+
+const (
+	secret  = "a-long-webhook-secret"
+	address = "https://example.com/hook"
+)
+
+var credentials = map[string]string{"storeUrl": "https://example.com/shop", "consumerKey": "ck_example", "consumerSecret": "cs_example"}
+
+type reply struct {
+	status  int
+	body    string
+	media   string
+	failure error
+}
+
+// shop answers "METHOD /path" below the API and keeps what it was asked.
+type shop struct {
+	answer  func(req *http.Request) reply
+	calls   []string
+	queries []string
+	bodies  []string
+}
+
+func (s *shop) RoundTrip(req *http.Request) (*http.Response, error) {
+	user, password, _ := req.BasicAuth()
+	if req.URL.Scheme != "https" || req.URL.Host != "example.com" || user != "ck_example" || password != "cs_example" ||
+		strings.Contains(req.URL.RawQuery, "consumer_") {
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	}
+	s.calls = append(s.calls, req.Method+" "+strings.TrimPrefix(req.URL.Path, "/shop/wp-json/wc/v3"))
+	s.queries = append(s.queries, req.URL.RawQuery)
+	if req.Body != nil {
+		body, _ := io.ReadAll(req.Body)
+		s.bodies = append(s.bodies, string(body))
+	}
+	r := s.answer(req)
+	if r.failure != nil {
+		return nil, r.failure
+	}
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	if r.media == "" {
+		r.media = "application/json; charset=UTF-8"
+	}
+	return &http.Response{
+		StatusCode: r.status, Header: http.Header{"Content-Type": {r.media}, "Location": {"https://elsewhere.example.com/"}},
+		Body: io.NopCloser(strings.NewReader(r.body)), Request: req,
+	}, nil
+}
+
+func fixed(r reply) func(*http.Request) reply { return func(*http.Request) reply { return r } }
+
+// each runs a test against the adapter embedded and over gRPC, with a store of its own.
+func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T, executor integrations.Executor, s *shop)) {
+	t.Helper()
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			s := &shop{answer: answer}
+			registry := integrations.NewRegistry()
+			if err := registry.Register(woocommerce.New(&http.Client{Transport: s})); err != nil {
+				t.Fatal(err)
+			}
+			var executor integrations.Executor = registry
+			if mode == "grpc" {
+				executor = integrationstest.Remote(t, registry)
+			}
+			run(t, executor, s)
+		})
+	}
+}
+
+func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		ProviderId: woocommerce.ID, SettingsVersion: 1, Credentials: credentials,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func TestOneStoreTypedTwoWaysIsOneAccount(t *testing.T) {
+	answer := fixed(reply{body: `[]`})
+	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *shop) {
+		for _, typed := range []string{"example.com/shop", " HTTPS://Example.COM.:443/shop/ ", "https://example.com/shop/wp-admin/admin.php?page=wc-settings", "https://example.com//shop/wp-json/wc/v3"} {
+			values := map[string]string{"storeUrl": typed, "consumerKey": "ck_example", "consumerSecret": "cs_example"}
+			if report := check(t, executor, values); report.GetAccountId() != "example.com/shop" || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
+				t.Errorf("%q: %v", typed, report)
+			}
+		}
+		for _, typed := range []string{"", "http://example.com", "https://user@example.com", "https://example.com:8443", "https://localhost", "https://[::1]"} {
+			values := map[string]string{"storeUrl": typed, "consumerKey": "ck_example", "consumerSecret": "cs_example"}
+			if report := check(t, executor, values); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.GetAccountId() != "" {
+				t.Errorf("%q: %v", typed, report)
+			}
+		}
+	})
+}
+
+func TestWhatACheckMakesOfAnAnswer(t *testing.T) {
+	for name, test := range map[string]struct {
+		reply reply
+		want  v1.CheckIssue
+	}{
+		"refused key":      {reply{status: 401, body: `{"code":"woocommerce_rest_cannot_view"}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+		"no permission":    {reply{status: 403, body: `{"code":"woocommerce_rest_cannot_view"}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		"throttled":        {reply{status: 429, body: `slow down`, media: "text/plain"}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"redirect":         {reply{status: 301}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"no WooCommerce":   {reply{status: 404, body: `{"code":"rest_no_route"}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"server error":     {reply{status: 500, body: `{"code":"internal_server_error"}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"firewall page":    {reply{status: 403, body: `<html>Blocked</html>`, media: "text/html"}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"broken JSON":      {reply{body: `<br />Warning[]`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *shop) {
+				report := check(t, executor, credentials)
+				if report.GetIssue() != test.want || report.GetAccountId() != "" {
+					t.Errorf("report = %v after %v", report, s.calls)
+				}
+				page := read(t, executor, "customers", "", nil)
+				if page.GetIssue() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
+					t.Errorf("page = %v", page)
+				}
+			})
+		})
+	}
+}
+
+func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
+	each(t, func(req *http.Request) reply {
+		if strings.HasSuffix(req.URL.Path, "/customers") {
+			return reply{status: 403, body: `{"code":"woocommerce_rest_cannot_view"}`}
+		}
+		return reply{body: `[]`}
+	}, func(t *testing.T, executor integrations.Executor, _ *shop) {
+		report := check(t, executor, credentials)
+		streams := report.GetImportStreams()
+		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(streams) != 2 ||
+			streams[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || streams[1].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
+			t.Errorf("report = %v", report)
+		}
+	})
+}
+
+func TestTheDefaultClientRefusesAPrivateAddress(t *testing.T) {
+	reached := false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer server.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(woocommerce.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, store := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254"} {
+		report := check(t, registry, map[string]string{"storeUrl": store, "consumerKey": "ck_example", "consumerSecret": "cs_example"})
+		if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || reached {
+			t.Errorf("%s: %v", store, report)
+		}
+	}
+}
+
+func read(t *testing.T, executor integrations.Executor, stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
+	t.Helper()
+	mode := "backfill"
+	if stream == "customers" {
+		mode = "all"
+	}
+	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", StreamId: stream, SyncMode: mode,
+		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+// customerList answers pages of the customers with these ids, as WooCommerce pages them by offset.
+func customerList(ids *[]int) func(*http.Request) reply {
+	return func(req *http.Request) reply {
+		offset, _ := strconv.Atoi(req.URL.Query().Get("offset"))
+		limit, _ := strconv.Atoi(req.URL.Query().Get("per_page"))
+		var rows []string
+		for i := offset; i < min(offset+limit, len(*ids)); i++ {
+			id := strconv.Itoa((*ids)[i])
+			rows = append(rows, `{"id":`+id+`,"email":"c`+id+`@example.com","first_name":"","last_name":"","billing":{"first_name":"John","last_name":"Doe","phone":"+1 (555) 555-5555"}}`)
+		}
+		return reply{body: "[" + strings.Join(rows, ",") + "]"}
+	}
+}
+
+func TestNoCustomerIsSkippedWhenOthersAreDeletedDuringTheRead(t *testing.T) {
+	var ids []int
+	answer := func(req *http.Request) reply { return customerList(&ids)(req) }
+	each(t, answer, func(t *testing.T, executor integrations.Executor, s *shop) {
+		ids = nil
+		for id := 1; id <= 130; id++ {
+			ids = append(ids, id)
+		}
+		seen := map[string]int{}
+		var checkpoint string
+		for i := 0; ; i++ {
+			page := read(t, executor, "customers", checkpoint, nil)
+			if page.GetIssue() != 0 || i > 20 {
+				t.Fatalf("page %d = %v", i, page)
+			}
+			for _, operation := range page.GetOperations() {
+				customer := operation.GetCustomer()
+				seen[customer.GetExternalId()]++
+				if customer.GetFirstName() != "John" || customer.GetPhone() != "+15555555555" || customer.GetEmailSubscription() != nil {
+					t.Fatalf("customer = %v", customer)
+				}
+			}
+			if i == 0 {
+				ids = ids[10:] // Ten read customers go, and ten unread ones move onto read places.
+			}
+			if page.GetComplete() {
+				break
+			}
+			checkpoint = string(page.GetCheckpoint())
+		}
+		for id := 1; id <= 130; id++ {
+			if seen[strconv.Itoa(id)] != 1 {
+				t.Errorf("customer %d was read %d times", id, seen[strconv.Itoa(id)])
+			}
+		}
+		if query := s.queries[0]; !strings.Contains(query, "orderby=id") || !strings.Contains(query, "order=asc") || strings.Contains(query, "offset") {
+			t.Errorf("query = %s", query)
+		}
+	})
+}
+
+func order(change func(map[string]any)) string {
+	var value map[string]any
+	if err := json.Unmarshal([]byte(sampleOrder), &value); err != nil {
+		panic(err)
+	}
+	change(value)
+	out, _ := json.Marshal(value)
+	return string(out)
+}
+
+func set(name string, value any) func(map[string]any) {
+	return func(o map[string]any) { o[name] = value }
+}
+
+func TestPastOrders(t *testing.T) {
+	rows := "[" + strings.Join([]string{
+		sampleOrder,
+		order(func(o map[string]any) { o["id"] = 728; o["date_paid_gmt"] = nil }),
+		order(func(o map[string]any) { o["id"] = 729; o["status"] = "refunded" }),
+		order(func(o map[string]any) { o["id"] = 730; o["date_paid_gmt"] = "2026-12-02T00:00:00" }),
+	}, ",") + "]"
+	each(t, fixed(reply{body: rows}), func(t *testing.T, executor integrations.Executor, s *shop) {
+		page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T10:00:00.5Z"})
+		if !page.GetComplete() || len(page.GetOperations()) != 1 {
+			t.Fatalf("page = %v", page)
+		}
+		assertSample(t, page.GetOperations()[0].GetEvent().GetOrder())
+		for _, part := range []string{"before=2026-12-01T10%3A00%3A01", "dates_are_gmt=true", "status=any"} {
+			if !strings.Contains(s.queries[0], part) {
+				t.Errorf("query %s lacks %s", s.queries[0], part)
+			}
+		}
+		read(t, executor, "orders", "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00.7Z", UpdatedUntil: "2026-12-01T11:00:00.2Z"})
+		for _, part := range []string{"modified_after=2026-12-01T09%3A59%3A59", "modified_before=2026-12-01T11%3A00%3A01", "dates_are_gmt=true"} {
+			if !strings.Contains(s.queries[1], part) {
+				t.Errorf("query %s lacks %s", s.queries[1], part)
+			}
+		}
+		if page := read(t, executor, "orders", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			t.Errorf("unbounded read = %v", page)
+		}
+	})
+}
+
+func assertSample(t *testing.T, o *v1.Order) {
+	t.Helper()
+	lines := o.GetLines()
+	if o.GetExternalId() != "727" || o.GetOccurredAt() != "2017-03-22T19:28:08Z" || o.GetCurrency() != "USD" || o.GetTotal() != "29.35" ||
+		o.GetEmail() != "john.doe@example.com" || len(lines) != 2 ||
+		lines[0].GetProductId() != "93" || lines[0].GetVariantId() != "" || lines[0].GetQuantity() != 2 || lines[0].GetUnitPrice() != "3.00" ||
+		lines[1].GetProductId() != "22" || lines[1].GetVariantId() != "23" || lines[1].GetSku() != "Bar3" || lines[1].GetUnitPrice() != "12.00" {
+		t.Errorf("order = %v", o)
+	}
+}
+
+func deliver(t *testing.T, executor integrations.Executor, key, topic, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	mac := hmac.New(sha256.New, []byte(key))
+	_, _ = mac.Write([]byte(body))
+	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+		ProviderId: woocommerce.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Settings: map[string]string{"webhookSecret": secret},
+		Headers: []*v1.CallbackHeader{
+			{Name: "x-wc-webhook-signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
+			{Name: "x-wc-webhook-topic", Values: [][]byte{[]byte(topic)}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestAPaidOrderDelivery(t *testing.T) {
+	each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+		first := deliver(t, executor, secret, "order.created", sampleOrder).GetBusinessEvents()
+		assertSample(t, first.GetOperations()[0].GetOrder())
+		later := deliver(t, executor, secret, "order.updated", order(set("status", "completed"))).GetBusinessEvents()
+		if first.GetDeliveryId() == "" || later.GetDeliveryId() != first.GetDeliveryId() ||
+			later.GetOperations()[0].GetOrder().String() != first.GetOperations()[0].GetOrder().String() {
+			t.Errorf("a later change is another fact: %v, %v", first, later)
+		}
+		for name, test := range map[string]struct {
+			key, topic, body string
+			want             v1.CallbackOutcome
+		}{
+			"forged":         {"another-secret-value", "order.created", sampleOrder, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+			"ping":           {"another-secret-value", "", "webhook_id=12", v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"unpaid":         {secret, "order.created", order(set("date_paid_gmt", nil)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"cancelled":      {secret, "order.updated", order(set("status", "cancelled")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"another topic":  {secret, "product.updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"not JSON":       {secret, "order.created", `{`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+			"not an order":   {secret, "order.created", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+			"negative total": {secret, "order.created", order(set("total", "-1.00")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		} {
+			if got := deliver(t, executor, test.key, test.topic, test.body); got.GetOutcome() != test.want || got.GetBusinessEvents() != nil {
+				t.Errorf("%s = %v", name, got)
+			}
+		}
+	})
+}
+
+func TestUnitPrice(t *testing.T) {
+	for name, test := range map[string]struct {
+		taxed    bool
+		quantity any
+		subtotal string
+		want     string
+	}{
+		"discounts aside":  {false, 2, "6.00", "3.00"},
+		"with tax":         {true, 2, "6.00", "3.50"},
+		"does not divide":  {false, 3, "10.00", "3.333333"},
+		"no decimals":      {false, 2, "5", "2.5"},
+		"a part of a unit": {false, 0.5, "6.00", ""},
+	} {
+		each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+			body := order(func(o map[string]any) {
+				o["prices_include_tax"] = test.taxed
+				o["line_items"] = []any{map[string]any{"quantity": test.quantity, "subtotal": test.subtotal, "subtotal_tax": "1.00", "sku": nil}}
+			})
+			lines := deliver(t, executor, secret, "order.created", body).GetBusinessEvents().GetOperations()[0].GetOrder().GetLines()
+			if (test.want == "") != (len(lines) == 0) || (len(lines) == 1 && lines[0].GetUnitPrice() != test.want) {
+				t.Errorf("%s: lines = %v", name, lines)
+			}
+		})
+	}
+}
+
+func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.CheckIssue {
+	t.Helper()
+	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+		ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", TopicId: "orders", Url: address, Active: active,
+		Credentials: credentials, VerificationSettings: map[string]string{"webhookSecret": secret},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.GetIssue()
+}
+
+func webhooks(list string, write reply) func(*http.Request) reply {
+	return func(req *http.Request) reply {
+		if req.Method == http.MethodGet {
+			return reply{body: list}
+		}
+		return write
+	}
+}
+
+func TestSubscription(t *testing.T) {
+	const present = `[{"id":1,"topic":"order.created","delivery_url":"` + address + `","status":"disabled"},
+		{"id":2,"topic":"order.created","delivery_url":"` + address + `"},
+		{"id":3,"topic":"order.updated","delivery_url":"https://other.example.com/hook"}]`
+	for name, test := range map[string]struct {
+		list   string
+		active bool
+		calls  []string
+	}{
+		"first":    {`[]`, true, []string{"GET /webhooks", "POST /webhooks", "POST /webhooks"}},
+		"again":    {present, true, []string{"GET /webhooks", "PUT /webhooks/1", "POST /webhooks", "DELETE /webhooks/2"}},
+		"released": {present, false, []string{"GET /webhooks", "DELETE /webhooks/1", "DELETE /webhooks/2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, webhooks(test.list, reply{status: 201, body: `{"id":9}`}), func(t *testing.T, executor integrations.Executor, s *shop) {
+				if name != "first" {
+					s.answer = webhooks(test.list, reply{body: `{"id":1}`})
+				}
+				if issue := subscribe(t, executor, test.active); issue != 0 || !slices.Equal(s.calls, test.calls) {
+					t.Errorf("issue = %v, calls = %v", issue, s.calls)
+				}
+				if name == "first" && (!strings.Contains(s.bodies[0], `"secret":"`+secret+`"`) || !strings.Contains(s.bodies[0], `"topic":"order.created"`) ||
+					!strings.Contains(s.bodies[1], `"topic":"order.updated"`) || !strings.Contains(s.bodies[1], `"delivery_url":"`+address+`"`)) {
+					t.Errorf("bodies = %v", s.bodies)
+				}
+			})
+		})
+	}
+	each(t, webhooks(`[]`, reply{status: 401, body: `{"code":"woocommerce_rest_authentication_error"}`}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+		if issue := subscribe(t, executor, true); issue != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			t.Errorf("read-only key: %v", issue)
+		}
+	})
+}
+
+func TestSavedSettingsVersions(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(woocommerce.New(&http.Client{Transport: &shop{answer: fixed(reply{body: `[]`})}})); err != nil {
+		t.Fatal(err)
+	}
+	integrationstest.SettingsVersions(t, registry, woocommerce.ID,
+		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: woocommerce.ID, SettingsVersion: version, Credentials: example.Account,
+			})
+			if err != nil || report.GetAccountId() != "example.com/shop" {
+				t.Fatalf("check returned %v, %v", report, err)
+			}
+		})
+}

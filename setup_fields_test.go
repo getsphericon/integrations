@@ -26,6 +26,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
@@ -91,7 +92,8 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"sendgrid":     smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
 		"stripe":       stripe.New(nil).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
-		"zendesk": zendesk.New(nil).Manifest(),
+		"woocommerce": woocommerce.New(nil).Manifest(),
+		"zendesk":     zendesk.New(nil).Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if manifest.GetDocumentationUrl() == "" {

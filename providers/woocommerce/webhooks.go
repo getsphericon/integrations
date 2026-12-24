@@ -1,0 +1,185 @@
+package woocommerce
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
+)
+
+const (
+	signatureHeader = "X-WC-Webhook-Signature"
+	topicHeader     = "X-WC-Webhook-Topic"
+	webhooksPerPage = 100
+)
+
+// WooCommerce has no topic for a paid order. These two together see every order that becomes paid:
+// one can be created already paid, and one can be paid later.
+var orderTopics = []string{"order.created", "order.updated"}
+
+var (
+	signature = webhookhmac.Scheme{SignatureHeader: signatureHeader, Encoding: webhookhmac.Base64}
+	// ping is what WooCommerce posts, unsigned, to the address of a new webhook.
+	ping = regexp.MustCompile(`^webhook_id=[0-9]+$`)
+)
+
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	outcome := func(outcome v1.CallbackOutcome) (*v1.VerifyCallbackResponse, error) {
+		return &v1.VerifyCallbackResponse{Outcome: outcome}, nil
+	}
+	// The ping has nothing to act on, and refusing it would show the member a broken webhook.
+	if req.GetMethod() == http.MethodPost && ping.Match(req.GetBody()) {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
+	}
+	// WooCommerce signs no time. A delivery sent again states the same order, which the caller
+	// keeps once.
+	if !signature.Verify(req, req.GetSettings()[webhookSecret], time.Time{}) {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
+	}
+	if req.GetMethod() != http.MethodPost {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
+	}
+	if !slices.Contains(orderTopics, header(req, topicHeader)) {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
+	}
+	var row orderRecord
+	if json.Unmarshal(req.GetBody(), &row) != nil || row.ID <= 0 || row.Status == "" {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
+	}
+	// Failures in a row turn the webhook off, so an order that is not a paid fact is not one.
+	order, _ := row.normalized()
+	if order == nil {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
+	}
+	return &v1.VerifyCallbackResponse{
+		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
+		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
+			Operations: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Order{Order: order}}},
+			// WooCommerce gives every delivery a new id, so the order and its payment identify it.
+			DeliveryId: fmt.Sprintf("order:%d:%s", row.ID, row.DatePaidGMT),
+		}},
+	}, nil
+}
+
+func header(req *v1.VerifyCallbackRequest, name string) string {
+	for _, h := range req.GetHeaders() {
+		if strings.EqualFold(h.GetName(), name) && len(h.GetValues()) == 1 {
+			return string(h.GetValues()[0])
+		}
+	}
+	return ""
+}
+
+type webhook struct {
+	ID    int64
+	Topic string
+	URL   string `json:"delivery_url"`
+}
+
+// SetTopicSubscription keeps one active webhook of each order topic at the address, signing with the
+// present secret, or none. The store does not tell a webhook's secret, and turns a failing webhook
+// off, so a present one is written again each time.
+func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
+	if req.GetTopicId() != ordersTopic {
+		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
+	s, ok := storeOf(req.GetCredentials())
+	if !ok {
+		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+	}
+	secret := req.GetVerificationSettings()[webhookSecret]
+	if req.GetActive() && secret == "" {
+		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+	}
+	hooks, issue, err := a.webhooks(ctx, s)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	}
+	present := make(map[string]int64)
+	var stale []int64
+	for _, hook := range hooks {
+		if hook.URL != req.GetUrl() {
+			continue
+		}
+		if req.GetActive() && present[hook.Topic] == 0 && slices.Contains(orderTopics, hook.Topic) {
+			present[hook.Topic] = hook.ID
+			continue
+		}
+		stale = append(stale, hook.ID)
+	}
+	if req.GetActive() {
+		for _, topic := range orderTopics {
+			method, path := http.MethodPost, "/webhooks"
+			values := map[string]string{"name": "Sphericon " + topic, "secret": secret, "status": "active"}
+			if id := present[topic]; id != 0 {
+				method, path = http.MethodPut, "/webhooks/"+strconv.FormatInt(id, 10)
+			} else {
+				values["topic"], values["delivery_url"] = topic, req.GetUrl()
+			}
+			reply, err := a.call(ctx, s, method, path, nil, values, nil)
+			if err != nil {
+				return nil, err
+			}
+			if issue := writeIssue(reply); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				return &v1.TopicSubscriptionResponse{Issue: issue}, nil
+			}
+		}
+	}
+	for _, id := range stale {
+		reply, err := a.call(ctx, s, http.MethodDelete, "/webhooks/"+strconv.FormatInt(id, 10), url.Values{"force": {"true"}}, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if issue := writeIssue(reply); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && (!reply.api || reply.status != http.StatusNotFound) {
+			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
+		}
+	}
+	return &v1.TopicSubscriptionResponse{}, nil
+}
+
+// writeIssue reads the answer to a change made with a key that has just listed the webhooks: a 401
+// then says the key may only read.
+func writeIssue(reply answer) v1.CheckIssue {
+	switch issue := reply.issue(); {
+	case issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS:
+		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+	case reply.api && reply.status == http.StatusBadRequest:
+		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	default:
+		return issue
+	}
+}
+
+func (a *Adapter) webhooks(ctx context.Context, s store) ([]webhook, v1.CheckIssue, error) {
+	var all []webhook
+	var last int64
+	for page := 1; ; page++ {
+		var hooks []webhook
+		reply, err := a.call(ctx, s, http.MethodGet, "/webhooks",
+			url.Values{"per_page": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}, "orderby": {"id"}, "order": {"asc"}}, nil, &hooks)
+		if issue := reply.issue(); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return nil, issue, err
+		}
+		all = append(all, hooks...)
+		if len(hooks) < webhooksPerPage {
+			return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		}
+		// A store that ignores the page would be read for ever.
+		if hooks[len(hooks)-1].ID <= last {
+			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		}
+		last = hooks[len(hooks)-1].ID
+	}
+}

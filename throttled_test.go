@@ -24,6 +24,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
@@ -82,6 +83,8 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"token": "123456789:" + strings.Repeat("a", 35)}}},
 		"zendesk": {zendesk.New(throttled), &v1.CheckConnectionRequest{ProviderId: zendesk.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"subdomain": "example", "clientId": "example-client", "clientSecret": "example-secret"}}},
+		"woocommerce": {woocommerce.New(throttled), &v1.CheckConnectionRequest{ProviderId: woocommerce.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"storeUrl": "https://example.com", "consumerKey": "ck_example", "consumerSecret": "cs_example"}}},
 	}
 	for name, check := range checks {
 		registry := integrations.NewRegistry()

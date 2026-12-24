@@ -32,7 +32,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	want := []string{
 		"brevo", "hubspot", "infobip", "intercom", "mailgun", "make", "meta", "meta-lead-ads", "n8n", "pipedrive", "plivo",
 		"postmark", "resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "smtp", "stripe",
-		"telegram", "telnyx", "twilio", "vonage", "zapier", "zendesk",
+		"telegram", "telnyx", "twilio", "vonage", "woocommerce", "zapier", "zendesk",
 	}
 	if ids := slices.Sorted(maps.Keys(local)); !slices.Equal(ids, want) {
 		t.Fatalf("bundled provider IDs = %v, want %v", ids, want)
@@ -43,7 +43,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 		t.Fatal("embedded and gRPC manifests differ")
 	}
 
-	for _, id := range []string{"hubspot", "intercom", "meta-lead-ads", "n8n", "pipedrive", "salesforce", "segment", "shopify", "stripe", "zendesk"} {
+	for _, id := range []string{"hubspot", "intercom", "meta-lead-ads", "n8n", "pipedrive", "salesforce", "segment", "shopify", "stripe", "woocommerce", "zendesk"} {
 		if local[id].GetDataSource() == nil {
 			t.Errorf("%s does not declare its Data source definition", id)
 		}
