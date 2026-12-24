@@ -5,7 +5,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -89,5 +91,75 @@ func TestShopifyAuthorizationURL(t *testing.T) {
 	response, err = registry.OAuth(context.Background(), request)
 	if err != nil || response.GetAuthorizationUrl() != "" {
 		t.Fatal("accepted an unrelated host")
+	}
+}
+
+func TestShopifyVerifiesACallbackWithoutExchangingIt(t *testing.T) {
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) { testShopifyVerifyCallback(t, mode) })
+	}
+}
+
+func testShopifyVerifyCallback(t *testing.T, mode string) {
+	t.Helper()
+	const shop, secret, state = "sample-store.myshopify.com", "example-app-secret", "example-state"
+	var calls atomic.Int32
+	registry := integrations.NewRegistry()
+	if err := registry.Register(shopify.New(&http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("a verification must send nothing")
+	})})); err != nil {
+		t.Fatal(err)
+	}
+	var executor integrations.OAuthExecutor = registry
+	if mode == "grpc" {
+		executor = integrationstest.Remote(t, registry).(integrations.OAuthExecutor)
+	}
+	valid := url.Values{"code": {"example-code"}, "shop": {shop}, "state": {state}, "timestamp": {"1800000000"}}
+	signed := func(key, value string) string {
+		query := maps.Clone(valid)
+		if value == "" {
+			query.Del(key)
+		} else {
+			query.Set(key, value)
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(query.Encode()))
+		return query.Encode() + "&hmac=" + hex.EncodeToString(mac.Sum(nil))
+	}
+	verify := func(callbackQuery string) *v1.OAuthResponse {
+		t.Helper()
+		response, err := executor.OAuth(t.Context(), &v1.OAuthRequest{ProviderId: "shopify", SettingsVersion: 1, Account: shop,
+			ClientId: "example-app-id", ClientSecret: secret,
+			Operation: &v1.OAuthRequest_VerifyCallback{VerifyCallback: &v1.OAuthVerifyCallback{State: state, CallbackQuery: callbackQuery}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+
+	response := verify(signed("code", "example-code"))
+	if !response.GetCallbackVerified() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || response.GetTokens() != nil {
+		t.Fatalf("expected a verified callback and no token, issue=%v", response.GetIssue())
+	}
+	refused := map[string]string{
+		"no signature":      valid.Encode(),
+		"wrong signature":   valid.Encode() + "&hmac=" + strings.Repeat("0", 64),
+		"another shop":      signed("shop", "another-store.myshopify.com"),
+		"another state":     signed("state", "another-state"),
+		"missing shop":      signed("shop", ""),
+		"missing state":     signed("state", ""),
+		"missing code":      signed("code", ""),
+		"missing timestamp": signed("timestamp", ""),
+		"repeated field":    signed("code", "example-code") + "&code=another-code",
+	}
+	for name, callbackQuery := range refused {
+		response := verify(callbackQuery)
+		if response.GetCallbackVerified() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || response.GetTokens() != nil {
+			t.Errorf("%s: expected a refusal, issue=%v", name, response.GetIssue())
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("a verification reached Shopify %d times", calls.Load())
 	}
 }

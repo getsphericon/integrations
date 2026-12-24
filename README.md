@@ -141,6 +141,12 @@ the headers needed for verification in `x-callback-headers`. Return the optional
 in `Orders.delivery_id` after verifying the callback. Callers still compare the order facts since
 a delivery identifier can come from an unsigned header.
 
+`OAuth` with `verify_callback` checks the callback of an authorization as the exchange does, without
+exchanging its code: nothing is sent to the Provider and no token is returned. Only
+`callback_verified` says it passed. Use it to decide something about the account, such as whether it
+is connected already, before an exchange that can retire the tokens issued earlier. A Provider that
+does not sign its callback answers `UNSUPPORTED`.
+
 `CAPABILITY_HOOK_SETUP` advertises hook inspection, registration, and release for an account or
 sender. `InspectHook` reads the configured URL and reports whether a separate configuration holds
 the route. Treat a foreign URL as sensitive and show only its ownership. `ConfigureHook` checks
