@@ -17,7 +17,7 @@ import (
 )
 
 func TestShopifyPaidOrderCallback(t *testing.T) {
-	const original = `{"id":42,"admin_graphql_api_id":"gid://shopify/Order/42","processed_at":"2026-12-16T10:00:00-05:00","currency":"USD","total_price":"7.50","email":"buyer@example.com","financial_status":"paid","line_items":[{"product_id":23,"variant_id":7,"title":"Tea","sku":"TEA","quantity":2,"price":"3.75"}]}`
+	const original = `{"id":42,"admin_graphql_api_id":"gid://shopify/Order/42","processed_at":"2026-12-16T10:00:00-05:00","updated_at":"2026-12-16T10:05:00-05:00","currency":"USD","total_price":"7.50","email":"buyer@example.com","financial_status":"paid","line_items":[{"product_id":23,"variant_id":7,"title":"Tea","sku":"TEA","quantity":2,"price":"3.75"}]}`
 	const secret = "fixture-callback-secret"
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(original))
@@ -54,7 +54,8 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				t.Fatal("missing delivery ID")
 			}
 			order := response.GetBusinessEvents().GetOperations()[0].GetOrder()
-			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-16T15:00:00Z" ||
+			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-16T15:00:00Z" || order.GetUpdatedAt() != "2026-12-16T15:05:00Z" ||
+				order.GetLines()[0].GetQuantity() != "2" ||
 				order.GetTotal() != "7.50" || order.GetCurrency() != "USD" || order.GetEmail() != "buyer@example.com" ||
 				len(order.GetLines()) != 1 || order.GetLines()[0].GetProductId() != "gid://shopify/Product/23" {
 				t.Fatal("unexpected order")

@@ -42,7 +42,7 @@ func (r *Registry) ReadImportPage(ctx context.Context, req *v1.ReadImportPageReq
 	if err != nil {
 		return nil, safeOperationError(err)
 	}
-	if result == nil || proto.Size(result) > 2<<20 || len(result.GetCheckpoint()) > 8192 || len(result.GetOperations()) > 500 {
+	if !validImportResult(result) {
 		return nil, errExecutorOperation
 	}
 	return result, nil
@@ -57,6 +57,9 @@ func (r *remote) ReadImportPage(ctx context.Context, req *v1.ReadImportPageReque
 	result, err := r.client.ReadImportPage(ctx, req)
 	if err != nil {
 		return nil, safeRPCError(err)
+	}
+	if !validImportResult(result) {
+		return nil, errExecutorOperation
 	}
 	return result, nil
 }
@@ -80,6 +83,19 @@ func validImportRequest(req *v1.ReadImportPageRequest) bool {
 	}
 	_, err := proto.Marshal(req)
 	return err == nil
+}
+
+func validImportResult(result *v1.ReadImportPageResponse) bool {
+	if result == nil || proto.Size(result) > 2<<20 || len(result.GetCheckpoint()) > 8192 || len(result.GetOperations()) > 500 {
+		return false
+	}
+	return !slices.ContainsFunc(result.GetOperations(), func(operation *v1.ImportOperation) bool {
+		if skipped := operation.GetSkipped(); skipped != nil {
+			return skipped.GetReason() == v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED
+		}
+		order := operation.GetEvent().GetOrder()
+		return order != nil && !validOrder(order)
+	})
 }
 
 // asksForChanges says whether a window bounds a read by the time of a change.

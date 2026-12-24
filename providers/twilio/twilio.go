@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
+	"github.com/twilio/twilio-go/client"
 	"io"
 	"net/http"
 	"net/url"
@@ -63,7 +65,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Send SMS and receive delivery reports and replies from your Twilio account.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/twilio",
 		Maturity:         v1.Maturity_MATURITY_BETA,
-		Categories:       []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
+		Categories:       []*v1.Category{integrations.CategoryMessaging(), integrations.CategorySMS()},
+		RequestHeaders:   []string{client.SignatureHeader},
 		Capabilities: []v1.Capability{
 			v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK, v1.Capability_CAPABILITY_HOOK_SETUP,
 		},

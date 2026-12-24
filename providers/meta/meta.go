@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"regexp"
@@ -55,7 +56,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send approved WhatsApp templates and receive delivery reports, replies and marketing preference changes through Meta's Cloud API.",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/whatsapp",
 		Maturity:             v1.Maturity_MATURITY_BETA,
-		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_CHAT},
+		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryChat()},
+		RequestHeaders:       []string{signatureHeader},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND},
 		AccountSchemaJson:    accountSchema,

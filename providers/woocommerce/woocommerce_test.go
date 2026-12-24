@@ -422,7 +422,7 @@ func assertSample(t *testing.T, o *v1.Order) {
 	lines := o.GetLines()
 	if o.GetExternalId() != "727" || o.GetOccurredAt() != "2017-03-22T19:28:08Z" || o.GetCurrency() != "USD" || o.GetTotal() != "29.35" ||
 		o.GetEmail() != "john.doe@example.com" || len(lines) != 2 ||
-		lines[0].GetProductId() != "93" || lines[0].GetVariantId() != "" || lines[0].GetQuantity() != 2 || lines[0].GetUnitPrice() != "3.00" ||
+		lines[0].GetProductId() != "93" || lines[0].GetVariantId() != "" || lines[0].GetQuantity() != "2" || o.GetUpdatedAt() != "2017-03-22T19:28:08Z" || lines[0].GetUnitPrice() != "3.00" ||
 		lines[1].GetProductId() != "22" || lines[1].GetVariantId() != "23" || lines[1].GetSku() != "" || lines[1].GetUnitPrice() != "12.00" {
 		t.Errorf("order = %v", o)
 	}
@@ -489,7 +489,8 @@ func TestUnitPrice(t *testing.T) {
 		"with tax":         {true, 2, "6.00", "3.50"},
 		"does not divide":  {false, 3, "10.00", "3.333333"},
 		"no decimals":      {false, 2, "5", "2.5"},
-		"a part of a unit": {false, 0.5, "6.00", ""},
+		"a part of a unit": {false, 0.5, "6.00", "12.00"},
+		"nothing":          {false, 0, "6.00", ""},
 	} {
 		each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, _ *shop) {
 			body := order(func(o map[string]any) {

@@ -126,7 +126,10 @@ The listener is for trusted operator network access. Keep request payloads out o
 Discover registered manifests with `ListProviders` through either executor. Each manifest gives a
 stable Provider ID, display name, supported capabilities, settings version and documentation URL.
 A manifest can also declare its description, maturity and multiple categories for catalog filters.
-Clients may ignore unknown categories and optional capabilities. A client must block setup when it
+A category is an `id` and an English `title`: a client translates the ids it knows and shows the title
+of any other. An adapter that fits a bundled category takes it from the root package, such as
+`integrations.CategoryCRM()`. Registration refuses a malformed or repeated id and an empty title.
+Clients may ignore optional capabilities. A client must block setup when it
 does not understand a required capability. Account and per-use JSON Schemas describe settings
 for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
 
@@ -136,8 +139,7 @@ that text. An HTTP workflow can declare an empty `data_source` section with setu
 authorization or executable operation. See `providers/workflows` for examples.
 
 A store using OAuth declares its account identifier as one required string in the account schema.
-The property name identifies that account in check credentials and callback settings. Declare
-the headers needed for verification in `x-callback-headers`. Return the optional delivery identifier
+The property name identifies that account in check credentials and callback settings. Return the optional delivery identifier
 in `Orders.delivery_id` after verifying the callback. Callers still compare the order facts since
 a delivery identifier can come from an unsigned header.
 
@@ -146,6 +148,37 @@ exchanging its code: nothing is sent to the Provider and no token is returned. O
 `callback_verified` says it passed. Use it to decide something about the account, such as whether it
 is connected already, before an exchange that can retire the tokens issued earlier. A Provider that
 does not sign its callback answers `UNSUPPORTED`.
+
+### Callback headers
+
+`request_headers` of the manifest names every header the adapter reads of any callback of the
+Provider, email events included; a plain SMTP relay declares those of all its inbound adapters. Pass
+these and `Content-Type`, unmodified, and no other. The registry drops any other header before the
+adapter sees it, so an adapter's tests fail on a header it forgot to declare. Registration refuses a
+malformed or repeated name, `Cookie`, `Proxy-Authorization`, `Forwarded`, `X-Forwarded-*` and
+`X-Real-IP`. `Authorization` is allowed: some Providers authenticate their webhooks with it.
+
+### What a callback and a read return
+
+- An SMS webhook answers with `sms`, which holds delivery notices and replies together. `opted_out`
+  on a reply is the Provider's own verdict that it took the reply as an opt-out, set for Telnyx's and
+  Twilio's `STOP` answers only. Record the opt-out when it is true, and still read your own keywords
+  when it is false.
+- A Notification reference holds no personal data in `kind`, `id` and `delivery_id`. What the callback
+  said and a later read cannot tell goes in `facts`, at most 16 KiB, with whom it is about in
+  `person`. Keep `facts` sealed, pass it back unchanged, and drop the reference on an erasure of that
+  person.
+- `verification_settings` in a subscription's answer are settings the service made, such as a signing
+  secret. Seal them with the subscription, use them over the reception settings to verify callbacks of
+  that address and pass them back. They are secrets: keep them out of logs and telemetry.
+  `previous_parameters` lists every set of parameters asked for since the last success.
+- `account_id` of a connection check is the account the Connection is bound to. An adapter whose
+  credentials reach several answers for that one while they still reach it.
+- An order is the paid order as it stands now, with `updated_at`, `cancelled_at` and `refunds`. An
+  adapter keeps no state and does not say what is new: compare it with what you know. Line quantities
+  are decimal strings. Both executors refuse an order without `updated_at`, with a refund without an id
+  or a positive amount, or with a quantity that is not positive.
+- An import page names a record the adapter could not return as `skipped`, with its reason.
 
 `CAPABILITY_HOOK_SETUP` advertises hook inspection, registration, and release for an account or
 sender. `InspectHook` reads the configured URL and reports whether a separate configuration holds
@@ -220,6 +253,9 @@ service's limits and how late its data may be. It is a default: the caller may h
 of its own, and picks an interval when you declare none. Only a stream with `reads_changes` may
 declare it, and registration refuses one that does not. `integrationstest.ChangingFeed` is a test
 adapter whose streams read changes.
+
+`integrationstest.ManagedSupportDesk` is a test adapter for a caller's tests of subscriptions that
+return a secret, references with facts, a bound account, skipped records and refunded orders.
 
 ## RPC compatibility
 
@@ -453,7 +489,7 @@ profile and a resource filter with the sender's number. A reply is returned what
 to.
 
 `VerifyCallback` checks `X-Hub-Signature` over the raw body. Infobip signs no time, so deduplicate by
-`event_id`. `CheckConnection` returns no `account_id`, since Infobip names no account, and the balance
+`event_id`. A batch with reports and replies returns both. `CheckConnection` returns no `account_id`, since Infobip names no account, and the balance
 when the key also has `account-management:manage`.
 [Infobip webhooks](https://www.infobip.com/docs/developer-resources/api-fundamentals/webhooks)
 
@@ -589,8 +625,8 @@ The `customers` stream reads the registered customers; WooCommerce cannot list t
 period, and guests appear in orders only. The `orders` stream reads paid orders: those with a payment
 date that are not refunded, cancelled or failed. The total is the order's own, with tax and shipping
 after discounts and before refunds, so a partly refunded order stays. A line's unit price is its
-price before discounts, with tax when the store's prices include it; a line with a fractional quantity
-is left out. An order with a currency code or total the contract cannot hold is skipped. Lines carry
+price before discounts, with tax when the store's prices include it; a line sold by weight keeps its
+fractional quantity, and one without a positive quantity is left out. An order with a currency code or total the contract cannot hold is skipped. Lines carry
 the product and variation ids and no SKU: the API reads it from the product as it is now, so changing
 it would restate a past order.
 

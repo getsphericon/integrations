@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"regexp"
@@ -64,7 +65,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send SMS and receive delivery reports and replies from your Infobip account.",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/infobip",
 		Maturity:             v1.Maturity_MATURITY_BETA,
-		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_SMS},
+		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategorySMS()},
+		RequestHeaders:       []string{signatureHeader},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
 		AccountSchemaJson:    accountSchema,

@@ -3,7 +3,6 @@
   "type": "object",
   "title": "WhatsApp account",
   "additionalProperties": false,
-  "x-callback-headers": ["X-Hub-Signature-256"],
   "x-identity": ["phoneNumberId"],
   "required": ["accessToken", "appSecret", "verifyToken", "phoneNumberId"],
   "properties": {

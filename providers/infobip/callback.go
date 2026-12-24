@@ -13,6 +13,8 @@ import (
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
+const signatureHeader = "X-Hub-Signature"
+
 // result is one entry of a delivery report, which has a status, or of an inbound message, which has
 // none.
 type result struct {
@@ -80,13 +82,8 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	}
 
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
-	switch {
-	// A response carries one of them. Infobip reports each event type by itself, and replies would
-	// come first: a lost report costs less than a lost request to stop.
-	case updates != nil:
-		response.Result = &v1.VerifyCallbackResponse_SmsUpdates{SmsUpdates: &v1.SMSUpdates{Updates: updates}}
-	case notices != nil:
-		response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: notices}}
+	if notices != nil || updates != nil {
+		response.Result = &v1.VerifyCallbackResponse_Sms{Sms: &v1.SMSEvents{Notices: notices, Updates: updates}}
 	}
 	return response, nil
 }
@@ -96,7 +93,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 func validSignature(req *v1.VerifyCallbackRequest) bool {
 	for _, encoding := range []webhookhmac.Encoding{webhookhmac.Hex, webhookhmac.Base64} {
 		for _, prefix := range []string{"", "sha256="} {
-			scheme := webhookhmac.Scheme{SignatureHeader: "X-Hub-Signature", Encoding: encoding, Prefix: prefix, Input: webhookhmac.Body}
+			scheme := webhookhmac.Scheme{SignatureHeader: signatureHeader, Encoding: encoding, Prefix: prefix, Input: webhookhmac.Body}
 			if scheme.Verify(req, req.GetCredentials()["webhookSecret"], time.Time{}) {
 				return true
 			}

@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"time"
@@ -51,7 +52,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "HubSpot", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
 		Maturity:   v1.Maturity_MATURITY_BETA,
-		Categories: []v1.Category{v1.Category_CATEGORY_CRM},
+		Categories: []*v1.Category{integrations.CategoryCRM()},
 		DataSource: &v1.DataSourceDefinition{
 			ImportStreams: []*v1.ImportStream{{
 				Id: contactsStream, DisplayName: "Contacts", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},

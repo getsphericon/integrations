@@ -3,7 +3,6 @@
   "type": "object",
   "title": "Twilio account",
   "additionalProperties": false,
-  "x-callback-headers": ["X-Twilio-Signature"],
   "x-identity": ["accountSid"],
   "required": ["accountSid", "authToken"],
   "properties": {

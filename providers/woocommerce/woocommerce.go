@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"mime"
 	"net/http"
@@ -64,12 +65,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "WooCommerce", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
-		Maturity:   v1.Maturity_MATURITY_BETA,
-		Categories: []v1.Category{v1.Category_CATEGORY_COMMERCE},
+		Maturity:       v1.Maturity_MATURITY_BETA,
+		Categories:     []*v1.Category{integrations.CategoryCommerce()},
+		RequestHeaders: []string{signatureHeader, topicHeader},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode:               v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
-				RequestHeaders:     []string{signatureHeader, topicHeader},
 				SettingsSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["webhookSecret"],"properties":{"webhookSecret":{"type":"string","title":"Webhook secret","description":"A long random value of your own, of letters, digits, hyphens and underscores. The store signs every order event with it.","minLength":16,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$","writeOnly":true}}}`,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: ordersTopic, DisplayName: "Orders"}},

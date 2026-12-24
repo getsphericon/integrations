@@ -3,7 +3,6 @@
   "type": "object",
   "title": "Telnyx account",
   "additionalProperties": false,
-  "x-callback-headers": ["Telnyx-Signature-Ed25519", "Telnyx-Timestamp"],
   "x-identity": ["publicKey"],
   "required": ["apiKey", "publicKey"],
   "properties": {

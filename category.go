@@ -1,0 +1,38 @@
+package integrations
+
+import v1 "github.com/getsphericon/integrations/gen/integration/v1"
+
+// The categories of the bundled adapters. An adapter that fits one uses it, so that two adapters do not
+// give one id two titles.
+
+// CategoryMessaging is a service that sends messages to people.
+func CategoryMessaging() *v1.Category { return category("messaging", "Messaging") }
+
+// CategorySMS is a service that sends text messages.
+func CategorySMS() *v1.Category { return category("sms", "SMS") }
+
+// CategoryEmail is a service that sends email.
+func CategoryEmail() *v1.Category { return category("email", "Email") }
+
+// CategoryChat is a messaging app.
+func CategoryChat() *v1.Category { return category("chat", "Chat") }
+
+// CategoryCommerce is an online store.
+func CategoryCommerce() *v1.Category { return category("commerce", "Commerce") }
+
+// CategoryCRM is a record of customers and deals.
+func CategoryCRM() *v1.Category { return category("crm", "CRM") }
+
+// CategoryAdvertising is an advertising platform.
+func CategoryAdvertising() *v1.Category { return category("advertising", "Advertising") }
+
+// CategoryPayments is a service that takes payments.
+func CategoryPayments() *v1.Category { return category("payments", "Payments") }
+
+// CategorySupport is a support desk.
+func CategorySupport() *v1.Category { return category("support", "Support") }
+
+// CategoryForms is a form or survey builder.
+func CategoryForms() *v1.Category { return category("forms", "Forms") }
+
+func category(id, title string) *v1.Category { return &v1.Category{Id: id, Title: title} }

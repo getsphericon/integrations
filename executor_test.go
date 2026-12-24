@@ -282,7 +282,7 @@ func TestExecutorPropagatesDeadline(t *testing.T) {
 func TestRemoteRejectsPreviousExecutorProtocol(t *testing.T) {
 	listener := bufconn.Listen(1 << 16)
 	server := grpc.NewServer()
-	oldService := integrationv1.ExecutorV4Service_ServiceDesc
+	oldService := integrationv1.ExecutorV5Service_ServiceDesc
 	oldService.ServiceName = "integration.v1.ExecutorService"
 	var sends atomic.Int32
 	oldService.Methods = []grpc.MethodDesc{
@@ -294,7 +294,7 @@ func TestRemoteRejectsPreviousExecutorProtocol(t *testing.T) {
 			return &integrationv1.SendSMSResponse{Outcome: integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
 		}},
 	}
-	server.RegisterService(&oldService, &integrationv1.UnimplementedExecutorV4ServiceServer{})
+	server.RegisterService(&oldService, &integrationv1.UnimplementedExecutorV5ServiceServer{})
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	conn, err := grpc.NewClient("passthrough:///previous", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -335,7 +335,7 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 
 	registryServer := grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		response, err := handler(ctx, req)
-		if info.FullMethod == integrationv1.ExecutorV4Service_SendSMS_FullMethodName && err == nil {
+		if info.FullMethod == integrationv1.ExecutorV5Service_SendSMS_FullMethodName && err == nil {
 			if response.(*integrationv1.SendSMSResponse).GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				return nil, status.Error(codes.Internal, "fixture provider did not accept the message")
 			}

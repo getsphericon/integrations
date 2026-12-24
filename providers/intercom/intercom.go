@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"time"
@@ -59,12 +60,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "Intercom", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
-		Maturity:   v1.Maturity_MATURITY_BETA,
-		Categories: []v1.Category{v1.Category_CATEGORY_SUPPORT},
+		Maturity:       v1.Maturity_MATURITY_BETA,
+		Categories:     []*v1.Category{integrations.CategorySupport()},
+		RequestHeaders: signature.RequestHeaders(),
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
-				RequestHeaders:         signature.RequestHeaders(),
 				NotificationReferences: true,
 				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["clientSecret"],"properties":{"clientSecret":{"type":"string","title":"Client secret","description":"The client secret of your Intercom app, in the Developer Hub on the app's Basic information page. Intercom signs every notification with it.","minLength":1,"maxLength":256,"writeOnly":true}}}`,
 			},

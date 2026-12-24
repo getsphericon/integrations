@@ -14,6 +14,11 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
+const (
+	signatureHeader = "X-Plivo-Signature-V2"
+	nonceHeader     = "X-Plivo-Signature-V2-Nonce"
+)
+
 func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -61,13 +66,11 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	notice.MessageId = id
 	notice.EventId = id + "/" + status
 	notice.Destination = "+" + strings.TrimPrefix(destination, "+")
-	response.Result = &v1.VerifyCallbackResponse_Notices{Notices: &v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{notice}}}
+	response.Result = &v1.VerifyCallbackResponse_Sms{Sms: &v1.SMSEvents{Notices: []*v1.DeliveryNotice{notice}}}
 	return response, nil
 }
 
 func validSignature(req *v1.VerifyCallbackRequest) bool {
-	const signatureHeader = "X-Plivo-Signature-V2"
-	const nonceHeader = "X-Plivo-Signature-V2-Nonce"
 	var signatures, nonces [][]byte
 	for _, h := range req.GetHeaders() {
 		switch {

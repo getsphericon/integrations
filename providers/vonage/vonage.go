@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"github.com/getsphericon/integrations"
 	"io"
 	"net/http"
 	"regexp"
@@ -66,7 +67,8 @@ func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/vonage",
 		Description:          "Send SMS with your Vonage account.",
 		Maturity:             integrationv1.Maturity_MATURITY_BETA,
-		Categories:           []integrationv1.Category{integrationv1.Category_CATEGORY_MESSAGING, integrationv1.Category_CATEGORY_SMS},
+		Categories:           []*integrationv1.Category{integrations.CategoryMessaging(), integrations.CategorySMS()},
+		RequestHeaders:       []string{"Authorization"},
 		RequiredCapabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
 	}
 }

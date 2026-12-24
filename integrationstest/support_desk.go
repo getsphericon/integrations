@@ -93,7 +93,7 @@ var supportDeskAdapter = callbackkit.Adapter{
 				{Result: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: "incomplete change"}}}},
 				{Result: supportDeskTrack("Order Completed")},
 				{Result: supportDeskTrack("Ticket Reopened"), Properties: map[string]callbackkit.Field{"ticket": {"ticket"}}},
-				{Result: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: &v1.Order{}}}},
+				{Result: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: &v1.Order{UpdatedAt: "2026-01-01T00:00:00Z"}}}},
 			},
 		}},
 	},

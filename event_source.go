@@ -37,7 +37,7 @@ func (r *Registry) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEv
 	if err != nil {
 		return nil, safeOperationError(err)
 	}
-	if result == nil {
+	if result == nil || !validOrders(result.GetResults()) {
 		return nil, errExecutorOperation
 	}
 	return result, nil
@@ -52,6 +52,9 @@ func (r *remote) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEven
 	result, err := r.client.NormalizeEventSource(ctx, req)
 	if err != nil {
 		return nil, safeRPCError(err)
+	}
+	if !validOrders(result.GetResults()) {
+		return nil, errExecutorOperation
 	}
 	return result, nil
 }

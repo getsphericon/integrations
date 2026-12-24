@@ -21,6 +21,9 @@ import (
 const (
 	sendgridMaxAge   = 25 * time.Hour
 	sendgridMaxAhead = 5 * time.Minute
+
+	sendgridTimestampHeader = "X-Twilio-Email-Event-Webhook-Timestamp"
+	sendgridSignatureHeader = "X-Twilio-Email-Event-Webhook-Signature"
 )
 
 var sendgridStatuses = map[string]v1.DeliveryStatus{
@@ -75,8 +78,8 @@ func readSendGridEvent(raw json.RawMessage) (*v1.DeliveryNotice, bool) {
 // verifySendGridSignature checks the ECDSA signature over the timestamp and the raw body with the
 // public key of the webhook, a base64 DER key.
 func verifySendGridSignature(req *v1.VerifyCallbackRequest) bool {
-	timestamp := callbackHeader(req, "X-Twilio-Email-Event-Webhook-Timestamp")
-	signature, err := base64.StdEncoding.DecodeString(callbackHeader(req, "X-Twilio-Email-Event-Webhook-Signature"))
+	timestamp := callbackHeader(req, sendgridTimestampHeader)
+	signature, err := base64.StdEncoding.DecodeString(callbackHeader(req, sendgridSignatureHeader))
 	if err != nil || !fresh(timestamp, sendgridMaxAge, sendgridMaxAhead) {
 		return false
 	}

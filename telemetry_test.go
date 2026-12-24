@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -158,6 +159,33 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			}
 			t.Fatal("missing bounded provider operation metric")
 		})
+	}
+}
+
+func TestVerificationSettingsNeverReachTelemetry(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	traces := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = traces.Shutdown(t.Context()) })
+	old := otel.GetTracerProvider()
+	otel.SetTracerProvider(traces)
+	t.Cleanup(func() { otel.SetTracerProvider(old) })
+
+	registry := integrations.NewRegistry()
+	if err := registry.Register(&integrationstest.ManagedSupportDesk{}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := registry.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+		ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
+		Credentials: map[string]string{"apiKey": "desk-key"}, TopicId: "ticket-closed",
+		Url: "https://example.com/callback", Active: true,
+	})
+	secret := response.GetVerificationSettings()["secret"]
+	if err != nil || secret == "" || len(recorder.Ended()) != 1 {
+		t.Fatalf("expected one traced subscription with a secret: %v", err)
+	}
+	span := recorder.Ended()[0]
+	if strings.Contains(fmt.Sprint(span.Name(), span.Attributes(), span.Events(), span.Status()), secret) {
+		t.Fatal("telemetry contains a verification setting")
 	}
 }
 

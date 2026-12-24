@@ -3,7 +3,6 @@
   "type": "object",
   "title": "Plivo account",
   "additionalProperties": false,
-  "x-callback-headers": ["X-Plivo-Signature-V2", "X-Plivo-Signature-V2-Nonce"],
   "x-identity": ["authId"],
   "required": ["authId", "authToken"],
   "x-i18n": {

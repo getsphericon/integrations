@@ -9,7 +9,7 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // The service name gates every operation, including calls on a reconnected transport.
-service ExecutorV4Service {
+service ExecutorV5Service {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListConsentForms(ListConsentFormsRequest) returns (ListConsentFormsResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
@@ -48,6 +48,8 @@ message ProviderManifest {
   uint32 settings_version = 4;
   string documentation_url = 5;
   Maturity maturity = 6;
+  // What the Provider is for, the most telling first. A caller translates the ids it knows and shows
+  // the title of any other.
   repeated Category categories = 7;
   // Unknown advertised capabilities can be hidden. Unknown required capabilities block setup.
   repeated Capability required_capabilities = 8;
@@ -91,6 +93,10 @@ message ProviderManifest {
   // named as the Provider's own console does; the caller shows it when the read has no answer.
   string mail_from_permission = 26;
   DataSourceDefinition data_source = 27;
+  // The request headers the adapter reads of any callback of the Provider. The caller passes these and
+  // Content-Type, unmodified, and no other. Registration refuses a header that carries the browser's or
+  // a proxy's own credentials or addresses.
+  repeated string request_headers = 28;
 }
 
 // A guide-only source can supply instructions without declaring an operation.
@@ -109,8 +115,8 @@ enum EventReceptionMode {
 message EventReception {
   EventReceptionMode mode = 1;
   string settings_schema_json = 2;
-  // Headers required by a signed direct callback. Values are passed unmodified.
-  repeated string request_headers = 3;
+  reserved 3;
+  reserved "request_headers";
   // This direct receiver can return a reference that needs an account-bound read.
   bool notification_references = 4;
   // Native forms whose providers report each person's own answer.
@@ -251,18 +257,11 @@ enum Maturity {
   MATURITY_DEPRECATED = 4;
 }
 
-enum Category {
-  CATEGORY_UNSPECIFIED = 0;
-  CATEGORY_MESSAGING = 1;
-  CATEGORY_SMS = 2;
-  CATEGORY_EMAIL = 3;
-  CATEGORY_CHAT = 4;
-  CATEGORY_COMMERCE = 5;
-  CATEGORY_CRM = 6;
-  CATEGORY_ADVERTISING = 7;
-  CATEGORY_PAYMENTS = 8;
-  CATEGORY_SUPPORT = 9;
-  CATEGORY_FORMS = 10;
+message Category {
+  // Stable lowercase identifier, for example "crm".
+  string id = 1;
+  // English name, for example "CRM".
+  string title = 2;
 }
 
 // SendEmail transports app-rendered MIME without rewriting its headers or body.
@@ -566,7 +565,8 @@ message VerifyCallbackResponse {
     // A byte-for-byte response to a verification challenge.
     CallbackChallenge challenge = 3;
     TelegramUpdates telegram_updates = 4;
-    SMSUpdates sms_updates = 5;
+    // Delivery notices and replies from one SMS webhook, which can carry both.
+    SMSEvents sms = 5;
     // A verified provider subscription confirmation URL. The caller validates it before fetching.
     string confirmation_url = 7;
     BusinessEvents business_events = 8;
@@ -591,8 +591,9 @@ message TelegramUpdates {
   repeated TelegramUpdate updates = 1;
 }
 
-message SMSUpdates {
-  repeated SMSUpdate updates = 1;
+message SMSEvents {
+  repeated DeliveryNotice notices = 1;
+  repeated SMSUpdate updates = 2;
 }
 
 message BusinessEvents {
@@ -607,11 +608,25 @@ message BusinessEvents {
 }
 
 message NotificationReference {
-  // Adapter-specific type and identifier. Both are verified with the callback.
+  // Adapter-specific type and identifier. Both are verified with the callback, and neither holds
+  // personal data.
   string kind = 1;
   string id = 2;
-  // Stable across retries of the occurrence, whichever delivery carries it.
+  // Stable across retries of the occurrence, whichever delivery carries it. It holds no personal data.
   string delivery_id = 3;
+  // What the callback said and a later read cannot tell, at most 16 KiB. The caller does not read it,
+  // keeps it sealed until the occurrence is resolved, and passes it back unchanged. Whoever it is
+  // about is named in person.
+  bytes facts = 4;
+  // The person the facts are about, by every name they give. An Erasure of any of them drops the
+  // reference. Absent when the facts hold no personal data.
+  NotificationPerson person = 5;
+}
+
+message NotificationPerson {
+  string user_id = 1;
+  string email = 2;
+  string phone = 3;
 }
 
 message ResolveNotificationRequest {
@@ -689,6 +704,9 @@ message SMSUpdate {
   string country = 3;
   string message_id = 4;
   string text = 5;
+  // The Provider itself took this reply as the person's opt-out, by a keyword set there. The caller
+  // records the opt-out whatever the text says, and still reads its own keywords when this is false.
+  bool opted_out = 6;
 }
 
 enum DeliveryStatus {
@@ -773,6 +791,9 @@ message CheckConnectionRequest {
   map<string, string> use_settings = 7;
   // For OAuth-managed accounts, in place of credentials.
   OAuthConnection oauth = 8;
+  // The account_id an earlier check of this Connection returned, empty before the first. An adapter
+  // whose credentials reach several accounts answers for this one while they still reach it.
+  string account_id = 9;
 }
 
 message OAuthConnection {
@@ -1051,7 +1072,24 @@ message ImportOperation {
     Customer customer = 1;
     // Historical Track operations include a stable message ID and explicit occurrence time.
     EventSourceResult event = 2;
+    SkippedRecord skipped = 3;
   }
+}
+
+// A record the stream is about and the adapter cannot return. One the stream is not about, such as an
+// unpaid order or a member of the staff, is left out without a word.
+message SkippedRecord {
+  // The record's id at the service, empty when it has none.
+  string external_id = 1;
+  SkippedRecordReason reason = 2;
+}
+
+enum SkippedRecordReason {
+  SKIPPED_RECORD_REASON_UNSPECIFIED = 0;
+  // A field the record needs is missing or cannot be read.
+  SKIPPED_RECORD_REASON_INVALID = 1;
+  // The record is sound and this contract has no place for it, such as an amount in points.
+  SKIPPED_RECORD_REASON_UNREPRESENTABLE = 2;
 }
 
 message Customer {
@@ -1096,22 +1134,55 @@ message TopicSubscriptionRequest {
   map<string, string> parameters = 7;
   map<string, string> credentials = 8;
   OAuthConnection oauth = 9;
+  // The reception settings, with what an earlier answer returned for this topic over them.
   map<string, string> verification_settings = 10;
+  // Every set of parameters asked for since the last success, that one's included, so that what an
+  // earlier call registered and parameters no longer names can be removed. Empty on the first call.
+  repeated TopicParameters previous_parameters = 11;
+}
+
+message TopicParameters {
+  map<string, string> values = 1;
 }
 
 message TopicSubscriptionResponse {
   CheckIssue issue = 1;
+  // Verification settings the service made for this webhook, such as its signing secret, by the names
+  // of the reception settings schema. The caller seals them with the subscription, verifies callbacks
+  // to this URL with them and passes them back later. An adapter that neither can read the secret
+  // again nor was handed it replaces the webhook, which also covers an answer that was lost.
+  map<string, string> verification_settings = 2;
 }
 
-// An account-scoped order. Identifiers are stable across live delivery and backfill.
+// An account-scoped order that was paid, as it stands now. Identifiers are stable across live
+// delivery and backfill. An adapter keeps no state, so it reports the whole order each time; the
+// caller compares it with what it knows and records the completion, a change of the purchase, each
+// refund and the cancellation once.
 message Order {
   string external_id = 1;
+  // When the order was paid.
   string occurred_at = 2;
   string currency = 3;
-  // Amounts are decimal strings in the shop currency.
+  // The purchase amount, after discounts and before refunds. Amounts are decimal strings in the shop
+  // currency.
   string total = 4;
   repeated OrderLine lines = 5;
   string email = 6;
+  // When the service last changed the order. A change of the purchase is dated by it.
+  string updated_at = 7;
+  // When the order was cancelled, empty while it is not. A service that keeps no such time gives
+  // updated_at, and the caller keeps the first one it was given.
+  string cancelled_at = 8;
+  repeated OrderRefund refunds = 9;
+}
+
+message OrderRefund {
+  // Stable within the order.
+  string external_id = 1;
+  // When the refund was made, under the same rule as cancelled_at.
+  string occurred_at = 2;
+  // The amount refunded, positive.
+  string total = 3;
 }
 
 message OrderLine {
@@ -1119,7 +1190,8 @@ message OrderLine {
   string variant_id = 2;
   string name = 3;
   string sku = 4;
-  int64 quantity = 5;
+  // A positive decimal string: a service may sell by weight.
+  string quantity = 5;
   string unit_price = 6;
 }
 

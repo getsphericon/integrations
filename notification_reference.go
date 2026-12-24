@@ -73,16 +73,22 @@ func (s *server) ResolveNotification(ctx context.Context, req *v1.ResolveNotific
 // MaxNotificationReferences bounds the occurrences one delivery can name.
 const MaxNotificationReferences = 1000
 
+// MaxNotificationFactsBytes bounds what a reference keeps of its callback.
+const MaxNotificationFactsBytes = 16 << 10
+
+// A resolve request holds a reference with its facts and, beside it, the account's settings.
+const maxNotificationRequestBytes = MaxNotificationFactsBytes + 32<<10
+
 // ValidNotificationReference checks the bounded reference before storing or resolving it.
 func ValidNotificationReference(ref *v1.NotificationReference) bool {
 	return ref.GetKind() != "" && len(ref.GetKind()) <= 128 &&
-		ref.GetId() != "" && len(ref.GetId()) <= 512 &&
+		ref.GetId() != "" && len(ref.GetId()) <= 512 && len(ref.GetFacts()) <= MaxNotificationFactsBytes &&
 		strings.TrimSpace(ref.GetDeliveryId()) != "" && len(ref.GetDeliveryId()) <= 512
 }
 
 func validNotificationRequest(req *v1.ResolveNotificationRequest) bool {
 	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
-		!ValidNotificationReference(req.GetReference()) || proto.Size(req) > 32<<10 ||
+		!ValidNotificationReference(req.GetReference()) || proto.Size(req) > maxNotificationRequestBytes ||
 		(req.GetOauth() != nil && (req.GetOauth().GetAccount() != req.GetAccountId() ||
 			len(req.GetCredentials()) != 0)) {
 		return false
@@ -101,7 +107,7 @@ func validNotificationResult(result *v1.ResolveNotificationResponse) bool {
 		return true
 	}
 	items := result.GetOperations().GetItems()
-	if len(items) == 0 || len(items) > MaxEventSourceOperations || proto.Size(result) > maxCallbackBodyBytes {
+	if len(items) == 0 || len(items) > MaxEventSourceOperations || proto.Size(result) > maxCallbackBodyBytes || !validOrders(items) {
 		return false
 	}
 	for _, item := range items {

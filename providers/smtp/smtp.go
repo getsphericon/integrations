@@ -39,7 +39,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 	manifest := &v1.ProviderManifest{
 		ProviderId: a.providerID, DisplayName: "SMTP", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Maturity:             v1.Maturity_MATURITY_STABLE,
-		Categories:           []v1.Category{v1.Category_CATEGORY_MESSAGING, v1.Category_CATEGORY_EMAIL},
+		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryEmail()},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
@@ -49,6 +49,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 	}
 	if a.providerID == ID {
 		manifest.InboundAdapters = relayAdapters()
+		manifest.RequestHeaders = relayRequestHeaders()
 	}
 	if feedback := feedbackProviders[a.providerID]; feedback.name != "" {
 		manifest.DisplayName = feedback.name
@@ -59,6 +60,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		// The Provider's callbacks are read by its one adapter, named as the Provider is. Its secret
 		// fields are the delivery callback's.
 		manifest.InboundAdapters = []*v1.InboundAdapter{feedbackAdapter(a.providerID)}
+		manifest.RequestHeaders = slices.Clone(feedback.requestHeaders)
 		manifest.SetupSections = feedback.setup
 		if feedback.maturity != v1.Maturity_MATURITY_UNSPECIFIED {
 			manifest.Maturity = feedback.maturity
