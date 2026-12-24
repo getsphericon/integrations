@@ -98,6 +98,26 @@ func contractExecutors(t *testing.T, provider contractProvider) map[string]integ
 	}
 }
 
+// A manifest that reaches the caller from a server is held to what Register holds it to.
+func TestARemoteManifestIsChecked(t *testing.T) {
+	for name, spoil := range map[string]func(*v1.ProviderManifest){
+		"a refused header": func(m *v1.ProviderManifest) { m.RequestHeaders = []string{"Cookie"} },
+		"a bad category":   func(m *v1.ProviderManifest) { m.Categories = []*v1.Category{{Id: "crm"}} },
+		"no name":          func(m *v1.ProviderManifest) { m.DisplayName = "" },
+	} {
+		provider := contractProvider{manifest: contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)}
+		executors := contractExecutors(t, provider)
+		if _, err := executors["unchecked server"].ListProviders(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// The server reads the manifest when asked.
+		spoil(provider.manifest)
+		if _, err := executors["unchecked server"].ListProviders(t.Context()); err == nil {
+			t.Errorf("listed a manifest with %s", name)
+		}
+	}
+}
+
 func TestOrdersAndSkippedRecordsAreChecked(t *testing.T) {
 	whole := func() *v1.Order {
 		return &v1.Order{
@@ -241,7 +261,8 @@ func TestAnAdapterSeesOnlyTheHeadersItDeclares(t *testing.T) {
 func TestRegistrationRefusesHeadersAndCategories(t *testing.T) {
 	for _, headers := range [][]string{
 		{"Cookie"}, {"cookie"}, {"Proxy-Authorization"}, {"Forwarded"}, {"X-Forwarded-For"}, {"x-forwarded-proto"},
-		{"X-Real-IP"}, {""}, {"X Signature"}, {"X-Signature:"}, {"X-Signature", "x-signature"},
+		{"X-Real-IP"}, {"True-Client-IP"}, {"CF-Connecting-IP"}, {"X-Client-IP"}, {"X-Original-Forwarded-For"}, {"Set-Cookie"},
+		{"X-Amzn-Oidc-Data"}, {""}, {"X Signature"}, {"X-Signature:"}, {"X-Signature", "x-signature"},
 	} {
 		manifest := contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)
 		manifest.RequestHeaders = headers

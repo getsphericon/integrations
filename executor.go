@@ -55,15 +55,8 @@ func NewRegistry() *Registry {
 
 func (r *Registry) Register(provider Provider) error {
 	manifest := provider.Manifest()
-	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" ||
-		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
-		return errors.New("invalid provider manifest")
-	}
-	if err := validateRequestHeaders(manifest.GetRequestHeaders()); err != nil {
-		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
-	}
-	if err := validateCategories(manifest.GetCategories()); err != nil {
-		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
+	if err := validateManifest(manifest); err != nil {
+		return err
 	}
 	if err := validateSettingsVersions(provider, manifest); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
