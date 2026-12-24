@@ -260,6 +260,9 @@ enum Category {
   CATEGORY_COMMERCE = 5;
   CATEGORY_CRM = 6;
   CATEGORY_ADVERTISING = 7;
+  CATEGORY_PAYMENTS = 8;
+  CATEGORY_SUPPORT = 9;
+  CATEGORY_FORMS = 10;
 }
 
 // SendEmail transports app-rendered MIME without rewriting its headers or body.
