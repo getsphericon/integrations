@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -18,8 +17,6 @@ import (
 
 const (
 	responseKind = "response"
-	// removals is how many webhooks are removed at once.
-	removals = 8
 	// subscribeTime is how long throttled requests of a subscription are waited for, within the
 	// caller's time for the whole call.
 	subscribeTime = 12 * time.Second
@@ -85,6 +82,24 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			}
 		}
 	}
+	if !req.GetActive() {
+		remove = append(remove, named...)
+	}
+	// Removals come first, so that no later failure keeps a form the Member dropped sending.
+	var refused v1.CheckIssue
+	for _, id := range remove {
+		if time.Until(until) <= 0 {
+			refused = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+			break
+		}
+		status, issue, err := a.patient(ctx, until, acc, http.MethodDelete, hook(id), nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound {
+			refused = issue
+		}
+	}
 	if req.GetActive() {
 		// Only the list of forms says where each keeps its responses.
 		forms, issue, err := a.forms(ctx, acc, until)
@@ -103,40 +118,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 				return &v1.TopicSubscriptionResponse{Issue: issue}, err
 			}
 		}
-	} else {
-		remove = append(remove, named...)
-	}
-	var (
-		wait    sync.WaitGroup
-		mutex   sync.Mutex
-		refused v1.CheckIssue
-		failed  error
-		slots   = make(chan struct{}, removals)
-	)
-	for _, id := range remove {
-		slots <- struct{}{}
-		if time.Until(until) <= 0 {
-			mutex.Lock()
-			refused = v1.CheckIssue_CHECK_ISSUE_THROTTLED
-			mutex.Unlock()
-			break
-		}
-		wait.Go(func() {
-			defer func() { <-slots }()
-			status, issue, err := a.patient(ctx, until, acc, http.MethodDelete, hook(id), nil, nil)
-			mutex.Lock()
-			defer mutex.Unlock()
-			switch {
-			case err != nil:
-				failed = err
-			case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound:
-				refused = issue
-			}
-		})
-	}
-	wait.Wait()
-	if failed != nil {
-		return nil, failed
 	}
 	return answer(refused)
 }

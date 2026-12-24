@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -753,6 +755,57 @@ func TestAThrottledSubscriptionIsTriedAgain(t *testing.T) {
 		}
 		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE bbb", "DELETE ccc", "PUT aaa", "PUT aaa"}) {
 			t.Fatalf("changes = %v", got)
+		}
+	})
+}
+
+func TestADroppedFormIsRemovedThoughANamedOneCannotBeRegistered(t *testing.T) {
+	each(t, func() *service {
+		s := open(map[string]string{"GET /forms": twoPages})
+		s.status["PUT /forms/aaa/webhooks/"+tag] = []int{http.StatusForbidden}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		reply := subscribe(t, executor, true, "aaa", "bbb")
+		if got := changes(s); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || !slices.Equal(got, []string{"DELETE bbb", "PUT aaa"}) {
+			t.Fatalf("reply = %v after %v", reply, got)
+		}
+	})
+}
+
+// The largest change the topic takes, every form replaced, fits in one call at Typeform's two
+// requests a second. The clock is the test's own.
+func TestTheLargestChangeFitsOneCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var named, dropped, listed []string
+		s := open(map[string]string{})
+		for i := range 10 {
+			id := "new" + strconv.Itoa(i)
+			named, dropped = append(named, id), append(dropped, "old"+strconv.Itoa(i))
+			listed = append(listed, `{"id":"`+id+`"}`)
+		}
+		for _, id := range named {
+			s.answers["PUT /forms/"+id+"/webhooks/"+tag] = `{}`
+		}
+		s.answers["GET /forms"] = `{"page_count":1,"items":[` + strings.Join(listed, ",") + `]}`
+		var last time.Time
+		var mutex sync.Mutex
+		taken := 0
+		limited := roundTrip(func(req *http.Request) (*http.Response, error) {
+			mutex.Lock()
+			defer mutex.Unlock()
+			if !last.IsZero() && time.Since(last) < 500*time.Millisecond {
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{}`)), Request: req}, nil
+			}
+			last, taken = time.Now(), taken+1
+			return s.RoundTrip(req)
+		})
+		registry := integrations.NewRegistry()
+		if err := registry.Register(typeform.New(&http.Client{Transport: limited})); err != nil {
+			t.Fatal(err)
+		}
+		reply := subscribe(t, registry, true, strings.Join(named, ","), strings.Join(dropped, ","))
+		if reply.GetIssue() != 0 || taken != 21 {
+			t.Fatalf("reply = %v after %d requests", reply, taken)
 		}
 	})
 }
