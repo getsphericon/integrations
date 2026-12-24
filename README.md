@@ -154,9 +154,11 @@ does not sign its callback answers `UNSUPPORTED`.
 `request_headers` of the manifest names every header the adapter reads of any callback of the
 Provider, email events included; a plain SMTP relay declares those of all its inbound adapters. Pass
 these and `Content-Type`, unmodified, and no other. The registry drops any other header before the
-adapter sees it, so an adapter's tests fail on a header it forgot to declare. Registration refuses a
-malformed or repeated name, `Cookie`, `Proxy-Authorization`, `Forwarded`, `X-Forwarded-*` and
-`X-Real-IP`. `Authorization` is allowed: some Providers authenticate their webhooks with it.
+adapter sees it, so an adapter's tests fail on a header it forgot to declare. Registration, and the
+remote client's `ListProviders`, refuse a malformed or repeated name, `Cookie`, `Set-Cookie`,
+`Proxy-Authorization`, `Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-For`, `X-Real-IP`,
+`True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP` and `X-Amzn-Oidc-*`. `Authorization` is allowed:
+some Providers authenticate their webhooks with it.
 
 ### What a callback and a read return
 

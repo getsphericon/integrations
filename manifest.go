@@ -1,12 +1,26 @@
 package integrations
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
+
+// validateManifest checks what a manifest says by itself, whoever it is read from.
+func validateManifest(manifest *v1.ProviderManifest) error {
+	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" ||
+		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
+		return errors.New("invalid provider manifest")
+	}
+	if err := cmp.Or(validateRequestHeaders(manifest.GetRequestHeaders()), validateCategories(manifest.GetCategories())); err != nil {
+		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
+	}
+	return nil
+}
 
 // headerName is an HTTP field name, a token of RFC 9110.
 var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
@@ -26,10 +40,11 @@ func validateRequestHeaders(headers []string) error {
 		}
 		seen[name] = struct{}{}
 		switch name {
-		case "cookie", "proxy-authorization", "forwarded", "x-real-ip":
+		case "cookie", "set-cookie", "proxy-authorization", "forwarded", "x-real-ip", "true-client-ip", "cf-connecting-ip",
+			"x-client-ip", "x-original-forwarded-for":
 			return errors.New("request header " + name + " cannot be passed to an adapter")
 		}
-		if strings.HasPrefix(name, "x-forwarded-") {
+		if strings.HasPrefix(name, "x-forwarded-") || strings.HasPrefix(name, "x-amzn-oidc-") {
 			return errors.New("request header " + name + " cannot be passed to an adapter")
 		}
 	}

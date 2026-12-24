@@ -34,6 +34,11 @@ func (r *remote) ListProviders(ctx context.Context) ([]*integrationv1.ProviderMa
 		if response.GetProtocolVersion() != protocolVersion {
 			return nil, ErrIncompatibleProtocol
 		}
+		for _, manifest := range response.GetProviders() {
+			if err := validateManifest(manifest); err != nil {
+				return nil, err
+			}
+		}
 		return response.GetProviders(), nil
 	default:
 		return nil, safeRPCError(err)
