@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"context"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -36,7 +37,21 @@ func (r *Registry) VerifyCallback(ctx context.Context, req *integrationv1.Verify
 		return unsupportedCallback(), nil
 	}
 	response, err := observeProviderCall(ctx, r, entry, "VerifyCallback", req, provider.VerifyCallback)
+	if err == nil && !validBusinessEvents(response.GetBusinessEvents()) {
+		return nil, errExecutorOperation
+	}
 	return response, safeOperationError(err)
+}
+
+// validBusinessEvents tells whether a delivery holds either operations or references, each reference
+// by itself.
+func validBusinessEvents(delivery *integrationv1.BusinessEvents) bool {
+	references := delivery.GetNotificationReferences()
+	if len(references) == 0 {
+		return true
+	}
+	return len(delivery.GetOperations()) == 0 && delivery.GetDeliveryId() == "" && len(references) <= MaxNotificationReferences &&
+		!slices.ContainsFunc(references, func(ref *integrationv1.NotificationReference) bool { return !ValidNotificationReference(ref) })
 }
 
 func (r *remote) VerifyCallback(ctx context.Context, req *integrationv1.VerifyCallbackRequest) (*integrationv1.VerifyCallbackResponse, error) {
@@ -51,6 +66,9 @@ func (r *remote) VerifyCallback(ctx context.Context, req *integrationv1.VerifyCa
 	response, err := r.client.VerifyCallback(ctx, req)
 	if err != nil {
 		return nil, safeRPCError(err)
+	}
+	if !validBusinessEvents(response.GetBusinessEvents()) {
+		return nil, errExecutorOperation
 	}
 	return response, nil
 }

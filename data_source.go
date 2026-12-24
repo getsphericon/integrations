@@ -39,6 +39,12 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		if err := validateConsentForms(reception.GetConsentForms()); err != nil {
 			return err
 		}
+		if reception.GetAccountConsentForms() {
+			if _, ok := provider.(ConsentFormLister); !ok || !usesDataSourceAccount(manifest) || len(reception.GetConsentForms()) != 0 ||
+				reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {
+				return errors.New("consent forms of an account require a direct account source that lists them")
+			}
+		}
 		if reception.GetNotificationReferences() {
 			if _, ok := provider.(NotificationResolver); !ok || !usesDataSourceAccount(manifest) ||
 				reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {

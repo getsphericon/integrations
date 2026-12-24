@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"context"
+	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
@@ -69,10 +70,14 @@ func (s *server) ResolveNotification(ctx context.Context, req *v1.ResolveNotific
 	return result, nil
 }
 
+// MaxNotificationReferences bounds the occurrences one delivery can name.
+const MaxNotificationReferences = 1000
+
 // ValidNotificationReference checks the bounded reference before storing or resolving it.
 func ValidNotificationReference(ref *v1.NotificationReference) bool {
 	return ref.GetKind() != "" && len(ref.GetKind()) <= 128 &&
-		ref.GetId() != "" && len(ref.GetId()) <= 512
+		ref.GetId() != "" && len(ref.GetId()) <= 512 &&
+		strings.TrimSpace(ref.GetDeliveryId()) != "" && len(ref.GetDeliveryId()) <= 512
 }
 
 func validNotificationRequest(req *v1.ResolveNotificationRequest) bool {

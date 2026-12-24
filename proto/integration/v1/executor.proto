@@ -11,6 +11,7 @@ import "google/protobuf/timestamp.proto";
 // The service name gates every operation, including calls on a reconnected transport.
 service ExecutorV4Service {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
+  rpc ListConsentForms(ListConsentFormsRequest) returns (ListConsentFormsResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse);
   rpc MigrateSettings(MigrateSettingsRequest) returns (MigrateSettingsResponse);
@@ -114,6 +115,26 @@ message EventReception {
   bool notification_references = 4;
   // Native forms whose providers report each person's own answer.
   repeated ConsentForm consent_forms = 5;
+  // The forms belong to the account: ListConsentForms reads them, and consent_forms is empty.
+  bool account_consent_forms = 6;
+}
+
+// ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
+message ListConsentFormsRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+}
+
+message ListConsentFormsResponse {
+  // A form without a question that can show a choice is left out.
+  repeated ConsentForm forms = 1;
+  // A failed read leaves forms empty.
+  CheckIssue issue = 2;
+  // The account has more forms than were read.
+  bool incomplete = 3;
 }
 
 message ConsentForm {
@@ -238,6 +259,7 @@ enum Category {
   CATEGORY_CHAT = 4;
   CATEGORY_COMMERCE = 5;
   CATEGORY_CRM = 6;
+  CATEGORY_ADVERTISING = 7;
 }
 
 // SendEmail transports app-rendered MIME without rewriting its headers or body.
@@ -509,6 +531,7 @@ message VerifyCallbackRequest {
   string provider_id = 1;
   // Only the credentials needed to verify the callback.
   map<string, string> credentials = 2;
+  // The receiving address with the query of the request, which can carry a verification challenge.
   string url = 3;
   string method = 4;
   repeated CallbackHeader headers = 5;
@@ -575,14 +598,17 @@ message BusinessEvents {
   // Stable across retries of this delivery. Use only authenticated identifiers,
   // except for typed Order facts whose content additionally participates in deduplication.
   string delivery_id = 2;
-  // Mutually exclusive with operations. Resolve only after durable acceptance.
-  NotificationReference notification_reference = 3;
+  // Mutually exclusive with operations and delivery_id: one delivery can name several occurrences,
+  // each resolved by itself after durable acceptance.
+  repeated NotificationReference notification_references = 3;
 }
 
 message NotificationReference {
   // Adapter-specific type and identifier. Both are verified with the callback.
   string kind = 1;
   string id = 2;
+  // Stable across retries of the occurrence, whichever delivery carries it.
+  string delivery_id = 3;
 }
 
 message ResolveNotificationRequest {
@@ -1128,6 +1154,8 @@ message EventSourceTrack {
 message ConsentSubmission {
   string form_id = 1;
   repeated ConsentAnswer answers = 2;
+  // The form's name at the time of the read. Set for a form of the account.
+  string form_name = 3;
 }
 
 message ConsentAnswer {

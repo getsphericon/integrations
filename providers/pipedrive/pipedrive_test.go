@@ -180,7 +180,7 @@ func TestARefusalOfTheEdgeIsThrottling(t *testing.T) {
 		if issue := read(t, executor, "", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
 			t.Errorf("issue = %v", issue)
 		}
-		reference := deliver(t, executor, password, deal("create", "open", "7", "null", 1)).GetBusinessEvents().GetNotificationReference()
+		reference := deliver(t, executor, password, deal("create", "open", "7", "null", 1)).GetBusinessEvents().GetNotificationReferences()[0]
 		if reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
 		}); err == nil {
@@ -250,6 +250,14 @@ func deliver(t *testing.T, executor integrations.Executor, secret, body string) 
 	return reply
 }
 
+// named is the one deal change a reply names, nil when it names none.
+func named(reply *v1.VerifyCallbackResponse) *v1.NotificationReference {
+	for _, reference := range reply.GetBusinessEvents().GetNotificationReferences() {
+		return reference
+	}
+	return nil
+}
+
 func deal(action, status, person, previous string, attempt int) string {
 	return fmt.Sprintf(`{"meta":{"action":%q,"entity":"deal","attempt":%d},"previous":%s,
 		"data":{"id":12,"person_id":%s,"stage_id":5,"pipeline_id":2,"value":300,"currency":"EUR","status":%q,"title":"Secret plan","update_time":"2026-12-01T10:00:00Z"}}`,
@@ -277,7 +285,7 @@ func TestWhichChangesOfADealAreReported(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *company { return &company{} }, func(t *testing.T, executor integrations.Executor, _ *company) {
 				reply := deliver(t, executor, test.secret, test.body)
-				reference := reply.GetBusinessEvents().GetNotificationReference()
+				reference := named(reply)
 				if reply.GetOutcome() != test.outcome || reference.GetKind() != test.kind || strings.Contains(reference.GetId(), "Secret plan") {
 					t.Fatalf("reply = %v", reply)
 				}
@@ -285,7 +293,7 @@ func TestWhichChangesOfADealAreReported(t *testing.T) {
 					return
 				}
 				retry := deliver(t, executor, test.secret, strings.Replace(test.body, `"attempt":1`, `"attempt":2`, 1))
-				if id := reply.GetBusinessEvents().GetDeliveryId(); id == "" || id != retry.GetBusinessEvents().GetDeliveryId() {
+				if id := reference.GetDeliveryId(); id == "" || id != named(retry).GetDeliveryId() {
 					t.Errorf("a retry of %q is another delivery", id)
 				}
 			})
@@ -297,8 +305,8 @@ func TestTwoMovesOfADealAreTwoDeliveries(t *testing.T) {
 	each(t, func() *company { return &company{} }, func(t *testing.T, executor integrations.Executor, _ *company) {
 		first := deal("change", "open", "7", `{"stage_id":4}`, 1)
 		second := strings.Replace(first, "10:00:00Z", "10:00:05Z", 1)
-		if a, b := deliver(t, executor, password, first), deliver(t, executor, password, second); a.GetBusinessEvents().GetDeliveryId() == b.GetBusinessEvents().GetDeliveryId() {
-			t.Errorf("both moves are %q", a.GetBusinessEvents().GetDeliveryId())
+		if a, b := deliver(t, executor, password, first), deliver(t, executor, password, second); named(a).GetDeliveryId() == named(b).GetDeliveryId() {
+			t.Errorf("both moves are %q", named(a).GetDeliveryId())
 		}
 	})
 }
@@ -352,7 +360,7 @@ func TestADealEventIsAboutItsPerson(t *testing.T) {
 					person: test.person, "GET /api/v2/stages/5": `{"data":{"name":"Contract"}}`, "GET /api/v2/pipelines/2": `{"data":{"name":"Sales"}}`,
 				}}
 			}, func(t *testing.T, executor integrations.Executor, _ *company) {
-				reference := deliver(t, executor, password, deal("change", "won", "7", `{"status":"open"}`, 1)).GetBusinessEvents().GetNotificationReference()
+				reference := deliver(t, executor, password, deal("change", "won", "7", `{"status":"open"}`, 1)).GetBusinessEvents().GetNotificationReferences()[0]
 				reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 					ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
 				})

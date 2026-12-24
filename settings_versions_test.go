@@ -25,7 +25,7 @@ func (versionReader) Manifest() *v1.ProviderManifest {
 		Oauth:             &v1.OAuthSetup{},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
-				Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT, NotificationReferences: true,
+				Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT, NotificationReferences: true, AccountConsentForms: true,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: "orders", DisplayName: "Orders"}},
 			ImportStreams: []*v1.ImportStream{{
@@ -74,6 +74,11 @@ func (p versionReader) AcknowledgeTelegram(context.Context, *v1.AcknowledgeTeleg
 func (p versionReader) ListOptions(context.Context, *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
 	p.record("options")
 	return &v1.ListOptionsResponse{}, nil
+}
+
+func (p versionReader) ListConsentForms(context.Context, *v1.ListConsentFormsRequest) (*v1.ListConsentFormsResponse, error) {
+	p.record("consent forms")
+	return &v1.ListConsentFormsResponse{}, nil
 }
 
 func (p versionReader) OAuth(context.Context, *v1.OAuthRequest) (*v1.OAuthResponse, error) {
@@ -170,6 +175,10 @@ func settingsOperations(ctx context.Context, executor integrations.Executor, ver
 			_, err := executor.(integrations.OptionLister).ListOptions(ctx, &v1.ListOptionsRequest{ProviderId: id, SettingsVersion: version, Source: "senders"})
 			return err
 		}),
+		"consent forms": call(func() error {
+			_, err := executor.(integrations.ConsentFormLister).ListConsentForms(ctx, &v1.ListConsentFormsRequest{ProviderId: id, SettingsVersion: version, AccountId: "store"})
+			return err
+		}),
 		"oauth": call(func() error {
 			_, err := executor.(integrations.OAuthExecutor).OAuth(ctx, &v1.OAuthRequest{
 				ProviderId: id, SettingsVersion: version, Account: "store", Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{}},
@@ -190,7 +199,7 @@ func settingsOperations(ctx context.Context, executor integrations.Executor, ver
 		}),
 		"resolve": call(func() error {
 			_, err := executor.(integrations.NotificationResolver).ResolveNotification(ctx, &v1.ResolveNotificationRequest{
-				ProviderId: id, SettingsVersion: version, AccountId: "store", Reference: &v1.NotificationReference{Kind: "order", Id: "1"},
+				ProviderId: id, SettingsVersion: version, AccountId: "store", Reference: &v1.NotificationReference{Kind: "order", Id: "1", DeliveryId: "1"},
 			})
 			return err
 		}),
