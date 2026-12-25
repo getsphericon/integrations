@@ -221,7 +221,7 @@ func TestContactsAndTheirConsent(t *testing.T) {
 	each(t, plain(), func(t *testing.T, executor integrations.Executor, _ *api) {
 		got := read(t, executor, "contacts", "", nil)
 		operations := got.GetOperations()
-		if !got.GetComplete() || len(operations) != 3 {
+		if !got.GetComplete() || len(operations) != 4 {
 			t.Fatalf("page = %v", got)
 		}
 		joined, left, never := operations[0].GetCustomer(), operations[1].GetCustomer(), operations[2].GetCustomer()
@@ -236,6 +236,10 @@ func TestContactsAndTheirConsent(t *testing.T) {
 		}
 		if never.GetEmailSubscription() != nil {
 			t.Errorf("never = %v", never)
+		}
+		gone := operations[3].GetCustomer().GetEmailSubscription()
+		if gone.GetState() != v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED || gone.GetRecordedAt() != nil {
+			t.Errorf("gone = %v", gone)
 		}
 	})
 }
@@ -328,6 +332,14 @@ func TestRefunds(t *testing.T) {
 			t.Errorf("query = %s", got)
 		}
 	})
+	for _, state := range []string{"REFUND_PENDING", "REFUND_FAILED"} {
+		unsettled := strings.Replace(someRefunded, `"paymentState": "PAID"`, `"paymentState": "`+state+`"`, 1)
+		each(t, site(unsettled, sampleTransactions), func(t *testing.T, executor integrations.Executor, s *api) {
+			if order := orderOf(t, read(t, executor, "orders", "", past)); len(order.GetRefunds()) != 0 || len(s.calls) != 2 {
+				t.Errorf("%s: %v after %v", state, order, s.calls)
+			}
+		})
+	}
 	other := strings.Replace(sampleTransactions, `"585d498fdee9f31a60284a37"`, `"other"`, 1)
 	each(t, site(someRefunded, other), func(t *testing.T, executor integrations.Executor, _ *api) {
 		if _, err := page(t, executor, "orders", "", past); err == nil || strings.Contains(err.Error(), "jane@") {
@@ -346,6 +358,7 @@ func TestWhichOrdersAreReported(t *testing.T) {
 		"partly paid":             {orderWith(paidState, `"paymentState": "PARTIALLY_PAID"`), true, false},
 		"refunded":                {orderWith(paidState, `"paymentState": "REFUNDED"`), true, false},
 		"refund failed":           {orderWith(paidState, `"paymentState": "REFUND_FAILED"`), true, false},
+		"refund pending":          {orderWith(paidState, `"paymentState": "REFUND_PENDING"`), true, false},
 		"cancelled after payment": {orderWith(`"PENDING"`, `"CANCELED"`), true, true},
 		"not charged":             {orderWith(paidState, `"paymentState": "NOT_CHARGED"`), false, false},
 		"authorized":              {orderWith(paidState, `"paymentState": "AUTHORIZED"`), false, false},

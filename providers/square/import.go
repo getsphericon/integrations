@@ -15,8 +15,9 @@ import (
 
 const (
 	customerPageSize = 100
-	// An order takes reads of its payments and its buyer, so a page is small.
-	orderPageSize = 20
+	// An order takes a read of each payment and refund, which have no batch, so a page is small to
+	// stay within the time it may take.
+	orderPageSize = 10
 	// The most locations one search of orders takes.
 	searchLocations = 10
 )
@@ -219,8 +220,9 @@ func (a *Adapter) readOrders(ctx context.Context, s seller, req *v1.ReadImportPa
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	out := &v1.ReadImportPageResponse{}
-	buyers := map[string]string{}
+	page := a.reading(s)
+	var rows []orderRecord
+	var sources []string
 	seen := map[string]bool{}
 	for _, row := range reply.Orders {
 		if row.ID == "" {
@@ -230,40 +232,38 @@ func (a *Adapter) readOrders(ctx context.Context, s seller, req *v1.ReadImportPa
 		if created, err := time.Parse(time.RFC3339Nano, row.CreatedAt); err == nil && !changes && !created.Before(before) {
 			continue
 		}
-		found, issue, err := a.report(ctx, s, row, buyers)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return &v1.ReadImportPageResponse{Issue: issue}, err
-		}
-		out.Operations = appendOperation(out.Operations, row.ID, found)
+		rows = append(rows, row)
 	}
 	if changes {
 		for _, row := range reply.Orders {
 			for _, id := range row.sources() {
-				if seen[id] {
-					continue
+				if !seen[id] {
+					seen[id] = true
+					sources = append(sources, id)
 				}
-				seen[id] = true
-				source, gone, issue, err := a.order(ctx, s, id)
-				if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-					return &v1.ReadImportPageResponse{Issue: issue}, err
-				}
-				if gone {
-					continue
-				}
-				found, issue, err := a.report(ctx, s, source, buyers)
-				if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-					return &v1.ReadImportPageResponse{Issue: issue}, err
-				}
-				out.Operations = appendOperation(out.Operations, id, found)
 			}
 		}
 	}
+	sold, issue, err := page.orders(ctx, sources)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ReadImportPageResponse{Issue: issue}, err
+	}
+	rows = append(rows, sold...)
+	found, issue, err := page.report(ctx, rows)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ReadImportPageResponse{Issue: issue}, err
+	}
+	out := &v1.ReadImportPageResponse{}
+	for i, row := range rows {
+		out.Operations = appendOperation(out.Operations, row.ID, found[i])
+	}
 	next := orderPosition{Locations: chunk, Cursor: reply.Cursor}
-	if reply.Cursor == "" {
+	switch reply.Cursor {
+	case "":
 		out.Complete = len(all) == 0 || chunk[len(chunk)-1] >= all[len(all)-1]
 		// Only the last location tells where the next chunk starts.
 		next.Locations = chunk[len(chunk)-1:]
-	} else if reply.Cursor == at.Cursor {
+	case at.Cursor:
 		return nil, errResponse
 	}
 	if !out.Complete {

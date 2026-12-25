@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -94,14 +97,15 @@ func (s *api) RoundTrip(req *http.Request) (*http.Response, error) {
 // shop is a seller with one location, one paid order and its buyer.
 func shop(order string, extra map[string]reply) *api {
 	routes := map[string]reply{
-		"GET /v2/merchants/me":                         {body: `{"merchant":{"id":"` + merchantID + `","country":"US"}}`},
-		"GET /v2/locations":                            {body: `{"locations":[{"id":"057P5VYJ4A5X1"}]}`},
-		"POST /v2/orders/search":                       {body: `{"orders":[` + order + `]}`},
-		"GET /v2/orders/" + orderID:                    {body: `{"order":` + order + `}`},
-		"GET /v2/payments/PAY1":                        {body: `{"payment":` + samplePayment + `}`},
-		"GET /v2/customers/JDKYHBWT1D4F8MFH63DBMEN8Y4": {body: `{"customer":` + sampleCustomer + `}`},
-		"GET /v2/customers":                            {body: `{"customers":[` + sampleCustomer + `]}`},
-		"POST /v2/customers/search":                    {body: `{"customers":[` + sampleCustomer + `]}`},
+		"GET /v2/merchants/me":             {body: `{"merchant":{"id":"` + merchantID + `","country":"US"}}`},
+		"GET /v2/locations":                {body: `{"locations":[{"id":"057P5VYJ4A5X1"}]}`},
+		"POST /v2/orders/search":           {body: `{"orders":[` + order + `]}`},
+		"GET /v2/orders/" + orderID:        {body: `{"order":` + order + `}`},
+		"GET /v2/payments/PAY1":            {body: `{"payment":` + samplePayment + `}`},
+		"POST /v2/customers/bulk-retrieve": {body: `{"responses":{"JDKYHBWT1D4F8MFH63DBMEN8Y4":{"customer":` + sampleCustomer + `}}}`},
+		"POST /v2/orders/batch-retrieve":   {body: `{"orders":[` + sampleOrder + `]}`},
+		"GET /v2/customers":                {body: `{"customers":[` + sampleCustomer + `]}`},
+		"POST /v2/customers/search":        {body: `{"customers":[` + sampleCustomer + `]}`},
 	}
 	for call, r := range extra {
 		routes[call] = r
@@ -361,15 +365,28 @@ func TestWhichOrdersAreReported(t *testing.T) {
 			map[string]reply{"GET /v2/payments/PAY1": paymentWith(`"source_type"`, `"buyer_email_address": "buyer@example.com", "source_type"`)},
 			"buyer@example.com", "",
 		},
-		"who collects the pickup": {
-			orderWith(noCustomer, `"fulfillments":[{"type":"PICKUP","pickup_details":{"recipient":{"email_address":"pickup@example.com"}}}],`),
-			nil, "pickup@example.com", "",
+		"another who collects the pickup": {
+			orderWith(noCustomer, `"fulfillments":[{"type":"PICKUP","pickup_details":{"recipient":{"customer_id":"OTHER","email_address":"pickup@example.com"}}}],`),
+			nil, "", "",
+		},
+		"the customer collects the pickup": {
+			orderWith(`"state"`, `"fulfillments":[{"type":"PICKUP","pickup_details":{"recipient":{"customer_id":"JDKYHBWT1D4F8MFH63DBMEN8Y4","email_address":"pickup@example.com"}}}],"state"`),
+			map[string]reply{"POST /v2/customers/bulk-retrieve": {body: `{"responses":{"JDKYHBWT1D4F8MFH63DBMEN8Y4":{"customer":{}}}}`}},
+			"pickup@example.com", "",
+		},
+		"the payment's customer, the order's having no address": {
+			orderWith(`"customer_id": "JDKYHBWT1D4F8MFH63DBMEN8Y4"`, `"customer_id": "BARE"`),
+			map[string]reply{
+				"GET /v2/payments/PAY1":            paymentWith(`"source_type"`, `"customer_id": "JDKYHBWT1D4F8MFH63DBMEN8Y4", "source_type"`),
+				"POST /v2/customers/bulk-retrieve": {body: `{"responses":{"BARE":{"customer":{}},"JDKYHBWT1D4F8MFH63DBMEN8Y4":{"customer":` + sampleCustomer + `}}}`},
+			},
+			"jane@example.com", "",
 		},
 		"recipient of a shipment": {
 			orderWith(noCustomer, `"fulfillments":[{"type":"SHIPMENT","shipment_details":{"recipient":{"email_address":"gift@example.com"}}}],`),
 			nil, "", "",
 		},
-		"customer deleted": {sampleOrder, map[string]reply{"GET /v2/customers/JDKYHBWT1D4F8MFH63DBMEN8Y4": {status: 404}}, "", ""},
+		"customer deleted": {sampleOrder, map[string]reply{"POST /v2/customers/bulk-retrieve": {body: `{"responses":{"JDKYHBWT1D4F8MFH63DBMEN8Y4":{"errors":[{"code":"NOT_FOUND"}]}}}`}}, "", ""},
 		"cancelled after payment": {
 			orderWith(`"state": "COMPLETED"`, `"state": "CANCELED"`), nil, "jane@example.com", "2026-03-03T20:25:05Z",
 		},
@@ -417,13 +434,14 @@ const returnOrder = `{"id":"RET1","location_id":"057P5VYJ4A5X1","state":"COMPLET
 
 func TestARefundLaterOn(t *testing.T) {
 	each(t, func() *api { return shop(returnOrder, refunded) }, func(t *testing.T, executor integrations.Executor, s *api) {
-		s.routes["GET /v2/orders/"+orderID] = reply{body: `{"order":` + sampleOrder + `}`}
+		s.routes["POST /v2/orders/batch-retrieve"] = reply{body: `{"orders":[` + sampleOrder + `]}`}
 		assertRefunded(t, orderOf(t, read(t, executor, "orders", "", changes)))
 		// A backfill reads the order itself.
 		if page := read(t, executor, "orders", "", past); len(page.GetOperations()) != 0 {
 			t.Errorf("page = %v", page)
 		}
 		s.routes["GET /v2/orders/RET1"] = reply{body: `{"order":` + returnOrder + `}`}
+		s.routes["GET /v2/orders/"+orderID] = reply{body: `{"order":` + sampleOrder + `}`}
 		items := resolve(t, executor, "order", "RET1").GetOperations().GetItems()
 		if len(items) != 1 {
 			t.Fatalf("items = %v", items)
@@ -703,4 +721,86 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
+}
+
+// An exchange returns the 18.00 order and sells a 25.00 item, for which 7.00 are paid or not.
+func exchange(net string) *api {
+	order := `{"id":"EX1","customer_id":"JDKYHBWT1D4F8MFH63DBMEN8Y4","state":"COMPLETED","created_at":"2026-03-05T10:00:00Z",
+		"updated_at":"2026-03-05T10:00:00Z","total_money":{"amount":2500,"currency":"USD"},
+		"net_amounts":{"total_money":{"amount":` + net + `,"currency":"USD"}},
+		"line_items":[{"name":"Grinder","item_type":"ITEM","quantity":"1","catalog_object_id":"V","base_price_money":{"amount":2500,"currency":"USD"}}],
+		"tenders":[{"id":"PAY2","type":"CARD","payment_id":"PAY2","created_at":"2026-03-05T10:00:00Z"}],
+		"returns":[{"source_order_id":"` + orderID + `"}]}`
+	return shop(order, map[string]reply{
+		"GET /v2/payments/PAY2": {body: `{"payment":{"id":"PAY2","status":"COMPLETED","order_id":"EX1","created_at":"2026-03-05T10:00:00Z"}}`},
+	})
+}
+
+func TestAnExchange(t *testing.T) {
+	each(t, func() *api { return exchange("700") }, func(t *testing.T, executor integrations.Executor, _ *api) {
+		operations := read(t, executor, "orders", "", changes).GetOperations()
+		if len(operations) != 2 {
+			t.Fatalf("operations = %v", operations)
+		}
+		sold, source := operations[0].GetEvent().GetOrder(), operations[1].GetEvent().GetOrder()
+		if sold.GetExternalId() != "EX1" || sold.GetTotal() != "7.00" || len(sold.GetLines()) != 0 || source.GetTotal() != "18.00" {
+			t.Errorf("operations = %v", operations)
+		}
+	})
+	for _, net := range []string{"0", "-600"} {
+		each(t, func() *api { return exchange(net) }, func(t *testing.T, executor integrations.Executor, s *api) {
+			if order := orderOf(t, read(t, executor, "orders", "", changes)); order.GetExternalId() != orderID {
+				t.Errorf("net %s: %v", net, order)
+			}
+			if slices.Contains(s.calls, "GET /v2/payments/PAY2") {
+				t.Errorf("calls = %v", s.calls)
+			}
+		})
+	}
+}
+
+func TestAPageReadsEachRecordOnce(t *testing.T) {
+	var returns, sold []string
+	for i := range 10 {
+		n := strconv.Itoa(i)
+		returns = append(returns, `{"id":"R`+n+`","returns":[{"source_order_id":"S`+n+`"}]}`)
+		sold = append(sold, strings.ReplaceAll(sampleOrder, orderID, "S"+n))
+	}
+	many := map[string]reply{"POST /v2/orders/batch-retrieve": {body: `{"orders":[` + strings.Join(sold, ",") + `]}`}}
+	each(t, func() *api { return shop(strings.Join(returns, ","), many) }, func(t *testing.T, executor integrations.Executor, s *api) {
+		page := read(t, executor, "orders", "", changes)
+		if len(page.GetOperations()) != 10 {
+			t.Fatalf("page = %v", page)
+		}
+		// The account, the locations, the search, the orders, one payment and the buyers.
+		if len(s.calls) != 6 {
+			t.Errorf("calls = %v", s.calls)
+		}
+		if !strings.Contains(s.bodies[2], `"limit":10`) {
+			t.Errorf("search = %s", s.bodies[2])
+		}
+	})
+}
+
+func TestABuyerSquareHasNotAddedYet(t *testing.T) {
+	anonymous := strings.Replace(sampleOrder, `"customer_id": "JDKYHBWT1D4F8MFH63DBMEN8Y4",`, "", 1)
+	for name, test := range map[string]struct {
+		age   time.Duration
+		issue v1.CheckIssue
+	}{
+		"just paid":    {time.Minute, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"paid earlier": {time.Hour, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			payment := `{"payment":{"id":"PAY1","status":"COMPLETED","order_id":"` + orderID + `","created_at":"` +
+				time.Now().Add(-test.age).UTC().Format(time.RFC3339) + `"}}`
+			routes := map[string]reply{"GET /v2/payments/PAY1": {body: payment}}
+			each(t, func() *api { return shop(anonymous, routes) }, func(t *testing.T, executor integrations.Executor, _ *api) {
+				got := resolve(t, executor, "payment", "PAY1")
+				if got.GetIssue() != test.issue || (test.issue == 0 && got.GetOperations().GetItems()[0].GetIgnore().GetReason() == "") {
+					t.Errorf("resolve = %v", got)
+				}
+			})
+		})
+	}
 }

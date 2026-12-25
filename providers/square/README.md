@@ -12,18 +12,24 @@ The `customers` stream reads the customer directory, and on a period the profile
 customer who unsubscribed from the seller's marketing emails is `UNSUBSCRIBED`; Square records no
 opt-in of the person's own, so nobody is `SUBSCRIBED`.
 
-The `orders` stream reads the orders of every location, ten locations at a time and twenty orders to a
-page, as each takes reads of its payments and buyer. An order counts once a payment of it is
+The `orders` stream reads the orders of every location, ten locations at a time and ten orders to a
+page, as each takes reads of its payments and refunds; returned orders and buyers are read in batches. An order counts once a payment of it is
 `COMPLETED`, by card, cash or a payment the seller took elsewhere and recorded; a draft, an approved,
 failed or voided payment does not count, and a partly paid order counts. The buyer is the email address
-of the order's customer profile, else the one given with the payment, else the one of who collects a
-pickup. An order with none, such as an anonymous sale at the counter or one of a person known by phone
-alone, is left out. The recipient of a shipment or a delivery is not taken for the buyer. The order's
-time is that of the first completed payment, its total is Square's `total_money`, tips included, and its
-refunds are the completed ones of its payments, each with its own time. A refund makes a return order of
-its own, so a period of changes also reports the order each return in it was made of. A cancelled order
-that was paid carries `cancelled_at`. Line items carry no product id, and the name of a custom amount,
-typed at the sale, is left out. A page cursor lives five minutes; a page asked for later is read again
+of the order's customer profile, else of the payment's, else the one given with the payment, else that
+of a pickup by one of those customers; another who collects and the recipient of a shipment or a
+delivery are not taken for the buyer. An order with none, such as an anonymous sale at the counter or
+one of a person known by phone alone, is left out. Square adds the customer to a payment on its own
+time, so `ResolveNotification` answers `TEMPORARILY_UNAVAILABLE` for an order that names nobody while
+its payment is under five minutes old and has no customer.
+
+The order's time is that of the first completed payment, its total is Square's `total_money`, tips
+included, and its refunds are the completed ones of its payments, each with its own time. An exchange
+is an order that returns goods and sells others: its total is `net_amounts.total_money` and it has no
+lines, and one that nets nothing or less is left out. A refund makes a return order of its own, so a
+period of changes also reports the order each return in it was made of. A cancelled order that was paid
+carries `cancelled_at`. Line items carry no product id, and the name of a custom amount, typed at the
+sale, is left out. A page cursor lives five minutes; a page asked for later is read again
 from the start of its locations.
 
 The `orders` topic keeps a webhook subscription of the application for `order.created`, `order.updated`,

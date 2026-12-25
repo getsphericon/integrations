@@ -71,7 +71,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Check the site's plan", Body: "Squarespace gives API keys on some site plans only. Its developer documentation says an API key for a custom application needs the Commerce Advanced plan, while its Help Center also lists the Orders and Transactions APIs for the Core, Plus and Advanced plans."},
 			{Title: "Generate an API key", Body: "In the site, open Settings, Advanced, Developer API Keys and generate a key with the Orders, Transactions and Contacts permissions, each Read Only. Copy it at once, it is shown once."},
-			{Title: "Choose what to import", Body: "Import the contacts with their marketing consent, and past orders. New orders are read again periodically: Squarespace sends no live events to an API key."},
+			{Title: "Choose what to import", Body: "Import the contacts with their marketing consent, and past orders. Squarespace also marks as accepting marketing the people the site owner added or imported that way, and does not tell them apart, so they are imported as subscribed. New orders are read again periodically: Squarespace sends no live events to an API key."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"A key of the site with read-only access to Orders, Transactions and Contacts.","minLength":1,"maxLength":255,"writeOnly":true}}}`,
 	}
@@ -96,20 +96,20 @@ func (a *Adapter) call(ctx context.Context, key, path string, query url.Values, 
 		return unavailable, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status == http.StatusOK:
+	switch resp.StatusCode {
+	case http.StatusOK:
 		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
 			return unavailable, ctx.Err()
 		}
 		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
-	case status == http.StatusUnauthorized:
+	case http.StatusUnauthorized:
 		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
-	case status == http.StatusForbidden:
+	case http.StatusForbidden:
 		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
-	case status == http.StatusTooManyRequests:
+	case http.StatusTooManyRequests:
 		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
-	case status == http.StatusBadRequest || status == http.StatusNotFound:
+	case http.StatusBadRequest, http.StatusNotFound:
 		// The same request would be refused again.
 		return v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil
 	default:
