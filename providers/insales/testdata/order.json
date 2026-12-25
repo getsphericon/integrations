@@ -1,0 +1,17 @@
+{
+  "id": 71,
+  "number": 1001,
+  "created_at": "2026-03-01T09:00:00.000+03:00",
+  "updated_at": "2026-03-02T12:00:00.000+03:00",
+  "paid_at": "2026-03-01T10:00:00.000+03:00",
+  "financial_status": "paid",
+  "fulfillment_status": "new",
+  "currency_code": "RUR",
+  "total_price": 310.0,
+  "paid_amount": 310.0,
+  "client": {"id": 5, "email": "laura@example.com"},
+  "order_lines": [
+    {"id": 1, "product_id": 11, "variant_id": 12, "sku": "423", "title": "Shirt (Red)", "quantity": 2, "sale_price": 100.0, "full_sale_price": 55.72},
+    {"id": 2, "product_id": null, "variant_id": null, "sku": null, "title": "Gift wrap", "quantity": 0, "sale_price": 10.0}
+  ]
+}

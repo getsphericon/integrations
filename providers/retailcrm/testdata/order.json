@@ -1,0 +1,16 @@
+{
+  "id": 71,
+  "createdAt": "2026-03-01 09:00:00",
+  "statusUpdatedAt": "2026-03-02 12:00:00",
+  "fullPaidAt": "2026-03-01 10:00:00",
+  "status": "complete",
+  "site": "main",
+  "currency": "RUB",
+  "totalSumm": 310.5,
+  "email": "laura@example.com",
+  "payments": {"5": {"id": 5, "status": "paid", "paidAt": "2026-03-01 10:00:00", "amount": 310.5}},
+  "items": [
+    {"id": 1, "quantity": 2, "initialPrice": 150, "offer": {"id": 12, "displayName": "Shirt (Red)", "name": "Shirt", "article": "423"}},
+    {"id": 2, "quantity": 1, "initialPrice": 10, "isCanceled": true, "offer": {"id": 13, "name": "Wrap"}}
+  ]
+}
