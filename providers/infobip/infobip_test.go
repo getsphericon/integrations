@@ -346,6 +346,13 @@ func TestCheckConnection(t *testing.T) {
 					report.GetAccountBalance().GetAmount() != tc.amount {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}
+				if tc.access == available {
+					features := report.GetFeatures()
+					if len(features) != 2 || features[0].GetCapability() != v1.Capability_CAPABILITY_SMS_SEND ||
+						features[1].GetCapability() != v1.Capability_CAPABILITY_WHATSAPP_SEND {
+						t.Fatalf("features: %v", features)
+					}
+				}
 				// The base URL is what the member typed, so it identifies no account.
 				if report.GetAccountId() != "" {
 					t.Fatalf("account = %q", report.GetAccountId())

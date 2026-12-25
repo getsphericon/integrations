@@ -49,9 +49,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
 	report.Permissions = []*v1.PermissionCheck{permission}
-	report.Features = []*v1.FeatureCheck{{
-		Capability:   v1.Capability_CAPABILITY_SMS_SEND,
-		Availability: v1.CheckState_CHECK_STATE_UNKNOWN,
-	}}
+	report.Features = []*v1.FeatureCheck{
+		{Capability: v1.Capability_CAPABILITY_SMS_SEND, Availability: v1.CheckState_CHECK_STATE_UNKNOWN},
+		{Capability: v1.Capability_CAPABILITY_WHATSAPP_SEND, Availability: v1.CheckState_CHECK_STATE_UNKNOWN},
+	}
 	return report, nil
 }
