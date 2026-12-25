@@ -11,7 +11,16 @@ typed domain could lead anywhere, so none is taken.
 
 ## Imports
 
-The `users` stream reads the users with their email, phone and name.
+The `users` stream reads the users with their email, phone and name. The `orders` stream reads the paid
+orders: a backfill by the date of payment, then the changes by the date the status changed, every six
+hours unless the caller chooses otherwise. Times are read as Moscow time.
+
+A paid order is in the completed or waiting for refund status, with a payment date, a cost above zero and
+an amount paid of no less than the cost. One cancelled or marked false that has a payment date is
+returned as cancelled at the time of its last change. New, partly paid and other unpaid statuses are left
+out. A completed order paid below its cost, an order in a status the adapter does not know, and one whose
+currency is not that of the cost's column are `skipped` as unrepresentable. An order's one line carries
+the text of what it holds, since the export has no price of each offer.
 
 An export is built by GetCourse over some time and returned whole. One call asks for it, the next ones
 return its rows, up to 500 a page. While it is not ready, and at the limit, a page is `THROTTLED`, and the
@@ -25,9 +34,18 @@ GetCourse takes 100 export requests in two hours from an account, status checks 
 and builds one export at a time. An import can use the whole limit, which holds up every other tool of
 the account until the two hours pass.
 
+## Not checked against a real export
+
+GetCourse documents neither the titles of the orders' columns in full nor what they hold, so these were
+taken from its help and from others' code: that times are Moscow time, that the cost is in the currency
+its column names, and that the statuses above are written as the adapter expects. A row that does not fit
+is `skipped`, never guessed.
+
 ## Left out
 
-- **Orders and payments.** Neither is imported.
+- **Refunds.** The orders export tells no refund, and the payments export gives no currency and no time of
+  a refund, so a refunded order stays at its full revenue unless it is cancelled. Payments are not
+  imported.
 - **Consent.** The export of users has no subscription or opt-out, so none is reported.
 - **Live events.** The "call a URL" operation of a process is not signed and carries only what its owner
   types into it, and reading a record back costs an export. The adapter receives no webhooks.

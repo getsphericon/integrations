@@ -58,6 +58,8 @@ func readOf(req *v1.ReadImportPageRequest) (read, bool) {
 		// A day past today, since GetCourse does not say in which time zone it reads a date.
 		last := time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
 		return read{export: "users", filter: "created_at", first: firstDate, last: last, record: customer}, !changes
+	case ordersStream:
+		return ordersRead(window)
 	}
 	return read{}, false
 }

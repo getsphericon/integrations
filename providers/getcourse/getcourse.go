@@ -1,4 +1,4 @@
-// Package getcourse imports the users of a GetCourse account through its Export API.
+// Package getcourse imports the users and paid orders of a GetCourse account through its Export API.
 package getcourse
 
 import (
@@ -16,6 +16,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 //go:embed getcourse.png
@@ -26,6 +27,7 @@ const (
 	SettingsVersion = 1
 
 	usersStream    = "users"
+	ordersStream   = "orders"
 	accountSetting = "account"
 	keySetting     = "apiKey"
 	domain         = ".getcourse.ru"
@@ -68,14 +70,20 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		DataSource: &v1.DataSourceDefinition{
 			ImportStreams: []*v1.ImportStream{
 				{Id: usersStream, DisplayName: "Users", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"}},
+				{
+					Id: ordersStream, DisplayName: "Paid orders", Reader: v1.ImportReader_IMPORT_READER_ORDERS, SyncModes: []string{"backfill"},
+					// Every read of the changes spends at least two of the account's 100 export requests in two hours.
+					ReadsChanges: true, ReconcileInterval: durationpb.New(6 * time.Hour),
+				},
 			},
 		},
-		Description:      "Import the users of a GetCourse account.",
+		Description:      "Import the users and paid orders of a GetCourse account and keep the orders up to date.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/getcourse",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Create a secret key", Body: "In your account, open the account settings, API, and create a secret key. The API needs a paid plan."},
 			{Title: "Enter the account name", Body: "It is the first part of your account's address: example-school for example-school.getcourse.ru. An account that sends this address on to a domain of its own cannot be connected."},
 			{Title: "Allow for the request limit", Body: "GetCourse takes 100 export requests in two hours from the whole account and builds one export at a time. An import can use all of them and hold up your other tools that export through the API until the two hours pass."},
+			{Title: "A refund is not seen", Body: "GetCourse's export tells no refund, so a refunded order stays at its full revenue unless the order is cancelled."},
 			{Title: "No marketing consent", Body: "GetCourse's export tells no marketing consent or opt-out, so imported people receive no marketing email until you record one."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["account","apiKey"],"properties":{"account":{"type":"string","title":"Account name","description":"The part of your account's address before .getcourse.ru.","pattern":"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},"apiKey":{"type":"string","title":"Secret key","description":"The secret key of the account's API, from the account settings, API.","minLength":1,"maxLength":1024,"writeOnly":true}}}`,
