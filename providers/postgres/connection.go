@@ -9,6 +9,7 @@ import (
 	"net"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"code.dny.dev/ssrf"
@@ -18,15 +19,20 @@ import (
 )
 
 const (
-	connectTimeout = 10 * time.Second
+	// A check has 5 seconds, and should say that the server does not answer before they are over.
+	connectTimeout = 4 * time.Second
 	// The server gives up before the caller does, so that no query outlives its reader.
 	statementTimeout = "20s"
 	// No message of the server needs more: a page is at most maxPageSize of short values.
 	maxMessage = 4 << 20
+	// What a server may send in one connection. A page and the names of the columns are far below it,
+	// and the driver keeps much of what a hostile server sends, such as its parameters.
+	maxReceived = 8 << 20
 )
 
 var (
 	errAddress     = errors.New("the database's address is not allowed")
+	errReceived    = errors.New("the database sent too much")
 	errCertificate = errors.New("the CA certificate cannot be read")
 	pemCertificate = regexp.MustCompile(`(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----`)
 )
@@ -40,7 +46,9 @@ func (a *Adapter) read(ctx context.Context, to account, run func(context.Context
 	// The end of this context also drops a server that keeps sending rows.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	conn, err := pgx.ConnectConfig(ctx, config)
+	connecting, connected := context.WithTimeout(ctx, connectTimeout)
+	conn, err := pgx.ConnectConfig(connecting, config)
+	connected()
 	if err != nil {
 		return err
 	}
@@ -59,9 +67,11 @@ func (a *Adapter) read(ctx context.Context, to account, run func(context.Context
 }
 
 func (a *Adapter) config(to account) (*pgx.ConnConfig, error) {
-	// A config has to come from ParseConfig, which also reads the process's PG* variables: each value
-	// they could set is replaced below.
-	config, err := pgx.ParseConfig("host=localhost user=none password=none sslmode=disable")
+	// A config has to come from ParseConfig, which also reads the process's PG* variables and the files
+	// of its home directory: each value they could set is replaced here or below. PGSERVICE alone cannot be.
+	config, err := pgx.ParseConfig("host=localhost port=5432 user=none password=none sslmode=disable sslnegotiation=postgres sslcertmode=disable " +
+		"sslcert='' sslkey='' sslrootcert='' sslpassword='' connect_timeout=0 target_session_attrs=any channel_binding=prefer require_auth='' " +
+		"min_protocol_version=3.0 max_protocol_version=3.0")
 	if err != nil {
 		return nil, err
 	}
@@ -101,8 +111,27 @@ func (a *Adapter) dialer(unencrypted bool) pgconn.DialFunc {
 			_ = conn.Close()
 			return nil, errAddress
 		}
-		return conn, nil
+		limited := &limitedConn{Conn: conn}
+		limited.left.Store(maxReceived)
+		return limited, nil
 	}
+}
+
+// limitedConn ends a connection that sends more than its limit.
+type limitedConn struct {
+	net.Conn
+	left atomic.Int64
+}
+
+func (c *limitedConn) Read(p []byte) (int, error) {
+	left := c.left.Load()
+	if left <= 0 {
+		_ = c.Close()
+		return 0, errReceived
+	}
+	n, err := c.Conn.Read(p[:min(int64(len(p)), left)])
+	c.left.Add(-int64(n))
+	return n, err
 }
 
 func (a account) tlsConfig() (*tls.Config, error) {

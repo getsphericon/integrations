@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math/big"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -195,6 +196,83 @@ func TestRefusesSettingsThatNameNoDatabase(t *testing.T) {
 				t.Fatalf("report = %v", report)
 			}
 		})
+	}
+}
+
+func TestCutsOffAServerThatSendsTooMuch(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	sent := make(chan int, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		backend := pgproto3.NewBackend(conn, conn)
+		if _, err := backend.ReceiveStartupMessage(); err != nil {
+			return
+		}
+		value, total := strings.Repeat("x", 1<<20), 0
+		for i := range 200 {
+			backend.Send(&pgproto3.ParameterStatus{Name: "p" + strconv.Itoa(i), Value: value})
+			if backend.Flush() != nil {
+				break
+			}
+			total += len(value)
+		}
+		sent <- total
+	}()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	report := check(t, registry(t, true), map[string]string{
+		"host": "127.0.0.1", "port": port, "database": "shop", "username": "sync", "password": "example-password", "tls": "disable",
+	})
+	if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		t.Errorf("report = %v", report)
+	}
+	// The network holds some more than was read.
+	if total := <-sent; total > 50<<20 {
+		t.Errorf("the server could send %d bytes", total)
+	}
+}
+
+func TestTheProcessSettingsHaveNoEffect(t *testing.T) {
+	certificate, pemText := selfSigned(t)
+	credentials := server{certificate: &certificate, answer: refusal("28P01")}.listen(t)
+	credentials["caCertificate"] = pemText
+	for name, value := range map[string]string{
+		"PGHOST": "/nowhere", "PGPORT": "1,2,3", "PGSSLMODE": "example", "PGSSLNEGOTIATION": "direct", "PGSSLROOTCERT": "/nowhere/root.crt",
+		"PGSSLCERT": "/nowhere/client.crt", "PGSSLKEY": "/nowhere/client.key", "PGSSLCERTMODE": "require", "PGCHANNELBINDING": "require",
+		"PGCONNECT_TIMEOUT": "example", "PGTARGETSESSIONATTRS": "example", "PGREQUIREAUTH": "example", "PGMINPROTOCOLVERSION": "3.2",
+		"PGMAXPROTOCOLVERSION": "example", "PGOPTIONS": "-c example=1",
+	} {
+		t.Setenv(name, value)
+	}
+	if report := check(t, registry(t, true), credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		t.Fatalf("report = %v", report)
+	}
+}
+
+func TestTakesTheNamesOfAPrivateNetwork(t *testing.T) {
+	executor := registry(t, true)
+	for host, want := range map[string]v1.CheckIssue{
+		// Another account is refused once the settings are read, before anything is connected to.
+		"shop_db_1": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, "ab--c.example.com": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+		"db.example.com.": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+		"db example":      v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
+	} {
+		page := read(t, executor, &v1.ReadImportPageRequest{
+			ProviderId: "postgres", SettingsVersion: 1, StreamId: "customers", SyncMode: "all", AccountId: "elsewhere:1/shop",
+			Credentials: map[string]string{"host": host, "port": "1", "database": "shop", "username": "sync", "password": "example-password", "tls": "verify"},
+			Parameters:  map[string]string{"table": "people"},
+		})
+		if page.GetIssue() != want {
+			t.Errorf("%q: %s", host, page.GetIssue())
+		}
 	}
 }
 
