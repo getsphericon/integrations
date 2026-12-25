@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMS sender",
+  "additionalProperties": false,
+  "required": ["from"],
+  "x-identity": ["from"],
+  "properties": {
+    "from": {"type": "string", "title": "Sender name", "description": "A sender name approved in your SMS.ru account, under Senders. Operators approve each name separately.", "pattern": "^[A-Za-z0-9 ._&-]{1,11}$", "maxLength": 11}
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMSC account",
+  "additionalProperties": false,
+  "x-identity": ["apiKey"],
+  "required": ["apiKey"],
+  "properties": {
+    "apiKey": {"type": "string", "title": "API key", "description": "Create it while signed in to SMSC, on the API page https://smsc.ru/api/http/send/sms/ beside the apikey parameter.", "minLength": 1, "maxLength": 256, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true},
+    "callbackSecret": {"type": "string", "title": "Callback secret", "description": "For delivery reports and replies, make up a random string of letters and digits and add it to the handler address in SMSC as sha1=SECRET.", "pattern": "^[A-Za-z0-9_-]{16,128}$", "writeOnly": true, "x-callback": true, "x-callback-only": true}
+  }
+}
