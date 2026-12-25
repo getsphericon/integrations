@@ -139,13 +139,31 @@ func TestTheFirstUserNamesTheSchool(t *testing.T) {
 		if report := check(t, executor, "7"); report.GetAccountId() != "7" {
 			t.Errorf("bound = %v", report)
 		}
-		if report := check(t, executor, "8"); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
-			t.Errorf("another school = %v", report)
+		if report := check(t, executor, "8"); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			t.Errorf("the user is gone = %v", report)
 		}
 	})
 	each(t, answering("/v1/users", reply{body: `{"users":[],"meta":{}}`}), func(t *testing.T, executor integrations.Executor, _ *api) {
 		if report := check(t, executor, ""); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
 			t.Errorf("empty school = %v", report)
+		}
+	})
+}
+
+func TestTheOwnerNamesTheSchool(t *testing.T) {
+	two := `{"users":[{"id":7,"email":"first@example.com"},{"id":9,"email":"owner@example.com"}],"meta":{"number_of_pages":1}}`
+	each(t, func(replies map[string]reply) {
+		replies["/v1/users"] = reply{body: two}
+		replies["/v1/users/9"] = reply{body: `{"id":9,"role":"owner"}`}
+	}, func(t *testing.T, executor integrations.Executor, _ *api) {
+		if report := check(t, executor, ""); report.GetAccountId() != "9" {
+			t.Errorf("report = %v", report)
+		}
+	})
+	shown := strings.Replace(two, `"id":9,`, `"id":9,"role":"owner",`, 1)
+	each(t, answering("/v1/users", reply{body: shown}), func(t *testing.T, executor integrations.Executor, s *api) {
+		if report := check(t, executor, ""); report.GetAccountId() != "9" || len(s.calls) != 2 {
+			t.Errorf("report = %v after %v", report, s.calls)
 		}
 	})
 }
@@ -229,7 +247,7 @@ func TestAPastTransaction(t *testing.T) {
 		order := page.GetOperations()[0].GetEvent().GetOrder()
 		line := order.GetLines()[0]
 		if !page.GetComplete() || order.GetExternalId() != "12345" || order.GetTotal() != "2.20" || order.GetCurrency() != "USD" ||
-			order.GetEmail() != "student@example.com" || order.GetOccurredAt() != "2022-05-27T19:03:59Z" ||
+			order.GetEmail() != "student@example.com" || order.GetOccurredAt() != "2022-05-27T19:04:00Z" ||
 			line.GetName() != "Cake Pops 101" || line.GetProductId() != "55" || line.GetVariantId() != "90" || line.GetUnitPrice() != "2.00" ||
 			len(order.GetRefunds()) != 0 {
 			t.Errorf("order = %v", order)
@@ -237,11 +255,27 @@ func TestAPastTransaction(t *testing.T) {
 		if !slices.Contains(s.calls, "/v1/transactions?end=2023-01-01T00%3A00%3A00Z&page=1&per=10") {
 			t.Errorf("calls = %v", s.calls)
 		}
-		if page := read(t, executor, "transactions", "", &v1.ImportReadWindow{OccurredBefore: "2022-05-27T19:03:59Z"}); len(page.GetOperations()) != 0 {
+		if page := read(t, executor, "transactions", "", &v1.ImportReadWindow{OccurredBefore: "2022-05-27T19:04:00Z"}); len(page.GetOperations()) != 0 {
 			t.Errorf("the end is exclusive: %v", page)
 		}
 		if page := read(t, executor, "transactions", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
 			t.Errorf("unbounded = %v", page)
+		}
+	})
+}
+
+func TestAPageReadsNothingTwice(t *testing.T) {
+	two := strings.Replace(sampleTransactions, `{"transactions": [`, `{"transactions": [
+  {"id": 12346, "user_id": 70, "pricing_plan_id": 90, "created_at": "2022-05-27T19:04:00Z", "final_price": 200, "currency": "USD", "status": "paid"},
+  {"id": 12347, "user_id": 71, "pricing_plan_id": 90, "created_at": "2022-05-27T19:04:00Z", "final_price": 200, "currency": "POINTS", "status": "paid"},`, 1)
+	each(t, answering("/v1/transactions", reply{body: two}), func(t *testing.T, executor integrations.Executor, s *api) {
+		if page := read(t, executor, "transactions", "", before); len(page.GetOperations()) != 3 {
+			t.Fatalf("page = %v", page)
+		}
+		// The course is named by the buyer's record, and nothing is read of a transaction that does not fit.
+		want := []string{"/v1/users/7", "/v1/transactions?end=2023-01-01T00%3A00%3A00Z&page=1&per=10", "/v1/users/70", "/v1/pricing_plans/90"}
+		if !slices.Equal(s.calls, want) {
+			t.Errorf("calls = %v", s.calls)
 		}
 	})
 }
@@ -325,8 +359,8 @@ func TestACallbackNamesTheRecordsAlone(t *testing.T) {
 	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
 		for body, want := range map[string]string{
 			sampleSale:       "transaction 12345 transaction:12345:0",
-			sampleEnrollment: "enrollment 55:70 enrollment:4242",
-			strings.Replace(sampleEnrollment, "Enrollment.created", "Enrollment.completed", 1): "completion 55:70 completion:55:70",
+			sampleEnrollment: "enrollment 55:70 enrollment:4242:1653662825",
+			strings.Replace(sampleEnrollment, "Enrollment.created", "Enrollment.completed", 1): "completion 55:70 completion:55:70:1653662825",
 		} {
 			for range 2 {
 				references := verify(t, executor, address, body).GetBusinessEvents().GetNotificationReferences()
@@ -459,13 +493,36 @@ func TestEnrollmentAndCompletion(t *testing.T) {
 	each(t, func(replies map[string]reply) { delete(replies, "/v1/users/7") },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
 			got := resolve(t, executor, named(t, executor, sampleEnrollment))
-			if got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
 				t.Errorf("another school = %v", got)
 			}
-			if page := read(t, executor, "users", "", &v1.ImportReadWindow{}); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if page := read(t, executor, "users", "", &v1.ImportReadWindow{}); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
 				t.Errorf("another school = %v", page)
 			}
 		})
+}
+
+func TestWhatIsNotShownYetIsReadAgain(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	completed := strings.NewReplacer("Enrollment.created", "Enrollment.completed", "2022-05-27T14:47:05+00:00", now).Replace(sampleEnrollment)
+	for name, user := range map[string]string{
+		"not completed": strings.Replace(sampleUser, `"2022-05-28T10:00:00Z"`, `null`, 1),
+		"no course":     `{"id":70,"email":"student@example.com","courses":[]}`,
+		"no user":       "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(replies map[string]reply) {
+				replies["/v1/users/70"] = reply{body: user}
+				if user == "" {
+					delete(replies, "/v1/users/70")
+				}
+			}, func(t *testing.T, executor integrations.Executor, _ *api) {
+				if got := resolve(t, executor, named(t, executor, completed)); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+					t.Errorf("response = %v", got)
+				}
+			})
+		})
+	}
 }
 
 func TestSavedSettingsVersions(t *testing.T) {

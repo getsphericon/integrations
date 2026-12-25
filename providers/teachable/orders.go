@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,12 +57,14 @@ func moment(value string) (time.Time, bool) {
 	return at.UTC(), err == nil
 }
 
-// purchased is when the charge was paid.
+// purchased is when the charge was paid: the later of its two times, as a charge of a recurring plan
+// can carry the purchase's time and was made when it was created.
 func (t transaction) purchased() (time.Time, bool) {
-	if at, ok := moment(t.PurchasedAt); ok {
-		return at, true
+	at, ok := moment(t.PurchasedAt)
+	if created, dated := moment(t.CreatedAt); dated && (!ok || created.After(at)) {
+		return created, true
 	}
-	return moment(t.CreatedAt)
+	return at, ok
 }
 
 // catalog keeps what one page or one resolution has read of the school, so that a record named by
@@ -79,8 +82,9 @@ type plan struct {
 	CourseID int64 `json:"course_id"`
 }
 
-func (a *Adapter) catalog(key string) *catalog {
-	return &catalog{a: a, key: key, users: map[int64]*user{}, plans: map[int64]*plan{}, courses: map[int64]string{}}
+// catalog starts with the user already read to bind the key.
+func (a *Adapter) catalog(key string, owner *user) *catalog {
+	return &catalog{a: a, key: key, users: map[int64]*user{owner.ID: owner}, plans: map[int64]*plan{}, courses: map[int64]string{}}
 }
 
 // record reads one record and tells whether it is there.
@@ -113,7 +117,7 @@ func (c *catalog) user(ctx context.Context, id int64) (*user, v1.CheckIssue, err
 
 // line is what was bought: the course of the pricing plan. Teachable tells a plan of a course alone,
 // so another is named by the plan's id.
-func (c *catalog) line(ctx context.Context, t transaction, price string) (*v1.OrderLine, v1.CheckIssue, error) {
+func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price string) (*v1.OrderLine, v1.CheckIssue, error) {
 	line := &v1.OrderLine{Quantity: "1", UnitPrice: price}
 	if t.PricingPlanID <= 0 {
 		return line, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
@@ -142,6 +146,10 @@ func (c *catalog) line(ctx context.Context, t transaction, price string) (*v1.Or
 	}
 	line.ProductId = strconv.FormatInt(found.CourseID, 10)
 	name, ok := c.courses[found.CourseID]
+	// The buyer's own record names the course, so it is read only when the record does not.
+	if at := slices.IndexFunc(buyer.Courses, func(e enrollment) bool { return e.CourseID == found.CourseID }); !ok && at >= 0 {
+		name, ok = buyer.Courses[at].CourseName, buyer.Courses[at].CourseName != ""
+	}
 	if !ok {
 		var reply struct{ Course struct{ Name string } }
 		_, issue, err := c.record(ctx, "/v1/courses/"+line.ProductId, &reply)
@@ -157,21 +165,26 @@ func (c *catalog) line(ctx context.Context, t transaction, price string) (*v1.Or
 	return line, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }
 
-// order is a paid transaction as it stands now, or the reason the contract cannot have it.
-func (c *catalog) order(ctx context.Context, t transaction, email string) (*v1.Order, v1.SkippedRecordReason, v1.CheckIssue, error) {
-	const settled = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	paidAt, dated := t.purchased()
+// unfit is why the contract cannot have the transaction, or unspecified.
+func (t transaction) unfit() v1.SkippedRecordReason {
+	_, dated := t.purchased()
+	switch currency := strings.ToUpper(t.Currency); {
+	case t.ID <= 0 || !dated || currency == "" || t.Refunded < 0:
+		return v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
+	case !currencyCode.MatchString(currency):
+		return v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE
+	}
+	return v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED
+}
+
+// order is a paid transaction that fits, as it stands now.
+func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Order, v1.CheckIssue, error) {
+	paidAt, _ := t.purchased()
 	currency := strings.ToUpper(t.Currency)
-	if t.ID <= 0 || !dated || currency == "" || t.Refunded < 0 {
-		return nil, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID, settled, nil
-	}
-	if !currencyCode.MatchString(currency) {
-		return nil, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE, settled, nil
-	}
 	decimals := digits(currency)
-	line, issue, err := c.line(ctx, t, string(billing.Decimal(t.FinalPrice, decimals)))
-	if err != nil || issue != settled {
-		return nil, 0, issue, err
+	line, issue, err := c.line(ctx, t, buyer, string(billing.Decimal(t.FinalPrice, decimals)))
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return nil, issue, err
 	}
 	updated := paidAt
 	refunded, wasDated := moment(t.RefundedAt)
@@ -183,7 +196,7 @@ func (c *catalog) order(ctx context.Context, t transaction, email string) (*v1.O
 	id := strconv.FormatInt(t.ID, 10)
 	order := &v1.Order{
 		ExternalId: id, OccurredAt: paidAt.Format(time.RFC3339Nano), UpdatedAt: updated.Format(time.RFC3339Nano),
-		Currency: currency, Total: string(billing.Decimal(t.FinalPrice+t.Tax, decimals)), Email: email,
+		Currency: currency, Total: string(billing.Decimal(t.FinalPrice+t.Tax, decimals)), Email: buyer.Email,
 		Lines: []*v1.OrderLine{line},
 	}
 	// The API keeps one running sum of what was returned, so it is one refund that may grow.
@@ -195,5 +208,5 @@ func (c *catalog) order(ctx context.Context, t transaction, email string) (*v1.O
 			ExternalId: id, OccurredAt: refunded.Format(time.RFC3339Nano), Total: string(billing.Decimal(t.Refunded, decimals)),
 		}}
 	}
-	return order, 0, settled, nil
+	return order, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }

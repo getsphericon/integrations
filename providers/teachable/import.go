@@ -39,14 +39,14 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
 	}
-	issue, err := a.bound(ctx, key, req.GetAccountId())
+	owner, issue, err := a.bound(ctx, key, req.GetAccountId())
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if req.GetStreamId() == usersStream {
 		return a.readUsers(ctx, key, req.GetCheckpoint())
 	}
-	return a.readTransactions(ctx, key, before, req.GetCheckpoint())
+	return a.readTransactions(ctx, key, owner, before, req.GetCheckpoint())
 }
 
 func unsupported() *v1.ReadImportPageResponse {
@@ -124,7 +124,7 @@ func (a *Adapter) readUsers(ctx context.Context, key string, checkpoint []byte) 
 
 // readTransactions reads one page of the paid transactions made before the backfill's end. The
 // checkpoint is the number of the next page.
-func (a *Adapter) readTransactions(ctx context.Context, key string, before time.Time, checkpoint []byte) (*v1.ReadImportPageResponse, error) {
+func (a *Adapter) readTransactions(ctx context.Context, key string, owner *user, before time.Time, checkpoint []byte) (*v1.ReadImportPageResponse, error) {
 	number := 1
 	if len(checkpoint) != 0 {
 		var err error
@@ -143,13 +143,18 @@ func (a *Adapter) readTransactions(ctx context.Context, key string, before time.
 	if !out.Complete {
 		out.Checkpoint = []byte(strconv.Itoa(number + 1))
 	}
-	read := a.catalog(key)
+	read := a.catalog(key, owner)
 	for _, row := range page.Transactions {
 		// The list's end is inclusive and the backfill's is not.
 		if at, ok := row.purchased(); !row.paid() || (ok && !at.Before(before)) {
 			continue
 		}
 		id := strconv.FormatInt(row.ID, 10)
+		// Nothing is read of one the contract cannot have.
+		if reason := row.unfit(); reason != 0 {
+			out.Operations = append(out.Operations, skipped(id, reason))
+			continue
+		}
 		var buyer *user
 		if row.UserID > 0 {
 			var issue v1.CheckIssue
@@ -162,13 +167,9 @@ func (a *Adapter) readTransactions(ctx context.Context, key string, before time.
 			out.Operations = append(out.Operations, skipped(id, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID))
 			continue
 		}
-		order, reason, issue, err := read.order(ctx, row, buyer.Email)
+		order, issue, err := read.order(ctx, row, buyer)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
-		}
-		if order == nil {
-			out.Operations = append(out.Operations, skipped(id, reason))
-			continue
 		}
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{
 			Event: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: order}},

@@ -95,16 +95,16 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 // statusIssue reads the status of an answer. A 400, a 404 and a 422 repeat until something of the
 // account is set right.
 func statusIssue(status int) v1.CheckIssue {
-	switch {
-	case status == http.StatusOK || status == http.StatusCreated || status == http.StatusNoContent:
+	switch status {
+	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	case status == http.StatusUnauthorized:
+	case http.StatusUnauthorized:
 		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	case status == http.StatusForbidden:
+	case http.StatusForbidden:
 		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	case status == http.StatusTooManyRequests:
+	case http.StatusTooManyRequests:
 		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	case status == http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusUnprocessableEntity:
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
 		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
 	default:
 		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE

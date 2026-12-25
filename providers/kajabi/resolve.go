@@ -28,7 +28,6 @@ type purchase struct {
 	PaymentsMade  *int64 `json:"multipay_payments_made"`
 	PaymentsTotal int64  `json:"payment_plan_total_payments"`
 	TrialEndsAt   string `json:"trial_end_at"`
-	DeactivatedAt string `json:"deactivated_at"`
 	Coupon        string `json:"coupon_code"`
 	CreatedAt     string `json:"created_at"`
 }
@@ -37,6 +36,10 @@ type purchase struct {
 func (p purchase) recurring() bool {
 	return p.PaymentType == "subscription" || p.PaymentsTotal > 0 || p.PaymentsMade != nil
 }
+
+// The reads can be behind the webhooks, so a purchase not completed yet is read again for this long.
+// The caller's attempts end a little later.
+const readDelay = 5 * time.Minute
 
 type transaction struct {
 	Action    string
@@ -77,7 +80,15 @@ func (r *resolution) read(path string, query url.Values, output any) bool {
 
 func (r *resolution) ignore(reason string) { r.stop = billing.Ignore(reason) }
 
-// person reads the customer, who must be of the account's site and have an email address.
+// elsewhere tells whether the record names another site than the account's. One that names none is
+// not another's.
+func (r *resolution) elsewhere(record resource) bool {
+	site := record.related("site")
+	return site != "" && site != r.site
+}
+
+// person reads the customer, who must not be of another site and must have an email address. A
+// customer's record that names no site is asked of its contact.
 func (r *resolution) person(id string) (customer, bool) {
 	var found document
 	var person customer
@@ -92,8 +103,16 @@ func (r *resolution) person(id string) (customer, bool) {
 		r.err = errResponse
 		return person, false
 	}
+	other := r.elsewhere(found.Data)
+	if contact := found.Data.related("contact"); found.Data.related("site") == "" && recordID.MatchString(contact) {
+		var of document
+		if !r.read("/v1/contacts/"+contact, nil, &of) && !r.gone() {
+			return person, false
+		}
+		other = r.elsewhere(of.Data)
+	}
 	switch {
-	case found.Data.related("site") != r.site:
+	case other:
 		r.ignore("the customer belongs to another site")
 	case person.Email == "":
 		r.ignore("the customer has no email address")
@@ -101,6 +120,15 @@ func (r *resolution) person(id string) (customer, bool) {
 		return person, true
 	}
 	return person, false
+}
+
+// gone tells that the last read found nothing, and lets the resolution go on.
+func (r *resolution) gone() bool {
+	if r.stop.GetIgnored() != notFound {
+		return false
+	}
+	r.stop = nil
+	return true
 }
 
 // offer adds the offer's id and title. One that is gone is left without a title.
@@ -114,11 +142,11 @@ func (r *resolution) offer(id string, properties map[string]any) bool {
 		Title string
 	}
 	if !r.read("/v1/offers/"+id, nil, &found) {
-		gone := r.stop.GetIgnored() == notFound
-		if gone {
-			r.stop = nil
-		}
-		return gone
+		return r.gone()
+	}
+	if r.elsewhere(found.Data) {
+		r.ignore("the offer belongs to another site")
+		return false
 	}
 	if found.Data.attributes(&offer) == nil && offer.Title != "" {
 		properties["offerName"] = offer.Title
@@ -186,12 +214,12 @@ func (r *resolution) purchase(id string) (fact billing.Fact) {
 	}
 	at, dated := moment(p.CreatedAt)
 	switch {
-	case p.Status == "failed" || p.Status == "initialized":
-		r.ignore("the purchase was not completed")
-	case p.DeactivatedAt != "":
-		r.ignore("the purchase is no longer active")
 	case !dated:
 		r.err = errResponse
+	case p.Status == "initialized" && time.Since(at) < readDelay:
+		r.stop = &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}
+	case p.Status == "failed" || p.Status == "initialized":
+		r.ignore("the purchase was not completed")
 	}
 	if r.stop != nil || r.err != nil {
 		return fact
@@ -229,6 +257,7 @@ func (r *resolution) purchase(id string) (fact billing.Fact) {
 	fact.Action, _ = billing.Action(billing.Started)
 	if p.Replaced != "" {
 		fact.Action, _ = billing.Action(billing.Changed)
+		properties["replacedPurchaseId"] = p.Replaced
 	}
 	properties["subscriptionId"] = id
 	if p.PaymentsTotal > 0 {
@@ -344,6 +373,10 @@ func (r *resolution) progress(kind, course, member string) (fact billing.Fact) {
 		Title string
 	}
 	if !r.read("/v1/courses/"+course, nil, &read) {
+		return fact
+	}
+	if r.elsewhere(read.Data) {
+		r.ignore("the course belongs to another site")
 		return fact
 	}
 	properties := map[string]any{"courseId": course}
