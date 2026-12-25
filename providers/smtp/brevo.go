@@ -12,9 +12,6 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-// brevoOriginTag starts the tag that names the origin of a message.
-const brevoOriginTag = "sphericon-origin-"
-
 var brevoStatuses = map[string]v1.DeliveryStatus{
 	"delivered":   v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED,
 	"deferred":    v1.DeliveryStatus_DELIVERY_STATUS_DELAYED,
@@ -49,12 +46,8 @@ func verifyBrevo(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	if !verifyBasicAuth(req) {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
-	body := bytes.TrimSpace(req.GetBody())
-	if !bytes.HasPrefix(body, []byte("[")) {
-		body = slices.Concat([]byte("["), body, []byte("]"))
-	}
-	var events []json.RawMessage
-	if err := json.Unmarshal(body, &events); err != nil {
+	events, err := oneOrMany(req.GetBody())
+	if err != nil {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
 	return batchFeedback(events, readBrevoEvent)
@@ -88,7 +81,7 @@ func (e *brevoEvent) eventID() string {
 }
 
 func (e *brevoEvent) notice(status v1.DeliveryStatus) *v1.DeliveryNotice {
-	test := brevoOriginTag + "test"
+	test := originTag + "test"
 	details := &v1.EmailDeliveryDetails{
 		Reason:     e.Reason,
 		HardBounce: e.Event == "hard_bounce",

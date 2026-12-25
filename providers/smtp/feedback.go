@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	_ "embed"
@@ -33,13 +34,29 @@ var resendLogo string
 //go:embed brevo.png
 var brevoLogo string
 
+//go:embed mailjet.png
+var mailjetLogo string
+
+//go:embed smtp2go.png
+var smtp2goLogo string
+
+//go:embed socketlabs.png
+var socketlabsLogo string
+
 const (
-	MailgunID  = "mailgun"
-	PostmarkID = "postmark"
-	SendGridID = "sendgrid"
-	ResendID   = "resend"
-	BrevoID    = "brevo"
+	MailgunID    = "mailgun"
+	PostmarkID   = "postmark"
+	SendGridID   = "sendgrid"
+	ResendID     = "resend"
+	BrevoID      = "brevo"
+	MailjetID    = "mailjet"
+	SMTP2GOID    = "smtp2go"
+	SocketLabsID = "socketlabs"
 )
+
+// originTag starts the value that names the origin of a message where a Provider echoes one string
+// that other senders may set too.
+const originTag = "sphericon-origin-"
 
 func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: MailgunID, connection: conn, allowPrivate: allowPrivate}
@@ -59,6 +76,18 @@ func NewResend(conn Connection, allowPrivate bool) *Adapter {
 
 func NewBrevo(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: BrevoID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewMailjet(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: MailjetID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewSMTP2GO(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: SMTP2GOID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewSocketLabs(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: SocketLabsID, connection: conn, allowPrivate: allowPrivate}
 }
 
 // feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
@@ -127,7 +156,7 @@ var feedbackProviders = map[string]struct {
 		signing:        "basic-auth",
 		// Brevo's events carry X-Mailin-custom and the tags of X-Mailin-Tag back.
 		messageIDHeaders: []*v1.EchoHeader{{Name: "X-Mailin-custom", Value: "{message_id}"}},
-		originHeaders:    []*v1.EchoHeader{{Name: "X-Mailin-Tag", Value: brevoOriginTag + "{origin}"}},
+		originHeaders:    []*v1.EchoHeader{{Name: "X-Mailin-Tag", Value: originTag + "{origin}"}},
 		name:             "Brevo",
 		instructions:     "Send email through Brevo SMTP. Its webhooks report deliveries, bounces, delays, drops and complaints.",
 		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username","description":"A name you make up and enter on the webhook in Brevo."},"password":{"type":"string","title":"Webhook password","description":"A long random password you make up and enter on the webhook in Brevo.","writeOnly":true}}}`,
@@ -135,6 +164,61 @@ var feedbackProviders = map[string]struct {
 			{Title: "Create an SMTP key", Body: "In Brevo, open SMTP & API, SMTP. Copy the Login and generate an SMTP key, which is not an API key. If Brevo blocks unknown IP addresses for SMTP keys, authorize the address your mail is sent from."},
 			{Title: "Check Brevo's tracking", Body: "Brevo tracks opens and clicks of SMTP mail by default and rewrites its links. Ask Brevo support to turn this off for transactional email, since opens and clicks are tracked for you."},
 			{Title: "Report deliveries", Body: "Under Integrations, Webhooks, add an outbound webhook for the callback URL. Choose basic authentication and enter a username and a password you make up; if your console does not offer it, write them into the URL, as in https://username:password@example.com/. Select the transactional email events Delivered, Soft bounce, Hard bounce, Invalid email, Deferred, Blocked, Error and Spam, and Complaint if it is listed apart."},
+		},
+	},
+	MailjetID: {
+		requestHeaders: []string{"Authorization"},
+		logo:           mailjetLogo,
+		maturity:       v1.Maturity_MATURITY_BETA,
+		signing:        "basic-auth",
+		// Mailjet names a message by its own id. Its events carry X-MJ-EventPayload and
+		// X-MJ-CustomID back; the Message-ID goes into the former, as a CustomID holds 64 characters
+		// (https://dev.mailjet.com/docs/email-api/send-api-v31/tag-email-messages).
+		messageIDHeaders: []*v1.EchoHeader{{Name: "X-MJ-EventPayload", Value: "{message_id}"}},
+		originHeaders:    []*v1.EchoHeader{{Name: "X-MJ-CustomID", Value: originTag + "{origin}"}},
+		name:             "Mailjet",
+		instructions:     "Send email through Mailjet SMTP. Its webhooks report deliveries, bounces, blocks and spam complaints.",
+		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username","description":"A name you make up and write into the webhook URL in Mailjet."},"password":{"type":"string","title":"Webhook password","description":"A long random password you make up and write into the webhook URL in Mailjet.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Get the SMTP credentials", Body: "In Mailjet, verify your sending domain or address, then open the SMTP settings of your account. The API key is the SMTP username and the secret key is the password."},
+			{Title: "Turn off Mailjet's tracking", Body: "In your account settings, disable open tracking and click tracking. Opens and clicks are tracked for you, and Mailjet would rewrite the mail."},
+			{Title: "Report deliveries", Body: "In your account's event tracking settings, set the callback URL for the Sent, Bounce, Blocked and Spam events, with a username and a password you make up written into it, as in https://username:password@example.com/. Turn on Group events to receive them in batches."},
+		},
+	},
+	SMTP2GOID: {
+		requestHeaders: []string{"Authorization"},
+		logo:           smtp2goLogo,
+		maturity:       v1.Maturity_MATURITY_BETA,
+		signing:        "basic-auth",
+		// SMTP2GO's events carry the SMTP Message-ID as message-id, so only the origin needs a
+		// header, which a webhook echoes once it is listed there
+		// (https://developers.smtp2go.com/reference/add-webhook).
+		originHeaders: []*v1.EchoHeader{{Name: smtp2goOriginHeader, Value: "{origin}"}},
+		name:          "SMTP2GO",
+		instructions:  "Send email through SMTP2GO SMTP. Its webhooks report deliveries, bounces, rejections and spam complaints.",
+		schema:        `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["user","password"],"properties":{"user":{"type":"string","title":"Webhook username","description":"A name you make up and enter on the webhook in SMTP2GO."},"password":{"type":"string","title":"Webhook password","description":"A long random password you make up and enter on the webhook in SMTP2GO.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Create an SMTP user", Body: "In SMTP2GO, verify your sender domain, then open Sending, SMTP Users and add a user. Its username and password are what you enter here."},
+			{Title: "Turn off SMTP2GO's additions", Body: "On that SMTP user, keep open tracking, click tracking and the unsubscribe footer disabled. Opens, clicks and unsubscribes are tracked for you, and SMTP2GO would rewrite the mail."},
+			{Title: "Report deliveries", Body: "Under Settings, Webhooks, add a webhook with the callback URL for that SMTP user. Set a basic authorization header with a username and a password you make up, or write them into the URL, as in https://username:password@example.com/. Set the output type to JSON, select the Delivered, Bounce, Spam and Reject events, and add " + smtp2goOriginHeader + " under Email headers."},
+		},
+	},
+	SocketLabsID: {
+		logo:     socketlabsLogo,
+		maturity: v1.Maturity_MATURITY_BETA,
+		signing:  "secret-token",
+		// SocketLabs takes no Message-ID as its X-xsMessageId, and keeps a message's metadata pairs
+		// together under 100 characters (https://help.socketlabs.com/docs/metadata-and-tags), which a
+		// Message-ID can pass. A tag has no such bound and comes back in the events too.
+		messageIDHeaders: []*v1.EchoHeader{{Name: "X-xsData", Value: `{"Tags":["` + socketlabsIDTag + `{message_id}"]}`}},
+		originHeaders:    []*v1.EchoHeader{{Name: "X-xsMailingId", Value: originTag + "{origin}"}},
+		name:             "SocketLabs",
+		instructions:     "Send email through SocketLabs SMTP. Its event webhooks report deliveries, bounces, delays, drops and complaints.",
+		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["secretKey"],"properties":{"secretKey":{"type":"string","title":"Webhook secret key","description":"The Secret Key SocketLabs shows with the event webhook.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Get the SMTP credentials", Body: "In SocketLabs, select your server or subaccount and open Configuration, Key Manager. Under SMTP Credentials you find the server address, the username and the password."},
+			{Title: "Turn off SocketLabs' tracking", Body: "Under Configuration, Advanced Authentication, in Engagement Tracking, turn off Automatic Tracking and Unsubscribe Tracking. Opens, clicks and unsubscribes are tracked for you."},
+			{Title: "Report deliveries", Body: "Under Configuration, Event Webhooks, add a webhook with the callback URL and select the Delivered, Deferred, Failed and Complaint events. Enter its Secret Key here and save, then validate the webhook in SocketLabs."},
 		},
 	},
 	PostmarkID: {
@@ -168,6 +252,12 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return verifyResend(req), nil
 	case BrevoID:
 		return verifyBrevo(req), nil
+	case MailjetID:
+		return verifyMailjet(req), nil
+	case SMTP2GOID:
+		return verifySMTP2GO(req), nil
+	case SocketLabsID:
+		return verifySocketLabs(req), nil
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -213,6 +303,17 @@ func batchFeedback(events []json.RawMessage, read func(json.RawMessage) (*v1.Del
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 	}
 	return verifiedFeedback(notices...)
+}
+
+// oneOrMany splits a body that holds one event, or an array of them.
+func oneOrMany(body []byte) ([]json.RawMessage, error) {
+	body = bytes.TrimSpace(body)
+	if !bytes.HasPrefix(body, []byte("[")) {
+		body = slices.Concat([]byte("["), body, []byte("]"))
+	}
+	var events []json.RawMessage
+	err := json.Unmarshal(body, &events)
+	return events, err
 }
 
 // eventName reads which event of a batch one is, before anything else of it is read.
@@ -300,6 +401,12 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 		return verifyResend(req), nil
 	case BrevoID:
 		return verifyBrevo(req), nil
+	case MailjetID:
+		return verifyMailjet(req), nil
+	case SMTP2GOID:
+		return verifySMTP2GO(req), nil
+	case SocketLabsID:
+		return verifySocketLabs(req), nil
 	case "sns", "eventPublishing":
 		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
 		delegated.ProviderId = ses.ID
@@ -329,5 +436,8 @@ func relayAdapters() []*v1.InboundAdapter {
 		feedbackAdapter(SendGridID),
 		feedbackAdapter(ResendID),
 		feedbackAdapter(BrevoID),
+		feedbackAdapter(MailjetID),
+		feedbackAdapter(SMTP2GOID),
+		feedbackAdapter(SocketLabsID),
 	}
 }

@@ -15,9 +15,14 @@ var hosts = map[string]struct {
 	SendGridID: {"region", map[string]string{
 		"global": "smtp.sendgrid.net", "eu": "smtp.eu.sendgrid.net",
 	}},
+	SocketLabsID: {"gateway", map[string]string{
+		"smtp": "smtp.socketlabs.com", "smtp-cx": "smtp-cx.socketlabs.com",
+	}},
 	// A Provider with one server has no setting to choose it by.
-	ResendID: {"", map[string]string{"": "smtp.resend.com"}},
-	BrevoID:  {"", map[string]string{"": "smtp-relay.brevo.com"}},
+	ResendID:  {"", map[string]string{"": "smtp.resend.com"}},
+	BrevoID:   {"", map[string]string{"": "smtp-relay.brevo.com"}},
+	MailjetID: {"", map[string]string{"": "in-v3.mailjet.com"}},
+	SMTP2GOID: {"", map[string]string{"": "mail.smtp2go.com"}},
 }
 
 // fixedUsernames are the logins a Provider gives every account, so nobody is asked for them.
@@ -34,7 +39,7 @@ func Host(providerID string, credentials map[string]string) string {
 // validPort narrows ValidPort to the ports a named relay listens on.
 func (a *Adapter) validPort(port int) bool {
 	switch a.providerID {
-	case MailgunID, SendGridID:
+	case MailgunID, SendGridID, MailjetID, SMTP2GOID, SocketLabsID:
 		return ValidPort(port, false)
 	case ResendID:
 		return ValidPort(port, false) && port != 2525
@@ -79,6 +84,22 @@ func (a *Adapter) accountSchema() string {
 			`"port":{"type":"string","title":"SMTP port","description":"Keep 587. If your network blocks it, try 2525 or 465.","default":"587","oneOf":[{"const":"587","title":"587 (STARTTLS)"},{"const":"465","title":"465 (TLS from the start)"},{"const":"2525","title":"2525 (STARTTLS)"}]},` +
 			`"username":{"type":"string","title":"SMTP login","description":"The Login shown in Brevo under SMTP & API, SMTP, often ending in @smtp-brevo.com."},` +
 			`"password":{"type":"string","title":"SMTP key","description":"An SMTP key from the same page, not an API key. Brevo shows it only once.","writeOnly":true}}}`
+	case MailjetID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["port","username","password"],"x-identity":["username"],"properties":{` +
+			`"port":` + listedPorts + `,` +
+			`"username":{"type":"string","title":"API key","description":"The API key of your Mailjet account, shown as the username on its SMTP settings page."},` +
+			`"password":{"type":"string","title":"Secret key","description":"The secret key that belongs to the API key, shown as the password on the same page.","writeOnly":true}}}`
+	case SocketLabsID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["gateway","port","username","password"],"x-identity":["gateway","username"],"properties":{` +
+			`"gateway":{"type":"string","title":"SMTP server","description":"The server address SocketLabs shows with your SMTP credentials, under Configuration, Key Manager.","default":"smtp","oneOf":[{"const":"smtp","title":"smtp.socketlabs.com"},{"const":"smtp-cx","title":"smtp-cx.socketlabs.com"}]},` +
+			`"port":` + listedPorts + `,` +
+			`"username":{"type":"string","title":"SMTP username","description":"The username shown under Configuration, Key Manager, SMTP Credentials of the server or subaccount."},` +
+			`"password":{"type":"string","title":"SMTP password","description":"The SMTP password shown with that username, not your portal password or an API key.","writeOnly":true}}}`
+	case SMTP2GOID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["port","username","password"],"x-identity":["username"],"properties":{` +
+			`"port":` + listedPorts + `,` +
+			`"username":{"type":"string","title":"SMTP username","description":"The username of an SMTP user, from SMTP2GO under Sending, SMTP Users."},` +
+			`"password":{"type":"string","title":"SMTP password","description":"The password of that SMTP user, not your SMTP2GO login password or an API key.","writeOnly":true}}}`
 	}
 	port := listedPorts
 	if a.anyPort() {

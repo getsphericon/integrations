@@ -7,18 +7,24 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/awssms"
+	"github.com/getsphericon/integrations/providers/bird"
+	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
+	"github.com/getsphericon/integrations/providers/onesignal"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/pusherbeams"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/segment"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/sinch"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
@@ -56,24 +62,33 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	}
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
+		awssms.New(options.HTTPClient),
+		bird.New(options.HTTPClient),
+		dialog360.New(options.HTTPClient),
 		hubspot.New(options.HTTPClient),
 		infobip.New(options.HTTPClient),
 		intercom.New(options.HTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
 		metaleads.New(options.HTTPClient),
+		onesignal.New(options.HTTPClient),
 		pipedrive.New(options.HTTPClient),
 		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
+		pusherbeams.New(options.HTTPClient),
 		rudderstack.New(),
 		salesforce.New(options.HTTPClient),
 		segment.New(),
 		ses.New(options.AccountHTTPClient),
 		shopify.New(options.HTTPClient),
+		sinch.New(options.HTTPClient),
 		smtp.New(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewBrevo(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewMailgun(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewMailjet(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewPostmark(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewResend(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSendGrid(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewSMTP2GO(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewSocketLabs(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		stripe.New(options.HTTPClient),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		telnyx.New(options.HTTPClient),

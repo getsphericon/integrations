@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "WhatsApp account",
+  "additionalProperties": false,
+  "x-identity": ["phoneNumber"],
+  "required": ["phoneNumber", "apiKey", "webhookSecret"],
+  "properties": {
+    "phoneNumber": {"type": "string", "title": "Phone number", "description": "The sending number in international format, such as +12025550101: the number shown under Channels in the 360dialog Hub.", "pattern": "^\\+[1-9][0-9]{6,14}$"},
+    "apiKey": {"type": "string", "title": "API key", "description": "The key of the sending number. In the 360dialog Hub, open the number under Channels and, under API Settings, generate a new API key. It is shown once.", "maxLength": 4096, "writeOnly": true},
+    "webhookSecret": {"type": "string", "title": "Platform secret", "x-callback": true, "description": "The platform secret of your 360dialog account, under Settings, Webhook signature in the Hub. 360dialog signs every webhook with it.", "maxLength": 4096, "writeOnly": true}
+  }
+}

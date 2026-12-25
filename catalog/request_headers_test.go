@@ -14,6 +14,10 @@ func TestBundledAdaptersDeclareTheHeadersTheyRead(t *testing.T) {
 	sendgrid := []string{"X-Twilio-Email-Event-Webhook-Timestamp", "X-Twilio-Email-Event-Webhook-Signature"}
 	resend := []string{"svix-signature", "svix-id", "svix-timestamp"}
 	want := map[string][]string{
+		"360dialog": {"x-360dialog-signature"}, "bird": {"webhook-signature", "webhook-id", "webhook-timestamp"},
+		"mailjet": {"Authorization"}, "smtp2go": {"Authorization"},
+		"onesignal": {"Authorization"}, "pusher-beams": {"Webhook-Signature"},
+		"sinch": {"X-Sinch-Webhook-Signature", "X-Sinch-Webhook-Signature-Nonce", "X-Sinch-Webhook-Signature-Timestamp"},
 		"brevo": {"Authorization"}, "infobip": {"X-Hub-Signature"}, "intercom": {"X-Hub-Signature"},
 		"meta": {"X-Hub-Signature-256"}, "meta-lead-ads": {"X-Hub-Signature-256"}, "pipedrive": {"Authorization"},
 		"plivo":    {"X-Plivo-Signature-V2", "X-Plivo-Signature-V2-Nonce"},

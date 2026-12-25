@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Bird account",
+  "additionalProperties": false,
+  "x-identity": ["region"],
+  "required": ["region", "apiKey"],
+  "properties": {
+    "region": {"type": "string", "title": "Region", "description": "The region of your Bird workspace. The API key names it after bk_.", "oneOf": [{"const": "us1", "title": "United States (us1)"}, {"const": "eu1", "title": "Europe (eu1)"}]},
+    "apiKey": {"type": "string", "title": "API key", "description": "Create one in the Bird dashboard under Platform tools, Developer tools, API keys, with the scopes sms:write and workspace:read.", "minLength": 1, "maxLength": 4096, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true},
+    "webhookSecret": {"type": "string", "title": "Webhook signing secret", "description": "Needed for delivery reports, replies and opt-outs. Bird shows it once, when you create the webhook endpoint under Platform tools, Webhooks. It starts with whsec_.", "maxLength": 512, "pattern": "^whsec_[A-Za-z0-9+/]+={0,2}$", "x-callback": true, "x-callback-only": true, "writeOnly": true}
+  }
+}

@@ -24,6 +24,11 @@ func TestRelayHost(t *testing.T) {
 		"resend has no 2525":       {NewResend(Connection{}, false), map[string]string{"port": "2525"}, ""},
 		"brevo":                    {NewBrevo(Connection{}, false), map[string]string{"port": "2525"}, "smtp-relay.brevo.com"},
 		"brevo has no 25":          {NewBrevo(Connection{}, false), map[string]string{"port": "25"}, ""},
+		"mailjet":                  {NewMailjet(Connection{}, false), map[string]string{"port": "465"}, "in-v3.mailjet.com"},
+		"smtp2go":                  {NewSMTP2GO(Connection{}, false), map[string]string{"port": "25"}, "mail.smtp2go.com"},
+		"socketlabs":               {NewSocketLabs(Connection{}, false), map[string]string{"gateway": "smtp", "port": "465"}, "smtp.socketlabs.com"},
+		"socketlabs subaccount":    {NewSocketLabs(Connection{}, false), map[string]string{"gateway": "smtp-cx", "port": "587"}, "smtp-cx.socketlabs.com"},
+		"socketlabs takes no host": {NewSocketLabs(Connection{}, false), map[string]string{"gateway": "smtp.example.com", "port": "587"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			relay, ok := tc.adapter.relay(tc.adapter.providerID, 1, tc.credentials)

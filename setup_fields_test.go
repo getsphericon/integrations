@@ -10,16 +10,22 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/awssms"
+	"github.com/getsphericon/integrations/providers/bird"
+	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
+	"github.com/getsphericon/integrations/providers/onesignal"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/pusherbeams"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/sinch"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
@@ -76,15 +82,21 @@ func readSetupSchema(t *testing.T, raw string) setupSchema {
 // where to find it, and each listed choice has a name.
 func TestSetupFieldsExplainThemselves(t *testing.T) {
 	for name, manifest := range map[string]*integrationv1.ProviderManifest{
-		"salesforce": salesforce.New(nil).Manifest(),
-		"pipedrive":  pipedrive.New(nil).Manifest(),
-		"typeform":   typeform.New(nil).Manifest(),
-		"meta leads": metaleads.New(nil).Manifest(),
-		"hubspot":    hubspot.New(nil).Manifest(),
-		"infobip":    infobip.New(nil).Manifest(),
-		"intercom":   intercom.New(nil).Manifest(),
-		"telnyx":     telnyx.New(nil).Manifest(),
-		"meta":       meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
+		"salesforce":   salesforce.New(nil).Manifest(),
+		"pipedrive":    pipedrive.New(nil).Manifest(),
+		"typeform":     typeform.New(nil).Manifest(),
+		"meta leads":   metaleads.New(nil).Manifest(),
+		"hubspot":      hubspot.New(nil).Manifest(),
+		"infobip":      infobip.New(nil).Manifest(),
+		"360dialog":    dialog360.New(nil).Manifest(),
+		"aws sms":      awssms.New(nil).Manifest(),
+		"bird":         bird.New(nil).Manifest(),
+		"onesignal":    onesignal.New(nil).Manifest(),
+		"pusher beams": pusherbeams.New(nil).Manifest(),
+		"sinch":        sinch.New(nil).Manifest(),
+		"intercom":     intercom.New(nil).Manifest(),
+		"telnyx":       telnyx.New(nil).Manifest(),
+		"meta":         meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
 		"smtp":         smtp.New(smtp.Connection{}, false).Manifest(),
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),
 		"mailgun":      smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
@@ -92,6 +104,9 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"brevo":        smtp.NewBrevo(smtp.Connection{}, false).Manifest(),
 		"resend":       smtp.NewResend(smtp.Connection{}, false).Manifest(),
 		"sendgrid":     smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
+		"mailjet":      smtp.NewMailjet(smtp.Connection{}, false).Manifest(),
+		"smtp2go":      smtp.NewSMTP2GO(smtp.Connection{}, false).Manifest(),
+		"socketlabs":   smtp.NewSocketLabs(smtp.Connection{}, false).Manifest(),
 		"stripe":       stripe.New(nil).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
 		"woocommerce": woocommerce.New(nil).Manifest(),
