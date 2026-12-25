@@ -2820,7 +2820,8 @@ func (x *Category) GetTitle() string {
 	return ""
 }
 
-// SendEmail transports app-rendered MIME without rewriting its headers or body.
+// SendEmail transports app-rendered MIME without rewriting its headers or body. An adapter may put a header
+// of its Provider's own before them, for what the Provider reads from the message alone.
 type SendEmailRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`

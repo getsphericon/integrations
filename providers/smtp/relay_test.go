@@ -28,6 +28,8 @@ func TestRelayHost(t *testing.T) {
 		"smtp2go":                  {NewSMTP2GO(Connection{}, false), map[string]string{"port": "25"}, "mail.smtp2go.com"},
 		"socketlabs":               {NewSocketLabs(Connection{}, false), map[string]string{"gateway": "smtp", "port": "465"}, "smtp.socketlabs.com"},
 		"socketlabs subaccount":    {NewSocketLabs(Connection{}, false), map[string]string{"gateway": "smtp-cx", "port": "587"}, "smtp-cx.socketlabs.com"},
+		"unisender go":             {NewUnisenderGo(Connection{}, false), map[string]string{"server": "go2", "port": "587"}, "smtp.go2.unisender.ru"},
+		"unisender go no server":   {NewUnisenderGo(Connection{}, false), map[string]string{"server": "smtp.example.com", "port": "587"}, ""},
 		"socketlabs takes no host": {NewSocketLabs(Connection{}, false), map[string]string{"gateway": "smtp.example.com", "port": "587"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

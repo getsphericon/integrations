@@ -27,12 +27,13 @@ func TestSavedSettingsVersions(t *testing.T) {
 		smtp.NewSendGrid(smtp.Connection{}, false), smtp.NewResend(smtp.Connection{}, false), smtp.NewBrevo(smtp.Connection{}, false),
 		smtp.NewMailjet(smtp.Connection{}, false), smtp.NewSMTP2GO(smtp.Connection{}, false),
 		smtp.NewSocketLabs(smtp.Connection{}, false),
+		smtp.NewUnisenderGo(smtp.Connection{}, false),
 	} {
 		if err := registry.Register(adapter); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range []string{smtp.ID, smtp.MailgunID, smtp.PostmarkID, smtp.SendGridID, smtp.ResendID, smtp.BrevoID, smtp.MailjetID, smtp.SMTP2GOID, smtp.SocketLabsID} {
+	for _, id := range []string{smtp.ID, smtp.MailgunID, smtp.PostmarkID, smtp.SendGridID, smtp.ResendID, smtp.BrevoID, smtp.MailjetID, smtp.SMTP2GOID, smtp.SocketLabsID, smtp.UnisenderGoID} {
 		t.Run(id, func(t *testing.T) {
 			integrationstest.SettingsVersions(t, registry, id,
 				func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {

@@ -142,6 +142,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.NewSendGrid(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSMTP2GO(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSocketLabs(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		smtp.NewUnisenderGo(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		square.New(options.HTTPClient),
 		squarespace.New(options.HTTPClient),
 		stripe.New(options.HTTPClient),

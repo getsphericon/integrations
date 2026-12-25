@@ -1,0 +1,1 @@
+{"account": {"server": "go1", "port": "587", "username": "1234567", "password": "example-api-key"}, "sender": {"from": "news@example.com", "fromName": "News"}}

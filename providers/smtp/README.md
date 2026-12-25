@@ -4,7 +4,7 @@ Register `smtp.New(smtp.Connection{}, false)` to send app-built MIME with
 `EmailExecutor.SendEmail` in either execution mode. Supply the SMTP credentials
 (`host`, `port`, and optionally `username` and `password`), the SMTP envelope,
 and MIME bytes with CRLF line endings. The adapter preserves the MIME contents
-and leaves DKIM, tracking, and Message-ID generation to the caller. A message can
+(but see Unisender Go below) and leaves DKIM, tracking, and Message-ID generation to the caller. A message can
 contain up to 3 MiB of MIME, and the whole request must fit within 4 MiB. SMTP
 relays may enforce a lower limit.
 
@@ -48,11 +48,41 @@ permanent Mailjet bounce is hard only when its error is about the address or its
 to JSON and list `X-Sphericon-Origin` under its email headers. SocketLabs' complaint events may carry no
 Message-ID.
 
+## Unisender Go
+
+`smtp.NewUnisenderGo` sends through Unisender Go's relay. The `server` setting (`go1` or `go2`) is
+the one the account was registered on, the username is a user or project ID and the password its API
+key. The plain SMTP adapter reads its callbacks too.
+
+Before anything is sent, the account holder asks Unisender Go support, once, for the dynamic
+switching off of its unsubscribe link (`skip_unsubscribe`) and to allow `track_links=0` and
+`track_read=0` ([unsubscribe link](https://godocs.unisender.ru/unsubscribe-link),
+[SMTP](https://godocs.unisender.ru/smtp-api)). The forced switching off is not the one to ask for: it
+still generates Unisender Go's own `List-Unsubscribe`. Until support confirms, mail of every kind may
+get a footer and tracking, and lose its `List-Unsubscribe`.
+
+The relay keeps only `From`, `To`, `CC`, `BCC`, `Reply-To`, `Subject`, `X-` headers and, after that
+request, the `List-` headers, `In-Reply-To` and `References`. It drops the caller's Message-ID and
+DKIM signature.
+
+Each message asks for no footer, no tracking and the MIME `To` in an `X-UNISENDER-GO` header. The
+Inbound adapter names it, with the Message-ID that events give back, for a caller that reads
+callbacks. `SendEmail` adds it, without the Message-ID, to a message that has none. It is the one thing
+added to the MIME. A plain SMTP account of this relay sends the MIME as it is.
+
+A webhook is registered with the API
+([webhook/set](https://godocs.unisender.ru/web-api-ref#webhook-set)). Each call is signed with an MD5
+of the body and the API key, compared with `apiKey`. Deliveries, delays, bounces, drops and
+complaints are reported; opens, clicks and unsubscribes are not. The unsigned `GET` that registration
+sends is answered with 200. A bounce is hard only when the
+detailed status, sent with `delivery_info` 1, says the address or its domain does not exist. Events
+name no sending domain.
+
 ## Deployment option
 
 `smtp.allowPrivateHosts`: `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where
 callers may reach private hosts and arbitrary ports. Also applies to Mailgun and Postmark. Brevo, Mailjet,
-Resend, SendGrid, SMTP2GO and SocketLabs have fixed relays.
+Resend, SendGrid, SMTP2GO, SocketLabs and Unisender Go have fixed relays.
 
 ## Logos
 
@@ -64,3 +94,4 @@ Resend, SendGrid, SMTP2GO and SocketLabs have fixed relays.
 - [mailjet](https://avatars.githubusercontent.com/u/1148168?s=128&v=4)
 - [smtp2go](https://avatars.githubusercontent.com/u/25889135?s=128&v=4)
 - [socketlabs](https://avatars.githubusercontent.com/u/279523?s=128&v=4)
+- [unisender go](https://unisender.com/apple-icon-180x180.png), Unisender's mark, which the Unisender Go documentation uses, scaled to 128 pixels

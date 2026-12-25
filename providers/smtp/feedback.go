@@ -43,15 +43,19 @@ var smtp2goLogo string
 //go:embed socketlabs.png
 var socketlabsLogo string
 
+//go:embed unisendergo.png
+var unisenderGoLogo string
+
 const (
-	MailgunID    = "mailgun"
-	PostmarkID   = "postmark"
-	SendGridID   = "sendgrid"
-	ResendID     = "resend"
-	BrevoID      = "brevo"
-	MailjetID    = "mailjet"
-	SMTP2GOID    = "smtp2go"
-	SocketLabsID = "socketlabs"
+	MailgunID     = "mailgun"
+	PostmarkID    = "postmark"
+	SendGridID    = "sendgrid"
+	ResendID      = "resend"
+	BrevoID       = "brevo"
+	MailjetID     = "mailjet"
+	SMTP2GOID     = "smtp2go"
+	SocketLabsID  = "socketlabs"
+	UnisenderGoID = "unisender-go"
 )
 
 // originTag starts the value that names the origin of a message where a Provider echoes one string
@@ -88,6 +92,10 @@ func NewSMTP2GO(conn Connection, allowPrivate bool) *Adapter {
 
 func NewSocketLabs(conn Connection, allowPrivate bool) *Adapter {
 	return &Adapter{providerID: SocketLabsID, connection: conn, allowPrivate: allowPrivate}
+}
+
+func NewUnisenderGo(conn Connection, allowPrivate bool) *Adapter {
+	return &Adapter{providerID: UnisenderGoID, connection: conn, allowPrivate: allowPrivate}
 }
 
 // feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
@@ -221,6 +229,26 @@ var feedbackProviders = map[string]struct {
 			{Title: "Report deliveries", Body: "Under Configuration, Event Webhooks, add a webhook with the callback URL and select the Delivered, Deferred, Failed and Complaint events. Enter its Secret Key here and save, then validate the webhook in SocketLabs."},
 		},
 	},
+	UnisenderGoID: {
+		logo:     unisenderGoLogo,
+		maturity: v1.Maturity_MATURITY_BETA,
+		signing:  "md5",
+		// Unisender Go reads how to treat a message from one header, and drops the Message-ID
+		// (https://godocs.unisender.ru/smtp-api). The origin's value takes the place of the
+		// Message-ID's on a Test send, whose Message-ID nothing is matched by.
+		messageIDHeaders: []*v1.EchoHeader{{Name: unisenderGoHeader, Value: unisenderGoOptions(unisenderGoMessageID, "{message_id}")}},
+		originHeaders:    []*v1.EchoHeader{{Name: unisenderGoHeader, Value: unisenderGoOptions(unisenderGoOrigin, "{origin}")}},
+		name:             "Unisender Go",
+		instructions:     "Send email through Unisender Go SMTP. Its webhooks report deliveries, bounces, delays, drops and complaints. Its support has to allow switching off its unsubscribe footer and tracking, once, before anything is sent.",
+		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"The API key the webhook is registered with: the user's or the project's. Unisender Go signs each callback with it.","writeOnly":true}}}`,
+		setup: []*v1.SetupSection{
+			{Title: "Get the SMTP credentials", Body: "In Unisender Go, verify your sending domain. The username is your user ID, or the ID of a project, and the password is the API key of that user or project."},
+			{Title: "Ask support once, before you send anything", Body: "Write to Unisender Go support and ask, for that user or project, for the dynamic switching off of the unsubscribe link (the skip_unsubscribe parameter), not the forced one, and to allow track_links=0 and track_read=0. Support may ask you to sign a supplementary agreement. Send nothing through the relay until support has confirmed: until then transactional mail gets the unsubscribe footer and tracking too."},
+			{Title: "Report deliveries", Body: "Register the callback URL with the Unisender Go API. Send a POST to https://goapi.unisender.ru/ru/transactional/api/v1/webhook/set.json with the headers Content-Type: application/json and X-API-KEY: your API key, and this body, with the callback URL as url:\n" +
+				`{"url":"https://example.com/callback","status":"active","event_format":"json_post","delivery_info":1,"events":{"email_status":["delivered","soft_bounced","hard_bounced","spam"]}}` +
+				"\nEnter the same API key here."},
+		},
+	},
 	PostmarkID: {
 		requestHeaders: []string{"Authorization"},
 		logo:           postmarkLogo,
@@ -258,6 +286,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return verifySMTP2GO(req), nil
 	case SocketLabsID:
 		return verifySocketLabs(req), nil
+	case UnisenderGoID:
+		return verifyUnisenderGo(req), nil
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -407,6 +437,8 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 		return verifySMTP2GO(req), nil
 	case SocketLabsID:
 		return verifySocketLabs(req), nil
+	case UnisenderGoID:
+		return verifyUnisenderGo(req), nil
 	case "sns", "eventPublishing":
 		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
 		delegated.ProviderId = ses.ID
@@ -439,5 +471,6 @@ func relayAdapters() []*v1.InboundAdapter {
 		feedbackAdapter(MailjetID),
 		feedbackAdapter(SMTP2GOID),
 		feedbackAdapter(SocketLabsID),
+		feedbackAdapter(UnisenderGoID),
 	}
 }

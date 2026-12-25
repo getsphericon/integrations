@@ -109,7 +109,12 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if err != nil {
 		return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 	}
-	if _, err := data.Write(req.GetMime()); err != nil {
+	mime := req.GetMime()
+	// Unisender Go is told on every message what not to add.
+	if a.providerID == UnisenderGoID {
+		mime = withUnisenderGoSettings(mime)
+	}
+	if _, err := data.Write(mime); err != nil {
 		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED), nil
 	}
 	// The end marker can reach the relay while its answer is lost. A missing answer
