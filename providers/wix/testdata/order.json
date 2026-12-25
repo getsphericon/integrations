@@ -1,0 +1,24 @@
+{
+  "id": "0a000000-0000-4000-8000-000000000001",
+  "number": 10042,
+  "createdDate": "2026-07-26T13:11:21.551Z",
+  "updatedDate": "2026-07-26T13:12:00Z",
+  "purchasedDate": "2026-07-26T13:11:21.551Z",
+  "status": "APPROVED",
+  "paymentStatus": "PAID",
+  "fulfillmentStatus": "NOT_FULFILLED",
+  "currency": "EUR",
+  "archived": false,
+  "buyerNote": "Please ring twice",
+  "buyerInfo": {"contactId": "0b000000-0000-4000-8000-000000000002", "email": "jane@example.com"},
+  "priceSummary": {"subtotal": {"amount": "25.00"}, "total": {"amount": "27.50", "formattedAmount": "27,50 €"}},
+  "balanceSummary": {"balance": {"amount": "0.00"}, "paid": {"amount": "27.50"}, "refunded": {"amount": "0"}},
+  "lineItems": [{
+    "id": "0c000000-0000-4000-8000-000000000003",
+    "productName": {"original": "Journal", "translated": "Journal"},
+    "catalogReference": {"catalogItemId": "0d000000-0000-4000-8000-000000000004", "appId": "215238eb-22a5-4c36-9e7b-e7c08025e04e", "options": {"variantId": "0e000000-0000-4000-8000-000000000005"}},
+    "quantity": 2,
+    "price": {"amount": "12.50"},
+    "physicalProperties": {"sku": "J-1"}
+  }]
+}
