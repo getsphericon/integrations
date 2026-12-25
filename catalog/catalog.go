@@ -26,6 +26,7 @@ import (
 	"github.com/getsphericon/integrations/providers/paddle"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
+	"github.com/getsphericon/integrations/providers/postgres"
 	"github.com/getsphericon/integrations/providers/pusherbeams"
 	"github.com/getsphericon/integrations/providers/recurly"
 	"github.com/getsphericon/integrations/providers/rudderstack"
@@ -91,6 +92,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		paddle.New(options.HTTPClient),
 		pipedrive.New(options.HTTPClient),
 		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
+		postgres.New(deployment.postgresAllowPrivateHosts),
 		pusherbeams.New(options.HTTPClient),
 		recurly.New(options.HTTPClient),
 		rudderstack.New(),

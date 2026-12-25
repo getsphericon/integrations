@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,7 +33,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	want := []string{
 		"360dialog", "aws-sms", "bigcommerce", "bird", "brevo", "calcom", "calendly", "chargebee",
 		"google-lead-forms", "help-scout", "hubspot", "infobip", "intercom", "magento", "mailgun", "mailjet", "make",
-		"meta", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postmark", "pusher-beams",
+		"meta", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postgres", "postmark", "pusher-beams",
 		"recurly", "resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "sinch", "smtp",
 		"smtp2go", "socketlabs", "stripe", "tally", "telegram", "telnyx", "twilio", "typeform", "vonage",
 		"woocommerce", "zapier", "zendesk",
@@ -62,6 +63,7 @@ func TestCatalogRejectsMalformedProviderOptions(t *testing.T) {
 		{`{"twilio":{"endpoint":"https://example.com/?hidden=private-value"}}`, "twilio.endpoint"},
 		{`{"smtp":{"allowPrivateHosts":"private-value"}}`, "smtp.allowPrivateHosts"},
 		{`{"smtp":{"allowPrivateHosts":null}}`, "smtp.allowPrivateHosts"},
+		{`{"postgres":{"allowPrivateHosts":"yes"}}`, "postgres.allowPrivateHosts"},
 		{`{"private-value":{"endpoint":"http://example.com"}}`, "unknown Provider ID"},
 		{`{"smtp":{"private-value":true}}`, "unknown option for smtp"},
 		{`null`, "JSON object"},
@@ -117,6 +119,18 @@ func TestEveryBundledProviderKeepsAnExampleOfEachSettingsVersion(t *testing.T) {
 			if err != nil || len(found) != 1 {
 				t.Errorf("%s has no saved example of settings version %d: %v", id, version, err)
 			}
+		}
+	}
+}
+
+func TestEveryProviderHasAREADME(t *testing.T) {
+	packages, err := os.ReadDir("../providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range packages {
+		if _, err := os.Stat("../providers/" + entry.Name() + "/README.md"); err != nil {
+			t.Errorf("providers/%s has no README.md", entry.Name())
 		}
 	}
 }
