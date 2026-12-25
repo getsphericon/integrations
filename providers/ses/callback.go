@@ -3,13 +3,13 @@ package ses
 import (
 	"context"
 	"crypto/subtle"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/sns"
 )
 
 var (
@@ -17,16 +17,13 @@ var (
 	errUnreadable             = errors.New("verified SES event is unreadable")
 )
 
-type certificateFunc func(context.Context, string) (*x509.Certificate, error)
-
-func (f certificateFunc) Certificate(ctx context.Context, rawURL string) (*x509.Certificate, error) {
-	return f(ctx, rawURL)
-}
+// Certificates returns the signing certificate of an SNS message at an already host-checked URL.
+type Certificates = sns.Certificates
 
 // WithCertificates injects a certificate source for controlled fixtures.
 func (a *Adapter) WithCertificates(certs Certificates) *Adapter {
 	copy := *a
-	copy.certs = certs
+	copy.sns = a.sns.WithCertificates(certs)
 	return &copy
 }
 
@@ -40,16 +37,12 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	// The Inbound adapter the sender reads with is named by the setting `adapter`.
 	switch req.GetSettings()["adapter"] {
 	case "sns":
-		var msg SNSMessage
+		var msg sns.Message
 		if err := json.Unmarshal(req.GetBody(), &msg); err != nil {
 			return callback(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 		}
-		certs := a.certs
-		if certs == nil {
-			certs = certificateFunc(a.fetchSNSCertificate)
-		}
-		if err := verifySNS(ctx, certs, &msg, req.GetSettings()["topic"]); err != nil {
-			if errors.Is(err, errCertificateUnavailable) {
+		if err := a.sns.Verify(ctx, &msg, req.GetSettings()["topic"]); err != nil {
+			if errors.Is(err, sns.ErrCertificateUnavailable) {
 				return nil, errCertificateUnavailable
 			}
 			return callback(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC), nil

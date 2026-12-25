@@ -4,7 +4,6 @@ package ses
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	_ "embed"
 	"errors"
 	"net"
@@ -13,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
@@ -26,7 +24,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/publichttp"
-	"github.com/maypok86/otter/v2"
+	"github.com/getsphericon/integrations/internal/sns"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -43,9 +41,8 @@ const ID = "ses"
 var regionPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)+$`)
 
 type Adapter struct {
-	client    aws.HTTPClient
-	certs     Certificates
-	certCache func() *otter.Cache[string, *x509.Certificate]
+	client aws.HTTPClient
+	sns    *sns.Verifier
 }
 
 // New guards customer-supplied endpoints against private networks by default.
@@ -56,13 +53,14 @@ func New(client *http.Client) *Adapter {
 	}
 	copy := *client
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: &copy, certCache: sync.OnceValue(newCertificateCache)}
+	return &Adapter{client: &copy, sns: sns.NewVerifier(&copy)}
 }
 
 // NewWithHTTPClient constructs an adapter over a controlled fixture's SDK transport.
 func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
 	a := New(nil)
 	a.client = client
+	a.sns = sns.NewVerifier(client)
 	return a
 }
 
