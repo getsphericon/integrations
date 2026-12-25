@@ -26,6 +26,7 @@ func TestCatalogRejectsCapabilitiesWithoutOperations(t *testing.T) {
 		v1.Capability_CAPABILITY_TELEGRAM_BOT,
 		v1.Capability_CAPABILITY_EMAIL_SEND,
 		v1.Capability_CAPABILITY_WHATSAPP_SEND,
+		v1.Capability_CAPABILITY_MOBILE_PUSH_SEND,
 	} {
 		t.Run(capability.String(), func(t *testing.T) {
 			_, err := catalog.New(catalog.Options{}, manifestOnlyProvider{capability})
