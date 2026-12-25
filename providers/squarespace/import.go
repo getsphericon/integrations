@@ -85,7 +85,8 @@ type contactRecord struct {
 	} `json:"primaryEmail"`
 }
 
-// subscription reports a dated opt-in or opt-out. A contact who never joined answers false too.
+// subscription reports the site's record of marketing consent. A contact who never joined answers
+// false too.
 func (r contactRecord) subscription() *v1.EmailSubscription {
 	marketing := r.Email.Marketing
 	switch {
@@ -95,6 +96,9 @@ func (r contactRecord) subscription() *v1.EmailSubscription {
 		return &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED, RecordedAt: timestamppb.New(marketing.JoinedOn)}
 	case !marketing.Accepts && !marketing.LeftOn.IsZero():
 		return &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED, RecordedAt: timestamppb.New(marketing.LeftOn)}
+	case !marketing.Accepts && !marketing.JoinedOn.IsZero():
+		// Was on the list and is not now, with no time of leaving.
+		return &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED}
 	}
 	return nil
 }

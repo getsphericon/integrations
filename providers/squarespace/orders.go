@@ -67,7 +67,12 @@ func (o orderRecord) paid() bool {
 	return false
 }
 
-func (o orderRecord) refunded() bool { return o.Refunded != nil && positive(o.Refunded.Value.String()) }
+// refunded tells whether the order has refunds to read. The transactions do not say whether a refund
+// went through, so none is taken while the order says one is pending or failed.
+func (o orderRecord) refunded() bool {
+	return o.Payment != "REFUND_PENDING" && o.Payment != "REFUND_FAILED" &&
+		o.Refunded != nil && positive(o.Refunded.Value.String())
+}
 
 // normalized is a paid order as it stands now, without its refunds, or the reason the contract cannot
 // have it.

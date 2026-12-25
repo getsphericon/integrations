@@ -181,29 +181,25 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return failed(issue, err)
 	}
-	rows := []orderRecord{row}
-	for _, source := range row.sources() {
-		sold, gone, issue, err := a.order(ctx, s, source)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return failed(issue, err)
-		}
-		if !gone {
-			rows = append(rows, sold)
-		}
+	read := a.reading(s)
+	sold, issue, err := read.orders(ctx, row.sources())
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return failed(issue, err)
 	}
-	buyers := map[string]string{}
+	found, issue, err := read.report(ctx, append([]orderRecord{row}, sold...))
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return failed(issue, err)
+	}
 	var items []*v1.EventSourceResult
 	var reason string
-	for _, row := range rows {
-		found, issue, err := a.report(ctx, s, row, buyers)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return failed(issue, err)
-		}
+	for _, one := range found {
 		switch {
-		case found.order != nil:
-			items = append(items, &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: found.order}})
-		case reason == "" && found.ignored != "":
-			reason = found.ignored
+		case one.awaiting:
+			return failed(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil)
+		case one.order != nil:
+			items = append(items, &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: one.order}})
+		case reason == "":
+			reason = one.ignored
 		}
 	}
 	if len(items) == 0 {
