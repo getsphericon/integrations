@@ -1,0 +1,4 @@
+{"id": "6f1c2a4e-3b7d-11ef-9a52-0242ac120002", "event": "course_completed", "payload": [
+  {"id": "70", "type": "customers", "attributes": {"email": "forged@example.com"}, "meta": {"completed_at": "2000-01-01T00:00:00Z"}},
+  {"id": "55", "type": "courses", "attributes": {"title": "Forged title"}}
+]}

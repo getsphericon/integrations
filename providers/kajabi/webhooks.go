@@ -1,0 +1,211 @@
+package kajabi
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+// The events the webhooks are created for, and the reference kinds they make.
+const (
+	purchaseEvent  = "purchase"
+	paymentEvent   = "payment_succeeded"
+	startedEvent   = "course_started"
+	completedEvent = "course_completed"
+)
+
+var events = []string{purchaseEvent, paymentEvent, startedEvent, completedEvent}
+
+// VerifyCallback checks the token of the address, as Kajabi signs nothing, and names the record the
+// delivery is about. Nothing else of the body is trusted.
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	outcome := func(outcome v1.CallbackOutcome) (*v1.VerifyCallbackResponse, error) {
+		return &v1.VerifyCallbackResponse{Outcome: outcome}, nil
+	}
+	secret := req.GetSettings()[webhookToken]
+	address, err := url.Parse(req.GetUrl())
+	if secret == "" || err != nil || subtle.ConstantTimeCompare([]byte(address.Query().Get(tokenParameter)), []byte(secret)) != 1 {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
+	}
+	var delivery struct {
+		Event   string
+		Payload []struct{ ID, Type string }
+	}
+	if req.GetMethod() != http.MethodPost || json.Unmarshal(req.GetBody(), &delivery) != nil || delivery.Event == "" {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
+	}
+	if !slices.Contains(events, delivery.Event) {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
+	}
+	// id of the record of the given type, empty when the delivery holds none.
+	of := func(kind string) string {
+		for _, item := range delivery.Payload {
+			if item.Type == kind && recordID.MatchString(item.ID) {
+				return item.ID
+			}
+		}
+		return ""
+	}
+	var id string
+	switch delivery.Event {
+	case purchaseEvent:
+		id = of("purchases")
+	case paymentEvent:
+		id = of("transactions")
+	default:
+		if course, customer := of("courses"), of("customers"); course != "" && customer != "" {
+			id = course + ":" + customer
+		}
+	}
+	if id == "" {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
+	}
+	// Kajabi may send one occurrence twice under two delivery ids, so the record names it.
+	return &v1.VerifyCallbackResponse{
+		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
+		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
+			NotificationReferences: []*v1.NotificationReference{{Kind: delivery.Event, Id: id, DeliveryId: delivery.Event + ":" + id}},
+		}},
+	}, nil
+}
+
+type hook struct{ id, event, target string }
+
+// SetTopicSubscription keeps one webhook of each event of the account's site at the address, or
+// removes every webhook of the address. The token of the address is the one an earlier answer
+// returned, or a new one. It comes beside an issue too, for a webhook may have been written.
+func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue v1.CheckIssue, err error) (*v1.TopicSubscriptionResponse, error) {
+		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	}
+	if req.GetTopicId() != activityTopic {
+		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+	}
+	address, err := url.Parse(req.GetUrl())
+	if err != nil {
+		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+	}
+	token, issue, err := a.authorize(ctx, req.GetCredentials())
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return answer(issue, err)
+	}
+	site := req.GetAccountId()
+	if issue, err := a.bound(ctx, token, site); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return answer(issue, err)
+	}
+	hooks, issue, err := a.webhooksAt(ctx, token, site, address)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return answer(issue, err)
+	}
+	response := &v1.TopicSubscriptionResponse{}
+	present := make(map[string]bool)
+	var target string
+	if req.GetActive() {
+		secret := req.GetVerificationSettings()[webhookToken]
+		if secret == "" {
+			secret = rand.Text()
+		}
+		response.VerificationSettings = map[string]string{webhookToken: secret}
+		withToken := *address
+		query := withToken.Query()
+		query.Set(tokenParameter, secret)
+		withToken.RawQuery = query.Encode()
+		target = withToken.String()
+	}
+	for _, found := range hooks {
+		if target != "" && found.target == target && slices.Contains(events, found.event) && !present[found.event] {
+			present[found.event] = true
+			continue
+		}
+		status, err := a.send(ctx, token, http.MethodDelete, "/v1/hooks/"+found.id, nil)
+		if err != nil {
+			return nil, err
+		}
+		if status != http.StatusNoContent && status != http.StatusNotFound {
+			response.Issue = writeIssue(status)
+			return response, nil
+		}
+	}
+	if !req.GetActive() {
+		return response, nil
+	}
+	for _, event := range events {
+		if present[event] {
+			continue
+		}
+		status, err := a.send(ctx, token, http.MethodPost, "/v1/hooks", map[string]any{"data": map[string]any{
+			"type":          "hooks",
+			"attributes":    map[string]string{"target_url": target, "event": event},
+			"relationships": map[string]any{"site": map[string]any{"data": map[string]string{"type": "sites", "id": site}}},
+		}})
+		if err != nil {
+			response.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			return response, nil
+		}
+		if status != http.StatusCreated {
+			response.Issue = writeIssue(status)
+			return response, nil
+		}
+	}
+	return response, nil
+}
+
+// writeIssue reads a change answered with another status than the documented one.
+func writeIssue(status int) v1.CheckIssue {
+	if issue := statusIssue(status); status != 0 && issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return issue
+	}
+	return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+}
+
+// webhooksAt lists the webhooks of the site whose address is the given one, whatever token it has.
+func (a *Adapter) webhooksAt(ctx context.Context, token, site string, address *url.URL) ([]hook, v1.CheckIssue, error) {
+	withoutToken := func(target url.URL) string {
+		query := target.Query()
+		query.Del(tokenParameter)
+		target.RawQuery = query.Encode()
+		return target.String()
+	}
+	wanted := withoutToken(*address)
+	var found []hook
+	for number := 1; number <= maxPages; number++ {
+		var page listing
+		_, issue, err := a.read(ctx, token, "/v1/hooks", pageQuery(number, 50), &page)
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return nil, issue, err
+		}
+		for _, row := range page.Data {
+			var values struct {
+				Event  string
+				Target string `json:"target_url"`
+			}
+			if row.attributes(&values) != nil {
+				return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			}
+			target, err := url.Parse(values.Target)
+			if err != nil || withoutToken(*target) != wanted {
+				continue
+			}
+			if other := row.related("site"); other != "" && other != site {
+				continue
+			}
+			if !recordID.MatchString(row.ID) {
+				return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			}
+			found = append(found, hook{id: row.ID, event: values.Event, target: values.Target})
+		}
+		if page.Links.Next == "" || len(page.Data) == 0 {
+			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		}
+	}
+	return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/judgeme"
+	"github.com/getsphericon/integrations/providers/kajabi"
 	"github.com/getsphericon/integrations/providers/magento"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
@@ -39,6 +40,7 @@ import (
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/tally"
+	"github.com/getsphericon/integrations/providers/teachable"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -88,6 +90,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		infobip.New(options.HTTPClient),
 		intercom.New(options.HTTPClient),
 		judgeme.New(options.HTTPClient),
+		kajabi.New(options.HTTPClient),
 		magento.New(options.AccountHTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
 		metaleads.New(options.HTTPClient),
@@ -115,6 +118,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.NewSocketLabs(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		stripe.New(options.HTTPClient),
 		tally.New(options.HTTPClient),
+		teachable.New(options.HTTPClient),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		telnyx.New(options.HTTPClient),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),

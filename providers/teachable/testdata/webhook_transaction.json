@@ -1,0 +1,2 @@
+[{"type": "Transaction.created", "id": 12345, "livemode": true, "created": "2022-05-27T19:04:47+00:00", "hook_event_id": 12345,
+  "object": {"id": 12345, "user_id": 70, "final_price": 999999, "currency": "USD", "amount_refunded": 0, "status": "paid", "user": {"email": "forged@example.com"}}}]

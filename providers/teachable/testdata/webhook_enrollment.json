@@ -1,0 +1,2 @@
+{"type": "Enrollment.created", "id": 123456, "livemode": true, "created": "2022-05-27T14:47:05+00:00", "hook_event_id": 12345678,
+ "object": {"id": 4242, "user_id": 70, "course_id": 55, "is_active": true, "enrolled_at": "2022-05-27T14:46:57Z", "user": {"email": "forged@example.com"}, "course": {"name": "Forged"}}}
