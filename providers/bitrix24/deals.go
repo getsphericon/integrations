@@ -1,0 +1,268 @@
+package bitrix24
+
+import (
+	"cmp"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const (
+	// The kinds of a reference: a deal that was added, and one that was edited or moved.
+	createdKind = "created"
+	updatedKind = "updated"
+
+	// The event tells nothing of what was edited, so an edit is a change of stage when the event follows
+	// the deal's MOVED_TIME within this time. ts is when the event left Bitrix24's queue and MOVED_TIME
+	// when the stage last changed, both in whole seconds, and Bitrix24 states no bound on the queue's
+	// delay. A longer time would record a move again at every later edit: the app knows a delivery by
+	// its reference, not by the message id. A move whose event is queued longer is lost.
+	movedWithin = 10 * time.Second
+)
+
+var eventKinds = map[string]string{
+	"ONCRMDEALADD": createdKind, "ONCRMDEALUPDATE": updatedKind,
+}
+
+// dealFacts keep when the event happened. The deal itself is read from the account.
+type dealFacts struct {
+	At int64 `json:"t"`
+}
+
+func outcome(o v1.CallbackOutcome) *v1.VerifyCallbackResponse {
+	return &v1.VerifyCallbackResponse{Outcome: o}
+}
+
+// VerifyCallback checks the application token of an outbound webhook and names the deal. Bitrix24
+// signs nothing, so only the deal's id is taken from the body, and the deal is read from the account.
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	expected := req.GetSettings()[tokenSetting]
+	form, err := url.ParseQuery(string(req.GetBody()))
+	if expected == "" || err != nil || subtle.ConstantTimeCompare([]byte(form.Get("auth[application_token]")), []byte(expected)) != 1 {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC), nil
+	}
+	if req.GetMethod() != http.MethodPost || form.Get("event") == "" {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
+	}
+	kind, known := eventKinds[strings.ToUpper(form.Get("event"))]
+	if !known {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
+	}
+	id, idErr := strconv.ParseInt(form.Get("data[FIELDS][ID]"), 10, 64)
+	at, atErr := strconv.ParseInt(form.Get("ts"), 10, 64)
+	if idErr != nil || atErr != nil || id <= 0 || at <= 0 {
+		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
+	}
+	kept, err := json.Marshal(dealFacts{At: at})
+	if err != nil {
+		return nil, errResponse
+	}
+	reply := outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
+	reply.Result = &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
+		NotificationReferences: []*v1.NotificationReference{{
+			Kind: kind, Id: strconv.FormatInt(id, 10), Facts: kept, DeliveryId: fmt.Sprintf("%d:%s:%d", id, kind, at),
+		}},
+	}}
+	reply.Acknowledgement = &v1.CallbackChallenge{StatusCode: http.StatusOK}
+	return reply, nil
+}
+
+type deal struct {
+	ID          string
+	ContactID   string `json:"CONTACT_ID"`
+	StageID     string `json:"STAGE_ID"`
+	CategoryID  string `json:"CATEGORY_ID"`
+	Semantic    string `json:"STAGE_SEMANTIC_ID"`
+	Opportunity string
+	Currency    string `json:"CURRENCY_ID"`
+	Created     string `json:"DATE_CREATE"`
+	Moved       string `json:"MOVED_TIME"`
+}
+
+// change is what the event of a deal is recorded as, empty when the deal did not change stage.
+func (d deal) change(kind string, at time.Time) (action, message string, occurred time.Time) {
+	created, createdErr := time.Parse(time.RFC3339, d.Created)
+	if kind == createdKind {
+		if createdErr != nil {
+			created = at
+		}
+		return "Deal Created", d.ID + ":created", created
+	}
+	moved, movedErr := time.Parse(time.RFC3339, d.Moved)
+	// An event from before the move is of an earlier edit, and the move has an event of its own.
+	since := at.Sub(moved)
+	// A deal that never moved keeps the time it was created as the time of its move.
+	if createdErr != nil || movedErr != nil || !moved.After(created) || since < 0 || since > movedWithin {
+		return "", "", time.Time{}
+	}
+	switch d.Semantic {
+	case "S":
+		action = "Deal Won"
+	case "F":
+		action = "Deal Lost"
+	default:
+		action = "Deal Stage Changed"
+	}
+	// Another edit within movedWithin of the move gives the same id, but is recorded again.
+	return action, d.ID + ":" + d.StageID + ":" + moved.UTC().Format(time.RFC3339), moved
+}
+
+func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
+}
+
+func operations(items ...*v1.EventSourceResult) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{Operations: &v1.NotificationOperations{Items: items}}}
+}
+
+func skip(reason string) *v1.ResolveNotificationResponse {
+	return operations(&v1.EventSourceResult{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}})
+}
+
+// unread answers a record Bitrix24 did not give.
+func unread(said answer) *v1.ResolveNotificationResponse {
+	switch {
+	case said.status == http.StatusBadRequest && (said.code == "NOT_FOUND" || strings.Contains(said.description, "Not found")):
+		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)
+	case said.status == http.StatusBadRequest && said.issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED)
+	default:
+		return &v1.ResolveNotificationResponse{Issue: said.issue}
+	}
+}
+
+// ResolveNotification reads the deal, its primary contact and the names of its stage and pipeline.
+// The person is named by email alone: an id of Bitrix24's could be taken for one of the caller's own.
+func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
+	reference := req.GetReference()
+	kind := reference.GetKind()
+	id, err := strconv.ParseInt(reference.GetId(), 10, 64)
+	var facts dealFacts
+	if (kind != createdKind && kind != updatedKind) || err != nil || id <= 0 ||
+		json.Unmarshal(reference.GetFacts(), &facts) != nil || facts.At <= 0 {
+		return nil, errResponse
+	}
+	acc, ok := accountOf(req.GetCredentials())
+	if !ok || acc.host != req.GetAccountId() {
+		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+	}
+	var found deal
+	said, err := a.call(ctx, acc, "crm.deal.get", map[string]any{"id": id}, &found)
+	if err != nil {
+		return nil, err
+	}
+	if !said.ok() {
+		return unread(said), nil
+	}
+	if found.ID != reference.GetId() {
+		return nil, errResponse
+	}
+	action, message, at := found.change(kind, time.Unix(facts.At, 0).UTC())
+	if action == "" {
+		return skip("the deal's stage did not change"), nil
+	}
+	person, err := strconv.ParseInt(found.ContactID, 10, 64)
+	if err != nil || person <= 0 {
+		return skip("the deal has no contact"), nil
+	}
+	var row contact
+	said, err = a.call(ctx, acc, "crm.contact.get", map[string]any{"id": person}, &row)
+	if err != nil {
+		return nil, err
+	}
+	if !said.ok() {
+		return unread(said), nil
+	}
+	email := cmp.Or(row.values("EMAIL")...)
+	if email == "" {
+		return skip("the deal's contact has no email address"), nil
+	}
+	properties := map[string]any{"dealId": found.ID}
+	if value, err := strconv.ParseFloat(found.Opportunity, 64); err == nil && !math.IsInf(value, 0) && !math.IsNaN(value) {
+		properties["value"] = value
+	}
+	if found.Currency != "" {
+		properties["currency"] = found.Currency
+	}
+	stage, pipeline, issue, err := a.names(ctx, acc, found)
+	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return &v1.ResolveNotificationResponse{Issue: issue}, err
+	}
+	if stage != "" {
+		properties["stage"] = stage
+	}
+	if pipeline != "" {
+		properties["pipeline"] = pipeline
+	}
+	traits := map[string]string{"email": email}
+	for name, value := range map[string]string{"firstName": row.text("NAME"), "lastName": row.text("LAST_NAME")} {
+		if value != "" {
+			traits[name] = value
+		}
+	}
+	claim, claimErr := json.Marshal(traits)
+	recorded, recordedErr := json.Marshal(properties)
+	if cmp.Or(claimErr, recordedErr) != nil {
+		return nil, errResponse
+	}
+	occurred := timestamppb.New(at)
+	return operations(
+		&v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: occurred,
+			Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: claim}},
+		},
+		&v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: occurred,
+			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
+		},
+	), nil
+}
+
+// names are what the deal's stage and pipeline are called, each empty when Bitrix24 does not tell.
+func (a *Adapter) names(ctx context.Context, acc account, d deal) (stage, pipeline string, _ v1.CheckIssue, _ error) {
+	category, err := strconv.ParseInt(cmp.Or(d.CategoryID, "0"), 10, 64)
+	if err != nil || category < 0 {
+		return "", "", 0, errResponse
+	}
+	// The stages of the general pipeline are a directory of their own.
+	directory := "DEAL_STAGE"
+	if category > 0 {
+		directory += "_" + strconv.FormatInt(category, 10)
+	}
+	var stages []struct{ NAME string }
+	said, err := a.call(ctx, acc, "crm.status.list", map[string]any{"filter": map[string]string{"ENTITY_ID": directory, "STATUS_ID": d.StageID}}, &stages)
+	if err != nil || passing(said) {
+		return "", "", said.issue, err
+	}
+	if said.ok() && len(stages) == 1 {
+		stage = stages[0].NAME
+	}
+	var found struct{ Category struct{ Name string } }
+	said, err = a.call(ctx, acc, "crm.category.get", map[string]any{"entityTypeId": 2, "id": category}, &found)
+	if err != nil || passing(said) {
+		return "", "", said.issue, err
+	}
+	if said.ok() {
+		pipeline = found.Category.Name
+	}
+	return stage, pipeline, 0, nil
+}
+
+// passing is a failure that a later attempt may not meet, so the event waits for it.
+func passing(said answer) bool {
+	return said.status == 0 || said.status >= http.StatusInternalServerError ||
+		said.issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || said.issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+}
