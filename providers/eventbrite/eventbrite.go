@@ -36,6 +36,8 @@ const (
 
 	apiOrigin       = "https://www.eventbriteapi.com/v3"
 	maxResponseSize = 16 << 20
+
+	badContinuation = "BAD_CONTINUATION_TOKEN"
 )
 
 var (
@@ -81,7 +83,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/eventbrite",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Copy your private token", Body: "In Eventbrite, open Account settings, Developer links, API keys, and copy the private token of your own account. If the account belongs to several organizations, also enter the ID of the one to connect."},
-			{Title: "Receive tickets", Body: "Turn on the Tickets subscription. It creates a webhook in your organization, and turning it off removes it. Tickets sold to one email address in one order count as one person. A ticket records no marketing consent. The answers to your order questions are not read."},
+			{Title: "Receive tickets", Body: "Turn on the Tickets subscription. It creates a webhook in your organization, and turning it off removes it. Tickets sold to one email address in one order count as one person. Marketing consent and the answers to your order questions are not read."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["privateToken"],"properties":{"privateToken":{"type":"string","title":"Private token","description":"Copy it in Eventbrite under Developer links, API keys.","minLength":1,"maxLength":512,"writeOnly":true},"organizationId":{"type":"string","title":"Organization ID","description":"Needed only when the account belongs to several organizations.","pattern":"^[0-9]{1,19}$"}}}`,
 	}

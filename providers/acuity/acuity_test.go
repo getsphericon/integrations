@@ -37,6 +37,8 @@ type reply struct {
 
 // service answers "METHOD /path", the last reply of a key again and again.
 type service struct {
+	// answer, when set, stands for the lists of an account.
+	answer  func(*http.Request) (string, bool)
 	mutex   sync.Mutex
 	replies map[string][]reply
 	sent    []string
@@ -80,6 +82,11 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 		s.bodies = append(s.bodies, string(body))
 	}
 	got := reply{404, `{"status_code":404}`}
+	if s.answer != nil {
+		if body, ok := s.answer(req); ok {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+		}
+	}
 	if replies := s.replies[call]; len(replies) != 0 {
 		got = replies[0]
 		if len(replies) > 1 {
@@ -163,8 +170,11 @@ func TestCallbacks(t *testing.T) {
 			first.GetDeliveryId() != "acuity-54321-scheduled" || first.GetKind() != "scheduled" || first.GetPerson() != nil {
 			t.Errorf("%s: %v %v", kind, first, again)
 		}
-		if one, two := reference(t, executor, "rescheduled"), reference(t, executor, "rescheduled"); one.GetDeliveryId() == two.GetDeliveryId() {
-			t.Errorf("%s: two reschedulings share a delivery id", kind)
+		// A second rescheduling, and a cancellation marked a no-show afterwards, are resolved again.
+		for _, action := range []string{"rescheduled", "canceled"} {
+			if one, two := reference(t, executor, action), reference(t, executor, action); one.GetDeliveryId() == two.GetDeliveryId() {
+				t.Errorf("%s: two %s deliveries share a delivery id", kind, action)
+			}
 		}
 	}
 }
@@ -175,8 +185,12 @@ func TestResolve(t *testing.T) {
 		sent, action, id, at string
 		replacements         []string
 	}{
-		"booked":      {sent: "scheduled", action: "Meeting Booked", id: "acuity-54321-booked", at: "2026-12-20T10:00:00Z"},
-		"rescheduled": {sent: "rescheduled", action: "Meeting Rescheduled", id: "acuity-54321-rescheduled-1798470000"},
+		"booked": {sent: "scheduled", action: "Meeting Booked", id: "acuity-54321-booked", at: "2026-12-20T10:00:00Z"},
+		"booked, only the documented day": {sent: "scheduled", action: "Meeting Booked", id: "acuity-54321-booked",
+			at: "2026-12-20T00:00:00Z", replacements: []string{"datetimeCreated", "unknown"}},
+		"moved to another calendar": {sent: "rescheduled", action: "Meeting Rescheduled",
+			id: "acuity-54321-rescheduled-1798470000-4", replacements: []string{`"calendarID": 3`, `"calendarID": 4`}},
+		"rescheduled": {sent: "rescheduled", action: "Meeting Rescheduled", id: "acuity-54321-rescheduled-1798470000-3"},
 		"canceled":    {sent: "canceled", action: "Meeting Canceled", id: "acuity-54321-canceled"},
 		"no-show": {sent: "canceled", action: "Meeting No-Show", id: "acuity-54321-noshow", at: "2026-12-21T15:00:00Z",
 			replacements: []string{"2026-12-28T10:00:00-0500", "2026-12-21T10:00:00-0500", `"canceled": false`, `"canceled": true, "noShow": true`}},
@@ -194,7 +208,7 @@ func TestResolve(t *testing.T) {
 				if one.at != "" && items[1].GetOccurredAt().AsTime().Format(time.RFC3339) != one.at {
 					t.Errorf("at %v", items[1].GetOccurredAt().AsTime())
 				}
-				if name == "booked" && string(items[1].GetTrack().GetPropertiesJson()) != "{"+times {
+				if one.id == "acuity-54321-booked" && one.replacements == nil && string(items[1].GetTrack().GetPropertiesJson()) != "{"+times {
 					t.Errorf("properties %s", items[1].GetTrack().GetPropertiesJson())
 				}
 				if got := string(items[0].GetIdentify().GetTraitsJson()); got != `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}` {
@@ -258,50 +272,157 @@ func read(t *testing.T, executor integrations.Executor, req *v1.ReadImportPageRe
 	return response
 }
 
-func TestImport(t *testing.T) {
-	// 200 appointments and one more, over two days.
-	var rows []string
-	for i := 1; i <= 201; i++ {
-		day := "2026-12-01"
-		if i > 100 {
-			day = "2026-12-02"
-		}
-		rows = append(rows, `{"id":`+strconv.Itoa(i)+`,"email":"jordan@example.com","datetime":"`+day+
-			`T10:00:00-0500","datetimeCreated":"2026-11-20T10:00:00-0500"}`)
-	}
-	rows[0] = strings.Replace(rows[0], "{", `{"noShow":true,"canceled":true,`, 1)
-	rows[1] = `{"id":2,"datetime":"2026-12-01T10:00:00-0500"}`
-	list := func(rows []string) reply { return reply{200, "[" + strings.Join(rows, ",") + "]"} }
+// booking is one appointment the fake account holds.
+type booking struct {
+	id, calendar, kind int
+	day                string
+}
 
+// holds makes the service answer its list as Acuity does: filtered, in the order of the days, and cut at
+// max, or at a lower cap of its own.
+func (s *service) holds(all []booking) {
+	s.answer = func(req *http.Request) (string, bool) {
+		query := req.URL.Query()
+		var rows []string
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/calendars"), strings.HasSuffix(req.URL.Path, "/appointment-types"):
+			seen := map[int]bool{}
+			for _, one := range all {
+				id := one.calendar
+				if strings.HasSuffix(req.URL.Path, "/appointment-types") {
+					id = one.kind
+				}
+				if !seen[id] {
+					seen[id] = true
+					rows = append(rows, fmt.Sprintf(`{"id":%d}`, id))
+				}
+			}
+		case strings.HasSuffix(req.URL.Path, "/appointments"):
+			limit, _ := strconv.Atoi(query.Get("max"))
+			for _, one := range all {
+				calendar, kind := query.Get("calendarID"), query.Get("appointmentTypeID")
+				if one.day < query.Get("minDate") || (query.Has("maxDate") && one.day > query.Get("maxDate")) ||
+					(calendar != "" && calendar != strconv.Itoa(one.calendar)) || (kind != "" && kind != strconv.Itoa(one.kind)) ||
+					len(rows) == min(limit, 100) {
+					continue
+				}
+				rows = append(rows, fmt.Sprintf(`{"id":%d,"email":"jordan@example.com","datetime":"%sT10:00:00-0500",`+
+					`"datetimeCreated":"2026-11-20T10:00:00-0500"}`, one.id, one.day))
+			}
+		default:
+			return "", false
+		}
+		return "[" + strings.Join(rows, ",") + "]", true
+	}
+}
+
+// everything imports to the end and gives the appointments that were booked.
+func everything(t *testing.T, executor integrations.Executor) (map[string]bool, error) {
+	t.Helper()
+	booked := map[string]bool{}
+	var checkpoint []byte
+	for range 200 {
+		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(checkpoint, ""))
+		if err != nil {
+			return booked, err
+		}
+		if page.GetIssue() != 0 || len(page.GetOperations()) > 500 || len(page.GetCheckpoint()) > 8192 {
+			t.Fatalf("page %v, %d operations, checkpoint of %d", page.GetIssue(), len(page.GetOperations()), len(page.GetCheckpoint()))
+		}
+		for _, operation := range page.GetOperations() {
+			booked[operation.GetEvent().GetMessageId()] = true
+		}
+		if page.GetComplete() {
+			return booked, nil
+		}
+		checkpoint = page.GetCheckpoint()
+	}
+	t.Fatal("the import does not end")
+	return nil, nil
+}
+
+func days(count int, day string, calendars, kinds int) []booking {
+	var all []booking
+	for i := range count {
+		all = append(all, booking{id: 1500000000 + i, calendar: 1 + i%calendars, kind: 1 + i/calendars%kinds, day: day})
+	}
+	return all
+}
+
+func TestImportReadsEveryDay(t *testing.T) {
+	later := func(all []booking) []booking {
+		for i := range 130 {
+			all = append(all, booking{id: 1600000000 + i, calendar: 1, kind: 1, day: fmt.Sprintf("2026-12-%02d", 2+i/13)})
+		}
+		return all
+	}
+	for name, all := range map[string][]booking{
+		"two short days":             days(3, "2026-12-01", 1, 1),
+		"exactly one full read":      days(100, "2026-12-01", 2, 1),
+		"700 on a day, by calendar":  later(days(700, "2026-12-01", 8, 1)),
+		"250 in a calendar, by type": later(days(250, "2026-12-01", 1, 3)),
+	} {
+		s := newService(t)
+		s.holds(all)
+		for kind, executor := range s.executors(t) {
+			booked, err := everything(t, executor)
+			if err != nil || len(booked) != len(all) {
+				t.Errorf("%s %s: %d of %d, %v", kind, name, len(booked), len(all), err)
+			}
+		}
+	}
+}
+
+func TestImportDayBeyondReach(t *testing.T) {
+	s := newService(t)
+	s.holds(days(700, "2026-12-01", 1, 1))
+	for kind, executor := range s.executors(t) {
+		booked, err := everything(t, executor)
+		if err == nil || len(booked) != 100 {
+			t.Errorf("%s: %d, %v", kind, len(booked), err)
+		}
+	}
+}
+
+func TestImport(t *testing.T) {
+	rows := []string{
+		`{"id":1,"email":"jordan@example.com","datetime":"2026-12-01T10:00:00-0500","datetimeCreated":"2026-11-20T10:00:00-0500","noShow":true,"canceled":true}`,
+		`{"id":2,"datetime":"2026-12-01T10:00:00-0500"}`,
+		`{"id":3,"email":"jordan@example.com","datetime":"2026-12-02T10:00:00-0500","dateCreated":"November 20, 2026"}`,
+	}
+	list := func(rows []string) reply { return reply{200, "[" + strings.Join(rows, ",") + "]"} }
 	s := newService(t)
 	for kind, executor := range s.executors(t) {
-		s.replies["GET /appointments"] = []reply{list(rows[:200]), list(rows)}
+		s.replies["GET /appointments"] = []reply{list(rows), list(rows), list(rows[2:])}
 		s.queries["GET /appointments"] = nil
 		first := read(t, executor, importRequest(nil, ""))
-		if first.GetComplete() || len(first.GetOperations()) != 201 {
-			t.Fatalf("%s: %v %d", kind, first.GetComplete(), len(first.GetOperations()))
+		if first.GetComplete() || len(first.GetOperations()) != 4 {
+			t.Fatalf("%s: %v %v", kind, first.GetComplete(), first.GetOperations())
 		}
-		ids := []string{first.GetOperations()[0].GetEvent().GetMessageId(), first.GetOperations()[1].GetEvent().GetMessageId()}
-		if !slices.Equal(ids, []string{"acuity-1-booked", "acuity-1-noshow"}) || first.GetOperations()[2].GetSkipped().GetExternalId() != "2" {
-			t.Errorf("%s: %v %v", kind, ids, first.GetOperations()[2])
+		got := first.GetOperations()
+		if got[0].GetEvent().GetMessageId() != "acuity-1-booked" || got[1].GetEvent().GetMessageId() != "acuity-1-noshow" ||
+			got[2].GetSkipped().GetExternalId() != "2" ||
+			got[3].GetEvent().GetOccurredAt().AsTime().Format(time.RFC3339) != "2026-11-20T00:00:00Z" {
+			t.Errorf("%s: %v", kind, got)
 		}
-		last := read(t, executor, importRequest(first.GetCheckpoint(), ""))
-		if !last.GetComplete() || len(last.GetOperations()) != 1 || last.GetOperations()[0].GetEvent().GetMessageId() != "acuity-201-booked" {
-			t.Errorf("%s: %v", kind, last)
+		second := read(t, executor, importRequest(first.GetCheckpoint(), ""))
+		third := read(t, executor, importRequest(second.GetCheckpoint(), ""))
+		if second.GetComplete() || !third.GetComplete() || len(second.GetOperations())+len(third.GetOperations()) != 0 {
+			t.Errorf("%s: %v %v", kind, second, third)
 		}
 		queries := s.queries["GET /appointments"]
-		for _, want := range []string{"showall=true", "excludeForms=true", "direction=ASC", "minDate=2026-12-01", "max=400"} {
+		for _, want := range []string{"showall=true", "excludeForms=true", "direction=ASC", "minDate=2026-12-01", "max=100"} {
 			if !strings.Contains(queries[1], want) {
 				t.Errorf("%s: %s lacks %s", kind, queries[1], want)
 			}
 		}
-		s.replies["GET /appointments"] = []reply{list(rows[:1])}
 		// The booking was made before the bound, the appointment was to start after it.
+		s.replies["GET /appointments"] = []reply{list(rows)}
 		bounded := read(t, executor, importRequest(nil, "2026-12-01T00:00:00Z"))
-		if len(bounded.GetOperations()) != 1 || bounded.GetOperations()[0].GetEvent().GetTrack().GetAction() != "Meeting Booked" {
+		if len(bounded.GetOperations()) != 3 || bounded.GetOperations()[0].GetEvent().GetTrack().GetAction() != "Meeting Booked" {
 			t.Errorf("%s: %v", kind, bounded)
 		}
-		if none := read(t, executor, importRequest(nil, "2026-11-20T15:00:00Z")); len(none.GetOperations()) != 0 {
+		if none := read(t, executor, importRequest(nil, "2026-11-20T00:00:00Z")); len(none.GetOperations()) != 1 {
 			t.Errorf("%s: the end is not exclusive: %v", kind, none)
 		}
 		other := importRequest(nil, "")

@@ -67,21 +67,38 @@ type event struct {
 	End            struct{ UTC time.Time }
 }
 
-// address is the holder's email, empty when none was given: Eventbrite writes "Info Requested" there.
+// noAnswer is what Eventbrite writes where the buyer gave nothing about a guest.
+const noAnswer = "Info Requested"
+
+// address is the one on the ticket, or else the buyer's, empty when neither is one.
 func (p attendee) address() string {
-	if !strings.Contains(p.Profile.Email, "@") {
-		return ""
+	switch {
+	case strings.Contains(p.Profile.Email, "@"):
+		return p.Profile.Email
+	case p.Order != nil && strings.Contains(p.Order.Email, "@"):
+		return p.Order.Email
 	}
-	return p.Profile.Email
+	return ""
+}
+
+// canceled tells whether the ticket was given back. Its refunded flag alone does not: a ticket refunded
+// in part stays valid.
+func (p attendee) canceled() bool {
+	switch strings.ToLower(p.Status) {
+	case "not attending", "deleted":
+		return true
+	}
+	for _, code := range p.Barcodes {
+		if code.Status == "refunded" {
+			return true
+		}
+	}
+	return p.Cancelled
 }
 
 // takesPart tells whether the ticket is one its holder has: paid or free, and not given back.
 func (p attendee) takesPart() bool {
-	if p.Cancelled || p.Refunded {
-		return false
-	}
-	switch strings.ToLower(p.Status) {
-	case "not attending", "unpaid", "deleted":
+	if p.canceled() || strings.EqualFold(p.Status, "unpaid") {
 		return false
 	}
 	if p.Order != nil {
@@ -110,10 +127,17 @@ func (p attendee) checkIn() time.Time {
 // names are the holder's. A buyer often fills their own address in for every guest, so the tickets of
 // the buyer's address are all the buyer's.
 func (p attendee) names() person {
-	if p.Order != nil && strings.EqualFold(p.Order.Email, p.Profile.Email) {
-		return person{Email: p.Profile.Email, First: p.Order.First, Last: p.Order.Last}
+	if p.Order != nil && strings.EqualFold(p.Order.Email, p.address()) {
+		return p.Order.person
 	}
-	return p.Profile
+	who := p.Profile
+	if who.First == noAnswer {
+		who.First = ""
+	}
+	if who.Last == noAnswer {
+		who.Last = ""
+	}
+	return who
 }
 
 // digest stands for an address in an id.
@@ -125,7 +149,7 @@ func digest(email string) string {
 // track is one occurrence of one person of an order: the tickets of one address count once, so the id
 // names the order and the address, not the ticket.
 func (p attendee) track(kind, action string, at time.Time) (*v1.EventSourceResult, error) {
-	properties := map[string]string{"orderId": p.OrderID, "eventId": p.EventID}
+	properties := map[string]string{"orderId": p.OrderID, "attendeeId": p.ID, "eventId": p.EventID}
 	if p.TicketClass != "" {
 		properties["ticketClassName"] = p.TicketClass
 	}
@@ -173,6 +197,8 @@ func (p attendee) operations(kind, action string, at time.Time) ([]*v1.EventSour
 // position is the page an import stands at.
 type position struct {
 	Continuation string `json:"c,omitempty"`
+	// Restarted says the read began again, after Eventbrite refused a continuation.
+	Restarted bool `json:"r,omitempty"`
 }
 
 // ReadImportPage reads one page of the organization's attendees: as people, or as what happened to them.
@@ -214,6 +240,17 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	// The bound account is one of the token's organizations, so it is safe in a path.
 	got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+req.GetAccountId()+"/attendees/", query, nil, &page)
+	if err == nil && got.name == badContinuation {
+		// Once: a continuation refused again would start the read over for ever.
+		if at.Restarted {
+			return nil, errResponse
+		}
+		checkpoint, err := json.Marshal(position{Restarted: true})
+		if err != nil {
+			return nil, errResponse
+		}
+		return &v1.ReadImportPageResponse{Checkpoint: checkpoint}, nil
+	}
 	if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: got.issue()}, err
 	}
@@ -272,7 +309,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		reply.Complete = true
 		return reply, nil
 	}
-	if reply.Checkpoint, err = json.Marshal(position{next}); err != nil {
+	if reply.Checkpoint, err = json.Marshal(position{next, at.Restarted}); err != nil {
 		return nil, errResponse
 	}
 	return reply, nil
@@ -285,7 +322,7 @@ func canceledBy(tickets []attendee) ([]*v1.EventSourceResult, error) {
 	}
 	var last *attendee
 	for i := range tickets {
-		if one := &tickets[i]; (one.Cancelled || one.Refunded) && (last == nil || one.Changed.After(last.Changed)) {
+		if one := &tickets[i]; one.canceled() && (last == nil || one.Changed.After(last.Changed)) {
 			last = one
 		}
 	}
