@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "WhatsApp sender",
+  "additionalProperties": false,
+  "required": ["from"],
+  "x-identity": ["from"],
+  "properties": {
+    "from": {"type": "string", "title": "WhatsApp sender number", "description": "The number registered as a WhatsApp sender, in international format, as listed under Channels and Numbers, Channels, WhatsApp in the Infobip web interface.", "pattern": "^\\+?[1-9][0-9]{6,14}$", "maxLength": 16}
+  }
+}

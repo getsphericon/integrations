@@ -1,4 +1,4 @@
-// Package infobip implements Infobip SMS sending, delivery reports and replies.
+// Package infobip implements Infobip SMS and WhatsApp template sending, delivery reports and replies.
 package infobip
 
 import (
@@ -24,6 +24,9 @@ var accountSchema string
 
 //go:embed schema/sms-send.json
 var smsSchema string
+
+//go:embed schema/whatsapp-send.json
+var whatsAppSchema string
 
 const ID = "infobip"
 
@@ -62,19 +65,25 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    logo,
 		ProviderId: ID, DisplayName: "Infobip", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
-		Description:          "Send SMS and receive delivery reports and replies from your Infobip account.",
-		DocumentationUrl:     "https://getsphericon.com/docs/integrations/infobip",
-		Maturity:             v1.Maturity_MATURITY_BETA,
-		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategorySMS()},
-		RequestHeaders:       []string{signatureHeader},
-		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		Description:      "Send SMS and approved WhatsApp templates and receive delivery reports and replies from your Infobip account.",
+		DocumentationUrl: "https://getsphericon.com/docs/integrations/infobip",
+		Maturity:         v1.Maturity_MATURITY_BETA,
+		Categories:       []*v1.Category{integrations.CategoryMessaging(), integrations.CategorySMS(), integrations.CategoryChat()},
+		RequestHeaders:   []string{signatureHeader},
+		Capabilities: []v1.Capability{
+			v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_WHATSAPP_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK,
+		},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
 		AccountSchemaJson:    accountSchema,
-		UseSchemasJson:       map[string]string{v1.Capability_CAPABILITY_SMS_SEND.String(): smsSchema},
+		UseSchemasJson: map[string]string{
+			v1.Capability_CAPABILITY_SMS_SEND.String():      smsSchema,
+			v1.Capability_CAPABILITY_WHATSAPP_SEND.String(): whatsAppSchema,
+		},
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create an API key", Body: "In the Infobip web interface, create an API key with the scope sms:message:send and copy the base URL of your account."},
+			{Title: "Create an API key", Body: "In the Infobip web interface, create an API key with the scope sms:message:send for SMS, whatsapp:message:send for WhatsApp, and copy the base URL of your account."},
 			{Title: "Sign the callbacks", Body: "Under Developer Tools, Subscriptions Management, create HMAC authentication settings with the algorithm HMAC_SHA_256 and keep the signature header X-Hub-Signature. Create a notification profile for the callback URL of the sender that uses them. Infobip signs nothing without it."},
-			{Title: "Receive replies", Body: "Add an SMS subscription for inbound messages with that notification profile, add a resource filter with the number of the sender to it, and set the inbound action of that number to apply the subscription."},
+			{Title: "Receive SMS replies", Body: "Add an SMS subscription for inbound messages with that notification profile, add a resource filter with the number of the sender to it, and set the inbound action of that number to apply the subscription."},
+			{Title: "Receive WhatsApp events", Body: "Add a WhatsApp subscription with the delivery, seen, inbound message and marketing subscription update events and the notification profile that signs, for the callback URL of the WhatsApp sender. Set the inbound action of that number to apply the subscription."},
 		},
 	}
 }
@@ -143,13 +152,42 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		}
 	}
 	payload, _ := json.Marshal(map[string]any{"messages": []any{message}})
-	code, body, err := a.request(ctx, name, key, http.MethodPost, "/sms/3/messages", payload)
+	sent, err := a.send(ctx, name, key, "/sms/3/messages", payload)
+	if err != nil {
+		return nil, err
+	}
+	switch sent.outcome {
+	case v1.SendOutcome_SEND_OUTCOME_ACCEPTED:
+		return &v1.SendSMSResponse{Outcome: sent.outcome, MessageId: sent.messageID}, nil
+	case v1.SendOutcome_SEND_OUTCOME_REFUSED:
+		out := refused(diagnostic(sent.kind), sent.kind)
+		out.ErrorCode = sent.status.ID
+		return out, nil
+	}
+	return &v1.SendSMSResponse{
+		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
+		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+	}, nil
+}
+
+// sendResult is what Infobip answered to the send of one message.
+type sendResult struct {
+	outcome   v1.SendOutcome
+	messageID string
+	kind      v1.FailureKind
+	// status is the message status of a refusal, empty when the request as a whole was refused.
+	status status
+}
+
+// send posts one message and reads the answer, which SMS and WhatsApp give alike. Its error is the
+// context's.
+func (a *Adapter) send(ctx context.Context, host, key, path string, payload []byte) (sendResult, error) {
+	code, body, err := a.request(ctx, host, key, http.MethodPost, path, payload)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return sendResult{}, ctx.Err()
 	}
 	if code >= 400 && code < 500 && code != http.StatusRequestTimeout {
-		kind := refusalKind(code)
-		return refused(diagnostic(kind), kind), nil
+		return sendResult{outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, kind: refusalKind(code)}, nil
 	}
 	var response struct {
 		Messages []struct {
@@ -162,19 +200,15 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		switch sent.Status.Group {
 		case "PENDING", "ACCEPTED", "DELIVERED":
 			if messageID.MatchString(sent.ID) {
-				return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.ID}, nil
+				return sendResult{outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, messageID: sent.ID}, nil
 			}
 		case "REJECTED", "UNDELIVERABLE":
-			kind := statusFailure(sent.Status.Name)
-			out := refused(diagnostic(kind), kind)
-			out.ErrorCode = sent.Status.ID
-			return out, nil
+			return sendResult{
+				outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, kind: statusFailure(sent.Status.Name), status: sent.Status,
+			}, nil
 		}
 	}
-	return &v1.SendSMSResponse{
-		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-	}, nil
+	return sendResult{outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {

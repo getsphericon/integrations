@@ -40,6 +40,10 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	if !validSignature(req) {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}, nil
 	}
+	// A delivery report does not name its Channel, so the address that received it does.
+	if req.GetUse() == v1.Capability_CAPABILITY_WHATSAPP_SEND {
+		return whatsAppEvents(req.GetBody()), nil
+	}
 	var body struct {
 		Results []result `json:"results"`
 	}
