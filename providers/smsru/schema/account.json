@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMS.ru account",
+  "additionalProperties": false,
+  "x-identity": ["apiId"],
+  "required": ["apiId"],
+  "properties": {
+    "apiId": {"type": "string", "title": "API ID", "description": "The api_id shown on the main page of your SMS.ru account. It sends messages and reads their statuses.", "minLength": 1, "maxLength": 128, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true, "x-callback": true}
+  }
+}

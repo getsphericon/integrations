@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMS sender",
+  "additionalProperties": false,
+  "required": ["from"],
+  "x-identity": ["from"],
+  "properties": {
+    "from": {"type": "string", "title": "Sender name", "description": "A sender name registered in your SMSC account: up to 11 characters, or up to 15 digits.", "pattern": "^([ -~]{1,11}|[0-9]{12,15})$", "maxLength": 15}
+  }
+}
