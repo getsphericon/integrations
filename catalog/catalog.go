@@ -38,6 +38,8 @@ import (
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/sinch"
 	"github.com/getsphericon/integrations/providers/smtp"
+	"github.com/getsphericon/integrations/providers/square"
+	"github.com/getsphericon/integrations/providers/squarespace"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/tally"
 	"github.com/getsphericon/integrations/providers/teachable"
@@ -116,6 +118,8 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.NewSendGrid(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSMTP2GO(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSocketLabs(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
+		square.New(options.HTTPClient),
+		squarespace.New(options.HTTPClient),
 		stripe.New(options.HTTPClient),
 		tally.New(options.HTTPClient),
 		teachable.New(options.HTTPClient),

@@ -1,0 +1,28 @@
+{
+  "contacts": [
+    {
+      "id": "64a7e3d2c8f1b95e30a14d2b",
+      "createdOn": "2024-08-25T15:00:00Z",
+      "firstName": "Jane",
+      "lastName": "Doe",
+      "locale": "en-US",
+      "primaryEmail": {
+        "email": "jane@example.com",
+        "createdOn": "2024-08-25T15:00:00Z",
+        "acceptsMarketing": { "acceptsMarketing": true, "joinedOn": "2024-08-25T15:00:00Z" }
+      }
+    },
+    {
+      "id": "64a7e3d2c8f1b95e30a14d2c",
+      "primaryEmail": {
+        "email": "left@example.com",
+        "acceptsMarketing": { "acceptsMarketing": false, "joinedOn": "2024-08-25T15:00:00Z", "leftOn": "2024-09-01T09:00:00Z" }
+      }
+    },
+    {
+      "id": "64a7e3d2c8f1b95e30a14d2d",
+      "primaryEmail": { "email": "buyer@example.com", "acceptsMarketing": { "acceptsMarketing": false } }
+    }
+  ],
+  "pagination": { "hasNextPage": false }
+}

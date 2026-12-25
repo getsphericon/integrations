@@ -1,0 +1,27 @@
+{
+  "id": "585d498fdee9f31a60284a37",
+  "orderNumber": "3",
+  "channel": "web",
+  "createdOn": "2026-03-03T15:58:07.187Z",
+  "modifiedOn": "2026-03-04T10:00:00Z",
+  "customerEmail": "jane@example.com",
+  "customerId": "585d498fdee9f31a60284a38",
+  "fulfillmentStatus": "PENDING",
+  "paymentState": "PAID",
+  "testmode": false,
+  "formSubmission": [ { "label": "A question", "value": "words typed" } ],
+  "internalNotes": [ { "content": "words typed" } ],
+  "lineItems": [
+    {
+      "id": "585d4975dee9f31a60284a16",
+      "productId": "565c8f3da7c8a3cf71d5fd0a",
+      "variantId": "88c16ee4-547b-445e-a392-bded9991ae30",
+      "productName": "Journal",
+      "sku": "SQ3381024",
+      "quantity": 2,
+      "unitPricePaid": { "currency": "USD", "value": "24.50" }
+    }
+  ],
+  "grandTotal": { "currency": "USD", "value": "49.00" },
+  "refundedTotal": { "currency": "USD", "value": "0.00" }
+}
