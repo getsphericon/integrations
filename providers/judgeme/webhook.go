@@ -52,10 +52,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 	}
 	subscribed := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{keySetting: s.token}}
-	// A webhook made before the token was replaced is replaced too, as Judge.me does not say which
-	// token it goes on signing with.
-	earlier := req.GetVerificationSettings()[keySetting]
-	if req.GetActive() && found == 1 && !failing && (earlier == "" || earlier == s.token) {
+	// A webhook is kept only if the key it was made with is known to be the present token: Judge.me does
+	// not say which token one goes on signing with.
+	if req.GetActive() && found == 1 && !failing && req.GetVerificationSettings()[keySetting] == s.token {
 		return subscribed, nil
 	}
 	// One that failed is replaced, since Judge.me does not say when it stops sending to one.
