@@ -20,13 +20,12 @@ type position struct {
 }
 
 type reviewPage struct {
-	PerPage int      `json:"per_page"`
 	Reviews []review `json:"reviews"`
 }
 
 // ReadImportPage reads the reviews of the shop, published or not. The list takes no date, so the
-// bound is applied to what is read. A review added meanwhile moves the others toward the later pages
-// or follows them, so none is passed over, whichever end the list starts at.
+// bound is applied to what is read. A review added meanwhile is not passed over, one deleted meanwhile
+// can move another past the pages already read.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
 	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
@@ -78,12 +77,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		// The event is the last of the two, and an import carries no claim of its own.
 		reply.Operations = append(reply.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{Event: events[len(events)-1]}})
 	}
-	// The answer says the page size Judge.me applied, which may be smaller than the one asked for.
-	size := reviewsPageSize
-	if page.PerPage > 0 {
-		size = page.PerPage
-	}
-	if len(page.Reviews) < size {
+	if len(page.Reviews) == 0 {
 		reply.Complete = true
 		return reply, nil
 	}

@@ -225,7 +225,8 @@ func TestPastReviewsAreReadToTheEnd(t *testing.T) {
 		s.pages["1"] = list(3, review(t, nil), review(t, map[string]any{"id": 2, "imported": true}), review(t, map[string]any{"id": 3, "source": "admin"}))
 		s.pages["2"] = list(3, review(t, map[string]any{"id": 4, "reviewer": map[string]any{"name": "private-value"}}),
 			review(t, map[string]any{"id": 5, "product_external_id": 0, "product_title": nil}), review(t, map[string]any{"id": 6, "created_at": "private-value"}))
-		s.pages["3"] = list(3)
+		s.pages["3"] = list(3, review(t, map[string]any{"id": 7}))
+		s.pages["4"] = list(3)
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		first := read(t, executor, nil, nil)
@@ -246,8 +247,14 @@ func TestPastReviewsAreReadToTheEnd(t *testing.T) {
 			t.Fatalf("second = %v", second)
 		}
 		noPrivate(t, second)
-		last := read(t, executor, second.GetCheckpoint(), nil)
-		if !last.GetComplete() || len(last.GetCheckpoint()) != 0 || s.queries["GET /reviews"].Get("page") != "3" ||
+		// A page shorter than asked for is not the end.
+		third := read(t, executor, second.GetCheckpoint(), nil)
+		short := read(t, executor, third.GetCheckpoint(), nil)
+		if len(third.GetOperations()) != 1 || third.GetComplete() || !short.GetComplete() {
+			t.Fatalf("third = %v, then %v", third, short)
+		}
+		last := short
+		if !last.GetComplete() || len(last.GetCheckpoint()) != 0 || s.queries["GET /reviews"].Get("page") != "4" ||
 			s.queries["GET /reviews"].Get("per_page") != "100" {
 			t.Fatalf("last = %v", last)
 		}
@@ -261,7 +268,7 @@ func TestTheBoundIsExclusive(t *testing.T) {
 			review(t, map[string]any{"id": 2, "created_at": "2026-05-02T10:39:08+02:00"}))})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		page := read(t, executor, nil, &v1.ImportReadWindow{OccurredBefore: "2026-05-02T08:39:09Z"})
-		if len(page.GetOperations()) != 1 || page.GetOperations()[0].GetEvent().GetMessageId() != "review:2" || !page.GetComplete() {
+		if len(page.GetOperations()) != 1 || page.GetOperations()[0].GetEvent().GetMessageId() != "review:2" {
 			t.Fatalf("page = %v", page)
 		}
 	})
@@ -427,14 +434,16 @@ func TestOneWebhookIsKeptToTheAddress(t *testing.T) {
 	for name, tc := range map[string]struct {
 		hooks  []string
 		active bool
+		key    string
 		want   []string
 	}{
-		"none":            {[]string{other}, true, []string{"GET /webhooks", "POST /webhooks"}},
-		"there":           {[]string{hook(address, 0)}, true, []string{"GET /webhooks"}},
-		"failing":         {[]string{hook(address, 3)}, true, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
-		"twice":           {[]string{hook(address, 0), hook(address, 0)}, true, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
-		"turned off":      {[]string{hook(address, 0), other}, false, []string{"GET /webhooks", "DELETE /webhooks"}},
-		"nothing to drop": {[]string{other}, false, []string{"GET /webhooks"}},
+		"none":            {[]string{other}, true, "", []string{"GET /webhooks", "POST /webhooks"}},
+		"there":           {[]string{hook(address, 0)}, true, token, []string{"GET /webhooks"}},
+		"key unknown":     {[]string{hook(address, 0)}, true, "", []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
+		"failing":         {[]string{hook(address, 3)}, true, token, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
+		"twice":           {[]string{hook(address, 0), hook(address, 0)}, true, token, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
+		"turned off":      {[]string{hook(address, 0), other}, false, "", []string{"GET /webhooks", "DELETE /webhooks"}},
+		"nothing to drop": {[]string{other}, false, "", []string{"GET /webhooks"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -446,7 +455,7 @@ func TestOneWebhookIsKeptToTheAddress(t *testing.T) {
 				if tc.active {
 					want = token
 				}
-				if reply := subscribe(t, executor, tc.active); reply.GetIssue() != 0 || reply.GetVerificationSettings()["signingKey"] != want || !slices.Equal(s.sent, tc.want) {
+				if reply := subscribe(t, executor, tc.active, tc.key); reply.GetIssue() != 0 || reply.GetVerificationSettings()["signingKey"] != want || !slices.Equal(s.sent, tc.want) {
 					t.Fatalf("reply = %v after %v", reply, s.sent)
 				}
 				if body := s.bodies["POST /webhooks"]; body != "" && body != `{"webhook":{"key":"review/created","url":"`+address+`"}}` {

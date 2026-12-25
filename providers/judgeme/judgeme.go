@@ -78,7 +78,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Copy the API token", Body: "In the Judge.me admin, open Settings, Integrations, View API token. Copy the Private API token, not the public one, and the Shop domain shown beside it."},
 			{Title: "Receive reviews", Body: "Turn on Reviews. The webhook is created in Judge.me for you."},
 			{Title: "No marketing consent", Body: "A review records no consent, and neither a consent nor an opt-out is read from Judge.me. A person receives no marketing email until you record their consent."},
-			{Title: "Imported reviews", Body: "Reviews imported into Judge.me from another shop, app or file, and those the store created itself, are not reported."},
+			{Title: "Imported reviews", Body: "Reviews imported into Judge.me from another shop, app or file, and those the store created itself, are not reported. Judge.me sends nothing for imported or synced reviews, so those synced from the Shop app, Etsy or Google never arrive as they happen."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["shopDomain","apiToken"],"properties":{"shopDomain":{"type":"string","title":"Shop domain","description":"The shop domain Judge.me shows beside the API token, such as example.myshopify.com.","minLength":3,"maxLength":255},"apiToken":{"type":"string","title":"Private API token","description":"The private API token of the store in Judge.me.","minLength":1,"maxLength":512,"writeOnly":true}}}`,
 	}

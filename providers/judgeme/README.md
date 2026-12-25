@@ -4,7 +4,9 @@
 account is the shop domain, in lower case.
 
 The `reviews` topic keeps one `review/created` webhook to the address; a repeated call replaces one
-that has failed or was made before the token was replaced. A change or a later publication of a review
+that has failed, or whose `signingKey` it is not handed or differs from the token. Judge.me sends no
+webhook for [imported or synced reviews](https://judge.me/help/en/articles/15000656), so those synced
+from the Shop app, Etsy or Google never arrive live. A change or a later publication of a review
 is not reported again. Judge.me signs with the private token, so a successful call returns it as
 `signingKey` in `verification_settings`, and `VerifyCallback` checks `JUDGEME-HMAC-SHA256` with that
 setting. A replaced token verifies once the subscription is set again. It signs no time, so
