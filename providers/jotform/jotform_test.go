@@ -40,6 +40,8 @@ type service struct {
 	sent    []string
 	queries []string
 	bodies  []string
+	// raw are answers given as they are, outside the envelope.
+	raw map[string]string
 }
 
 func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -61,6 +63,9 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 		if !json.Valid([]byte(known)) {
 			answer = known
 		}
+	}
+	if raw, ok := s.raw[call]; ok {
+		status, answer = http.StatusOK, raw
 	}
 	if set := s.status[call]; set != 0 {
 		message := s.message
@@ -581,7 +586,7 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 
 func TestARefusedImportSaysWhy(t *testing.T) {
 	for status, issue := range map[int]v1.CheckIssue{
-		http.StatusUnauthorized:    v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+		http.StatusUnauthorized:    v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
 		http.StatusForbidden:       v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
 		http.StatusNotFound:        v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
 		http.StatusTooManyRequests: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
@@ -593,12 +598,112 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 			s.status[pastCall] = status
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
+			// A refused form asks whose the key is.
+			calls := 3
+			if status == http.StatusUnauthorized {
+				calls = 4
+			}
 			page := read(t, executor, nil)
-			if page.GetIssue() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != 3 {
+			if page.GetIssue() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != calls {
 				t.Fatalf("%d: page = %v after %v", status, page, s.sent)
 			}
 		})
 	}
+}
+
+func TestAnAccountOfAnotherHostIsToSetUp(t *testing.T) {
+	const moved = `{"responseCode":301,"message":"","location":"https://eu-api.jotform.com/user"}`
+	for name, change := range map[string]func(*service){
+		"by the answer's code": func(s *service) { s.raw = map[string]string{userCall: moved} },
+		"by the status":        func(s *service) { s.status[userCall] = http.StatusMovedPermanently },
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := open(nil)
+				change(s)
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				if report := check(t, executor, credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+					t.Fatalf("report = %v", report)
+				}
+				if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+					t.Fatalf("reply = %v", reply)
+				}
+			})
+		})
+	}
+}
+
+func TestAFormTheKeyMayNotReadIsToSetUpAndKeepsNoOtherWaiting(t *testing.T) {
+	each(t, func() *service {
+		s := open(map[string]string{
+			userCall: user, hooksCall: `[]`, makeCall: `{}`, "GET /form/252/webhooks": `[]`, "POST /form/252/webhooks": `{}`,
+		})
+		s.status["GET /form/999/webhooks"], s.status[formCall] = http.StatusUnauthorized, http.StatusUnauthorized
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		reply := subscribe(t, executor, true, "251,999,252", nil)
+		if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || reply.GetVerificationSettings()["webhookToken"] == "" ||
+			!slices.Equal(changes(s), []string{makeCall, "POST /form/252/webhooks"}) {
+			t.Fatalf("on = %v after %v", reply, s.sent)
+		}
+		// A dropped one counts as gone.
+		if reply := subscribe(t, executor, true, "251", nil, "251,999"); reply.GetIssue() != 0 {
+			t.Fatalf("dropped = %v", reply)
+		}
+		if reply := subscribe(t, executor, false, "251,999,252", nil); reply.GetIssue() != 0 {
+			t.Fatalf("off = %v", reply)
+		}
+		if page := read(t, executor, nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			t.Fatalf("page = %v", page)
+		}
+	})
+}
+
+func TestASubmissionWithNoAnswersDoesNotFailItsPage(t *testing.T) {
+	each(t, func() *service {
+		return open(map[string]string{
+			userCall: user, formCall: form, questionsCall: questions,
+			pastCall: "[" + submission("624", "2023-06-28 11:00:21", "ACTIVE", `[]`) + "]",
+		})
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		page := read(t, executor, nil)
+		if page.GetIssue() != 0 || len(page.GetOperations()) != 1 ||
+			page.GetOperations()[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID {
+			t.Fatalf("page = %v", page)
+		}
+	})
+}
+
+func TestNoAnswerOfAHIPAAAccountIsAProperty(t *testing.T) {
+	each(t, func() *service {
+		s := open(live(answered))
+		s.answers[pastCall] = "[" + submission("624", "2023-06-28 11:00:21", "ACTIVE", answered) + "]"
+		s.host = "hipaa-api.jotform.com"
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		const want = `{"formId":"251","formTitle":"Workshop registration","responseId":"624"}`
+		hipaa := map[string]string{"apiKey": key, "region": "hipaa"}
+		reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+			ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: "hipaa:workshop", Credentials: hipaa,
+			Reference: reference(t, executor),
+		})
+		if err != nil || len(reply.GetOperations().GetItems()) != 2 {
+			t.Fatalf("reply = %v, %v", reply, err)
+		}
+		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+			ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: "hipaa:workshop", StreamId: "submissions",
+			SyncMode: "backfill", Credentials: hipaa, Parameters: map[string]string{"formIds": "251"},
+		})
+		if err != nil || len(page.GetOperations()) != 1 {
+			t.Fatalf("page = %v, %v", page, err)
+		}
+		for _, track := range []*v1.EventSourceTrack{reply.GetOperations().GetItems()[1].GetTrack(), page.GetOperations()[0].GetEvent().GetTrack()} {
+			if got := object(t, track.GetPropertiesJson()); got != want {
+				t.Errorf("properties = %s", got)
+			}
+		}
+	})
 }
 
 func TestSavedSettingsVersions(t *testing.T) {

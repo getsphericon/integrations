@@ -55,10 +55,10 @@ func (q question) options() []string {
 }
 
 // questions reads the fields of a form by their ids.
-func (a *Adapter) questions(ctx context.Context, acc account, form string) (map[string]question, v1.CheckIssue, error) {
+func (a *Adapter) questions(ctx context.Context, acc account, form string) (map[string]question, int, v1.CheckIssue, error) {
 	var questions map[string]question
-	_, issue, err := a.call(ctx, acc, http.MethodGet, "/form/"+form+"/questions", nil, &questions)
-	return questions, issue, err
+	status, issue, err := a.call(ctx, acc, http.MethodGet, "/form/"+form+"/questions", nil, &questions)
+	return questions, status, issue, err
 }
 
 // submission is one response, as the API gives it.
@@ -67,7 +67,19 @@ type submission struct {
 	Form    string `json:"form_id"`
 	Created string `json:"created_at"`
 	Status  string
-	Answers map[string]struct{ Answer json.RawMessage }
+	Answers answers
+}
+
+// answers are a submission's answers by the ids of their questions.
+type answers map[string]struct{ Answer json.RawMessage }
+
+// UnmarshalJSON reads no answers from an empty list, which stands for an empty object.
+func (a *answers) UnmarshalJSON(data []byte) error {
+	var list []json.RawMessage
+	if json.Unmarshal(data, &list) == nil && len(list) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, (*map[string]struct{ Answer json.RawMessage })(a))
 }
 
 const deleted = "DELETED"
@@ -158,6 +170,15 @@ func answer(q question, raw json.RawMessage) any {
 		}
 	}
 	return nil
+}
+
+// reported are the questions whose answers become properties. From a HIPAA account none do: even a
+// choice can tell of a person's health.
+func (acc account) reported(questions map[string]question) map[string]question {
+	if acc.region == "hipaa" {
+		return nil
+	}
+	return questions
 }
 
 // record is what an event is made of.

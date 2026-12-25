@@ -15,7 +15,6 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -29,8 +28,11 @@ const (
 )
 
 var (
-	number = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,29})(\.[0-9]{1,10})?$`)
-	phone  = regexp.MustCompile(`^\+?[0-9 ().-]{3,32}$`)
+	// number takes no more than six digits before the point: a longer one can be a phone, card or
+	// identity number.
+	number = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,5})(\.[0-9]{1,10})?$`)
+	// secretName is a field name that speaks of a password, a PIN or a code.
+	secretName = regexp.MustCompile(`(?i)passw|passc|code|(^|[^a-z])pin([^a-z]|$)`)
 )
 
 // record is what is kept of a submission until its form says what each field is. It is the facts of a
@@ -44,8 +46,8 @@ type record struct {
 	Email   string `json:"e"`
 	// EmailFields are the names of the fields that hold the address.
 	EmailFields []string `json:"n"`
-	// Values are the answers a number, a yes or a no or a phone number can be, by field name. No other
-	// answer is kept: it may hold free text.
+	// Values are the answers that are a yes, a no or a short number, by field name. No other answer is
+	// kept: it may hold free text, a secret or what names the person.
 	Values  map[string]string `json:"v,omitempty"`
 	Omitted bool              `json:"o,omitempty"`
 }
@@ -95,7 +97,7 @@ func read(id, form, element, submitted string, data map[string]json.RawMessage) 
 				return record{}, "the submission has several email addresses", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE
 			}
 			kept.Email, kept.EmailFields = cmp.Or(kept.Email, value), append(kept.EmailFields, name)
-		case value == "true" || value == "false" || number.MatchString(value) || phone.MatchString(value):
+		case !secretName.MatchString(name) && (value == "true" || value == "false" || number.MatchString(value)):
 			if len(kept.Values) == maxAnswers {
 				kept.Omitted = true
 				continue
@@ -153,9 +155,11 @@ func cut(value string, limit int) string {
 func (r record) properties(f form) map[string]any {
 	answers := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(r.Values)) {
-		kind, value, key := f.Fields[name], r.Values[name], cut(strings.TrimSpace(name), maxKey)
+		kind, known := f.Fields[name]
+		value, key := r.Values[name], cut(strings.TrimSpace(name), maxKey)
 		switch {
-		case key == "" || kind == "Phone" || kind == "Password":
+		// A name the form does not have is what someone posted, and may be anything.
+		case !known || key == "" || kind == "Phone" || kind == "Password":
 		case value == "true" || value == "false":
 			answers[key] = value == "true"
 		case kind == "Number" && number.MatchString(value):
@@ -192,15 +196,6 @@ func (r record) track(f form) (*v1.EventSourceResult, error) {
 // events are the claim of who the person is and what they did.
 func (r record) events(f form) ([]*v1.EventSourceResult, error) {
 	traits := map[string]string{"email": r.Email}
-	var phones []string
-	for name, value := range r.Values {
-		if f.Fields[name] == "Phone" && !slices.Contains(phones, value) {
-			phones = append(phones, value)
-		}
-	}
-	if len(phones) == 1 {
-		traits["phone"] = phonenumber.Pick(phones[0])
-	}
 	claim, claimErr := json.Marshal(traits)
 	track, trackErr := r.track(f)
 	if cmp.Or(claimErr, trackErr) != nil {

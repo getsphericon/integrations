@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,13 +106,14 @@ const forms = `{"forms":[
 	{"id":"65429eadebe8a9f3a30f62d0","formElementId":"4e038d2c-6a1e-4953-7be9-a59a2b453177","displayName":"Contact Us","fields":{
 		"a":{"displayName":"email","type":"Email"},"b":{"displayName":"First Name","type":"Plain"},
 		"c":{"displayName":"Friend","type":"Plain"},"d":{"displayName":"Phone Number","type":"Phone"},
-		"e":{"displayName":"Seats","type":"Number"},"f":{"displayName":"Code","type":"Plain"},"g":{"displayName":"Updates","type":"Plain"},
+		"e":{"displayName":"Seats","type":"Number"},"i":{"displayName":"Member number","type":"Number"},
+		"j":{"displayName":"Door code","type":"Number"},"k":{"displayName":"PIN","type":"Number"},"f":{"displayName":"Code","type":"Plain"},"g":{"displayName":"Updates","type":"Plain"},
 		"h":{"displayName":"Pin","type":"Password"}}},
 	{"id":"75429eadebe8a9f3a30f62d0","displayName":"Second","fields":[{"a":{"displayName":"email","type":"Email"}}]}
 ],"pagination":{"limit":100,"offset":0,"total":2}}`
 
 const data = `{"email":"laura@example.com","First Name":"private-value","Friend":"private-value","Phone Number":15550000000,
-	"Seats":"3","Code":"12345","Updates":"true","Pin":"9999"}`
+	"Seats":"3","Member number":"1234567","Door code":"4321","PIN":true,"my diagnosis is private":"true","Updates":"true","Pin":"9999"}`
 
 const properties = `{"answers":{"Seats":3,"Updates":true},"formId":"4e038d2c-6a1e-4953-7be9-a59a2b453177",` +
 	`"formTitle":"Contact Us","responseId":"6321ca84df3949bfc6752327"}`
@@ -188,6 +190,11 @@ func TestASubmissionIsAnEventAboutItsOneEmail(t *testing.T) {
 			strings.Contains(string(ref.GetFacts()), "private-value") {
 			t.Fatalf("ref = %v after %v", ref, s.sent)
 		}
+		for _, private := range []string{"15550000000", "1234567", "4321", "9999"} {
+			if strings.Contains(string(ref.GetFacts()), private) {
+				t.Errorf("facts = %s", ref.GetFacts())
+			}
+		}
 		items := resolve(t, executor, site, ref).GetOperations().GetItems()
 		if len(items) != 2 {
 			t.Fatalf("items = %v", items)
@@ -198,7 +205,7 @@ func TestASubmissionIsAnEventAboutItsOneEmail(t *testing.T) {
 			track.GetTrack().GetAction() != "Form Submitted" || track.GetTrack().GetConsentSubmission() != nil {
 			t.Fatalf("items = %v", items)
 		}
-		if got := object(t, identify.GetIdentify().GetTraitsJson()); got != `{"email":"laura@example.com","phone":"15550000000"}` {
+		if got := object(t, identify.GetIdentify().GetTraitsJson()); got != `{"email":"laura@example.com"}` {
 			t.Errorf("traits = %s", got)
 		}
 		if got := object(t, track.GetTrack().GetPropertiesJson()); got != properties {
@@ -284,10 +291,13 @@ func TestAResolveThatCannotReadTheFormSaysWhy(t *testing.T) {
 				t.Fatalf("%d: %v", status, reply)
 			}
 		}
-		s.status[formsCall] = http.StatusForbidden
-		if reply := resolve(t, executor, site, ref); reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
-			t.Fatalf("refused: %v", reply)
+		for status, code := range map[int]string{http.StatusForbidden: "", http.StatusUnauthorized: "missing_scopes"} {
+			s.status[formsCall], s.refusal = status, code
+			if reply := resolve(t, executor, site, ref); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+				t.Fatalf("without the scope: %v", reply)
+			}
 		}
+		s.refusal = ""
 		s.status[formsCall] = 0
 		s.answers[formsCall] = `{"forms":[],"pagination":{"total":0}}`
 		if reply := resolve(t, executor, site, ref); reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
@@ -517,9 +527,16 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 			t.Fatalf("skipped = %v, %v", two, friend)
 		}
 		s.answers[firstCall] = submissions()
+		s.answers["GET /forms/65429eadebe8a9f3a30f62d0"] = `{"siteId":"` + site + `","displayName":"Contact Us","fields":{"a":{"displayName":"email","type":"Email"}}}`
+		s.answers["GET /forms/75429eadebe8a9f3a30f62d0"] = `{"siteId":"` + site + `","fields":{}}`
+		s.sent = nil
 		second := read(t, executor, first.GetCheckpoint())
 		if s.queries[len(s.queries)-1] != "limit=100&offset=100" || second.GetComplete() {
 			t.Fatalf("query = %v", s.queries)
+		}
+		// The list of forms is not read again.
+		if slices.Contains(s.sent, formsCall) {
+			t.Fatalf("sent = %v", s.sent)
 		}
 		last := read(t, executor, second.GetCheckpoint())
 		if !last.GetComplete() || s.sent[len(s.sent)-1] != secondCall {
@@ -550,6 +567,65 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 				t.Fatalf("%d: page = %v after %v", status, page, s.sent)
 			}
 		})
+	}
+}
+
+// many is a site with that many forms and no submissions.
+type many struct {
+	total int
+	lists atomic.Int32
+}
+
+func (m *many) RoundTrip(req *http.Request) (*http.Response, error) {
+	body := `{"formSubmissions":[]}`
+	switch {
+	case strings.HasSuffix(req.URL.Path, "/forms"):
+		m.lists.Add(1)
+		offset, _ := strconv.Atoi(req.URL.Query().Get("offset"))
+		var all []string
+		for i := offset; i < min(offset+100, m.total); i++ {
+			all = append(all, fmt.Sprintf(`{"id":"f%05d","fields":{}}`, i))
+		}
+		body = fmt.Sprintf(`{"forms":[%s],"pagination":{"total":%d}}`, strings.Join(all, ","), m.total)
+	case strings.HasPrefix(req.URL.Path, "/v2/forms/"):
+		body = `{"fields":{}}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+}
+
+func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
+	service := &many{total: 1205}
+	adapter := webflow.New(&http.Client{Transport: service})
+	request := &v1.ReadImportPageRequest{
+		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
+		SyncMode: "backfill", Credentials: credentials,
+	}
+	pages := 0
+	for {
+		page, err := adapter.ReadImportPage(t.Context(), request)
+		if err != nil || page.GetIssue() != 0 || len(page.GetCheckpoint()) > 8192 {
+			t.Fatalf("page %d = %v, %v", pages, page, err)
+		}
+		pages++
+		if page.GetComplete() {
+			break
+		}
+		request.Checkpoint = page.GetCheckpoint()
+	}
+	// The list of 13 pages is read once for every 101 forms.
+	if pages != 1205 || service.lists.Load() != 12*13 {
+		t.Fatalf("%d pages, %d list calls", pages, service.lists.Load())
+	}
+}
+
+func TestAListOfFormsPastTheBoundIsAnErrorAndNoEnd(t *testing.T) {
+	adapter := webflow.New(&http.Client{Transport: &many{total: 10001}})
+	page, err := adapter.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
+		SyncMode: "backfill", Credentials: credentials,
+	})
+	if err == nil {
+		t.Fatalf("page = %v", page)
 	}
 }
 
