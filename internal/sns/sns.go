@@ -1,4 +1,9 @@
-package ses
+// Package sns verifies the messages Amazon SNS posts to an HTTP endpoint: the signature (both
+// signature versions), the host the signing certificate is fetched from, and the one topic the
+// caller names. A valid signature proves AWS sent the message, not whose topic it came from, so the
+// topic is what binds a hook to its owner: anyone holding the hook URL could otherwise post through
+// a topic of their own.
+package sns
 
 import (
 	"bytes"
@@ -12,21 +17,49 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/maypok86/otter/v2"
 )
 
-// The SNS helper: the signature of an Amazon SNS message (both signature versions), the host the
-// signing certificate is fetched from, and the one topic the Integration names. A valid signature
-// proves AWS sent the message, not whose topic it came from, so the topic is what binds a hook to
-// its Integration: anyone holding the hook URL could otherwise post a bounce through a topic of
-// their own.
+// ErrCertificateUnavailable says the signing certificate could not be read.
+var ErrCertificateUnavailable = errors.New("SNS signing certificate unavailable")
 
-// snsHost is the only host a signing certificate or a SubscribeURL may live on.
-var snsHost = regexp.MustCompile(`^sns\.[a-zA-Z0-9-]{3,}\.amazonaws\.com(\.cn)?$`)
+// HTTPClient fetches signing certificates.
+type HTTPClient interface {
+	Do(*http.Request) (*http.Response, error)
+}
 
-// Certificates returns the signing certificate of an SNS message at an already host-checked URL.
+// Verifier verifies SNS messages, fetching and keeping their signing certificates.
+type Verifier struct {
+	client HTTPClient
+	certs  Certificates
+	cache  func() *otter.Cache[string, *x509.Certificate]
+}
+
+// NewVerifier fetches certificates with client.
+func NewVerifier(client HTTPClient) *Verifier {
+	return &Verifier{client: client, cache: sync.OnceValue(newCertificateCache)}
+}
+
+// WithCertificates returns a copy that reads certificates from certs, for controlled fixtures.
+func (v *Verifier) WithCertificates(certs Certificates) *Verifier {
+	copy := *v
+	copy.certs = certs
+	return &copy
+}
+
+type certificateFunc func(context.Context, string) (*x509.Certificate, error)
+
+func (f certificateFunc) Certificate(ctx context.Context, rawURL string) (*x509.Certificate, error) {
+	return f(ctx, rawURL)
+}
+
+// host is the only host a signing certificate or a SubscribeURL may live on.
+var host = regexp.MustCompile(`^sns\.[a-zA-Z0-9-]{3,}\.amazonaws\.com(\.cn)?$`)
+
+// Certificates returns the signing certificate of a message at an already host-checked URL.
 type Certificates interface {
 	Certificate(ctx context.Context, certURL string) (*x509.Certificate, error)
 }
@@ -55,23 +88,23 @@ var newCertificateCache = func() *otter.Cache[string, *x509.Certificate] {
 	return c
 }
 
-// fetchSNSCertificate downloads a certificate once for every waiter of its URL, so the download
+// fetch downloads a certificate once for every waiter of its URL, so the download
 // must not end with the request that happened to start it: the client timeout bounds it instead.
-func (a *Adapter) fetchSNSCertificate(ctx context.Context, certURL string) (*x509.Certificate, error) {
-	return a.certCache().Get(ctx, certURL, otter.LoaderFunc[string, *x509.Certificate](
+func (v *Verifier) fetch(ctx context.Context, certURL string) (*x509.Certificate, error) {
+	return v.cache().Get(ctx, certURL, otter.LoaderFunc[string, *x509.Certificate](
 		func(ctx context.Context, certURL string) (*x509.Certificate, error) {
-			return a.downloadSNSCertificate(context.WithoutCancel(ctx), certURL)
+			return v.download(context.WithoutCancel(ctx), certURL)
 		}))
 }
 
-func (a *Adapter) downloadSNSCertificate(ctx context.Context, certURL string) (*x509.Certificate, error) {
+func (v *Verifier) download(ctx context.Context, certURL string) (*x509.Certificate, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, certURL, http.NoBody)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.client.Do(req)
+	resp, err := v.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -86,20 +119,20 @@ func (a *Adapter) downloadSNSCertificate(ctx context.Context, certURL string) (*
 	return parseCertificate(data)
 }
 
-// CheckAWSURL accepts an https URL on an SNS host.
-func CheckAWSURL(raw string) error {
+// checkURL accepts an https URL on an SNS host.
+func checkURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return err
 	}
-	if u.Scheme != "https" || u.User != nil || u.Fragment != "" || !snsHost.MatchString(u.Host) {
+	if u.Scheme != "https" || u.User != nil || u.Fragment != "" || !host.MatchString(u.Host) {
 		return fmt.Errorf("%q is not an https URL on an SNS host", raw)
 	}
 	return nil
 }
 
-// SNSMessage is the JSON body SNS posts to an HTTP endpoint.
-type SNSMessage struct {
+// Message is the JSON body SNS posts to an HTTP endpoint.
+type Message struct {
 	Message          string `json:"Message"`
 	MessageID        string `json:"MessageId"`
 	Signature        string `json:"Signature"`
@@ -116,7 +149,7 @@ type SNSMessage struct {
 // stringToSign is what AWS signs: the fields its message type carries, each as its name and its
 // value on lines of their own, in alphabetical order (a Notification's Subject only when it has
 // one). https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html
-func (m *SNSMessage) stringToSign() ([]byte, error) {
+func (m *Message) stringToSign() ([]byte, error) {
 	var fields []struct{ name, value string }
 	add := func(name, value string) { fields = append(fields, struct{ name, value string }{name, value}) }
 	switch m.Type {
@@ -149,14 +182,16 @@ func (m *SNSMessage) stringToSign() ([]byte, error) {
 
 // algorithm is the signature algorithm of the message's signature version: 1 is SHA-1, 2 is
 // SHA-256, both over RSA.
-func (m *SNSMessage) algorithm() x509.SignatureAlgorithm {
+func (m *Message) algorithm() x509.SignatureAlgorithm {
 	if m.SignatureVersion == "2" {
 		return x509.SHA256WithRSA
 	}
 	return x509.SHA1WithRSA
 }
 
-func verifySNS(ctx context.Context, certs Certificates, m *SNSMessage, topic string) error {
+// Verify checks that AWS signed the message and that it comes from topic, and that the URLs it
+// names are SNS's own. ErrCertificateUnavailable says nothing about the message: ask again.
+func (v *Verifier) Verify(ctx context.Context, m *Message, topic string) error {
 	if m.SignatureVersion != "1" && m.SignatureVersion != "2" {
 		return fmt.Errorf("signature version %q is unknown", m.SignatureVersion)
 	}
@@ -165,17 +200,21 @@ func verifySNS(ctx context.Context, certs Certificates, m *SNSMessage, topic str
 		return fmt.Errorf("signature is not base64: %w", err)
 	}
 	if topic == "" {
-		return errors.New("the Integration names no SNS topic")
+		return errors.New("no SNS topic is named")
 	}
 	if m.TopicArn != topic {
 		return errors.New("the message is from another SNS topic")
 	}
-	if err := CheckAWSURL(m.SigningCertURL); err != nil {
+	if err := checkURL(m.SigningCertURL); err != nil {
 		return fmt.Errorf("signing certificate: %w", err)
+	}
+	certs := v.certs
+	if certs == nil {
+		certs = certificateFunc(v.fetch)
 	}
 	cert, err := certs.Certificate(ctx, m.SigningCertURL)
 	if err != nil {
-		return fmt.Errorf("%w: signing certificate: %w", errCertificateUnavailable, err)
+		return fmt.Errorf("%w: signing certificate: %w", ErrCertificateUnavailable, err)
 	}
 	signed, err := m.stringToSign()
 	if err != nil {
@@ -185,7 +224,7 @@ func verifySNS(ctx context.Context, certs Certificates, m *SNSMessage, topic str
 		return fmt.Errorf("signature does not match: %w", err)
 	}
 	if m.Type == "SubscriptionConfirmation" {
-		if err := CheckAWSURL(m.SubscribeURL); err != nil {
+		if err := checkURL(m.SubscribeURL); err != nil {
 			return fmt.Errorf("SubscribeURL: %w", err)
 		}
 	}

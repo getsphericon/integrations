@@ -4,81 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/whatsappcloud"
 )
-
-type parameter struct {
-	Type     string     `json:"type"`
-	Text     string     `json:"text,omitempty"`
-	Image    *mediaLink `json:"image,omitempty"`
-	Video    *mediaLink `json:"video,omitempty"`
-	Document *mediaLink `json:"document,omitempty"`
-}
-
-type mediaLink struct {
-	Link string `json:"link"`
-}
-
-type component struct {
-	Type       string      `json:"type"`
-	SubType    string      `json:"sub_type,omitempty"`
-	Index      string      `json:"index,omitempty"`
-	Parameters []parameter `json:"parameters"`
-}
-
-type language struct {
-	Code string `json:"code"`
-}
-
-type template struct {
-	Name       string      `json:"name"`
-	Language   language    `json:"language"`
-	Components []component `json:"components,omitempty"`
-}
-
-type outbound struct {
-	MessagingProduct string   `json:"messaging_product"`
-	RecipientType    string   `json:"recipient_type"`
-	To               string   `json:"to"`
-	Type             string   `json:"type"`
-	Template         template `json:"template"`
-}
-
-func components(t *v1.WhatsAppTemplate) []component {
-	var out []component
-	switch header := t.GetHeader().(type) {
-	case *v1.WhatsAppTemplate_HeaderText:
-		out = append(out, component{Type: "header", Parameters: []parameter{{Type: "text", Text: header.HeaderText}}})
-	case *v1.WhatsAppTemplate_HeaderMedia:
-		link := &mediaLink{Link: header.HeaderMedia.GetLink()}
-		p := parameter{}
-		switch header.HeaderMedia.GetKind() {
-		case v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_IMAGE:
-			p.Type, p.Image = "image", link
-		case v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_VIDEO:
-			p.Type, p.Video = "video", link
-		default:
-			p.Type, p.Document = "document", link
-		}
-		out = append(out, component{Type: "header", Parameters: []parameter{p}})
-	}
-	if len(t.GetBodyParameters()) > 0 {
-		body := component{Type: "body"}
-		for _, text := range t.GetBodyParameters() {
-			body.Parameters = append(body.Parameters, parameter{Type: "text", Text: text})
-		}
-		out = append(out, body)
-	}
-	for _, button := range t.GetUrlButtons() {
-		out = append(out, component{
-			Type: "button", SubType: "url", Index: strconv.FormatUint(uint64(button.GetIndex()), 10),
-			Parameters: []parameter{{Type: "text", Text: button.GetSuffix()}},
-		})
-	}
-	return out
-}
 
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendWhatsAppResponse {
 	return &v1.SendWhatsAppResponse{
@@ -107,10 +36,7 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 	default:
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
-	payload, err := json.Marshal(outbound{
-		MessagingProduct: "whatsapp", RecipientType: "individual", To: req.GetTo(), Type: "template",
-		Template: template{Name: t.GetName(), Language: language{Code: t.GetLanguage()}, Components: components(t)},
-	})
+	payload, err := whatsappcloud.Message(req.GetTo(), t, true)
 	if err != nil {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
@@ -134,8 +60,8 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 		return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: result.Messages[0].ID}, nil
 	case status >= 400 && status < 500:
 		code, hasCode := errorCode(body)
-		if f, known := classify(code); hasCode && known {
-			return refusal(f.diagnostic, f.kind, code), nil
+		if f, known := whatsappcloud.Classify(code); hasCode && known {
+			return refusal(f.Diagnostic, f.Kind, code), nil
 		}
 		switch status {
 		case http.StatusUnauthorized:
