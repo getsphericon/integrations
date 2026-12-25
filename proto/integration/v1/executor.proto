@@ -267,7 +267,8 @@ message Category {
   string title = 2;
 }
 
-// SendEmail transports app-rendered MIME without rewriting its headers or body.
+// SendEmail transports app-rendered MIME without rewriting its headers or body. An adapter may put a header
+// of its Provider's own before them, for what the Provider reads from the message alone.
 message SendEmailRequest {
   string provider_id = 1;
   uint32 settings_version = 2;

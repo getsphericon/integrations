@@ -18,6 +18,9 @@ var hosts = map[string]struct {
 	SocketLabsID: {"gateway", map[string]string{
 		"smtp": "smtp.socketlabs.com", "smtp-cx": "smtp-cx.socketlabs.com",
 	}},
+	UnisenderGoID: {"server", map[string]string{
+		"go1": "smtp.go1.unisender.ru", "go2": "smtp.go2.unisender.ru",
+	}},
 	// A Provider with one server has no setting to choose it by.
 	ResendID:  {"", map[string]string{"": "smtp.resend.com"}},
 	BrevoID:   {"", map[string]string{"": "smtp-relay.brevo.com"}},
@@ -41,7 +44,7 @@ func (a *Adapter) validPort(port int) bool {
 	switch a.providerID {
 	case MailgunID, SendGridID, MailjetID, SMTP2GOID, SocketLabsID:
 		return ValidPort(port, false)
-	case ResendID:
+	case ResendID, UnisenderGoID:
 		return ValidPort(port, false) && port != 2525
 	case BrevoID:
 		return ValidPort(port, false) && port != 25
@@ -95,6 +98,12 @@ func (a *Adapter) accountSchema() string {
 			`"port":` + listedPorts + `,` +
 			`"username":{"type":"string","title":"SMTP username","description":"The username shown under Configuration, Key Manager, SMTP Credentials of the server or subaccount."},` +
 			`"password":{"type":"string","title":"SMTP password","description":"The SMTP password shown with that username, not your portal password or an API key.","writeOnly":true}}}`
+	case UnisenderGoID:
+		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["server","port","username","password"],"x-identity":["server","username"],"properties":{` +
+			`"server":{"type":"string","title":"Account server","description":"The Unisender Go server you registered on, as in the address of its dashboard.","oneOf":[{"const":"go1","title":"go1.unisender.ru"},{"const":"go2","title":"go2.unisender.ru"}]},` +
+			`"port":{"type":"string","title":"SMTP port","description":"Keep 587. If your network blocks it, try 465.","default":"587","oneOf":[{"const":"587","title":"587 (STARTTLS)"},{"const":"465","title":"465 (TLS from the start)"},{"const":"25","title":"25 (STARTTLS, often blocked)"}]},` +
+			`"username":{"type":"string","title":"User or project ID","description":"Your user ID, shown under your email address in Unisender Go, or the ID of one project."},` +
+			`"password":{"type":"string","title":"API key","description":"The API key of that user or project.","writeOnly":true}}}`
 	case SMTP2GOID:
 		return `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["port","username","password"],"x-identity":["username"],"properties":{` +
 			`"port":` + listedPorts + `,` +

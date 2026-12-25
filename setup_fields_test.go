@@ -119,6 +119,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
 		"woocommerce":   woocommerce.New(nil).Manifest(),
 		"zendesk":       zendesk.New(nil).Manifest(),
+		"unisender-go":  smtp.NewUnisenderGo(smtp.Connection{}, false).Manifest(),
 		"amocrm":        amocrm.New(nil).Manifest(),
 		"bitrix24":      bitrix24.New(nil).Manifest(),
 		"cloudpayments": cloudpayments.New(nil).Manifest(),
