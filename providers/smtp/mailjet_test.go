@@ -36,8 +36,10 @@ func TestMailjetCallbacks(t *testing.T) {
 			return notices[0]
 		}
 		soft := strings.Replace(mailjetBounce, `"hard_bounce":true`, `"hard_bounce":false`, 1)
+		sender := strings.Replace(mailjetBounce, `"error_related_to":"recipient","error":"user unknown"`, `"error_related_to":"spam","error":"sender blocked"`, 1)
 		for body, want := range map[string]reported{
 			mailjetBounce:  {status: bounced, hard: true},
+			sender:         {status: bounced},
 			soft:           {status: bounced},
 			mailjetSent:    {status: delivered},
 			mailjetBlocked: {status: dropped},

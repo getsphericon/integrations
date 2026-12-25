@@ -193,7 +193,8 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+	// 499 is a request that Bird saw canceled and may have finished. https://bird.com/docs/api/errors
+	if status >= 400 && status < 499 && status != http.StatusRequestTimeout {
 		code := errorCode(body)
 		// A 409 for a request still in progress does not settle whether it is accepted.
 		// https://bird.com/docs/guides/sms/delivery-errors
@@ -244,13 +245,14 @@ func refusalKind(status, code int) v1.FailureKind {
 	switch code {
 	case 12077, 25000, 25001:
 		return v1.FailureKind_FAILURE_KIND_OPTED_OUT
-	// The country or the number of this recipient, which another recipient does not share.
-	case 12004, 12018, 12020, 12021, 12087, 12093:
+	// The country or the number of this recipient, which another recipient does not share. A sender
+	// not registered for that country is one of them: it still sends elsewhere.
+	case 12003, 12014, 12015, 12016, 12018, 12020, 12021, 12023, 12087, 12093:
 		return v1.FailureKind_FAILURE_KIND_DESTINATION
 	case 12001:
 		return v1.FailureKind_FAILURE_KIND_CONTENT
 	case 2001, 2035, 2084, 2102, 2103,
-		12003, 12014, 12015, 12016, 12017, 12023, 12056, 12088, 12138, 12139:
+		12017, 12056, 12088, 12127, 12128, 12138, 12139:
 		return v1.FailureKind_FAILURE_KIND_PERMISSION
 	// 12111 is the daily spend limit of one country.
 	case 3000, 7001, 7012, 12111:

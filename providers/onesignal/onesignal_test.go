@@ -82,7 +82,8 @@ func TestSendRequest(t *testing.T) {
 		want := map[string]any{
 			"app_id": appID, "target_channel": "push",
 			"include_aliases": map[string]any{"external_id": []any{"customer-1"}},
-			"headings":        map[string]any{"en": "Title"}, "contents": map[string]any{"en": "Text"},
+			"isIos":           true, "isAndroid": true, "isHuawei": true, "isAdm": true,
+			"headings": map[string]any{"en": "Title"}, "contents": map[string]any{"en": "Text"},
 		}
 		for name, value := range more {
 			want[name] = value

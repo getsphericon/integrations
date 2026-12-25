@@ -261,6 +261,9 @@ func TestCallbacks(t *testing.T) {
 					notice("user-006", dropped, destination, "users_no_devices"),
 					notice("user-007", v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, 0, "users_gateway_failed"),
 				}},
+				{"v1.PublishToUsersAttempt", `"users_no_devices":["","` + strings.Repeat("a", 165) + `","user-005"]`, []*v1.DeliveryNotice{
+					notice("user-005", dropped, destination, "users_no_devices"),
+				}},
 				{"v1.UserNotificationAcknowledgement", `"user_id":"user-001"`, []*v1.DeliveryNotice{
 					notice("user-001", v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED, 0, ""),
 				}},

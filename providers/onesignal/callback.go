@@ -60,7 +60,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	if received.ID == "" {
 		return malformed, nil
 	}
-	// OneSignal blanks the message of an event that comes 30 days after the send. Refusing such an
+	// OneSignal keeps a message for 30 days and may leave it out of a later event. Refusing such an
 	// event would, repeated, make OneSignal disable the stream.
 	if received.MessageID == "" {
 		return response, nil

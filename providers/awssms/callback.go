@@ -130,7 +130,9 @@ func read(eventID string, raw []byte) (*v1.SMSEvents, bool) {
 		if eventID == "" || len(p.OriginationNumber) > 64 {
 			return nil, false
 		}
-		// The payload says nothing of an opt-out AWS took, so the caller reads the keywords itself.
+		// AWS publishes a STOP only for a number with self-managed opt-outs, and takes no opt-out then, so
+		// the caller reads the keywords itself.
+		// https://docs.aws.amazon.com/sms-voice/latest/userguide/opt-out-list-self-managed.html
 		return &v1.SMSEvents{Updates: []*v1.SMSUpdate{{
 			EventId: eventID, MessageId: p.InboundMessageID, Destination: p.OriginationNumber, Text: p.Body,
 		}}}, true

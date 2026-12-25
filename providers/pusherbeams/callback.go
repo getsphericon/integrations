@@ -64,11 +64,12 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	}
 
 	var notices []*v1.DeliveryNotice
-	valid := true
+	named := 0
+	// A user that cannot be read is left out, so that the others of the event are not lost.
 	add := func(user string, status v1.DeliveryStatus, kind v1.FailureKind, code string) {
+		named++
 		publish, event := received.Payload.PublishID, received.Metadata.EventID
 		if !publishID.MatchString(publish) || event == "" || user == "" || len(user) > maxUserID {
-			valid = false
 			return
 		}
 		// One event can name several users.
@@ -90,7 +91,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	case "v1.UserNotificationOpen":
 		add(received.Payload.UserID, v1.DeliveryStatus_DELIVERY_STATUS_CLICKED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, "")
 	}
-	if !valid {
+	if named > 0 && len(notices) == 0 {
 		return malformed, nil
 	}
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}

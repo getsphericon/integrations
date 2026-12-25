@@ -19,6 +19,14 @@ var mailjetStatuses = map[string]v1.DeliveryStatus{
 	"spam":    v1.DeliveryStatus_DELIVERY_STATUS_COMPLAINT,
 }
 
+// mailjetDead are the errors that say the address or its domain does not exist. Mailjet also calls a
+// refusal for the sender's reputation, the content or a full mailbox a bounce, and a permanent one of
+// those says nothing against the address.
+// https://dev.mailjet.com/docs/email-api/webhooks/values-for-errors
+var mailjetDead = map[string]bool{
+	"": true, "user unknown": true, "mailbox inactive": true, "invalid domain": true, "no mail host": true, "typofix": true,
+}
+
 type mailjetEvent struct {
 	Event string      `json:"event"`
 	Email string      `json:"email"`
@@ -76,7 +84,7 @@ func (e *mailjetEvent) notice(status v1.DeliveryStatus) *v1.DeliveryNotice {
 		EventId: e.eventID(), Destination: e.Email, Status: status, MessageId: bracketedID(e.Payload),
 		Email: &v1.EmailDeliveryDetails{
 			Reason:     cmp.Or(e.Comment, e.Error),
-			HardBounce: status == v1.DeliveryStatus_DELIVERY_STATUS_BOUNCED && e.HardBounce,
+			HardBounce: status == v1.DeliveryStatus_DELIVERY_STATUS_BOUNCED && e.HardBounce && mailjetDead[e.Error],
 			TestSend:   e.CustomID == originTag+"test",
 		},
 	}

@@ -62,7 +62,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND},
 		AccountSchemaJson:    accountSchema,
 		SetupSections: []*v1.SetupSection{
-			{Title: "Copy the API key", Body: "In the 360dialog Hub, open the number under Channels and, under API Settings, generate a new API key. A new key revokes the earlier ones of the number. If the key has an IP allowlist, sends from any address outside it are refused."},
+			{Title: "Copy the API key", Body: "In the 360dialog Hub, open the number under Channels and, under API Settings, generate a new API key. A new key revokes the earlier ones of the number. If the account has an IP allowlist, sends from any address outside it are refused."},
 			{Title: "Receive events", Body: "In the API Settings of the number, set the webhook URL to the callback URL of the sender. Create the platform secret of your account under Settings, Webhook signature, and enter it here."},
 			{Title: "Accept the marketing terms", Body: "Marketing templates go through Meta's Marketing Messages API. Accept its terms in the 360dialog Hub or in WhatsApp Manager before you send one."},
 		},
