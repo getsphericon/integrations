@@ -1,0 +1,1 @@
+{"account":{"host":"db.example.com","port":"5432","database":"shop","username":"sync","password":"example-password","tls":"verify"}}

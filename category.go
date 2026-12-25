@@ -41,4 +41,7 @@ func CategoryForms() *v1.Category { return category("forms", "Forms") }
 // CategoryScheduling is a service that books meetings.
 func CategoryScheduling() *v1.Category { return category("scheduling", "Scheduling") }
 
+// CategoryDatabase is a database read for its data.
+func CategoryDatabase() *v1.Category { return category("database", "Database") }
+
 func category(id, title string) *v1.Category { return &v1.Category{Id: id, Title: title} }
