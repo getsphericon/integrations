@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -38,7 +39,13 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	}
 	var delivery struct {
 		Event   string
-		Payload []struct{ ID, Type string }
+		Payload []struct {
+			ID, Type string
+			Meta     struct {
+				StartedAt   string `json:"started_at"`
+				CompletedAt string `json:"completed_at"`
+			}
+		}
 	}
 	if req.GetMethod() != http.MethodPost || json.Unmarshal(req.GetBody(), &delivery) != nil || delivery.Event == "" {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
@@ -69,11 +76,23 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if id == "" {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
-	// Kajabi may send one occurrence twice under two delivery ids, so the record names it.
+	// Kajabi may send one occurrence twice under two delivery ids, so the record names it. A course
+	// event's time is added, so that a later one is read even when an earlier read found nothing.
+	deliveryID := delivery.Event + ":" + id
+	for _, item := range delivery.Payload {
+		value := item.Meta.CompletedAt
+		if delivery.Event == startedEvent {
+			value = item.Meta.StartedAt
+		}
+		if at, ok := moment(value); ok && item.Type == "customers" && (delivery.Event == startedEvent || delivery.Event == completedEvent) {
+			deliveryID += ":" + strconv.FormatInt(at.Unix(), 10)
+			break
+		}
+	}
 	return &v1.VerifyCallbackResponse{
 		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
 		Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
-			NotificationReferences: []*v1.NotificationReference{{Kind: delivery.Event, Id: id, DeliveryId: delivery.Event + ":" + id}},
+			NotificationReferences: []*v1.NotificationReference{{Kind: delivery.Event, Id: id, DeliveryId: deliveryID}},
 		}},
 	}, nil
 }

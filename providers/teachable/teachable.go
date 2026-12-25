@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,8 @@ const (
 	webhookToken       = "webhookToken"
 	origin             = "https://developers.teachable.com"
 	maxResponseSize    = 4 << 20
+	// How many of the first users are read to find the owner, within the school's 100 requests a minute.
+	ownerReads = 10
 )
 
 var (
@@ -136,6 +139,7 @@ type user struct {
 	ID      int64
 	Name    string
 	Email   string
+	Role    string
 	Courses []enrollment
 }
 
@@ -155,26 +159,46 @@ type userPage struct {
 	}
 }
 
-// bound tells whether the key still reaches the school of the account, which is named by the id of
-// its first user: an id is of one school alone.
-func (a *Adapter) bound(ctx context.Context, key, account string) (v1.CheckIssue, error) {
+// bound reads the user that names the school: an id is of one school alone. One who is gone leaves
+// the connection to be made again.
+func (a *Adapter) bound(ctx context.Context, key, account string) (*user, v1.CheckIssue, error) {
 	if !recordID.MatchString(account) {
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return nil, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
 	}
-	var found user
-	status, issue, err := a.get(ctx, key, "/v1/users/"+account, nil, &found)
+	found := new(user)
+	status, issue, err := a.get(ctx, key, "/v1/users/"+account, nil, found)
 	switch {
 	case err != nil:
-		return issue, err
+		return nil, issue, err
 	case status == http.StatusNotFound:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
 	case issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && strconv.FormatInt(found.ID, 10) != account:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
 	}
-	return issue, nil
+	return found, issue, nil
 }
 
-// CheckConnection names the school by its first user, which stays the same when the key is replaced,
+// owner picks the user to name the school by: its owner, when one is among the first users, or else
+// the first user. The list may not tell a role, so each of the first users is then read.
+func (a *Adapter) owner(ctx context.Context, key string, users []user) (int64, v1.CheckIssue, error) {
+	isOwner := func(u user) bool { return strings.EqualFold(u.Role, "owner") }
+	if at := slices.IndexFunc(users, isOwner); at >= 0 {
+		return users[at].ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	}
+	for _, row := range users[:min(len(users), ownerReads)] {
+		var found user
+		_, issue, err := a.get(ctx, key, "/v1/users/"+strconv.FormatInt(row.ID, 10), nil, &found)
+		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return 0, issue, err
+		}
+		if isOwner(found) {
+			return row.ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		}
+	}
+	return users[0].ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+}
+
+// CheckConnection names the school by a user of it, which stays the same when the key is replaced,
 // as Teachable's API tells no id of the school itself.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	key, ok := keyOf(req.GetCredentials())
@@ -183,7 +207,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	account := req.GetAccountId()
 	if account != "" {
-		issue, err := a.bound(ctx, key, account)
+		_, issue, err := a.bound(ctx, key, account)
 		if err != nil {
 			return nil, err
 		}
@@ -192,7 +216,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 	}
 	var users userPage
-	_, issue, err := a.get(ctx, key, "/v1/users", url.Values{"per": {"1"}}, &users)
+	_, issue, err := a.get(ctx, key, "/v1/users", url.Values{"per": {strconv.Itoa(usersPageSize)}}, &users)
 	if err != nil {
 		return nil, err
 	}
@@ -200,10 +224,17 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return unavailable(issue), nil
 	}
 	if account == "" {
-		if len(users.Users) == 0 || users.Users[0].ID <= 0 {
+		if len(users.Users) == 0 || slices.ContainsFunc(users.Users, func(u user) bool { return u.ID <= 0 }) {
 			return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
 		}
-		account = strconv.FormatInt(users.Users[0].ID, 10)
+		id, issue, err := a.owner(ctx, key, users.Users)
+		if err != nil {
+			return nil, err
+		}
+		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return unavailable(issue), nil
+		}
+		account = strconv.FormatInt(id, 10)
 	}
 	var transactions transactionPage
 	_, issue, err = a.get(ctx, key, "/v1/transactions", url.Values{"per": {"1"}}, &transactions)

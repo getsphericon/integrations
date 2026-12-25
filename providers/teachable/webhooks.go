@@ -22,8 +22,9 @@ const (
 	enrollmentKind  = "enrollment"
 	completionKind  = "completion"
 
-	// A new transaction takes some minutes to be listed, so one that is not there yet is read again.
-	listingDelay = 10 * time.Minute
+	// The reads can be behind the webhooks, a new transaction by some minutes, so what is not there yet
+	// is read again for this long. The caller's attempts end a little later.
+	readDelay = 5 * time.Minute
 )
 
 // facts are what the callback said that the read needs.
@@ -113,7 +114,7 @@ func (e event) reference() (*v1.NotificationReference, bool) {
 	if object.ID <= 0 || object.UserID <= 0 {
 		return nil, false
 	}
-	at, _ := moment(e.Created)
+	at, dated := moment(e.Created)
 	kept := facts{At: at}
 	var kind, id, delivery string
 	if strings.HasPrefix(e.Type, "Transaction.") {
@@ -130,6 +131,10 @@ func (e event) reference() (*v1.NotificationReference, bool) {
 			kind, delivery = enrollmentKind, enrollmentKind+":"+strconv.FormatInt(object.ID, 10)
 		} else {
 			kind, delivery = completionKind, completionKind+":"+id
+		}
+		// A later event of the same enrollment is read even when an earlier one found nothing.
+		if dated {
+			delivery += ":" + strconv.FormatInt(at.Unix(), 10)
 		}
 	}
 	encoded, err := json.Marshal(kept)

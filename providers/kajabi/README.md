@@ -8,7 +8,9 @@ token to `api.kajabi.com` only, follows no redirect and reads at most 8 MiB of a
 
 The `contacts` stream reads all contacts of the site, a hundred a page in the order they were created;
 Kajabi lists no changes of a period. A contact whose `subscribed` flag is true is reported
-`SUBSCRIBED`. A false flag says the same of one who never answered and one who left, so it reports
+`SUBSCRIBED`: it is Kajabi's record, also for people the owner imported. A false flag says the same of
+one who never answered and one who left, so beside the contacts the stream reads those who opted out
+and those unsubscribed by hand, and reports them `UNSUBSCRIBED`. A bounce and a spam mark report
 nothing.
 
 The `activity` topic creates the `purchase`, `payment_succeeded`, `course_started` and
@@ -17,7 +19,9 @@ The `activity` topic creates the `purchase`, `payment_succeeded`, `course_starte
 which `ResolveNotification` reads with the key:
 
 - `purchase`: `Offer Purchased` for a one-off or free offer, `Subscription Started` for a subscription
-  or payment plan and `Subscription Changed` for a purchase that replaces another.
+  or payment plan and `Subscription Changed`, with `replacedPurchaseId`, for a purchase that replaces
+  another. A purchase deactivated since is still reported, and one still `initialized` is read again for
+  five minutes.
 - `payment_succeeded`: `Invoice Paid` for each charge, one-off or recurring.
 - `course_started` and `course_completed`: `Course Started` and `Course Completed`, once per member and
   course, with `courseName`. A cohort course cannot be read and is ignored.

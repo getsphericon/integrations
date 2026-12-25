@@ -37,19 +37,19 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if !ok {
 		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
 	}
-	issue, err := a.bound(ctx, key, req.GetAccountId())
+	owner, issue, err := a.bound(ctx, key, req.GetAccountId())
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	if reference.GetKind() == transactionKind {
-		return a.resolveTransaction(ctx, key, first, said)
+		return a.resolveTransaction(ctx, key, owner, first, said)
 	}
 	course, _ := strconv.ParseInt(first, 10, 64)
 	person, err := strconv.ParseInt(second, 10, 64)
 	if err != nil {
 		return nil, errResponse
 	}
-	return a.resolveEnrollment(ctx, key, reference.GetKind(), course, person)
+	return a.resolveEnrollment(ctx, key, owner, reference.GetKind(), course, person, said)
 }
 
 func notFound() *v1.ResolveNotificationResponse {
@@ -80,14 +80,14 @@ func (a *Adapter) find(ctx context.Context, key, id string, person int64) (*tran
 	return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 }
 
-func (a *Adapter) resolveTransaction(ctx context.Context, key, id string, said facts) (*v1.ResolveNotificationResponse, error) {
+func (a *Adapter) resolveTransaction(ctx context.Context, key string, owner *user, id string, said facts) (*v1.ResolveNotificationResponse, error) {
 	row, issue, err := a.find(ctx, key, id, said.User)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	// The list is behind the webhook for a while.
-	if (row == nil || (said.Refund && row.Refunded == 0)) && !said.At.IsZero() && time.Since(said.At) < listingDelay {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+	if (row == nil || (said.Refund && row.Refunded == 0)) && said.recent() {
+		return later(), nil
 	}
 	if row == nil {
 		return notFound(), nil
@@ -95,7 +95,10 @@ func (a *Adapter) resolveTransaction(ctx context.Context, key, id string, said f
 	if !row.paid() {
 		return billing.Ignore("the transaction was not paid"), nil
 	}
-	read := a.catalog(key)
+	if row.unfit() != 0 {
+		return billing.Ignore("the transaction cannot be recorded"), nil
+	}
+	read := a.catalog(key, owner)
 	buyer, issue, err := read.user(ctx, row.UserID)
 	switch {
 	case err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
@@ -105,25 +108,35 @@ func (a *Adapter) resolveTransaction(ctx context.Context, key, id string, said f
 	case buyer.Email == "":
 		return billing.Ignore("the user has no email address"), nil
 	}
-	order, _, issue, err := read.order(ctx, *row, buyer.Email)
+	order, issue, err := read.order(ctx, *row, buyer)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
-	}
-	if order == nil {
-		return billing.Ignore("the transaction cannot be recorded"), nil
 	}
 	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{
 		Operations: &v1.NotificationOperations{Items: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Order{Order: order}}}},
 	}}, nil
 }
 
-func (a *Adapter) resolveEnrollment(ctx context.Context, key, kind string, course, person int64) (*v1.ResolveNotificationResponse, error) {
-	found, issue, err := a.catalog(key).user(ctx, person)
+// recent tells whether the event is new enough for a read to be behind it.
+func (f facts) recent() bool { return !f.At.IsZero() && time.Since(f.At) < readDelay }
+
+func later() *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}
+}
+
+func (a *Adapter) resolveEnrollment(ctx context.Context, key string, owner *user, kind string, course, person int64, said facts) (*v1.ResolveNotificationResponse, error) {
+	found, issue, err := a.catalog(key, owner).user(ctx, person)
+	absent := func() *v1.ResolveNotificationResponse {
+		if said.recent() {
+			return later()
+		}
+		return notFound()
+	}
 	switch {
 	case err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	case found == nil:
-		return notFound(), nil
+		return absent(), nil
 	case found.Email == "":
 		return billing.Ignore("the user has no email address"), nil
 	}
@@ -140,6 +153,9 @@ func (a *Adapter) resolveEnrollment(ctx context.Context, key, kind string, cours
 		if kind == completionKind {
 			at, ok := moment(row.CompletedAt)
 			if !ok {
+				if said.recent() {
+					return later(), nil
+				}
 				return billing.Ignore("the course is not completed"), nil
 			}
 			fact.ID, fact.At, fact.Action = "course_completed:"+id, at, "Course Completed"
@@ -153,5 +169,5 @@ func (a *Adapter) resolveEnrollment(ctx context.Context, key, kind string, cours
 		fact.ID, fact.At, fact.Action = "course_enrolled:"+id+":"+strconv.FormatInt(at.Unix(), 10), at, "Course Enrolled"
 		return billing.Record(fact)
 	}
-	return notFound(), nil
+	return absent(), nil
 }
