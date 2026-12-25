@@ -1,0 +1,15 @@
+{
+  "triggerEvent": "BOOKING_NO_SHOW_UPDATED",
+  "createdAt": "2026-12-28T16:00:00.000Z",
+  "payload": {
+    "message": "jordan@example.com marked as no-show",
+    "bookingUid": "UID1",
+    "bookingId": 31,
+    "attendees": [
+      {
+        "email": "jordan@example.com",
+        "noShow": true
+      }
+    ]
+  }
+}

@@ -8,17 +8,26 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/awssms"
+	"github.com/getsphericon/integrations/providers/bigcommerce"
 	"github.com/getsphericon/integrations/providers/bird"
+	"github.com/getsphericon/integrations/providers/calcom"
+	"github.com/getsphericon/integrations/providers/calendly"
+	"github.com/getsphericon/integrations/providers/chargebee"
 	"github.com/getsphericon/integrations/providers/dialog360"
+	"github.com/getsphericon/integrations/providers/googleleads"
+	"github.com/getsphericon/integrations/providers/helpscout"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
+	"github.com/getsphericon/integrations/providers/magento"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/getsphericon/integrations/providers/onesignal"
+	"github.com/getsphericon/integrations/providers/paddle"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/pusherbeams"
+	"github.com/getsphericon/integrations/providers/recurly"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/segment"
@@ -27,6 +36,7 @@ import (
 	"github.com/getsphericon/integrations/providers/sinch"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/stripe"
+	"github.com/getsphericon/integrations/providers/tally"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -63,17 +73,26 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
 		awssms.New(options.HTTPClient),
+		bigcommerce.New(options.HTTPClient),
 		bird.New(options.HTTPClient),
+		calcom.New(options.HTTPClient),
+		calendly.New(options.HTTPClient),
+		chargebee.New(options.HTTPClient),
 		dialog360.New(options.HTTPClient),
+		googleleads.New(),
+		helpscout.New(options.HTTPClient),
 		hubspot.New(options.HTTPClient),
 		infobip.New(options.HTTPClient),
 		intercom.New(options.HTTPClient),
+		magento.New(options.AccountHTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
 		metaleads.New(options.HTTPClient),
 		onesignal.New(options.HTTPClient),
+		paddle.New(options.HTTPClient),
 		pipedrive.New(options.HTTPClient),
 		plivo.New(options.HTTPClient, deployment.plivoEndpoint),
 		pusherbeams.New(options.HTTPClient),
+		recurly.New(options.HTTPClient),
 		rudderstack.New(),
 		salesforce.New(options.HTTPClient),
 		segment.New(),
@@ -90,6 +109,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		smtp.NewSMTP2GO(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewSocketLabs(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		stripe.New(options.HTTPClient),
+		tally.New(options.HTTPClient),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		telnyx.New(options.HTTPClient),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),

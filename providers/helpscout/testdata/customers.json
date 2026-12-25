@@ -1,0 +1,19 @@
+{
+  "_embedded": {
+    "customers": [
+      {"id": 100, "firstName": "Ada", "lastName": "Lovelace", "background": "private note", "createdAt": "2026-11-01T10:00:00Z", "updatedAt": "2026-12-01T10:30:00Z",
+        "_embedded": {"emails": [{"id": 1, "value": "ada@example.com", "type": "work"}, {"id": 2, "value": "ada@example.org", "type": "home"}], "phones": [{"id": 3, "value": "555-0100", "type": "home"}, {"id": 4, "value": "+44 20 7946 0958", "type": "work"}]}},
+      {"id": 101, "firstName": "Bob", "createdAt": "2026-10-01T10:00:00Z", "updatedAt": "2026-12-01T10:40:00Z",
+        "_embedded": {"emails": [], "phones": [{"id": 5, "value": "+1 202 555 0143", "type": "mobile"}]}},
+      {"id": 102, "firstName": "Nobody", "createdAt": "2026-09-01T10:00:00Z", "updatedAt": "2026-12-01T10:50:00Z",
+        "_embedded": {"emails": [], "phones": []}},
+      {"id": 103, "firstName": "Later", "createdAt": "2026-08-01T10:00:00Z", "updatedAt": "2026-12-01T11:00:00Z",
+        "_embedded": {"emails": [{"id": 6, "value": "later@example.com", "type": "work"}]}}
+    ]
+  },
+  "_links": {
+    "next": {"href": "https://api.helpscout.net/v3/customers?cursor=eyJpZCI6MTAzfQ%3D%3D"},
+    "self": {"href": "https://api.helpscout.net/v3/customers"},
+    "first": {"href": "https://api.helpscout.net/v3/customers"}
+  }
+}

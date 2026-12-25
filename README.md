@@ -862,6 +862,237 @@ The `orders` topic creates the `order.created` and `order.updated` webhooks, sig
 also delivers refunds and cancellations. A delivery's id is a digest of the order it carries. No consent
 is reported.
 
+## BigCommerce
+
+The account is a store's hash (`storeHash`) and the access token of a store-level API account
+(`accessToken`) with the Customers and Orders scopes read-only; webhooks need no scope of their own.
+`CheckConnection` returns the store hash as `account_id`. The adapter takes
+`catalog.Options.HTTPClient`, sends the token to `api.bigcommerce.com` only, follows no redirect and
+reads at most 4 MiB of an answer.
+
+The `customers` stream reads the registered customers and then the newsletter's subscribers who signed
+up on the storefront, which alone are reported `SUBSCRIBED`, under the id `subscriber-<id>`. The list
+keeps no refusal, so nobody is reported unsubscribed, and a sign-up at checkout or one the store added
+is no answer, as the store can tick the checkout's box for the shopper.
+
+The `orders` stream and the webhooks report each order money was received for, as it stands now: a
+payment status of captured, paid or (partly) refunded. A payment taken outside BigCommerce leaves no
+payment status, and such an order counts once it is `Completed`, (partly) `Refunded` or money of it was
+returned. One cancelled cannot be told from one never paid, so a paid one that is cancelled with nothing
+returned is left out, and its cancellation is not reported. An order set to `Refunded` with no refund
+recorded is reported without one. An archived, incomplete or declined order is left out. An order's time is that of its creation, as
+BigCommerce keeps none of payment. The total is the one before store credit and gift certificates, in
+the currency the shopper paid in. Refunds carry their own times and leave out declined payments; a cancellation gives the order's time
+of change. Each order takes a request for its lines, so a page holds ten.
+
+The `orders` topic creates the `store/order/created`, `store/order/updated` and
+`store/order/refund/created` webhooks, which send the `webhookSecret` of the reception settings back in
+the `X-Webhook-Secret` header. A callback names the order only, and `ResolveNotification` reads it. A
+delivery's id is a digest of the body. BigCommerce turns a webhook off after two days of failed
+deliveries or 90 days without events; setting the subscription again turns it on. A store lists only
+the webhooks of the API account that asks, so turn the topic off before replacing the account, or delete
+the old one.
+
+## Magento and Adobe Commerce
+
+The account is the store's base URL (`storeUrl`) and the four values of an integration: `consumerKey`,
+`consumerSecret`, `accessToken` and `accessTokenSecret`, given the Orders (View), Credit Memos and
+Customers resources. Magento has no read-only Customers resource; the adapter only reads. Requests are
+signed with OAuth 1.0a (HMAC-SHA256), as an integration's token alone as a Bearer token is off by
+default since 2.4.4. `CheckConnection` returns the normalized host and path of the address as
+`account_id`. Adobe Commerce as a Cloud Service, which has no integrations, is not supported.
+
+A member types the address, so the adapter takes `catalog.Options.AccountHTTPClient`, by default a
+client that refuses private addresses. It follows no redirect and reads at most 16 MiB of an answer.
+
+The store is only read: Magento Open Source has no webhooks. Both streams read the records changed in a
+period by `updated_at`, paged by entity id. A customer the store marks as subscribed to the newsletter
+is reported `SUBSCRIBED`; otherwise no answer is reported, as Magento says the same of one who
+unsubscribed and one who never subscribed. A change of the subscription alone does not move the
+customer's `updated_at`, so only a full import sees it.
+
+The `orders` stream reports each order whose money the store holds or held: paid in full, paid for all
+that a cancellation left, or paid in part and then refunded. Its time is that of its creation, as the
+order keeps none of payment. Amounts are in the store's base currency. The total is the money received,
+with tax and shipping after discounts, and, in Adobe Commerce, what store credit and gift cards paid;
+the lines are the units not canceled. Refunds are the credit memos in the refunded state, with their own
+times. A configurable product is one line with the chosen variant's product id.
+
+## Chargebee
+
+The account is the `site` name, the part of the address before `.chargebee.com`, and a read-only API key
+(`apiKey`) that may read transactional data and the product catalog. The site needs Product Catalog 2.0.
+`CheckConnection` returns the site name as `account_id`, so a test site is an account of its own, and renaming
+the site changes the account. A site with Product Catalog 1.0 is `SETUP_REQUIRED`. The
+`customers` stream reads every customer, or those changed in a period. Chargebee records no marketing
+consent.
+
+The customer's own webhook (API version v2) sends events, authenticated with basic authentication of the
+customer's choice (`username` and `password` of the reception settings). Chargebee signs nothing and states
+no time of sending, so a replayed event passes; it keeps its id. The events reported are Subscription
+Started, Subscription Changed, Subscription Cancellation Scheduled, Subscription Canceled, Trial End
+Approached (six days ahead), Invoice Paid and Payment Failed. An event names its site only by an internal ID,
+so it is not checked against the account: a test site's webhook with the live source's address and password
+would be recorded as live, and each source needs a password of its own. An invoice covered wholly by credits
+is not reported. A renewal is reported by its payment alone.
+A reactivated subscription is Subscription Started. A payment that leaves its invoice open is not Invoice
+Paid. The statuses are `trialing`, `active`, `paused` and `canceled`, one that will not renew being
+`active` with `cancelsAt`. The callback returns a Notification reference with what the event said in
+`facts`, and the person's email beside them; `ResolveNotification` reads the plan of the item price.
+
+## Paddle
+
+Paddle Billing, not Paddle Classic. The account is an API key (`apiKey`) that may read Account, Customers,
+Subscriptions and Subscription history, and read and write Notification settings; a key in the old format,
+without `pdl_`, is not taken. `CheckConnection` returns the seller's ID as `account_id`, with `:sandbox`
+after it for a sandbox key. The `customers` stream reads every active customer. Paddle does not filter them
+by change, so the stream reads no changes. A customer who ticked the marketing box of Paddle Checkout is
+`SUBSCRIBED`; any other has no answer. A key without `subscription_history.read` or without
+`notification_setting.write`, which `CheckConnection` learns from the key's own permissions, imports but cannot
+turn the topic on. A key Paddle does not take is `INVALID_CREDENTIALS`, though Paddle answers it with 403.
+
+The `billing` topic keeps one notification destination at the address and returns its secret key, which
+verifies the `Paddle-Signature` header. The events reported are Subscription Started, Subscription Changed,
+Subscription Cancellation Scheduled, Subscription Canceled, Invoice Paid and Payment Failed. Paddle sends no
+notice that a trial is about to end. A transaction of nothing and one without a customer are not reported.
+A transaction paid wholly by credit is Invoice Paid. Pauses and resumptions are not reported. A destination
+that also receives simulated events is replaced. An update says nothing of what was before and comes with
+every renewal, so `ResolveNotification` reads the subscription's history around it, takes the newest entry of
+an item or a cancellation no later than the update, and ignores an update that has none. While an update of the
+last five minutes has no entry dated near it, it is read again (`TEMPORARILY_UNAVAILABLE`).
+
+## Recurly
+
+The account is a private API key (`apiKey`) and the `region` of the site, `us` or `eu`. `CheckConnection`
+returns the site's ID as `account_id`, and a key that lists no site or several is `SETUP_REQUIRED`; a sandbox is a site of its own. The `customers` stream reads every
+account, or those changed in a period. Recurly records no marketing consent.
+
+The customer's own webhook endpoint sends JSON webhooks, verified with its secret key (`signingSecret` of
+the reception settings) from the `recurly-signature` header. XML webhooks are not signed and are refused.
+The events reported are Subscription Started, Subscription Changed, Subscription Cancellation Scheduled,
+Subscription Canceled (when it expires), Trial End Approached, Invoice Paid and Payment Failed. Invoice Paid
+comes from `charge_invoice.paid`, and from `invoice.closed` for an invoice issued before the site had credit
+invoices. A webhook
+names no more than an object (its `id` is the object's, so a delivery is identified by the event, the object
+and the event's time), so `ResolveNotification` reads it, and the properties are as of that read
+(`properties_as_of`). A subscription that is to start later is not reported when it does, and neither are
+pauses. A reactivation is Subscription Changed. Recurly's subscription says no billing interval, so
+`interval` is left out.
+
+## Calendly
+
+`providers/calendly` is a Data source that uses a personal access token (`accessToken`) with
+`users:read`, `organizations:read`, `scheduled_events:read`, `webhooks:read` and `webhooks:write`. The
+token of an organization owner or admin reads the whole organization, and `account_id` is the
+organization's id. Any other member's token reads that member's meetings, and `account_id` is the
+user's id. A connection keeps the scope of its `account_id` when the member's role changes: a member
+made an admin still reads their own meetings, and an organization's connection whose member lost the
+role is `PERMISSION_DENIED`. A token of another account is `INVALID_CREDENTIALS`. Turning a topic
+off removes the webhook from whichever scope the token can list.
+
+Turning on the `meetings` topic creates one webhook of `invitee.created`, `invitee.canceled` and
+`invitee_no_show.created` at the address, with a random signing key returned as `signingKey`. Calendly
+never shows the key again, so a webhook found without it, or one Calendly disabled, is replaced. A
+plan that lacks a feature, or a webhook already at the address that cannot be replaced, is
+`SETUP_REQUIRED`.
+
+A delivery becomes an `Identify` of the invitee and `Meeting Booked`, `Meeting Rescheduled`,
+`Meeting Canceled` or `Meeting No-Show`, with `eventTypeId`, `eventTypeName`, `startTime`, `endTime`
+and, for a cancellation, `canceledBy` (`host` or `invitee`). A rescheduling is one event: the
+cancellation Calendly sends for the old booking is ignored. Each invitee of a group meeting has events
+of their own. Answers to booking questions and cancellation reasons are never read, and no consent is
+recorded.
+
+The `meetings` stream imports the past meetings as the same events with the same message ids, reading
+each meeting's invitees with a request of its own.
+
+## Cal.com
+
+`providers/calcom` is a Data source that uses an API key (`apiKey`) of the hosted Cal.com at
+`api.cal.com`; self-hosted installations serve an older API and are not supported. `account_id` is the
+user's UUID.
+
+Turning on the `bookings` topic creates one webhook of the user with `BOOKING_CREATED`,
+`BOOKING_SEAT_ACCEPTED`, `BOOKING_RESCHEDULED`, `BOOKING_CANCELLED` and `BOOKING_NO_SHOW_UPDATED`,
+signed with a secret returned as `webhookSecret` (`X-Cal-Signature-256`, without a time). It receives the bookings of the
+user's own event types, not of team event types. A webhook already at the address that cannot be
+updated is `SETUP_REQUIRED`.
+
+A delivery becomes an `Identify` of the invitee and `Meeting Booked`, `Meeting Rescheduled` or
+`Meeting Canceled`, with `eventTypeId`, `eventTypeName`, `startTime`, `endTime` and, for a
+cancellation, `canceledBy` where Cal.com's address of who canceled tells it. The guests a booker names
+get no event. In a seated booking each person has events of their own: what one of them does is about
+them alone, and what the host does to the booking is about each. When a host moves a seated booking
+into a time that already has one, Cal.com lists everyone in that time without saying who moved, so the
+delivery is ignored. A host's request to reschedule is `Meeting Canceled`: the meeting is off and the
+person may never book again. A booking by phone number alone is about that number. A booking made has
+one message id, whether Cal.com reports it as created or rescheduled. Where a seat needs the host's
+confirmation, it is booked once accepted: the first confirmation of a booking names no seat, so it too
+is a reference that the booking is read for, and the import leaves out pending and rejected seats.
+
+A no-show names only the booking and the person, so it is a reference that `ResolveNotification` reads
+the booking for. It becomes `Meeting No-Show`, dated at the meeting's start, only for an invitee still
+marked absent. A request to reschedule a booking with several people is read the same way.
+
+The `bookings` stream imports the past bookings that the user hosts, as booked, rescheduled and no-show
+events. Meetings the user only attends are left out. Cal.com keeps no time of a cancellation, so
+cancellations are not imported, and an imported no-show is dated at the meeting's start.
+
+## Tally
+
+`providers/tally` is a Data source that uses an API key, which acts as the user who created it. The
+account is that user's organization.
+
+The `responses` topic takes the IDs of the forms to receive, at most 10. Each gets one webhook to the
+address, signed with the caller's secret; a repeated call updates it. The webhook is removed from the
+forms `previous_parameters` names and `parameters` no longer does; turning the topic off removes it
+from the forms of both. Removals come first. A form created later is received once its ID is added.
+
+A completed response is a `Form Submitted` event about the person who answered the form's one email
+question; a response to a form with none or with several is ignored, and hidden fields are not read.
+The event carries the form's ID and title and the choice, number, rating, date and time answers under
+the titles of their questions, not free text, files, signatures, matrices or payments.
+
+No consent is reported: Tally gives neither the form as the person saw it nor when they opened it.
+
+The `responses` Import stream reads past completed responses of the named forms as events with the
+same message IDs as the live ones. A response without a submission time or an email address is
+reported as `skipped` and invalid, and one of a form with several email questions as unrepresentable.
+A response deleted while its form is read can move another past the pages already read.
+
+## Google Ads lead forms
+
+`providers/googleleads` is a Data source with no account and no API calls. Its reception settings hold
+`webhookKey`, a key of the customer's own that is entered with the address in the lead form's webhook
+settings in Google Ads. Google repeats it in each lead; a lead with another key is unauthentic.
+
+A lead is an Identify by email and a `Lead Form Submitted` Track with the IDs of the lead, form,
+campaign, ad group, ad and asset group. A lead without an email address is ignored, as is a test lead.
+`lead_id` makes the message ID. The event's time is `lead_submit_time`, and it has none when Google
+sends none. Answers to questions are left out, since a lead does not say whether one was typed or
+chosen. Google sends no consent answer, so none is reported.
+
+## Help Scout
+
+The account is the App ID and App Secret of the Member's own app (`appId`, `appSecret`), created under Your
+Profile, My apps. Each operation takes a token by the client credentials grant. It acts as the user who owns the app,
+who needs the permission to access the contacts and companies directory and to manage webhooks. `CheckConnection`
+returns the company's id as `account_id`, and marks the topic unavailable when the webhooks cannot be listed.
+
+The `customers` stream reads the customers with an email address or a phone number through List Customers (v3); one
+with neither is returned as `skipped`. A period is read by `modifiedSince`. It takes no end of a period, so a customer
+changed at or after it is left for the next read. No one is subscribed or unsubscribed: the API records neither.
+
+Subscribing to the `conversations` topic creates a webhook of the `convo.created` and `convo.status` events for all
+inboxes and returns its secret as `signingSecret` in `verification_settings`. The adapter makes the secret, keeps the
+one it returned before and writes the webhook with it on every repeat, replacing a deactivated one. The secret comes
+beside an issue too when the webhook may have been written. A subscription that ends removes the webhooks of its address
+alone. The adapter reports Conversation Opened for a new conversation and Conversation Closed for one that is closed,
+about its primary customer, by email address, or by phone number when there is none. A conversation that a customer did
+not start, spam, a deleted or draft one and one whose customer has neither are ignored; merges are not subscribed to.
+Neither the subject nor any text of a conversation is kept. Help Scout sends no signed time or delivery id, so a repeated delivery is told by the
+conversation and, for a closing, its time, and no callback is refused for its age.
+
 ## Executor telemetry
 
 Set `OTEL_CONFIG_FILE` to an OpenTelemetry declarative SDK configuration
@@ -909,6 +1140,16 @@ Sources for the bundled marks:
 - [onesignal](https://onesignal.com/favicon-96x96.png)
 - [pusher-beams](https://avatars.githubusercontent.com/u/739550?s=128&v=4)
 - [sinch](https://avatars.githubusercontent.com/u/7583088?s=128&v=4)
+- [bigcommerce](https://avatars.githubusercontent.com/u/186342?s=128&v=4)
+- [magento](https://avatars.githubusercontent.com/u/168457?s=128&v=4)
+- [chargebee](https://avatars.githubusercontent.com/u/539100?s=128&v=4)
+- [paddle](https://avatars.githubusercontent.com/u/6573820?s=128&v=4)
+- [recurly](https://avatars.githubusercontent.com/u/144605?s=128&v=4)
+- [calendly](https://avatars.githubusercontent.com/u/7584333?v=4&s=192)
+- [calcom](https://avatars.githubusercontent.com/u/79145102?v=4&s=192)
+- [tally](https://avatars.githubusercontent.com/u/122534015?s=128&v=4)
+- [google-lead-forms](https://avatars.githubusercontent.com/u/4551618?s=128&v=4)
+- [help-scout](https://avatars.githubusercontent.com/u/2071395?s=128&v=4)
 
 ## Event source deliveries
 

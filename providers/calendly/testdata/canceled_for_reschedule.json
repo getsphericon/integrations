@@ -1,0 +1,48 @@
+{
+  "event": "invitee.canceled",
+  "created_at": "2026-12-20T10:00:01.000000Z",
+  "created_by": "https://api.calendly.com/users/USER1",
+  "payload": {
+    "uri": "https://api.calendly.com/scheduled_events/EVENT1/invitees/INV1",
+    "email": "jordan@example.com",
+    "name": "Jordan Rivera",
+    "first_name": null,
+    "last_name": null,
+    "status": "canceled",
+    "questions_and_answers": [
+      {
+        "question": "Notes",
+        "answer": "a private note",
+        "position": 0
+      }
+    ],
+    "timezone": "America/New_York",
+    "created_at": "2026-12-20T10:00:00.000000Z",
+    "updated_at": "2026-12-20T10:00:00.000000Z",
+    "rescheduled": true,
+    "old_invitee": null,
+    "new_invitee": "https://api.calendly.com/scheduled_events/EVENT1/invitees/INV2",
+    "no_show": null,
+    "scheduled_event": {
+      "uri": "https://api.calendly.com/scheduled_events/EVENT1",
+      "name": "Intro call",
+      "status": "active",
+      "start_time": "2026-12-28T15:00:00.000000Z",
+      "end_time": "2026-12-28T15:30:00.000000Z",
+      "event_type": "https://api.calendly.com/event_types/TYPE1",
+      "event_memberships": [
+        {
+          "user": "https://api.calendly.com/users/USER1",
+          "user_email": "host@example.com",
+          "user_name": "Host"
+        }
+      ]
+    },
+    "cancellation": {
+      "canceled_by": "Jordan Rivera",
+      "reason": "a private reason",
+      "canceler_type": "invitee",
+      "created_at": "2026-12-21T09:00:00.000000Z"
+    }
+  }
+}
