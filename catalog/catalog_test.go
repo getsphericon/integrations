@@ -31,12 +31,14 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	local := listByID(t, embedded)
 	remote := listByID(t, integrationstest.Remote(t, remoteRegistry))
 	want := []string{
-		"360dialog", "acuity", "aws-sms", "bigcommerce", "bird", "brevo", "calcom", "calendly", "chargebee",
-		"eventbrite", "google-lead-forms", "help-scout", "hubspot", "infobip", "intercom", "jotform", "judge-me", "kajabi", "magento", "mailgun", "mailjet", "make",
-		"meta", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postgres", "postmark", "pusher-beams",
-		"recurly", "resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "sinch", "smtp",
-		"smtp2go", "socketlabs", "square", "squarespace", "stripe", "tally", "teachable", "telegram", "telnyx", "twilio", "typeform", "vonage",
-		"webflow", "wix", "woocommerce", "zapier", "zendesk",
+		"360dialog", "acuity", "amocrm", "aws-sms", "bigcommerce", "bird", "bitrix24", "brevo", "calcom", "calendly",
+		"chargebee", "cloudpayments", "eventbrite", "getcourse", "google-lead-forms", "help-scout", "hubspot",
+		"infobip", "insales", "intercom", "jotform", "judge-me", "kajabi", "magento", "mailgun", "mailjet", "make",
+		"meta", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postgres", "postmark",
+		"pusher-beams", "recurly", "resend", "retailcrm", "rudderstack", "salesforce", "segment", "sendgrid", "ses",
+		"shopify", "sinch", "smsc", "smsru", "smtp", "smtp2go", "socketlabs", "square", "squarespace", "stripe",
+		"tally", "teachable", "telegram", "telnyx", "tilda", "twilio", "typeform", "vonage", "webflow", "wix",
+		"woocommerce", "zapier", "zendesk",
 	}
 	if ids := slices.Sorted(maps.Keys(local)); !slices.Equal(ids, want) {
 		t.Fatalf("bundled provider IDs = %v, want %v", ids, want)
