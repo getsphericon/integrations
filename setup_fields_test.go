@@ -10,11 +10,16 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/amocrm"
 	"github.com/getsphericon/integrations/providers/awssms"
 	"github.com/getsphericon/integrations/providers/bird"
+	"github.com/getsphericon/integrations/providers/bitrix24"
+	"github.com/getsphericon/integrations/providers/cloudpayments"
 	"github.com/getsphericon/integrations/providers/dialog360"
+	"github.com/getsphericon/integrations/providers/getcourse"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
+	"github.com/getsphericon/integrations/providers/insales"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
@@ -22,10 +27,13 @@ import (
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/pusherbeams"
+	"github.com/getsphericon/integrations/providers/retailcrm"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/sinch"
+	"github.com/getsphericon/integrations/providers/smsc"
+	"github.com/getsphericon/integrations/providers/smsru"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
@@ -109,8 +117,16 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"socketlabs":   smtp.NewSocketLabs(smtp.Connection{}, false).Manifest(),
 		"stripe":       stripe.New(nil).Manifest(),
 		"telegram":     telegram.New(nil, "").Manifest(), "twilio": twilio.New(nil, "").Manifest(), "vonage": vonage.New(nil, "").Manifest(),
-		"woocommerce": woocommerce.New(nil).Manifest(),
-		"zendesk":     zendesk.New(nil).Manifest(),
+		"woocommerce":   woocommerce.New(nil).Manifest(),
+		"zendesk":       zendesk.New(nil).Manifest(),
+		"amocrm":        amocrm.New(nil).Manifest(),
+		"bitrix24":      bitrix24.New(nil).Manifest(),
+		"cloudpayments": cloudpayments.New(nil).Manifest(),
+		"getcourse":     getcourse.New(nil).Manifest(),
+		"insales":       insales.New(nil).Manifest(),
+		"retailcrm":     retailcrm.New(nil).Manifest(),
+		"smsc":          smsc.New(nil).Manifest(),
+		"smsru":         smsru.New(nil).Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if manifest.GetDocumentationUrl() == "" {

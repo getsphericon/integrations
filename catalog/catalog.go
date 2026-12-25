@@ -8,18 +8,23 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/acuity"
+	"github.com/getsphericon/integrations/providers/amocrm"
 	"github.com/getsphericon/integrations/providers/awssms"
 	"github.com/getsphericon/integrations/providers/bigcommerce"
 	"github.com/getsphericon/integrations/providers/bird"
+	"github.com/getsphericon/integrations/providers/bitrix24"
 	"github.com/getsphericon/integrations/providers/calcom"
 	"github.com/getsphericon/integrations/providers/calendly"
 	"github.com/getsphericon/integrations/providers/chargebee"
+	"github.com/getsphericon/integrations/providers/cloudpayments"
 	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/eventbrite"
+	"github.com/getsphericon/integrations/providers/getcourse"
 	"github.com/getsphericon/integrations/providers/googleleads"
 	"github.com/getsphericon/integrations/providers/helpscout"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
+	"github.com/getsphericon/integrations/providers/insales"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/jotform"
 	"github.com/getsphericon/integrations/providers/judgeme"
@@ -34,12 +39,15 @@ import (
 	"github.com/getsphericon/integrations/providers/postgres"
 	"github.com/getsphericon/integrations/providers/pusherbeams"
 	"github.com/getsphericon/integrations/providers/recurly"
+	"github.com/getsphericon/integrations/providers/retailcrm"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/segment"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
 	"github.com/getsphericon/integrations/providers/sinch"
+	"github.com/getsphericon/integrations/providers/smsc"
+	"github.com/getsphericon/integrations/providers/smsru"
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/square"
 	"github.com/getsphericon/integrations/providers/squarespace"
@@ -48,6 +56,7 @@ import (
 	"github.com/getsphericon/integrations/providers/teachable"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
+	"github.com/getsphericon/integrations/providers/tilda"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
 	"github.com/getsphericon/integrations/providers/vonage"
@@ -84,18 +93,23 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
 		acuity.New(options.HTTPClient),
+		amocrm.New(options.HTTPClient),
 		awssms.New(options.HTTPClient),
 		bigcommerce.New(options.HTTPClient),
 		bird.New(options.HTTPClient),
+		bitrix24.New(options.HTTPClient),
 		calcom.New(options.HTTPClient),
 		calendly.New(options.HTTPClient),
 		chargebee.New(options.HTTPClient),
+		cloudpayments.New(options.HTTPClient),
 		dialog360.New(options.HTTPClient),
 		eventbrite.New(options.HTTPClient),
+		getcourse.New(options.HTTPClient),
 		googleleads.New(),
 		helpscout.New(options.HTTPClient),
 		hubspot.New(options.HTTPClient),
 		infobip.New(options.HTTPClient),
+		insales.New(options.HTTPClient),
 		intercom.New(options.HTTPClient),
 		jotform.New(options.HTTPClient),
 		judgeme.New(options.HTTPClient),
@@ -110,12 +124,15 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		postgres.New(deployment.postgresAllowPrivateHosts),
 		pusherbeams.New(options.HTTPClient),
 		recurly.New(options.HTTPClient),
+		retailcrm.New(options.HTTPClient),
 		rudderstack.New(),
 		salesforce.New(options.HTTPClient),
 		segment.New(),
 		ses.New(options.AccountHTTPClient),
 		shopify.New(options.HTTPClient),
 		sinch.New(options.HTTPClient),
+		smsc.New(options.HTTPClient),
+		smsru.New(options.HTTPClient),
 		smtp.New(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewBrevo(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
 		smtp.NewMailgun(smtp.Connection{}, deployment.smtpAllowPrivateHosts),
@@ -132,6 +149,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		teachable.New(options.HTTPClient),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
 		telnyx.New(options.HTTPClient),
+		tilda.New(),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		typeform.New(options.HTTPClient),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
