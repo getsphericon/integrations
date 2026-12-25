@@ -344,6 +344,21 @@ STOP, a stop request in a button or a marketing preference change to consent. A 
 identified only by `user_id` when WhatsApp withholds the phone number. Deduplicate by `event_id`.
 [WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api)
 
+## 360dialog WhatsApp
+
+Register `dialog360.New(nil)` and use `WhatsAppExecutor.SendWhatsApp`. The account is `phoneNumber`, the sending
+number in international format with its plus, the number's `apiKey`, and `webhookSecret`, the 360dialog
+account's platform secret. There are no sender settings. The key selects the number, so the connection
+check reports a key of another number than `phoneNumber`, when 360dialog's answer names the number.
+
+Marketing templates go to `/marketing_messages`, utility ones to `/messages`. The template body, webhook envelope and
+error codes are those of Meta's Cloud API.
+
+Webhooks are verified by `x-360dialog-signature`, the hex HMAC-SHA256 of the raw body keyed with the platform secret.
+The signature carries no time. There is no verification challenge. The customer sets the webhook URL in the Hub: hook
+setup is not offered, since 360dialog documents no call that releases a webhook. Some refusals carry no code, and an
+unrecognized one stays unclassified. 360dialog documents marketing stop and resume events only for coexistence numbers.
+
 ## Mobile push
 
 `MobilePushExecutor.SendMobilePush` sends one notification through a push service the customer's app
@@ -356,6 +371,43 @@ A service that knows the person has no subscribed device refuses the send with
 `FAILURE_KIND_DESTINATION`. One that learns it later accepts the send and reports a delivery notice with
 `DELIVERY_STATUS_DROPPED` and the same failure kind. `DELIVERY_STATUS_CLICKED` is a tap the service
 reports: a deep link cannot pass through the caller's own redirect.
+
+## OneSignal
+
+Register `onesignal.New(nil)` and use `MobilePushExecutor.SendMobilePush`. The account is the `appId` of
+the app, its app API key `apiKey`, and `webhookToken`, a random string the customer chooses. There are no
+sender settings. `to` is the External ID the customer's app gives OneSignal. An https link opens as the
+launch URL, another scheme as the app URL, and the image is set for iOS and Android. Liquid in the title,
+text and addresses reaches the person as written. A send has no idempotency key and is never repeated.
+Only an answer with a message id is acceptance: a person with no subscribed device is refused with
+`FAILURE_KIND_DESTINATION`. The connection check reads the app and does not prove push is configured.
+
+Events come from an [Event Stream](https://documentation.onesignal.com/docs/en/event-streams) that the
+customer adds in the dashboard with the body from the setup steps. Event Streams are not signed, so the
+stream sends `Authorization: Bearer <webhookToken>`. Received (delivered; needs a paid OneSignal plan and
+their SDK), clicked, failed and unsubscribed (dropped) are read; each speaks of one device of the person,
+and sent is ignored. OneSignal reports no opt-out of a push, gives no failure code, and leaves the
+message id out of events older than 30 days, which are ignored.
+
+## Pusher Beams mobile push
+
+Settings version 1 uses an instance ID (`instanceId`), its secret key (`secretKey`) and a webhook secret of
+your own (`webhookSecret`). There are no sender settings. `SendMobilePush` publishes to one authenticated
+user, over APNs and FCM only; `to` is the user ID the app signs in to Beams with, at most 164 bytes. Beams
+takes no idempotency key.
+
+The app must handle two keys of a notification's custom data: `link`, the address to open on a tap, and
+`image_url`, the picture to show. With an image the adapter also sets `aps.mutable-content` for an iOS
+notification service extension and `notification.image` for FCM.
+
+The webhook is a required setup step: Beams accepts a send to a person with no device and says so only in
+`v1.PublishToUsersAttempt`. `VerifyCallback` checks the HMAC-SHA1 of the raw body in `Webhook-Signature` and
+rejects a `metadata.created_at` more than an hour off. `users_no_devices` becomes a `DROPPED` notice with a
+destination failure, `users_gateway_failed` `UNDELIVERED`, an acknowledgement `DELIVERED` and an open
+`CLICKED`. Handing a notification to the gateway is not reported; acknowledgements and opens need iOS SDK
+1.3.0 or Android SDK 1.4.0. Beams documents no read-only call with the secret key, so there is no
+connection check.
+[Pusher Beams webhooks](https://pusher.com/docs/beams/reference/webhooks/)
 
 ## Shopify
 
@@ -535,6 +587,95 @@ to.
 when the key also has `account-management:manage`.
 [Infobip webhooks](https://www.infobip.com/docs/developer-resources/api-fundamentals/webhooks)
 
+## Infobip WhatsApp
+
+The Infobip provider also sends approved WhatsApp templates from the same account. The API key needs the scope
+`whatsapp:message:send`; the WhatsApp use has one setting, `from`, the number of the WhatsApp sender.
+
+Infobip routes marketing templates itself, so the template category changes nothing in the request.
+
+Infobip's buttons have no index: it takes them in the order the template registered them. The adapter sends the URL
+buttons sorted by index. A template that also has quick-reply buttons needs an entry with a payload for each of
+them, which the contract does not carry; Infobip's docs do not say what it answers when they are missing, so do
+not use such templates. A document header is named after the last segment of its link (`document.pdf` without one),
+because Infobip requires a file name.
+
+A send takes no delivery callback URL: every report comes from a WhatsApp subscription with the delivery, seen,
+inbound message and marketing subscription update events, signed by the same notification profile as for SMS.
+Delivery reports do not say which Channel they belong to, so a caller sets `use` of the callback request to
+`CAPABILITY_WHATSAPP_SEND` for the WhatsApp sender's address; without it the callback is read as SMS. The adapter
+reads delivery and seen reports, text replies, template quick replies and marketing stop or resume. Other message
+types are ignored. A person known only by a business-scoped id has `user_id` and no phone. A marketing notice has
+no id, so its event id is made of the sender, the person, the status and the time.
+
+A refused send carries only a message status, so the template and marketing-stop reasons arrive in delivery
+reports, as failure kinds, and not as send diagnostics. EC_ACCOUNT_ISSUE and EC_PROVIDER_BILLING_ERROR stay
+unclassified.
+
+## Bird SMS
+
+Settings version 1 uses the workspace's region (`region`, `us1` or `eu1`), an API key with the scopes
+`sms:write` and `workspace:read` (`apiKey`), and the signing secret of a webhook endpoint
+(`webhookSecret`). A key that names the other region is refused without a request. A sender is a number
+or short code, an alphanumeric sender ID or a messaging profile (`senderKind`, `from`), with the message
+`category`, `marketing` unless set.
+
+The delivery callback URL of a send is not passed to Bird: it signs a per-message URL with a secret
+that cannot be read before it is rotated, and sends opt-outs to endpoints only. Register the callback
+URL as a workspace webhook endpoint for `sms.delivered`, `sms.undelivered`, `sms.failed`,
+`sms.rejected`, `sms.expired`, `sms.received` and `sms_suppression.created`. The endpoint sees the whole
+workspace, so reports of messages the caller did not send are returned too. `VerifyCallback` checks the
+Standard Webhooks signature, any one of several during a rotation, within five minutes. A keyword or
+carrier suppression is returned as an opt-out, a manual one is ignored. `sms.undelivered` is returned as
+undelivered and may be followed by a delivered report. Bird records keyword opt-outs for some countries
+only.
+
+The account is identified by its region, since Bird's dashboard docs show the workspace id nowhere, so a
+key of another workspace in the same region is not noticed as another account. `CheckConnection` returns
+the workspace id as `account_id`. Bird gives no balance to a workspace key. [Bird webhooks](https://bird.com/docs/guides/webhooks)
+
+## Sinch SMS
+
+The `sinch` adapter sends SMS through Sinch's Conversation API and reads the SMS channel of one app:
+delivery reports, replies and opt-outs. Settings version 1 takes the account's `region` (`us`, `eu` or
+`br`), `projectId`, `appId`, an access key (`keyId`, `keySecret`) and `webhookSecret`; the region,
+project and app identify the account. The sender's `from` is a number, a short code or an alphanumeric
+sender ID. Each operation takes its own OAuth token, so a send without a token is a definite refusal.
+
+Add one webhook to the app with the sender's callback URL, a secret (`webhookSecret`) and the triggers
+`MESSAGE_DELIVERY`, `MESSAGE_INBOUND` and `OPT_OUT`. A send does not pass `delivery_callback_url`:
+Sinch signs a message's own callback with another secret, which only its API sets. A callback without
+a valid signature of its body, nonce and timestamp is refused, and so is one signed more than a day
+ago: Sinch states neither a tolerance nor how long it retries.
+
+Sinch gives no error code with a refused send, so it never reads as an opted-out or invalid
+recipient. Opt-outs are reported only with consent management enabled on the app. The connection check
+reports no balance.
+
+## AWS End User Messaging SMS
+
+The account is an AWS region, an IAM user's access key (`accessKeyId`, `secretAccessKey`) and the ARN of one Amazon SNS
+topic (`topic`). The sender is an `originationIdentity` (phone number, sender ID, pool ID or ARN), a `messageType`
+(`PROMOTIONAL` by default, or `TRANSACTIONAL`) and a `configurationSet`: without one AWS publishes no delivery event.
+
+The key needs these IAM actions:
+
+- `sms-voice:SendTextMessage` to send;
+- `sms-voice:DescribeAccountAttributes` to tell whether the account is in the SMS sandbox (optional: without it the
+  connection check leaves this unsaid).
+
+`sts:GetCallerIdentity`, which gives the account ID, needs no permission.
+
+AWS takes no callback URL per message, so `delivery_callback_url` is not used. The customer points two sources at the
+topic: the configuration set's SNS event destination (delivery events) and the number's two-way SMS setting (replies),
+and subscribes the callback URL to the topic over HTTPS with raw message delivery off. The adapter returns the
+`confirmation_url` of the subscription. Callbacks are verified by the SNS signature, the topic ARN and a signed
+timestamp no older than 24 hours. The SNS `MessageId` is the event ID.
+
+Only a final `TEXT_` event makes a delivery notice; `UNKNOWN` makes none. AWS does not say whether a reply opted the
+person out (`opted_out` stays false); it refuses a later send to a person on its opt-out list, reported as opted out.
+There is no account balance and no send quota figure.
+
 ## Stripe
 
 The account is a restricted API key (`apiKey`) that may read Customers, Products and Accounts.
@@ -655,6 +796,19 @@ Resend replaces the Message-ID of a message. `SendEmail` therefore returns Resen
 plain SMTP adapter does the same for `smtp.resend.com`. Opens and clicks are not reported: turn SendGrid's tracking off, and
 ask Brevo to turn off its own.
 
+## Mailjet, SMTP2GO and SocketLabs
+
+`smtp.NewMailjet`, `smtp.NewSMTP2GO` and `smtp.NewSocketLabs` send through each service's relay. Mailjet's
+login is the API key and its secret key; SMTP2GO's is an SMTP user; SocketLabs' is the SMTP credential of a
+server or subaccount, with a `gateway` setting (`smtp` or `smtp-cx`) for the address shown beside it.
+The plain SMTP adapter reads their callbacks too.
+
+Mailjet and SMTP2GO sign nothing: their webhooks are held to a username and password (Basic authentication).
+SocketLabs puts the webhook's Secret Key in every body, which is compared with `secretKey`. Opens, clicks
+and unsubscribes are not reported, and Mailjet and SMTP2GO report no delays. SMTP2GO's webhook must be set
+to JSON and list `X-Sphericon-Origin` under its email headers. SocketLabs' complaint events may carry no
+Message-ID.
+
 ## WooCommerce
 
 The account is a store's address (`storeUrl`) and a REST API key (`consumerKey`, `consumerSecret`)
@@ -721,6 +875,9 @@ Sources for the bundled marks:
 - [sendgrid](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png), Twilio's mark, which SendGrid's site uses
 - [resend](https://resend.com/static/favicons/favicon-marketing@152x152.png)
 - [brevo](https://www.brevo.com/favicon.ico), its largest image saved as PNG
+- [mailjet](https://avatars.githubusercontent.com/u/1148168?s=128&v=4)
+- [smtp2go](https://avatars.githubusercontent.com/u/25889135?s=128&v=4)
+- [socketlabs](https://avatars.githubusercontent.com/u/279523?s=128&v=4)
 - [plivo](https://www.plivo.com/favicon/apple-touch-icon.png)
 - [twilio](https://www.twilio.com/content/dam/twilio-com/core-assets/social/apple-touch-icon.png)
 - [woocommerce](https://woocommerce.com/wp-content/uploads/2024/12/cropped-logo-w-favicon.png?w=192)
@@ -736,6 +893,12 @@ Sources for the bundled marks:
 - [vonage](https://avatars.githubusercontent.com/u/2683897?v=4&s=96)
 - [segment](https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/segment-icon.svg), rendered to PNG
 - [rudderstack](https://avatars.githubusercontent.com/u/52480567?v=4&s=192)
+- [360dialog](https://avatars.githubusercontent.com/u/257574669?s=128&v=4)
+- [aws-sms](https://avatars.githubusercontent.com/u/2232217?s=128&v=4), the AWS mark
+- [bird](https://avatars.githubusercontent.com/u/8026118?s=128&v=4)
+- [onesignal](https://onesignal.com/favicon-96x96.png)
+- [pusher-beams](https://avatars.githubusercontent.com/u/739550?s=128&v=4)
+- [sinch](https://avatars.githubusercontent.com/u/7583088?s=128&v=4)
 
 ## Event source deliveries
 

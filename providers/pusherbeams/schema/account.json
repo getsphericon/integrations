@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Pusher Beams instance",
+  "additionalProperties": false,
+  "x-identity": ["instanceId"],
+  "required": ["instanceId", "secretKey", "webhookSecret"],
+  "properties": {
+    "instanceId": {"type": "string", "title": "Instance ID", "description": "Shown on the Keys tab of your instance in the Pusher Beams dashboard. Enter it as shown there, in lower case.", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
+    "secretKey": {"type": "string", "title": "Secret key", "description": "Shown beside the instance ID on the Keys tab of your Pusher Beams instance. It publishes notifications.", "minLength": 1, "maxLength": 4096, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true},
+    "webhookSecret": {"type": "string", "title": "Webhook secret", "description": "A long random value of your own. Enter the same value as the secret of the webhook you add under Settings in the Pusher Beams dashboard.", "minLength": 16, "maxLength": 128, "pattern": "^[\\x21-\\x7e]+$", "x-callback": true, "writeOnly": true}
+  }
+}

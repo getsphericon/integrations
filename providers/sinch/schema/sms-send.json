@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMS sender",
+  "additionalProperties": false,
+  "required": ["from"],
+  "x-identity": ["from"],
+  "properties": {
+    "from": {"type": "string", "title": "Sender", "description": "A number or short code of your account, listed in the Sinch dashboard under Numbers, Your numbers, or an alphanumeric sender ID of up to 11 characters.", "pattern": "^(\\+?[0-9]{3,15}|[A-Za-z0-9 ]{1,11})$", "maxLength": 16}
+  }
+}

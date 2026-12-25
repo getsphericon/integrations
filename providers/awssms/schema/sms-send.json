@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMS sender",
+  "additionalProperties": false,
+  "required": ["originationIdentity", "configurationSet"],
+  "x-identity": ["originationIdentity"],
+  "properties": {
+    "originationIdentity": {"type": "string", "title": "Origination identity", "description": "A phone number, sender ID or phone pool from the AWS End User Messaging SMS console: the number or name itself, its ID or its ARN.", "maxLength": 256, "pattern": "^[A-Za-z0-9_:/+-]+$"},
+    "messageType": {"type": "string", "title": "Message type", "description": "Transactional is for messages that are critical or time-sensitive, promotional for the rest. Match the type your number is registered for.", "default": "PROMOTIONAL", "oneOf": [{"const": "PROMOTIONAL", "title": "Promotional"}, {"const": "TRANSACTIONAL", "title": "Transactional"}]},
+    "configurationSet": {"type": "string", "title": "Configuration set", "description": "The name of the configuration set whose event destination is your SNS topic, under Configuration sets in the AWS End User Messaging SMS console. Without it AWS reports no delivery.", "maxLength": 256, "pattern": "^[A-Za-z0-9_:/-]+$"}
+  }
+}

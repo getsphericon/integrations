@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "SMS sender",
+  "additionalProperties": false,
+  "required": ["senderKind", "from"],
+  "x-identity": ["from"],
+  "properties": {
+    "senderKind": {"type": "string", "title": "Sender type", "description": "What Bird sends the message from.", "oneOf": [{"const": "number", "title": "Phone number or short code"}, {"const": "alphanumeric", "title": "Alphanumeric sender ID"}, {"const": "profile", "title": "Messaging profile"}]},
+    "from": {"type": "string", "title": "Sender", "description": "A number in international format, a short code or an alphanumeric sender ID of 3 to 11 characters from SMS, Senders in the Bird dashboard, or the ID of a messaging profile, which starts with mpr_.", "maxLength": 30},
+    "category": {"type": "string", "title": "Message category", "description": "Why you send these messages. Carriers see it, and a sender registration covers certain categories only.", "default": "marketing", "oneOf": [{"const": "marketing", "title": "Marketing"}, {"const": "transactional", "title": "Transactional"}, {"const": "authentication", "title": "One-time passcodes"}, {"const": "service", "title": "Customer service"}]}
+  }
+}

@@ -1,0 +1,1 @@
+{"account": {"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "topic": "arn:aws:sns:eu-west-1:123456789012:sms"}, "sender": {"originationIdentity": "+12025550102", "messageType": "PROMOTIONAL", "configurationSet": "example-set"}}

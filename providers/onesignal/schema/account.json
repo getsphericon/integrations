@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "OneSignal account",
+  "additionalProperties": false,
+  "x-identity": ["appId"],
+  "required": ["appId", "apiKey", "webhookToken"],
+  "properties": {
+    "appId": {"type": "string", "title": "App ID", "description": "Copy it from Settings, Keys & IDs, in the OneSignal dashboard of the app.", "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"},
+    "apiKey": {"type": "string", "title": "App API key", "description": "Create one under Settings, Keys & IDs, in the OneSignal dashboard. It starts with os_v2_app_ and is shown once.", "minLength": 1, "maxLength": 4096, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true},
+    "webhookToken": {"type": "string", "title": "Webhook token", "description": "Make up a long random string and give it to the event stream as the header Authorization: Bearer and the token. It proves that events come from your stream.", "minLength": 16, "maxLength": 512, "pattern": "^[\\x21-\\x7e]+$", "writeOnly": true, "x-callback": true}
+  }
+}

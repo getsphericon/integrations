@@ -9,16 +9,21 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/awssms"
+	"github.com/getsphericon/integrations/providers/bird"
+	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
+	"github.com/getsphericon/integrations/providers/onesignal"
 	"github.com/getsphericon/integrations/providers/pipedrive"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/getsphericon/integrations/providers/sinch"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
 	"github.com/getsphericon/integrations/providers/telnyx"
@@ -60,6 +65,16 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 			Credentials: map[string]string{"region": "us", "accessToken": "example-token"}}},
 		"infobip": {infobip.New(throttled), &v1.CheckConnectionRequest{ProviderId: infobip.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"baseUrl": "example.api.infobip.com", "apiKey": "example-key"}}},
+		"360dialog": {dialog360.New(throttled), &v1.CheckConnectionRequest{ProviderId: dialog360.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"phoneNumber": "+12025550100", "apiKey": "example-key"}}},
+		"aws sms": {awssms.New(throttled), &v1.CheckConnectionRequest{ProviderId: awssms.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "AKIAEXAMPLE", "secretAccessKey": "example-secret"}}},
+		"bird": {bird.New(throttled), &v1.CheckConnectionRequest{ProviderId: bird.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"region": "eu1", "apiKey": "example-key"}}},
+		"onesignal": {onesignal.New(throttled), &v1.CheckConnectionRequest{ProviderId: onesignal.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"appId": "00000000-0000-4000-8000-000000000000", "apiKey": "example-key"}}},
+		"sinch": {sinch.New(throttled), &v1.CheckConnectionRequest{ProviderId: sinch.ID, SettingsVersion: 1,
+			Credentials: map[string]string{"region": "eu", "projectId": "example-project", "appId": "example-app", "keyId": "example-key", "keySecret": "example-secret"}}},
 		"meta leads": {metaleads.New(throttled), &v1.CheckConnectionRequest{ProviderId: metaleads.ID, SettingsVersion: 1,
 			Credentials: map[string]string{"pageId": "1001", "accessToken": "example-token"}}},
 		"pipedrive": {pipedrive.New(throttled), &v1.CheckConnectionRequest{ProviderId: pipedrive.ID, SettingsVersion: 1,
