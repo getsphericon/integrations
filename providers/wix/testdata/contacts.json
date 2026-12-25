@@ -1,0 +1,16 @@
+{
+  "contacts": [
+    {"id": "0b000000-0000-4000-8000-000000000001", "createdDate": "2026-07-01T10:00:00Z", "updatedDate": "2026-07-01T10:00:00Z", "locale": "en-US",
+     "name": {"first": "Jane", "last": "Doe"},
+     "email": {"email": "jane@example.com", "subscriptionStatus": {"status": "SUBSCRIBED", "updatedDate": "2026-07-01T09:00:00Z"}},
+     "phone": {"phone": "(555) 010-0100", "e164": "+15550100100"}},
+    {"id": "0b000000-0000-4000-8000-000000000002", "updatedDate": "2026-07-01T10:00:00Z",
+     "email": {"email": "john@example.com", "subscriptionStatus": {"status": "UNSUBSCRIBED"}}},
+    {"id": "0b000000-0000-4000-8000-000000000003", "updatedDate": "2026-07-01T10:00:00Z",
+     "email": {"email": "pending@example.com", "subscriptionStatus": {"status": "PENDING"}}},
+    {"id": "0b000000-0000-4000-8000-000000000004", "updatedDate": "2026-07-01T10:00:00Z",
+     "email": {"email": "unknown@example.com", "subscriptionStatus": {"status": "NOT_SET"}}},
+    {"id": "0b000000-0000-4000-8000-000000000005", "updatedDate": "2026-07-01T10:00:00Z", "name": {"first": "Nobody"}}
+  ],
+  "pagingMetadata": {"count": 5, "cursors": {}, "hasNext": false}
+}

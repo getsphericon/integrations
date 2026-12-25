@@ -36,7 +36,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 		"meta", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postgres", "postmark", "pusher-beams",
 		"recurly", "resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "sinch", "smtp",
 		"smtp2go", "socketlabs", "stripe", "tally", "telegram", "telnyx", "twilio", "typeform", "vonage",
-		"woocommerce", "zapier", "zendesk",
+		"wix", "woocommerce", "zapier", "zendesk",
 	}
 	if ids := slices.Sorted(maps.Keys(local)); !slices.Equal(ids, want) {
 		t.Fatalf("bundled provider IDs = %v, want %v", ids, want)

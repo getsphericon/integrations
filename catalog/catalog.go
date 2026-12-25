@@ -43,6 +43,7 @@ import (
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/wix"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/workflows"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -117,6 +118,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		typeform.New(options.HTTPClient),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
+		wix.New(options.HTTPClient),
 		woocommerce.New(options.AccountHTTPClient),
 		zendesk.New(options.HTTPClient),
 	}
