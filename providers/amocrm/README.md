@@ -1,0 +1,38 @@
+# amoCRM
+
+The account is its address (`domain`, on `amocrm.ru`, `amocrm.com` or `kommo.com`) and the long-lived
+token of a private integration that its administrator creates (`accessToken`). The token expires on
+the date chosen for it. `CheckConnection` returns the account's ID as `account_id`, and a read stops
+when the token opens another account.
+
+The `contacts` stream reads every contact in the order of the IDs, or those changed in a period in the
+order of the change, 100 to a page, with the first email address, a phone number, the tags, the
+owner's ID and the account's own fields. A field's property is its code or name with its ID, such as
+`custom.position_1003`; a name in another alphabet becomes `field`. A text longer than 512 bytes is
+left out, and so are files, values in parts and dates (`birthday`, `date`, `date_time`): amoCRM gives a
+date as a Unix time and does not say at what time of which zone its day starts. A contact with neither
+a first nor a last name gets its full name as the first one, unless that holds a digit or `@`. amoCRM
+records no marketing consent or opt-out on a contact, so none is reported.
+
+amoCRM pages by number, so each page is read with the one before it, which shows the contacts that
+moved back when others left the list. A contact may come twice. The full read uses no filter. Reading
+changes needs API filtering, an add-on of the subscription: without it such a read stops with
+`SETUP_REQUIRED`. `CheckConnection` does not mark the stream for it, as that would refuse the full
+import too.
+
+The `deals` topic creates one webhook for added deals and changed stages, with a token of its own in
+the address, which is returned in the verification settings (`webhookToken`). The integration needs
+access rights, setting webhooks through the API needs a plan that includes it, and on an ordinary
+account amoCRM may ask to accept its terms on technical support before a private integration is
+connected. amoCRM signs nothing: a delivery is checked by that token, only
+the deals' IDs are trusted, and `ResolveNotification` reads each deal. It reports Deal Created, Deal
+Stage Changed, Deal Won and Deal Lost, each about the deal's main contact. A move keeps the stage,
+pipeline and time the webhook gives. When the deal has moved on before it is read, that move is not
+recorded: the later one is. The value is in the account's currency. amoCRM waits two seconds for an
+answer and turns a webhook off after many failures; turning Deals off and on restores it, and no stream
+recovers what was lost.
+
+amoCRM allows 7 requests a second for an integration and blocks an address that keeps going over, which
+it answers with 403.
+
+Logo: [source](https://avatars.githubusercontent.com/u/4352378?v=4&s=192)
