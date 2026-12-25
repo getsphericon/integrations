@@ -1,0 +1,2 @@
+{"id": 70, "name": "John Van Doe", "email": "student@example.com", "role": "student", "last_sign_in_ip": "192.0.2.1", "tags": [],
+ "courses": [{"course_id": 55, "course_name": "Cake Pops 101", "enrolled_at": "2022-05-27T14:46:57Z", "is_active_enrollment": true, "completed_at": "2022-05-28T10:00:00Z", "percent_complete": 100}]}

@@ -1,0 +1,9 @@
+{
+  "data": [
+    {"id": "11", "type": "contacts", "attributes": {"name": "Jane Van Doe", "email": "jane@example.com", "phone_number": "+1 555 010 9999", "subscribed": true, "created_at": "2025-07-31T16:51:04.010Z"}, "relationships": {"site": {"data": {"id": "2", "type": "sites"}}}},
+    {"id": "12", "type": "contacts", "attributes": {"name": "John", "email": "john@example.com", "phone_number": null, "subscribed": false}, "relationships": {"site": {"data": {"id": "2", "type": "sites"}}}},
+    {"id": "13", "type": "contacts", "attributes": {"name": "Nobody", "email": "", "subscribed": true}, "relationships": {"site": {"data": {"id": "2", "type": "sites"}}}},
+    {"id": "14", "type": "contacts", "attributes": {"name": "Other Site", "email": "other@example.com", "subscribed": true}, "relationships": {"site": {"data": {"id": "3", "type": "sites"}}}}
+  ],
+  "links": {"self": "https://api.kajabi.com/v1/contacts?page[number]=1", "next": "https://api.kajabi.com/v1/contacts?page[number]=2"}
+}

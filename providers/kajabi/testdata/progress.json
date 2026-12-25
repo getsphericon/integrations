@@ -1,0 +1,1 @@
+{"data": [{"id": "9001", "type": "course_progress", "attributes": {"customer_id": 70, "completed_lessons": 2, "total_lessons": 2, "percent_complete": 100, "completed": true, "updated_at": "2025-08-02T10:00:00Z", "lessons": [{"lesson_id": 1, "completed_at": "2025-08-02T09:00:00Z"}, {"lesson_id": 2, "completed_at": "2025-08-01T09:00:00Z"}]}}], "links": {}}
