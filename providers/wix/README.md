@@ -3,7 +3,7 @@
 The account is an API key of the Wix account that owns the site (`apiKey`) with the Read Contacts and
 Read Orders permissions, and the site's ID (`siteId`), which `CheckConnection` returns as `account_id`.
 The adapter takes `catalog.Options.HTTPClient`, sends the key to `www.wixapis.com` only, follows no
-redirect and reads at most 8 MiB of an answer.
+redirect and reads at most 16 MiB of an answer.
 
 The `contacts` stream reads the site's contacts that have an email or a phone. A contact whose
 subscription status Wix keeps as `SUBSCRIBED` or `UNSUBSCRIBED` is reported so, with the time of the
@@ -17,9 +17,14 @@ was paid as its total. A test order, a rejected one, one whose checkout was not 
 cost nothing are left out, and an order without the buyer's email is skipped. An order's time is that
 of its purchase, as Wix keeps none of payment on the order; a cancellation gives the order's time of
 change; amounts are in the order's currency. Refunds are the succeeded transactions of the order's
-refund records, read from Order Transactions. Chargebacks are not reported.
+refund records, read from Order Transactions, each once none of its transactions is under way. A
+refunded order with less paid than its price, a deposit, has what was paid as its total. A refunded
+order whose transactions Wix leaves out, as it does for one the key may not read, is skipped.
+Chargebacks are not reported. A page holds ten orders.
 
-Both streams read changes by `updatedDate`.
+Both streams read changes by `updatedDate`. It is not confirmed that a change of a contact's subscription
+status moves it, as Wix materializes the status from another system, so a read of changes may miss an
+opt-out; a full read of the contacts brings it.
 
 Wix creates no webhooks by API, so they are optional and set by hand: the site's owner makes an app for
 their own site, which needs no review, subscribes the Order Approved, Payment Status Updated, Order

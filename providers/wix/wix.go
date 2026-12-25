@@ -33,9 +33,13 @@ const (
 	siteSetting      = "siteId"
 	publicKeySetting = "publicKey"
 
-	apiURL          = "https://www.wixapis.com"
-	maxResponseSize = 8 << 20
-	pageSize        = 100
+	apiURL = "https://www.wixapis.com"
+	// An order with many lines takes more than a megabyte, so a page of orders is small.
+	maxResponseSize = 16 << 20
+	contactPageSize = 100
+	orderPageSize   = 10
+	// A longer cursor than a checkpoint holds cannot be taken up again.
+	maxCheckpoint = 8192
 )
 
 var (

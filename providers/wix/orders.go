@@ -94,6 +94,22 @@ func (o orderRecord) wasPaid() bool {
 	return nonZero(o.BalanceSummary.Paid.Amount) && (o.Status == "CANCELED" || o.wasRefunded())
 }
 
+// total is the order's price, or what was paid of it where that is less: a deposit, also one since
+// refunded, which Wix may give a refunded status. The sum paid includes payments refunded later.
+func (o orderRecord) total() string {
+	price, paid := o.PriceSummary.Total.Amount, o.BalanceSummary.Paid.Amount
+	if !o.paidInFull() || (o.wasRefunded() && nonZero(paid) && less(paid, price)) {
+		return paid
+	}
+	return price
+}
+
+func less(a, b string) bool {
+	x, xOK := new(big.Rat).SetString(a)
+	y, yOK := new(big.Rat).SetString(b)
+	return xOK && yOK && x.Cmp(y) < 0
+}
+
 // amount is a decimal without trailing zeros, or the reason it cannot be reported.
 func amount(value string) (string, v1.SkippedRecordReason) {
 	switch {
@@ -109,7 +125,19 @@ func amount(value string) (string, v1.SkippedRecordReason) {
 	}
 }
 
-// returned is the money the refund gave back so far: the transactions that succeeded.
+// settled tells whether none of the refund's transactions is still under way. A caller records a
+// refund once, so one is reported only with all it gave back.
+func (r refundRecord) settled() bool {
+	for _, transaction := range r.Transactions {
+		switch transaction.RefundStatus {
+		case "PENDING", "STARTED", "SCHEDULED":
+			return false
+		}
+	}
+	return true
+}
+
+// returned is the money the refund gave back: the transactions that succeeded.
 func (r refundRecord) returned() (string, v1.SkippedRecordReason) {
 	sum := new(big.Rat)
 	for _, transaction := range r.Transactions {
@@ -148,11 +176,7 @@ func (o orderRecord) normalized(refunds []refundRecord) (*v1.Order, v1.SkippedRe
 	if o.BuyerInfo.Email == "" || !currencyCode.MatchString(o.Currency) {
 		return nil, unrepresentable
 	}
-	paid := o.PriceSummary.Total.Amount
-	if !o.paidInFull() {
-		paid = o.BalanceSummary.Paid.Amount
-	}
-	total, reason := amount(paid)
+	total, reason := amount(o.total())
 	if reason != 0 {
 		return nil, reason
 	}
@@ -180,6 +204,9 @@ func (o orderRecord) normalized(refunds []refundRecord) (*v1.Order, v1.SkippedRe
 		return cmp.Or(a.CreatedDate.Compare(b.CreatedDate), cmp.Compare(a.ID, b.ID))
 	})
 	for _, refund := range refunds {
+		if !refund.settled() {
+			continue
+		}
 		total, reason := refund.returned()
 		if reason != 0 || refund.ID == "" || refund.CreatedDate.IsZero() {
 			return nil, cmp.Or(reason, invalid)
@@ -192,7 +219,8 @@ func (o orderRecord) normalized(refunds []refundRecord) (*v1.Order, v1.SkippedRe
 	return order, 0
 }
 
-// refunds reads the refunds of at most a page of orders, by the order's ID.
+// refunds reads the refunds of at most a page of orders, by the order's ID. Wix leaves out an order
+// the key may not read, so one without an entry was not read.
 func (a *Adapter) refunds(ctx context.Context, s site, orders []string) (map[string][]refundRecord, v1.CheckIssue, error) {
 	all := make(map[string][]refundRecord)
 	if len(orders) == 0 {
@@ -219,7 +247,7 @@ func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint [
 		Orders   []orderRecord
 		Metadata *cursorMetadata
 	}
-	_, issue, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: p.page(checkpoint)}, &reply)
+	_, issue, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: p.page(checkpoint, orderPageSize)}, &reply)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -229,6 +257,9 @@ func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint [
 	next, ok := reply.Metadata.next(string(checkpoint))
 	if !ok {
 		return nil, errResponse
+	}
+	if len(next) > maxCheckpoint {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
 	var paid []orderRecord
 	var refunded []string
@@ -248,6 +279,10 @@ func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint [
 	out := &v1.ReadImportPageResponse{Complete: next == "", Checkpoint: []byte(next)}
 	for _, row := range paid {
 		order, reason := row.normalized(refunds[row.ID])
+		// Without its refunds a refunded order would be recorded as one never refunded.
+		if _, read := refunds[row.ID]; row.wasRefunded() && !read {
+			order, reason = nil, unrepresentable
+		}
 		if order == nil {
 			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
 				Skipped: &v1.SkippedRecord{ExternalId: row.ID, Reason: reason},
