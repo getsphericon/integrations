@@ -1,0 +1,20 @@
+{
+  "id": 123,
+  "number": 12,
+  "threads": 2,
+  "type": "email",
+  "folderId": 11,
+  "status": "closed",
+  "state": "published",
+  "subject": "private subject",
+  "preview": "private preview",
+  "mailboxId": 13,
+  "createdBy": {"id": 238604, "type": "customer", "email": "ada@example.com"},
+  "createdAt": "2026-12-01T10:00:00Z",
+  "closedBy": 14,
+  "closedAt": "2026-12-02T14:07:23Z",
+  "source": {"type": "email", "via": "customer"},
+  "tags": [{"id": 9150, "tag": "private tag"}],
+  "primaryCustomer": {"id": 238604, "type": "customer", "first": "Ada", "last": "Lovelace", "email": "ada@example.com"},
+  "_embedded": {"threads": [{"body": "private body"}]}
+}

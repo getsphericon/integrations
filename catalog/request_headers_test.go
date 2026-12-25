@@ -28,6 +28,14 @@ func TestBundledAdaptersDeclareTheHeadersTheyRead(t *testing.T) {
 		"telnyx": {"Telnyx-Signature-Ed25519", "Telnyx-Timestamp"}, "twilio": {"X-Twilio-Signature"},
 		"typeform": {"Typeform-Signature"}, "vonage": {"Authorization"},
 		"woocommerce": {"X-WC-Webhook-Signature", "X-WC-Webhook-Topic"},
+		"bigcommerce": {"X-Webhook-Secret"},
+		"calcom":      {"X-Cal-Signature-256"},
+		"calendly":    {"Calendly-Webhook-Signature"},
+		"chargebee":   {"Authorization"},
+		"help-scout":  {"X-HelpScout-Signature", "X-HelpScout-Event"},
+		"paddle":      {"Paddle-Signature"},
+		"recurly":     {"recurly-signature"},
+		"tally":       {"Tally-Signature"},
 		"zendesk":     {"X-Zendesk-Webhook-Signature", "X-Zendesk-Webhook-Signature-Timestamp"},
 	}
 	registry, err := catalog.New(catalog.Options{})

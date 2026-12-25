@@ -1,0 +1,46 @@
+{
+  "triggerEvent": "BOOKING_CREATED",
+  "createdAt": "2026-12-20T10:00:00.000Z",
+  "payload": {
+    "uid": "UID1",
+    "type": "intro",
+    "eventTitle": "Intro call",
+    "eventTypeId": 42,
+    "title": "Intro call between Host and Jordan",
+    "additionalNotes": "a private note",
+    "startTime": "2026-12-28T15:00:00Z",
+    "endTime": "2026-12-28T15:30:00Z",
+    "seatsPerTimeSlot": null,
+    "organizer": {
+      "name": "Host",
+      "email": "host@example.com"
+    },
+    "attendees": [
+      {
+        "email": "guest@example.com",
+        "name": "Guest"
+      },
+      {
+        "email": "jordan@example.com",
+        "name": "Jordan Rivera",
+        "firstName": "Jordan",
+        "lastName": "Rivera",
+        "phoneNumber": null
+      }
+    ],
+    "responses": {
+      "name": {
+        "label": "your_name",
+        "value": "Jordan Rivera"
+      },
+      "email": {
+        "label": "email_address",
+        "value": "jordan@example.com"
+      },
+      "notes": {
+        "label": "additional_notes",
+        "value": "a private note"
+      }
+    }
+  }
+}
