@@ -546,6 +546,10 @@ message VerifyCallbackRequest {
   OAuthCallback oauth = 8;
   // The settings version of the account, one the adapter reads.
   uint32 settings_version = 9;
+  // The use whose address received the callback, such as CAPABILITY_WHATSAPP_SEND. An adapter that sends
+  // on several Channels reads it where the Provider's callback does not name the Channel. Unspecified
+  // means SMS to such an adapter.
+  Capability use = 10;
 }
 
 message OAuthCallback {
@@ -748,6 +752,8 @@ message SendMobilePushRequest {
 message SendMobilePushResponse {
   // Acceptance does not establish delivery. A push service that knows the person has no subscribed
   // device refuses with FAILURE_KIND_DESTINATION; one that learns it later says so in a DeliveryNotice.
+  // A DeliveryNotice of a push may speak of one device of the person, so one message can have several,
+  // in any order: a delivery or a click on one device outweighs a failure on another.
   SendOutcome outcome = 1;
   string message_id = 2;
   Diagnostic diagnostic = 3;
