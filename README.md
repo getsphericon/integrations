@@ -344,6 +344,19 @@ STOP, a stop request in a button or a marketing preference change to consent. A 
 identified only by `user_id` when WhatsApp withholds the phone number. Deduplicate by `event_id`.
 [WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api)
 
+## Mobile push
+
+`MobilePushExecutor.SendMobilePush` sends one notification through a push service the customer's app
+already uses. `to` is the customer's own id of the person, which their app gives the service's SDK, so
+no device token passes through the module. The link is an https address or a deep link of the app's own
+scheme, and the image is an https address. A transport error leaves acceptance unknown, so never replay
+it.
+
+A service that knows the person has no subscribed device refuses the send with
+`FAILURE_KIND_DESTINATION`. One that learns it later accepts the send and reports a delivery notice with
+`DELIVERY_STATUS_DROPPED` and the same failure kind. `DELIVERY_STATUS_CLICKED` is a tap the service
+reports: a deep link cannot pass through the caller's own redirect.
+
 ## Shopify
 
 The OAuth application requests `read_customers` and `read_orders` together. Keep authorization

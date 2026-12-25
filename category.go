@@ -17,6 +17,9 @@ func CategoryEmail() *v1.Category { return category("email", "Email") }
 // CategoryChat is a messaging app.
 func CategoryChat() *v1.Category { return category("chat", "Chat") }
 
+// CategoryPush is a service that sends notifications to apps.
+func CategoryPush() *v1.Category { return category("push", "Push") }
+
 // CategoryCommerce is an online store.
 func CategoryCommerce() *v1.Category { return category("commerce", "Commerce") }
 

@@ -120,6 +120,9 @@ func implementsCapability(provider integrations.Provider, capability v1.Capabili
 	case v1.Capability_CAPABILITY_WHATSAPP_SEND:
 		_, ok := provider.(integrations.WhatsAppExecutor)
 		return ok
+	case v1.Capability_CAPABILITY_MOBILE_PUSH_SEND:
+		_, ok := provider.(integrations.MobilePushExecutor)
+		return ok
 	case v1.Capability_CAPABILITY_HOOK_SETUP:
 		// Registry.Register enforces that these operations and declarations are paired.
 		return true

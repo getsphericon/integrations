@@ -23,6 +23,7 @@ service ExecutorV5Service {
   rpc ConfigureHook(ConfigureHookRequest) returns (ConfigureHookResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
+  rpc SendMobilePush(SendMobilePushRequest) returns (SendMobilePushResponse);
   rpc SendTelegram(SendTelegramRequest) returns (SendTelegramResponse);
   rpc AcknowledgeTelegram(AcknowledgeTelegramRequest) returns (AcknowledgeTelegramResponse);
   rpc NormalizeEventSource(NormalizeEventSourceRequest) returns (NormalizeEventSourceResponse);
@@ -247,6 +248,8 @@ enum Capability {
   CAPABILITY_WHATSAPP_SEND = 8;
   // Inspect, register and release callbacks on an account or sender.
   CAPABILITY_HOOK_SETUP = 11;
+  // Send a notification to a person's apps through a push service.
+  CAPABILITY_MOBILE_PUSH_SEND = 12;
 }
 
 enum Maturity {
@@ -720,6 +723,37 @@ enum DeliveryStatus {
   DELIVERY_STATUS_DELAYED = 5;
   DELIVERY_STATUS_DROPPED = 6;
   DELIVERY_STATUS_READ = 7;
+  // The person opened the message from a tap the provider reports, as on mobile push, where a deep
+  // link cannot pass through the caller's redirect.
+  DELIVERY_STATUS_CLICKED = 8;
+}
+
+// SendMobilePush sends one notification to every device a person uses the customer's app on, through a
+// push service that holds the devices. Unknown acceptance must not be replayed.
+message SendMobilePushRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  map<string, string> settings = 4;
+  // The customer's own id of the person, which their app gives the push service.
+  string to = 5;
+  string title = 6;
+  string text = 7;
+  // An absolute URL opened by a tap: https, or the app's own scheme. Empty opens the app.
+  string link = 8;
+  // An https URL. Empty sends no image.
+  string image_url = 9;
+}
+
+message SendMobilePushResponse {
+  // Acceptance does not establish delivery. A push service that knows the person has no subscribed
+  // device refuses with FAILURE_KIND_DESTINATION; one that learns it later says so in a DeliveryNotice.
+  SendOutcome outcome = 1;
+  string message_id = 2;
+  Diagnostic diagnostic = 3;
+  FailureKind failure_kind = 4;
+  // How long the provider asked to wait after a throttled refusal, zero when it did not say.
+  int32 retry_after_seconds = 5;
 }
 
 // SendTelegram sends one Telegram chat message. Unknown acceptance must not be replayed.
