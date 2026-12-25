@@ -7,6 +7,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/providers/acuity"
 	"github.com/getsphericon/integrations/providers/awssms"
 	"github.com/getsphericon/integrations/providers/bigcommerce"
 	"github.com/getsphericon/integrations/providers/bird"
@@ -14,6 +15,7 @@ import (
 	"github.com/getsphericon/integrations/providers/calendly"
 	"github.com/getsphericon/integrations/providers/chargebee"
 	"github.com/getsphericon/integrations/providers/dialog360"
+	"github.com/getsphericon/integrations/providers/eventbrite"
 	"github.com/getsphericon/integrations/providers/googleleads"
 	"github.com/getsphericon/integrations/providers/helpscout"
 	"github.com/getsphericon/integrations/providers/hubspot"
@@ -81,6 +83,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	}
 	registry := integrations.NewRegistry()
 	providers := []integrations.Provider{
+		acuity.New(options.HTTPClient),
 		awssms.New(options.HTTPClient),
 		bigcommerce.New(options.HTTPClient),
 		bird.New(options.HTTPClient),
@@ -88,6 +91,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		calendly.New(options.HTTPClient),
 		chargebee.New(options.HTTPClient),
 		dialog360.New(options.HTTPClient),
+		eventbrite.New(options.HTTPClient),
 		googleleads.New(),
 		helpscout.New(options.HTTPClient),
 		hubspot.New(options.HTTPClient),

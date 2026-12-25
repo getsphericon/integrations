@@ -1,0 +1,4 @@
+{
+  "api_url": "https://www.eventbriteapi.com/v3/orders/700/",
+  "config": {"action": "order.placed", "endpoint_url": "https://app.example.com/hooks/example", "user_id": "1", "webhook_id": "2"}
+}

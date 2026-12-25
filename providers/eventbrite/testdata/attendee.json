@@ -1,0 +1,16 @@
+{
+  "id": "501",
+  "created": "2026-12-20T10:00:00Z",
+  "changed": "2026-12-21T10:00:00Z",
+  "event_id": "900",
+  "order_id": "700",
+  "ticket_class_name": "General",
+  "quantity": 1,
+  "checked_in": false,
+  "cancelled": false,
+  "refunded": false,
+  "status": "Attending",
+  "profile": {"email": "jordan@example.com", "first_name": "Jordan", "last_name": "Rivera", "name": "Jordan Rivera"},
+  "answers": [{"question": "Diet", "answer": "a private answer"}],
+  "barcodes": [{"barcode": "secret-barcode", "status": "unused", "changed": "2026-12-20T10:00:00Z"}]
+}
