@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
+	"github.com/getsphericon/integrations/providers/jotform"
 	"github.com/getsphericon/integrations/providers/judgeme"
 	"github.com/getsphericon/integrations/providers/kajabi"
 	"github.com/getsphericon/integrations/providers/magento"
@@ -48,6 +49,7 @@ import (
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/getsphericon/integrations/providers/webflow"
 	"github.com/getsphericon/integrations/providers/wix"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/workflows"
@@ -91,6 +93,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		hubspot.New(options.HTTPClient),
 		infobip.New(options.HTTPClient),
 		intercom.New(options.HTTPClient),
+		jotform.New(options.HTTPClient),
 		judgeme.New(options.HTTPClient),
 		kajabi.New(options.HTTPClient),
 		magento.New(options.AccountHTTPClient),
@@ -128,6 +131,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		typeform.New(options.HTTPClient),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
+		webflow.New(options.HTTPClient),
 		wix.New(options.HTTPClient),
 		woocommerce.New(options.AccountHTTPClient),
 		zendesk.New(options.HTTPClient),
