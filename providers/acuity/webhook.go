@@ -64,9 +64,10 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return nil, errResponse
 	}
 	delivery := "acuity-" + id + "-" + action
-	// Two reschedulings of one appointment send the same bytes, so only their arrival tells them apart.
-	// Acuity retries a delivery that was not accepted, and the event's own id covers one accepted twice.
-	if action == rescheduledAction {
+	// Two reschedulings of one appointment send the same bytes, and a cancellation may be marked a no-show
+	// later, so only their arrival tells the deliveries apart. Acuity retries a delivery that was not
+	// accepted, and the event's own id covers one accepted twice.
+	if action != scheduledAction {
 		delivery += "-" + strconv.FormatInt(received.UnixNano(), 10)
 	}
 	return &v1.VerifyCallbackResponse{
@@ -126,15 +127,15 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	switch ref.GetKind() {
 	case scheduledAction:
 		id, action = one.id()+"-booked", booked
-		if made := moment(one.Created); !made.IsZero() {
+		if made := one.made(); !made.IsZero() {
 			at = made
 		}
 	case rescheduledAction:
 		if start.IsZero() {
 			return nil, errResponse
 		}
-		// The time it was moved to tells one rescheduling from the next.
-		id, action = one.id()+"-rescheduled-"+strconv.FormatInt(start.Unix(), 10), rescheduled
+		// The time and the calendar it was moved to tell one rescheduling from the next.
+		id, action = one.id()+"-rescheduled-"+strconv.FormatInt(start.Unix(), 10)+"-"+strconv.FormatInt(one.CalendarID, 10), rescheduled
 	case canceledAction:
 		id, action = one.id()+"-canceled", cancelled
 		// A no-show is a cancellation Acuity marks, and happened when the appointment was to start.

@@ -19,8 +19,10 @@ import (
 
 // The webhook actions, which the reference of one is the kind of.
 const (
-	orderPlaced     = "order.placed"
-	orderRefunded   = "order.refunded"
+	orderPlaced   = "order.placed"
+	orderRefunded = "order.refunded"
+	// An order paid after it was placed is told by an update, which is read as a placing.
+	orderUpdated    = "order.updated"
 	attendeeUpdated = "attendee.updated"
 	checkedIn       = "attendee.checked_in"
 	// Eventbrite is reported to name a check-in by the barcode.
@@ -30,7 +32,7 @@ const (
 )
 
 var (
-	webhookActions = []string{orderPlaced, orderRefunded, attendeeUpdated, checkedIn}
+	webhookActions = []string{orderPlaced, orderRefunded, orderUpdated, attendeeUpdated, checkedIn}
 	// The address a delivery names. It is never fetched: only the ids in it are taken.
 	objectURL = regexp.MustCompile(
 		`^https://www\.eventbriteapi\.com/v3/(?:orders/([0-9]{1,19})|events/([0-9]{1,19})/attendees/([0-9]{1,19}))/?$`)
@@ -70,6 +72,11 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if !slices.Contains(webhookActions, kind) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
+	// The delivery id below keeps the action Eventbrite named.
+	action := kind
+	if kind == orderUpdated {
+		kind = orderPlaced
+	}
 	ids := objectURL.FindStringSubmatch(delivery.APIURL)
 	ofOrder := kind == orderPlaced || kind == orderRefunded
 	if ids == nil || ofOrder != (ids[1] != "") {
@@ -79,10 +86,10 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if !ofOrder {
 		id = ids[2] + "/" + ids[3]
 	}
-	delivered := "eventbrite-" + kind + "-" + id
+	delivered := "eventbrite-" + action + "-" + id
 	// An order is placed once. The other changes of a record send the same bytes each time, so only their
 	// arrival tells them apart, and the events' own ids cover one accepted twice.
-	if kind != orderPlaced {
+	if action != orderPlaced {
 		delivered += "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
 	return &v1.VerifyCallbackResponse{
@@ -186,6 +193,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		if elsewhere(found.Event, req.GetAccountId()) {
 			return operations(nil, another), nil
 		}
+		var claims, tracks []*v1.EventSourceResult
 		for _, tickets := range eachAddress(found.Attendees) {
 			var more []*v1.EventSourceResult
 			if ref.GetKind() == orderRefunded {
@@ -196,9 +204,19 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			if err != nil {
 				return nil, err
 			}
-			if len(items)+len(more) <= integrations.MaxEventSourceOperations {
-				items = append(items, more...)
+			for _, one := range more {
+				items = append(items, one)
+				if one.GetTrack() != nil {
+					tracks = append(tracks, one)
+				} else {
+					claims = append(claims, one)
+				}
 			}
+		}
+		// An order of more addresses than fit with their names is reported without them, and past the
+		// bound not at all.
+		if len(claims)+len(tracks) > integrations.MaxEventSourceOperations {
+			items = tracks[:min(len(tracks), integrations.MaxEventSourceOperations)]
 		}
 		return operations(items, "the order holds nothing to report of a person named by email"), nil
 	}
@@ -223,7 +241,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		}
 	case one.takesPart():
 		items, err = one.operations("purchased", purchased, one.Created)
-	case one.Cancelled || one.Refunded:
+	case one.canceled():
 		// The address may hold another ticket of the order.
 		found, answer, readErr := a.order(ctx, token, one.OrderID)
 		if answer != nil || readErr != nil {

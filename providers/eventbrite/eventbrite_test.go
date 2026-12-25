@@ -194,6 +194,12 @@ func TestCallbacks(t *testing.T) {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 		}
+		placed := reference(t, executor, "order.placed", "orders/700/")
+		updated := reference(t, executor, "order.updated", "orders/700/")
+		if updated.GetKind() != "order.placed" || updated.GetDeliveryId() == placed.GetDeliveryId() ||
+			updated.GetDeliveryId() == reference(t, executor, "order.updated", "orders/700/").GetDeliveryId() {
+			t.Errorf("%s: %v %v", kind, placed, updated)
+		}
 		one := reference(t, executor, "attendee.updated", "events/900/attendees/501/")
 		two := reference(t, executor, "attendee.updated", "events/900/attendees/501/")
 		if one.GetId() != "900/501" || one.GetDeliveryId() == two.GetDeliveryId() {
@@ -214,8 +220,20 @@ func TestResolve(t *testing.T) {
 		"guests under the buyer's address are one person": {action: "order.placed", object: "orders/700/",
 			order: order(guest(t), attendee(t), attendee(t, other...)),
 			want:  []string{"Ticket Purchased" + jordan, "Ticket Purchased sam@example.com"}},
-		"no address": {action: "order.placed", object: "orders/700/", order: order(attendee(t, "jordan@example.com", "Info Requested"))},
-		"unpaid":     {action: "order.placed", object: "orders/700/", order: order(attendee(t, `"Attending"`, `"Unpaid"`))},
+		"a guest without an address is the buyer": {action: "order.placed", object: "orders/700/",
+			order: order(attendee(t, "jordan@example.com", "Info Requested")), want: []string{"Ticket Purchased" + jordan}},
+		"refunded in part": {action: "attendee.updated", object: "events/900/attendees/501/",
+			ticket: expanded(t, `"refunded": false`, `"refunded": true`), want: []string{"Ticket Purchased" + jordan}},
+		"refunded barcode": {action: "order.refunded", object: "orders/700/",
+			order: order(attendee(t, `"unused"`, `"refunded"`)), want: []string{"Ticket Canceled" + jordan}},
+		"not attending, no flag": {action: "order.refunded", object: "orders/700/",
+			order: order(attendee(t, `"Attending"`, `"Not Attending"`)), want: []string{"Ticket Canceled" + jordan}},
+		"deleted ticket": {action: "attendee.updated", object: "events/900/attendees/501/",
+			ticket: expanded(t, `"Attending"`, `"Deleted"`), order: order(attendee(t, `"Attending"`, `"Deleted"`)),
+			want: []string{"Ticket Canceled" + jordan}},
+		"updated order": {action: "order.updated", object: "orders/700/", order: order(attendee(t)),
+			want: []string{"Ticket Purchased" + jordan}},
+		"unpaid": {action: "order.placed", object: "orders/700/", order: order(attendee(t, `"Attending"`, `"Unpaid"`))},
 		"one of two tickets refunded": {action: "order.refunded", object: "orders/700/",
 			order: order(attendee(t), guest(t, canceled...))},
 		"all refunded": {action: "order.refunded", object: "orders/700/",
@@ -256,12 +274,53 @@ func TestResolvedEvent(t *testing.T) {
 			track.GetOccurredAt().AsTime().Format(time.RFC3339) != "2026-12-20T10:00:00Z" {
 			t.Errorf("%s: %v", kind, track)
 		}
-		const properties = `{"endTime":"2026-12-28T17:00:00Z","eventId":"900","eventName":"Meetup","orderId":"700","startTime":"2026-12-28T15:00:00Z","ticketClassName":"General"}`
+		const properties = `{"attendeeId":"501","endTime":"2026-12-28T17:00:00Z","eventId":"900","eventName":"Meetup","orderId":"700","startTime":"2026-12-28T15:00:00Z","ticketClassName":"General"}`
 		if got := string(track.GetTrack().GetPropertiesJson()); got != properties {
 			t.Errorf("%s: %s", kind, got)
 		}
 		if got := string(items[0].GetIdentify().GetTraitsJson()); got != `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}` {
 			t.Errorf("%s: %s", kind, got)
+		}
+	}
+}
+
+func TestLargeOrder(t *testing.T) {
+	for addresses, want := range map[int][2]int{50: {100, 50}, 80: {80, 80}, 130: {100, 100}} {
+		var tickets []string
+		for i := range addresses {
+			tickets = append(tickets, attendee(t, "jordan@example.com", fmt.Sprintf("guest%d@example.com", i), `"501"`, fmt.Sprintf(`"%d"`, 1000+i)))
+		}
+		s := newService()
+		s.replies["GET /orders/700/"] = []reply{{200, order(tickets...)}}
+		for kind, executor := range s.executors(t) {
+			got := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), account)
+			if items := got.GetOperations().GetItems(); len(items) != want[0] || len(tracked(got)) != want[1] {
+				t.Errorf("%s %d addresses: %d operations, %d events", kind, addresses, len(items), len(tracked(got)))
+			}
+		}
+	}
+}
+
+func TestImportRefusedContinuation(t *testing.T) {
+	page := reply{200, `{"attendees":[],"pagination":{"has_more_items":true,"continuation":"NEXT"}}`}
+	refused := reply{400, `{"error":"BAD_CONTINUATION_TOKEN"}`}
+	for _, kind := range []string{"embedded", "remote"} {
+		s := newService()
+		s.replies["GET /organizations/100/attendees/"] = []reply{page, refused, page, refused}
+		executor := s.executors(t)[kind].(integrations.ImportStreamReader)
+		var checkpoint []byte
+		for i := range 3 {
+			got, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil))
+			if err != nil || got.GetIssue() != 0 || got.GetComplete() {
+				t.Fatalf("%s page %d: %v %v", kind, i, got, err)
+			}
+			checkpoint = got.GetCheckpoint()
+		}
+		if queries := s.queries["GET /organizations/100/attendees/"]; strings.Contains(queries[2], "continuation") {
+			t.Errorf("%s: did not start again: %v", kind, queries)
+		}
+		if got, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil)); err == nil {
+			t.Errorf("%s: refused twice: %v", kind, got)
 		}
 	}
 }
@@ -316,7 +375,7 @@ func TestImport(t *testing.T) {
 	withOrder := func(ticket string) string { return strings.Replace(ticket, "{", `{"order":{`+buyer+`},`, 1) }
 	first := `{"attendees":[` + strings.Join([]string{
 		withOrder(guest(t)), withOrder(attendee(t)), attendee(t, "jordan@example.com", "Info Requested", `"501"`, `"504"`),
-		attendee(t, `"refunded": false`, `"refunded": true`),
+		attendee(t, `"cancelled": false`, `"cancelled": true`),
 		attendee(t, "2026-12-21T10:00:00Z", "2026-12-22T00:00:00Z", "jordan@example.com", "late@example.com"),
 	}, ",") + `],"pagination":{"has_more_items":true,"continuation":"NEXT"}}`
 	for _, kind := range []string{"embedded", "remote"} {
@@ -426,7 +485,7 @@ func TestStatuses(t *testing.T) {
 }
 
 func TestSubscription(t *testing.T) {
-	const actions = `["order.placed","order.refunded","attendee.updated","barcode.checked_in"]`
+	const actions = `["order.placed","order.refunded","order.updated","attendee.updated","barcode.checked_in"]`
 	for _, kind := range []string{"embedded", "remote"} {
 		s := newService()
 		executor := s.executors(t)[kind].(integrations.TopicSubscriber)
