@@ -32,7 +32,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	remote := listByID(t, integrationstest.Remote(t, remoteRegistry))
 	want := []string{
 		"360dialog", "aws-sms", "bigcommerce", "bird", "brevo", "calcom", "calendly", "chargebee",
-		"google-lead-forms", "help-scout", "hubspot", "infobip", "intercom", "magento", "mailgun", "mailjet", "make",
+		"google-lead-forms", "help-scout", "hubspot", "infobip", "intercom", "judge-me", "magento", "mailgun", "mailjet", "make",
 		"meta", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postgres", "postmark", "pusher-beams",
 		"recurly", "resend", "rudderstack", "salesforce", "segment", "sendgrid", "ses", "shopify", "sinch", "smtp",
 		"smtp2go", "socketlabs", "stripe", "tally", "telegram", "telnyx", "twilio", "typeform", "vonage",
