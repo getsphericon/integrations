@@ -1,0 +1,11 @@
+{
+  "merchant_id": "6SSW7HV8K2ST5",
+  "type": "payment.updated",
+  "event_id": "bc316346-6691-4243-88ed-6d651a0d0c47",
+  "created_at": "2026-03-03T20:25:05.000Z",
+  "data": {
+    "type": "payment",
+    "id": "PAY1",
+    "object": { "payment": { "id": "PAY1", "status": "COMPLETED", "order_id": "CAISENgvlJ6jLWAzERDzjyHVybY" } }
+  }
+}

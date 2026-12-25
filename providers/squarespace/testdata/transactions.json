@@ -1,0 +1,19 @@
+{
+  "documents": [
+    {
+      "id": "a7e4c6b5-d1fe-4e42-a932-f185b4b86829",
+      "salesOrderId": "585d498fdee9f31a60284a37",
+      "payments": [
+        {
+          "id": "ece69479-50bc-4763-9067-4473f3abcf83",
+          "amount": { "currency": "USD", "value": "49.00" },
+          "paidOn": "2026-03-03T15:58:09Z",
+          "refunds": [
+            { "id": "cfdb6b87-64bf-461a-b48b-eca7bd2389fc", "amount": { "currency": "USD", "value": "10.00" }, "refundedOn": "2026-03-04T10:00:00Z" }
+          ]
+        }
+      ]
+    }
+  ],
+  "pagination": { "hasNextPage": false }
+}

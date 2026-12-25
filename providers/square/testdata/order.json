@@ -1,0 +1,17 @@
+{
+  "id": "CAISENgvlJ6jLWAzERDzjyHVybY",
+  "location_id": "057P5VYJ4A5X1",
+  "customer_id": "JDKYHBWT1D4F8MFH63DBMEN8Y4",
+  "state": "COMPLETED",
+  "created_at": "2026-03-03T20:25:03.200Z",
+  "updated_at": "2026-03-03T20:25:05.000Z",
+  "closed_at": "2026-03-03T20:25:05.000Z",
+  "total_money": { "amount": 1800, "currency": "USD" },
+  "line_items": [
+    { "uid": "a", "name": "Coffee beans", "item_type": "ITEM", "quantity": "2", "catalog_object_id": "W62UWFY35CWMYGVWK6TWJDNI", "base_price_money": { "amount": 500, "currency": "USD" } },
+    { "uid": "b", "name": "a note the cashier typed", "item_type": "CUSTOM_AMOUNT", "quantity": "1", "base_price_money": { "amount": 800, "currency": "USD" } }
+  ],
+  "tenders": [
+    { "id": "PAY1", "type": "CARD", "payment_id": "PAY1", "created_at": "2026-03-03T20:25:04.000Z", "card_details": { "status": "CAPTURED" }, "amount_money": { "amount": 1800, "currency": "USD" } }
+  ]
+}

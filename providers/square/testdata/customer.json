@@ -1,0 +1,11 @@
+{
+  "id": "JDKYHBWT1D4F8MFH63DBMEN8Y4",
+  "created_at": "2026-01-01T10:00:00.000Z",
+  "updated_at": "2026-01-01T10:00:00.000Z",
+  "given_name": "Jane",
+  "family_name": "Doe",
+  "email_address": "jane@example.com",
+  "phone_number": "+1 (555) 555-5555",
+  "preferences": { "email_unsubscribed": true },
+  "creation_source": "THIRD_PARTY"
+}
