@@ -171,7 +171,7 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		"redirect":      {reply{status: 301}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
 		"server error":  {reply{status: 503}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
 		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `{` + strings.Repeat(" ", 8<<20) + `}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"too large":     {reply{body: `{` + strings.Repeat(" ", 16<<20) + `}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
 		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -330,7 +330,10 @@ func TestAnOrderWithoutAnEmailIsNamedAsSkipped(t *testing.T) {
 }
 
 const refunds = `{"id":"r2","createdDate":"2026-07-29T10:00:00Z","transactions":[{"amount":{"amount":"2.00"},"refundStatus":"FAILED"}]},
-{"id":"r1","createdDate":"2026-07-28T10:00:00Z","transactions":[{"amount":{"amount":"3.00"},"refundStatus":"SUCCEEDED"},{"amount":{"amount":"1.25"},"refundStatus":"SUCCEEDED"},{"amount":{"amount":"9"},"refundStatus":"PENDING"}]}`
+{"id":"r3","createdDate":"2026-07-30T10:00:00Z","transactions":[{"amount":{"amount":"5"},"refundStatus":"SUCCEEDED"},{"amount":{"amount":"9"},"refundStatus":"PENDING"}]},
+{"id":"r4","createdDate":"2026-07-30T11:00:00Z","transactions":[{"amount":{"amount":"1"},"refundStatus":"STARTED"}]},
+{"id":"r5","createdDate":"2026-07-30T12:00:00Z","transactions":[{"amount":{"amount":"1"},"refundStatus":"SCHEDULED"}]},
+{"id":"r1","createdDate":"2026-07-28T10:00:00Z","transactions":[{"amount":{"amount":"3.00"},"refundStatus":"SUCCEEDED"},{"amount":{"amount":"1.25"},"refundStatus":"SUCCEEDED"},{"amount":{"amount":"9"},"refundStatus":"FAILED"}]}`
 
 func TestARefundedOrder(t *testing.T) {
 	order := orderWith(`"paymentStatus": "PAID"`, `"paymentStatus": "PARTIALLY_REFUNDED"`)
@@ -344,6 +347,56 @@ func TestARefundedOrder(t *testing.T) {
 		items := resolve(t, executor, siteID, orderID).GetOperations().GetItems()
 		if len(items) != 1 || !proto.Equal(items[0].GetOrder(), want) {
 			t.Errorf("live = %v", items)
+		}
+	})
+}
+
+func TestARefundedDeposit(t *testing.T) {
+	for _, status := range []string{"PARTIALLY_REFUNDED", "FULLY_REFUNDED"} {
+		order := orderWith(`"paymentStatus": "PAID"`, `"paymentStatus": "`+status+`"`,
+			`"paid": {"amount": "27.50"}, "refunded": {"amount": "0"}`, `"paid": {"amount": "20.00"}, "refunded": {"amount": "5"}`)
+		each(t, shop(order, ""), func(t *testing.T, executor integrations.Executor, _ *api) {
+			page := read(t, executor, "orders", "", past)
+			if len(page.GetOperations()) != 1 || page.GetOperations()[0].GetEvent().GetOrder().GetTotal() != "20" {
+				t.Errorf("%s = %v", status, page)
+			}
+		})
+	}
+}
+
+func TestARefundedOrderWhoseTransactionsAreLeftOut(t *testing.T) {
+	order := orderWith(`"paymentStatus": "PAID"`, `"paymentStatus": "PARTIALLY_REFUNDED"`)
+	answer := func(path, body string) reply {
+		if path == "/ecom/v1/payments/list-by-ids" {
+			return reply{body: `{"orderTransactions":[]}`}
+		}
+		return shop(order, "")(path, body)
+	}
+	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
+		page := read(t, executor, "orders", "", past)
+		if !page.GetComplete() || len(page.GetOperations()) != 1 || page.GetOperations()[0].GetSkipped().GetExternalId() != orderID {
+			t.Errorf("imported = %v", page)
+		}
+		if got := resolve(t, executor, siteID, orderID); got.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
+			t.Errorf("live = %v", got)
+		}
+	})
+}
+
+func TestACursorLongerThanACheckpoint(t *testing.T) {
+	long := `"cursors":{"next":"` + strings.Repeat("c", 8193) + `"},"hasNext":true`
+	answer := func(path, _ string) reply {
+		if strings.HasPrefix(path, "/contacts/") {
+			return reply{body: `{"contacts":[],"pagingMetadata":{` + long + `}}`}
+		}
+		return reply{body: `{"orders":[],"metadata":{` + long + `}}`}
+	}
+	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
+		for _, stream := range []string{"contacts", "orders"} {
+			page := read(t, executor, stream, "", past)
+			if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED || page.GetComplete() || len(page.GetCheckpoint()) != 0 {
+				t.Errorf("%s = %v", stream, page)
+			}
 		}
 	})
 }
@@ -363,7 +416,7 @@ func TestOrdersPageToTheEnd(t *testing.T) {
 		if last := read(t, executor, "orders", string(first.GetCheckpoint()), past); !last.GetComplete() {
 			t.Fatalf("last = %v", last)
 		}
-		if !strings.Contains(s.bodies[0], `"createdDate":{"$lt":"2026-12-01T00:00:01Z"}`) || len(s.calls) != 2 {
+		if !strings.Contains(s.bodies[0], `"createdDate":{"$lt":"2026-12-01T00:00:01Z"}`) || !strings.Contains(s.bodies[0], `"limit":10}`) || len(s.calls) != 2 {
 			t.Errorf("calls = %v %v", s.calls, s.bodies)
 		}
 		if page := read(t, executor, "orders", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {

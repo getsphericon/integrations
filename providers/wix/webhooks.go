@@ -159,6 +159,11 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return failed(issue, err)
 	}
+	if _, read := refunds[row.ID]; row.wasRefunded() && !read {
+		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
+			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED,
+		}}, nil
+	}
 	order, _ := row.normalized(refunds[row.ID])
 	if order == nil {
 		// The import names it.

@@ -74,8 +74,8 @@ func periodOf(window *v1.ImportReadWindow) (period, bool) {
 // firstPage asks the server only for the lower bound of a period of changes: a record changed during
 // the read then stays in the list, where an upper bound would drop it and shift the pages after it.
 // The oldest records come first, so that new ones are added at the end.
-func (p period) firstPage() query {
-	q := query{Sort: []map[string]string{{"fieldName": "createdDate", "order": "ASC"}}, Paging: paging{Limit: pageSize}}
+func (p period) firstPage(size int) query {
+	q := query{Sort: []map[string]string{{"fieldName": "createdDate", "order": "ASC"}}, Paging: paging{Limit: size}}
 	filter := map[string]any{}
 	if !p.from.IsZero() {
 		filter["updatedDate"] = map[string]string{"$gte": p.from.Format(time.RFC3339Nano)}
@@ -94,11 +94,11 @@ func (p period) after(updated time.Time) bool { return !p.until.IsZero() && upda
 
 // page asks for the page of the checkpoint. A cursor carries the filter and the order of its first
 // page.
-func (p period) page(checkpoint []byte) query {
+func (p period) page(checkpoint []byte, size int) query {
 	if len(checkpoint) != 0 {
-		return query{Paging: paging{Limit: pageSize, Cursor: string(checkpoint)}}
+		return query{Paging: paging{Limit: size, Cursor: string(checkpoint)}}
 	}
-	return p.firstPage()
+	return p.firstPage(size)
 }
 
 type subscription struct {
@@ -140,7 +140,7 @@ func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint
 		Contacts       []contact
 		PagingMetadata *cursorMetadata
 	}
-	_, issue, err := a.call(ctx, s, http.MethodPost, contactsQueryPath, queryRequest{Query: p.page(checkpoint)}, &reply)
+	_, issue, err := a.call(ctx, s, http.MethodPost, contactsQueryPath, queryRequest{Query: p.page(checkpoint, contactPageSize)}, &reply)
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -150,6 +150,9 @@ func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint
 	next, ok := reply.PagingMetadata.next(string(checkpoint))
 	if !ok {
 		return nil, errResponse
+	}
+	if len(next) > maxCheckpoint {
+		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: next == "", Checkpoint: []byte(next)}
 	for _, row := range reply.Contacts {
