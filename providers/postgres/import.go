@@ -28,6 +28,8 @@ const (
 	// A longer value is left out.
 	maxValue   = 1000
 	maxColumns = 50
+	// The largest whole number that a property holds exactly.
+	maxWhole = 1<<53 - 1
 )
 
 // errTable says that the table or its columns are not as the setup asks.
@@ -152,20 +154,29 @@ func furtherColumns(typed string) ([]string, bool) {
 }
 
 // describe finds a table or a view by the name typed and reads its columns. A domain counts as the
-// type it is made of.
+// type it is made of. A materialized view is none of them: its rows appear when it is refreshed, with an
+// updated_at whose period has been read.
 func describe(ctx context.Context, tx pgx.Tx, typed string) (table, error) {
 	schema, name, qualified := strings.Cut(strings.TrimSpace(typed), ".")
 	if !qualified {
 		schema, name = "", schema
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT n.nspname::text, a.attname::text, b.typname::text, b.typcategory::text, format_type(b.oid, NULL)
+		SELECT n.nspname::text, a.attname::text, b.typname::text, b.typcategory::text, format_type(b.oid, NULL),
+			b.typnamespace = 'pg_catalog'::regnamespace
 		FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-		JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-		JOIN pg_catalog.pg_type b ON b.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
-		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relname::text = $1::text
+		CROSS JOIN LATERAL (
+			WITH RECURSIVE made AS (
+				SELECT t.oid, t.typtype, t.typbasetype FROM pg_catalog.pg_type t WHERE t.oid = a.atttypid
+				UNION ALL
+				SELECT t.oid, t.typtype, t.typbasetype FROM made JOIN pg_catalog.pg_type t ON made.typtype = 'd' AND t.oid = made.typbasetype
+			)
+			SELECT oid FROM made WHERE typtype <> 'd'
+		) base
+		JOIN pg_catalog.pg_type b ON b.oid = base.oid
+		WHERE c.relkind IN ('r', 'p', 'v', 'f') AND c.relname::text = $1::text
 			AND CASE WHEN $2::text = '' THEN pg_catalog.pg_table_is_visible(c.oid) ELSE n.nspname::text = $2::text END
 		LIMIT 2000`, name, schema)
 	if err != nil {
@@ -173,9 +184,10 @@ func describe(ctx context.Context, tx pgx.Tx, typed string) (table, error) {
 	}
 	out := table{columns: make(map[string]column)}
 	var owner, columnName, typeName, category, formatted string
-	_, err = pgx.ForEachRow(rows, []any{&owner, &columnName, &typeName, &category, &formatted}, func() error {
+	var builtIn bool
+	_, err = pgx.ForEachRow(rows, []any{&owner, &columnName, &typeName, &category, &formatted, &builtIn}, func() error {
 		out.name = pgx.Identifier{owner, name}
-		out.columns[columnName] = columnOf(columnName, typeName, category, formatted)
+		out.columns[columnName] = columnOf(columnName, typeName, category, formatted, builtIn)
 		return nil
 	})
 	if err != nil {
@@ -187,12 +199,18 @@ func describe(ctx context.Context, tx pgx.Tx, typed string) (table, error) {
 	return out, nil
 }
 
-func columnOf(name, typeName, category, formatted string) column {
+func columnOf(name, typeName, category, formatted string, builtIn bool) column {
 	out := column{name: name, typeName: formatted}
 	switch {
+	case !builtIn:
+		// An extension's text, such as citext, can compare in one way and be sorted in another when its
+		// schema is not in the search path, so rows are not paged by it.
+		if category == "S" || category == "E" {
+			out.kind = text
+		}
 	case typeName == "uuid":
 		out.kind, out.sortable = text, true
-	case typeName == "bpchar", category == "E":
+	case typeName == "bpchar":
 		out.kind = text
 	case category == "S":
 		out.kind, out.sortable = text, true
@@ -241,7 +259,12 @@ func readPeople(ctx context.Context, tx pgx.Tx, source table, further []string, 
 		if found.kind != wanted {
 			return 0, errTable
 		}
-		fields, columns = append(fields, found.selected()), append(columns, found)
+		expression := found.selected()
+		if &names[0] == &subscriptionColumn[0] {
+			// A long value is an unknown answer, and must not look like none.
+			expression = fmt.Sprintf("left(%s::text, %d)", "t."+pgx.Identifier{found.name}.Sanitize(), maxValue)
+		}
+		fields, columns = append(fields, expression), append(columns, found)
 		return len(fields) - 1, nil
 	}
 	var known struct{ email, phone, firstName, lastName, locale, subscription, subscriptionAt int }
@@ -315,7 +338,7 @@ func readPeople(ctx context.Context, tx pgx.Tx, source table, further []string, 
 		}
 		current := cmp.Or(values[0], new(string))
 		// Two rows of one id would be one person, and a page could end between them.
-		if *current == last || len(*current) > maxValue || !utf8.ValidString(*current) {
+		if sameID(id.kind, *current, last) || len(*current) > maxValue || !utf8.ValidString(*current) {
 			return nil, errTable
 		}
 		if len(page.GetOperations()) == pageRows || size > maxPageSize {
@@ -336,7 +359,11 @@ func readPeople(ctx context.Context, tx pgx.Tx, source table, further []string, 
 				ExternalId: last, Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID,
 			}}
 		}
-		size += proto.Size(operation)
+		read := 0
+		for _, value := range values {
+			read += len(*cmp.Or(value, new(string)))
+		}
+		size += max(read, proto.Size(operation))
 		page.Operations = append(page.Operations, operation)
 	}
 	// Rows left unread go with the connection.
@@ -344,6 +371,21 @@ func readPeople(ctx context.Context, tx pgx.Tx, source table, further []string, 
 		return page, nil
 	}
 	return page, rows.Err()
+}
+
+// sameID tells whether two ids are equal to the database, for which 1.0 and 1.00 are one number.
+func sameID(kind kind, a, b string) bool {
+	if kind == number {
+		a, b = wholeOf(a), wholeOf(b)
+	}
+	return a == b
+}
+
+func wholeOf(number string) string {
+	if !strings.Contains(number, ".") {
+		return number
+	}
+	return strings.TrimRight(strings.TrimRight(number, "0"), ".")
 }
 
 // subscriptionOf reads the person's answer. A value that is neither word may be a refusal, so the
@@ -378,6 +420,10 @@ func propertiesOf(columns []column, values []*string) map[string]*structpb.Value
 		case number:
 			parsed, err := strconv.ParseFloat(raw, 64)
 			if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+				continue
+			}
+			// A whole number this large is mostly an id, and would be told as another one.
+			if math.Abs(parsed) > maxWhole && !strings.HasPrefix(column.typeName, "double") && column.typeName != "real" {
 				continue
 			}
 			value = structpb.NewNumberValue(parsed)

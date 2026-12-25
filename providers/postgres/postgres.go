@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +43,10 @@ const (
 
 	// The maximum length of an account's id.
 	maxAccountID = 255
+	maxHost      = 253
 )
+
+var privateName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,63}(\.[a-zA-Z0-9_-]{1,63})*$`)
 
 // The ways a connection is secured.
 const (
@@ -77,7 +81,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Import people from a table or a view of your PostgreSQL database and keep them up to date.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/postgres",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create a view", Body: "Name its columns id (unique, never empty), email, phone, first_name, last_name, locale and updated_at. The id and updated_at are required. updated_at must change with every change you want to see here. Add further columns for data of your own. A table that already has these names works too."},
+			{Title: "Create a view", Body: "Name its columns id (unique, never empty), email, phone, first_name, last_name, locale and updated_at. The id and updated_at are required. updated_at must change with every change you want to see here, to the time of that change: use timestamptz, or keep the time in UTC. Add further columns for data of your own. A table that already has these names works too, a materialized view does not."},
 			{Title: "Record consent", Body: "To import consent to marketing email, add a text column email_subscription that holds subscribed for people who agreed, unsubscribed for those who refused after that, and nothing for those who never answered. An email_subscription_at column can hold the time of the answer."},
 			{Title: "Create a user that can only read it", Body: "Run CREATE ROLE sync LOGIN PASSWORD '…'; GRANT USAGE ON SCHEMA public TO sync; GRANT SELECT ON contacts_sync TO sync; with the names you chose. Do not use the owner of the database."},
 			{Title: "Allow the connection", Body: "Let the server that runs this app through the database's firewall. If your host signs its certificate itself, paste its CA certificate."},
@@ -147,6 +151,10 @@ func normalizeHost(typed string) (string, bool) {
 	typed = strings.TrimSpace(typed)
 	if addr, err := netip.ParseAddr(strings.Trim(typed, "[]")); err == nil {
 		return addr.WithZone("").Unmap().String(), addr.Zone() == ""
+	}
+	// A name of a private network may hold what a domain name may not, such as an underscore.
+	if name := strings.TrimSuffix(typed, "."); privateName.MatchString(name) {
+		return strings.ToLower(name), len(name) <= maxHost
 	}
 	host, err := idna.Lookup.ToASCII(strings.TrimSuffix(typed, "."))
 	if err != nil || host == "" {

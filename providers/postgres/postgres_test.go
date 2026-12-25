@@ -197,6 +197,32 @@ func TestImportsPeopleOfAView(t *testing.T) {
 	})
 }
 
+func TestReadsValuesAsTheyAre(t *testing.T) {
+	db := newDatabase(t)
+	db.exec(t, `CREATE DOMAIN SCHEMA.key AS bigint`)
+	db.exec(t, `CREATE DOMAIN SCHEMA.person_key AS SCHEMA.key CHECK (VALUE > 0)`)
+	db.exec(t, `CREATE TABLE SCHEMA.people (id SCHEMA.person_key, email text, email_subscription text, updated_at timestamptz,
+		account bigint, seats bigint, share numeric, size float8)`)
+	db.exec(t, `INSERT INTO SCHEMA.people VALUES
+		(1, 'a@example.com', NULL, now(), 9007199254740993, 9007199254740991, 0.1, 1e20),
+		(2, 'b@example.com', repeat('no ', 500), now(), NULL, NULL, NULL, NULL)`)
+	each(t, true, func(t *testing.T, executor integrations.Executor) {
+		req := db.request("people")
+		req.Parameters["columns"] = "account,seats,share,size"
+		operations, _ := readAll(t, executor, req)
+		if got := ids(operations); !slices.Equal(got, []string{"1", "2"}) {
+			t.Fatalf("ids = %v", got)
+		}
+		want := map[string]any{"custom.seats": 9007199254740991.0, "custom.share": 0.1, "custom.size": 1e20}
+		if got := (&structpb.Struct{Fields: operations[0].GetCustomer().GetProperties()}).AsMap(); !maps.Equal(got, want) {
+			t.Errorf("properties = %v", got)
+		}
+		if operations[1].GetSkipped() == nil {
+			t.Errorf("person with a long unknown answer = %v", operations[1])
+		}
+	})
+}
+
 func TestPagesInTheOrderOfTheID(t *testing.T) {
 	db := newDatabase(t)
 	db.exec(t, `CREATE TABLE SCHEMA.numbered (id int PRIMARY KEY, email text, updated_at timestamptz)`)
@@ -261,9 +287,18 @@ func TestSaysWhatIsWrongWithTheTable(t *testing.T) {
 	db.exec(t, `CREATE TABLE SCHEMA.repeated (id int, email text, updated_at timestamptz)`)
 	db.exec(t, `INSERT INTO SCHEMA.repeated VALUES (1, 'a@example.com'), (1, 'b@example.com')`)
 	db.exec(t, `CREATE TABLE SCHEMA.fine (id int, email text, updated_at timestamptz, document jsonb)`)
+	db.exec(t, `CREATE TABLE SCHEMA.same_number (id numeric, email text, updated_at timestamptz)`)
+	db.exec(t, `INSERT INTO SCHEMA.same_number VALUES (1.0, 'a@example.com'), (1.00, 'b@example.com')`)
+	db.exec(t, `CREATE MATERIALIZED VIEW SCHEMA.refreshed AS SELECT * FROM SCHEMA.fine`)
+	// A text of an extension, as citext is.
+	db.exec(t, `CREATE TYPE SCHEMA.loose`)
+	db.exec(t, `CREATE FUNCTION SCHEMA.loose_in(cstring) RETURNS SCHEMA.loose LANGUAGE internal IMMUTABLE STRICT AS 'textin'`)
+	db.exec(t, `CREATE FUNCTION SCHEMA.loose_out(SCHEMA.loose) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'textout'`)
+	db.exec(t, `CREATE TYPE SCHEMA.loose (INPUT = SCHEMA.loose_in, OUTPUT = SCHEMA.loose_out, LIKE = text, CATEGORY = 'S')`)
+	db.exec(t, `CREATE TABLE SCHEMA.loose_id (id SCHEMA.loose, email text, updated_at timestamptz)`)
 	db.exec(t, `CREATE VIEW SCHEMA.broken AS SELECT 1 / 0 AS id, 'a@example.com' AS email, now() AS updated_at`)
 	each(t, true, func(t *testing.T, executor integrations.Executor) {
-		for _, table := range []string{"missing", "no_time", "no_address", "number_email", "float_id", "repeated", "broken", `fine"; DROP TABLE fine; --`, ""} {
+		for _, table := range []string{"missing", "no_time", "no_address", "number_email", "float_id", "repeated", "same_number", "refreshed", "loose_id", "broken", `fine"; DROP TABLE fine; --`, ""} {
 			if page := read(t, executor, db.request(table)); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
 				t.Errorf("table %q: %s", table, page.GetIssue())
 			}
