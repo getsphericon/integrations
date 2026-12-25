@@ -69,7 +69,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Identify people in your app", Body: "Add the OneSignal SDK to your app and log each person in with your own ID of them as the External ID."},
 			{Title: "Copy the keys", Body: "In the OneSignal dashboard, under Settings, Keys & IDs, copy the App ID and create an app API key. An organization key cannot send."},
-			{Title: "Add an event stream", Body: "Under Data, Event streams, add a stream with the method POST and the callback URL of the sender. Add the header Authorization with the value Bearer, a space and your webhook token. Select the push events Received, Clicked, Failed and Unsubscribed. Received needs a paid OneSignal plan."},
+			{Title: "Add an event stream", Body: "Under Data, Event streams, add a stream with the method POST and the callback URL of the sender. Add the header Authorization with the value Bearer, a space and your webhook token. Select the push events Received, Clicked, Failed and Unsubscribed. Received needs a paid OneSignal plan, and each plan limits the events of a month."},
 			{Title: "Set the event body", Body: "Choose the custom body and paste it as it is:\n" + eventTemplate},
 		},
 	}
@@ -125,8 +125,11 @@ func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequ
 		"app_id":          credentials["appId"],
 		"target_channel":  "push",
 		"include_aliases": map[string]any{"external_id": []string{req.GetTo()}},
-		"headings":        map[string]string{"en": literal(req.GetTitle())},
-		"contents":        map[string]string{"en": literal(req.GetText())},
+		// Naming the app platforms leaves out the person's browsers, which OneSignal counts as push too.
+		// https://documentation.onesignal.com/reference/push-notification
+		"isIos": true, "isAndroid": true, "isHuawei": true, "isAdm": true,
+		"headings": map[string]string{"en": literal(req.GetTitle())},
+		"contents": map[string]string{"en": literal(req.GetText())},
 	}
 	if link := req.GetLink(); strings.HasPrefix(strings.ToLower(link), "https:") {
 		notification["url"] = literalURL(link)

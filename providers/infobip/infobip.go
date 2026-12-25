@@ -83,7 +83,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Create an API key", Body: "In the Infobip web interface, create an API key with the scope sms:message:send for SMS, whatsapp:message:send for WhatsApp, and copy the base URL of your account."},
 			{Title: "Sign the callbacks", Body: "Under Developer Tools, Subscriptions Management, create HMAC authentication settings with the algorithm HMAC_SHA_256 and keep the signature header X-Hub-Signature. Create a notification profile for the callback URL of the sender that uses them. Infobip signs nothing without it."},
 			{Title: "Receive SMS replies", Body: "Add an SMS subscription for inbound messages with that notification profile, add a resource filter with the number of the sender to it, and set the inbound action of that number to apply the subscription."},
-			{Title: "Receive WhatsApp events", Body: "Add a WhatsApp subscription with the delivery, seen, inbound message and marketing subscription update events and the notification profile that signs, for the callback URL of the WhatsApp sender. Set the inbound action of that number to apply the subscription."},
+			{Title: "Receive WhatsApp events", Body: "Add a WhatsApp subscription with the delivery, seen, inbound message and marketing subscription update events and the notification profile that signs, for the callback URL of the WhatsApp sender. Set the inbound action of that number to apply the subscription. Templates with quick-reply buttons are not supported."},
 		},
 	}
 }

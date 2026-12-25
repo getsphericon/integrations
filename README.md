@@ -95,7 +95,7 @@ Provider account credentials in the calling application.
 | --- | --- | --- |
 | `telegram` | `apiURL` | Telegram's public Bot API. Set an HTTP(S) base URL for an operator-run Bot API server. |
 | `twilio` | `endpoint` | Twilio's public REST and Messaging Services APIs. An HTTP(S) base URL override can serve both APIs. |
-| `smtp` | `allowPrivateHosts` | `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where callers may reach private hosts and arbitrary ports. Also applies to the SMTP-based Mailgun and Postmark adapters. Brevo, Resend and SendGrid have fixed relays. |
+| `smtp` | `allowPrivateHosts` | `false`. Customer relays must use public hosts and ports 25, 465, 587 or 2525. Set `true` only where callers may reach private hosts and arbitrary ports. Also applies to the SMTP-based Mailgun and Postmark adapters. Brevo, Mailjet, Resend, SendGrid, SMTP2GO and SocketLabs have fixed relays. |
 | `meta`, `plivo`, `vonage` | `endpoint` | The Provider's production endpoint. Set an HTTP(S) URL for a controlled fixture. |
 
 Endpoint options omit credentials, query strings and fragments. Malformed and unrecognized options
@@ -164,7 +164,8 @@ some Providers authenticate their webhooks with it.
 
 - An SMS webhook answers with `sms`, which holds delivery notices and replies together. `opted_out`
   on a reply is the Provider's own verdict that it took the reply as an opt-out, set for Telnyx's and
-  Twilio's `STOP` answers only. Record the opt-out when it is true, and still read your own keywords
+  Twilio's `STOP` answers, and for the opt-outs that Bird and Sinch report as events of their own, with no
+  text and no message id. Record the opt-out when it is true, and still read your own keywords
   when it is false.
 - A Notification reference holds no personal data in `kind`, `id` and `delivery_id`. What the callback
   said and a later read cannot tell goes in `facts`, at most 16 KiB, with whom it is about in
@@ -380,14 +381,17 @@ sender settings. `to` is the External ID the customer's app gives OneSignal. An 
 launch URL, another scheme as the app URL, and the image is set for iOS and Android. Liquid in the title,
 text and addresses reaches the person as written. A send has no idempotency key and is never repeated.
 Only an answer with a message id is acceptance: a person with no subscribed device is refused with
-`FAILURE_KIND_DESTINATION`. The connection check reads the app and does not prove push is configured.
+`FAILURE_KIND_DESTINATION`. Only the apps of the person are addressed (iOS, Android, Huawei and Amazon), not
+their browsers. The connection check reads the app and does not prove push is configured.
 
 Events come from an [Event Stream](https://documentation.onesignal.com/docs/en/event-streams) that the
 customer adds in the dashboard with the body from the setup steps. Event Streams are not signed, so the
 stream sends `Authorization: Bearer <webhookToken>`. Received (delivered; needs a paid OneSignal plan and
 their SDK), clicked, failed and unsubscribed (dropped) are read; each speaks of one device of the person,
-and sent is ignored. OneSignal reports no opt-out of a push, gives no failure code, and leaves the
-message id out of events older than 30 days, which are ignored.
+and sent is ignored. OneSignal reports no opt-out of a push and gives no failure code. It keeps a
+message for 30 days, and a later event without the message id is ignored. Each plan limits the events of a
+month. OneSignal documents no escaping in the event body, so an External ID with a quote or a backslash may
+make that person's events unreadable.
 
 ## Pusher Beams mobile push
 
@@ -628,7 +632,8 @@ workspace, so reports of messages the caller did not send are returned too. `Ver
 Standard Webhooks signature, any one of several during a rotation, within five minutes. A keyword or
 carrier suppression is returned as an opt-out, a manual one is ignored. `sms.undelivered` is returned as
 undelivered and may be followed by a delivered report. Bird records keyword opt-outs for some countries
-only.
+only. A send to a manually suppressed number is refused as opted out too: Bird's code does not tell the two
+apart.
 
 The account is identified by its region, since Bird's dashboard docs show the workspace id nowhere, so a
 key of another workspace in the same region is not noticed as another account. `CheckConnection` returns
@@ -672,8 +677,12 @@ and subscribes the callback URL to the topic over HTTPS with raw message deliver
 `confirmation_url` of the subscription. Callbacks are verified by the SNS signature, the topic ARN and a signed
 timestamp no older than 24 hours. The SNS `MessageId` is the event ID.
 
-Only a final `TEXT_` event makes a delivery notice; `UNKNOWN` makes none. AWS does not say whether a reply opted the
-person out (`opted_out` stays false); it refuses a later send to a person on its opt-out list, reported as opted out.
+Only a final `TEXT_` event makes a delivery notice; `UNKNOWN` makes none. By default AWS
+answers `STOP` and `HELP` itself, puts the person on its opt-out list and does not publish the reply, so the opt-out
+is first seen when a later send is refused as opted out. With
+[self-managed opt-outs](https://docs.aws.amazon.com/sms-voice/latest/userguide/opt-out-list-self-managed.html) on the
+number or pool those replies are published (`opted_out` stays false), and answering and honoring them is the caller's
+part. Carriers handle the opt-outs of US toll-free numbers.
 There is no account balance and no send quota figure.
 
 ## Stripe
@@ -805,7 +814,8 @@ The plain SMTP adapter reads their callbacks too.
 
 Mailjet and SMTP2GO sign nothing: their webhooks are held to a username and password (Basic authentication).
 SocketLabs puts the webhook's Secret Key in every body, which is compared with `secretKey`. Opens, clicks
-and unsubscribes are not reported, and Mailjet and SMTP2GO report no delays. SMTP2GO's webhook must be set
+and unsubscribes are not reported, and Mailjet and SMTP2GO report no delays. A
+permanent Mailjet bounce is hard only when its error is about the address or its domain. SMTP2GO's webhook must be set
 to JSON and list `X-Sphericon-Origin` under its email headers. SocketLabs' complaint events may carry no
 Message-ID.
 
