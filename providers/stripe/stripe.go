@@ -13,6 +13,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/billing"
 )
 
 //go:embed stripe.png
@@ -107,27 +108,12 @@ func (a *Adapter) get(ctx context.Context, key, path string, output any) (status
 	return resp.StatusCode, nil
 }
 
-func statusIssue(status int) v1.CheckIssue {
-	switch status {
-	case http.StatusOK:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
-	}
-}
-
 // CheckConnection names the account by its id, which stays the same when the key is replaced. Test
 // data is named apart, since a test key answers with the id of the live account it belongs to.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if !restricted(key) {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
 	}
 	var account struct{ ID string }
 	// The import and the events need each of these reads, so a key that lacks one is not connected.
@@ -139,8 +125,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return nil, err
 		}
-		if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			return unavailable(issue), nil
+		if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			return billing.Unavailable(issue), nil
 		}
 	}
 	if !strings.HasPrefix(account.ID, "acct_") {
@@ -150,12 +136,4 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		account.ID += ":test"
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account.ID}, nil
-}
-
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
-	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	if issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
-		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-	}
-	return &v1.CheckConnectionResponse{Access: access, Issue: issue}
 }

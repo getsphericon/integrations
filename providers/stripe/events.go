@@ -12,8 +12,8 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/webhookhmac"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -22,15 +22,9 @@ const (
 	signatureTolerance = 5 * time.Minute
 )
 
-// The kinds of a reference, each with the action it is recorded as.
-var actions = map[string]string{
-	"started":      "Subscription Started",
-	"changed":      "Subscription Changed",
-	"cancellation": "Subscription Cancellation Scheduled",
-	"canceled":     "Subscription Canceled",
-	"trial_ending": "Trial End Approached",
-	"paid":         "Invoice Paid",
-	"failed":       "Payment Failed",
+var signature = webhookhmac.Combined{
+	SignatureHeader: signatureHeader, PairSeparator: ",", TimestampKey: "t", SignatureKey: "v1", Delimiter: ".",
+	Tolerance: signatureTolerance,
 }
 
 // facts are what an event says, kept in the reference: a read made later would see the objects as
@@ -131,7 +125,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !authentic(req, time.Now()) {
+	if !signature.Verify(req, req.GetSettings()[secretSetting], time.Now()) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC), nil
 	}
 	var delivered event
@@ -187,39 +181,6 @@ func identity(kind string, found facts, eventID string) string {
 
 func outcome(result v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 	return &v1.VerifyCallbackResponse{Outcome: result}
-}
-
-// authentic checks the header "t=<seconds>,v1=<hex>,…". It holds a signature for each secret while
-// one is rolled, and schemes other than v1 are ignored.
-func authentic(req *v1.VerifyCallbackRequest, now time.Time) bool {
-	var header []byte
-	for _, candidate := range req.GetHeaders() {
-		if !strings.EqualFold(candidate.GetName(), signatureHeader) {
-			continue
-		}
-		if header != nil || len(candidate.GetValues()) != 1 {
-			return false
-		}
-		header = candidate.GetValues()[0]
-	}
-	var timestamp string
-	var signatures []string
-	for part := range strings.SplitSeq(string(header), ",") {
-		switch name, value, _ := strings.Cut(part, "="); name {
-		case "t":
-			timestamp = value
-		case "v1":
-			signatures = append(signatures, value)
-		}
-	}
-	// The signed material is the time, a dot and the body, and one digest of it is matched against
-	// every signature.
-	scheme := webhookhmac.Scheme{
-		Input: webhookhmac.TimestampAndBody, TimestampHeader: "t", SignatureHeader: "v1", List: true, Tolerance: signatureTolerance,
-	}
-	return scheme.Verify(&v1.VerifyCallbackRequest{Body: req.GetBody(), Headers: []*v1.CallbackHeader{
-		{Name: "t", Values: [][]byte{[]byte(timestamp)}}, {Name: "v1", Values: [][]byte{[]byte(strings.Join(signatures, " "))}},
-	}}, req.GetSettings()[secretSetting], now)
 }
 
 func handled(eventType string) bool {
@@ -358,7 +319,7 @@ func plans(list items) []string {
 // email alone: an id of Stripe's could be taken for an id of the caller's own.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	key := req.GetCredentials()[keySetting]
-	action, known := actions[req.GetReference().GetKind()]
+	action, known := billing.Action(req.GetReference().GetKind())
 	var found facts
 	if !known || json.Unmarshal(req.GetReference().GetFacts(), &found) != nil || found.Customer == "" || found.ID == "" {
 		return nil, errResponse
@@ -368,7 +329,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	// A signing secret of the other mode than the key must not mix test data into a live account.
 	if found.Live != strings.HasPrefix(key, liveKeyPrefix) {
-		return ignore("the event and the key are of different modes, test and live"), nil
+		return billing.Ignore("the event and the key are of different modes, test and live"), nil
 	}
 	var person customer
 	status, err := a.get(ctx, key, "/v1/customers/"+url.PathEscape(found.Customer), &person)
@@ -382,9 +343,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
 	case status != http.StatusOK:
-		return &v1.ResolveNotificationResponse{Issue: statusIssue(status)}, nil
+		return &v1.ResolveNotificationResponse{Issue: billing.StatusIssue(status)}, nil
 	case person.Email == "":
-		return ignore("the customer has no email address"), nil
+		return billing.Ignore("the customer has no email address"), nil
 	}
 	properties := found.properties()
 	if found.Product != "" {
@@ -394,7 +355,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			return nil, err
 		}
 		if status != http.StatusNotFound {
-			if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 				return &v1.ResolveNotificationResponse{Issue: issue}, nil
 			}
 		}
@@ -402,29 +363,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			properties["plan"] = product.Name
 		}
 	}
-	traits := map[string]string{"email": person.Email}
-	if person.Name != "" {
-		traits["name"] = person.Name
-	}
-	claim, err := json.Marshal(traits)
-	if err != nil {
-		return nil, errResponse
-	}
-	recorded, err := json.Marshal(properties)
-	if err != nil {
-		return nil, errResponse
-	}
-	at := timestamppb.New(time.Unix(found.At, 0))
-	return operations(
-		&v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: found.ID, OccurredAt: at,
-			Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: claim}},
-		},
-		&v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: found.ID, OccurredAt: at,
-			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
-		},
-	), nil
+	return billing.Record(billing.Fact{
+		ID: found.ID, At: time.Unix(found.At, 0), Action: action, Email: person.Email, Name: person.Name, Properties: properties,
+	})
 }
 
 func (f facts) properties() map[string]any {
@@ -478,22 +419,5 @@ func amount(minor int64, currency string) json.Number {
 	case "BHD", "JOD", "KWD", "OMR", "TND":
 		digits = 3
 	}
-	sign := ""
-	if minor < 0 {
-		sign, minor = "-", -minor
-	}
-	text := strconv.FormatInt(minor, 10)
-	if digits == 0 {
-		return json.Number(sign + text)
-	}
-	text = strings.Repeat("0", max(0, digits+1-len(text))) + text
-	return json.Number(sign + text[:len(text)-digits] + "." + text[len(text)-digits:])
-}
-
-func ignore(reason string) *v1.ResolveNotificationResponse {
-	return operations(&v1.EventSourceResult{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}})
-}
-
-func operations(items ...*v1.EventSourceResult) *v1.ResolveNotificationResponse {
-	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{Operations: &v1.NotificationOperations{Items: items}}}
+	return billing.Decimal(minor, digits)
 }
