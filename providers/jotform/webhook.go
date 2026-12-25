@@ -60,11 +60,15 @@ func bare(address string) string {
 }
 
 // reconcile leaves a form with one webhook to the wanted address among those of the base address, or
-// with none when none is wanted.
-func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted string) (int, v1.CheckIssue, error) {
+// with none when none is wanted. The key was checked before: a form it may not list is gone, deleted or
+// another's.
+func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted string) (gone bool, _ v1.CheckIssue, _ error) {
 	hooks, status, issue, err := a.webhooks(ctx, acc, form)
+	if status == http.StatusNotFound || (status == http.StatusUnauthorized && issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS) {
+		return true, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, err
+	}
 	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return status, issue, err
+		return false, issue, err
 	}
 	var remove []int
 	kept := false
@@ -79,7 +83,7 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted
 		}
 		number, err := strconv.Atoi(id)
 		if err != nil {
-			return status, 0, errResponse
+			return false, 0, errResponse
 		}
 		remove = append(remove, number)
 	}
@@ -88,14 +92,14 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted
 	for _, id := range slices.Backward(remove) {
 		status, issue, err := a.call(ctx, acc, http.MethodDelete, "/form/"+form+"/webhooks/"+strconv.Itoa(id), nil, nil)
 		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
-			return status, writeIssue(status, issue), err
+			return false, writeIssue(status, issue), err
 		}
 	}
 	if wanted == "" || kept {
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return false, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 	}
 	status, issue, err = a.call(ctx, acc, http.MethodPost, "/form/"+form+"/webhooks", url.Values{"webhookURL": {wanted}}, nil)
-	return status, writeIssue(status, issue), err
+	return false, writeIssue(status, issue), err
 }
 
 // writeIssue reads a refused write that follows a read with the same key: the key is good, and what it
@@ -146,12 +150,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	// Removals come first, so that no later failure keeps a form the Member dropped sending.
 	var refused v1.CheckIssue
 	for _, form := range dropped {
-		status, issue, err := a.reconcile(ctx, acc, form, req.GetUrl(), "")
+		gone, issue, err := a.reconcile(ctx, acc, form, req.GetUrl(), "")
 		if err != nil {
 			return nil, err
 		}
 		// A form that is gone sends nothing.
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound {
+		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && !gone {
 			refused = issue
 		}
 	}
@@ -178,7 +182,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			response.Issue = issue
-			return response, nil
+			// A form to set right keeps no other from its webhook.
+			if issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+				return response, nil
+			}
 		}
 	}
 	return response, nil
@@ -326,7 +333,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	}
 	sent.ID = ref.GetId()
-	questions, issue, err := a.questions(ctx, acc, kept.Form)
+	questions, _, issue, err := a.questions(ctx, acc, kept.Form)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +343,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	made, reason, _ := sent.read(questions)
 	events := []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}}}
 	if reason == "" {
-		if events, err = sent.events(made, form.Title, questions); err != nil {
+		if events, err = sent.events(made, form.Title, acc.reported(questions)); err != nil {
 			return nil, err
 		}
 	}

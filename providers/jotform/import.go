@@ -51,19 +51,32 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		end = parsed
 	}
-	form, _, issue, err := a.form(ctx, acc, req.GetAccountId(), at.Form)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	failed := func(status int, issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+		issue, err := a.formIssue(ctx, acc, req.GetAccountId(), status, issue)
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	questions, issue, err := a.questions(ctx, acc, at.Form)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ReadImportPageResponse{Issue: issue}, err
+	form, status, issue, err := a.form(ctx, acc, req.GetAccountId(), at.Form)
+	if err != nil {
+		return nil, err
+	}
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return failed(status, issue)
+	}
+	questions, status, issue, err := a.questions(ctx, acc, at.Form)
+	if err != nil {
+		return nil, err
+	}
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return failed(status, issue)
 	}
 	var page []submission
-	_, issue, err = a.call(ctx, acc, http.MethodGet, "/form/"+at.Form+"/submissions?limit="+strconv.Itoa(pageSize)+
+	status, issue, err = a.call(ctx, acc, http.MethodGet, "/form/"+at.Form+"/submissions?limit="+strconv.Itoa(pageSize)+
 		"&offset="+strconv.Itoa(at.Offset)+"&orderby=created_at", nil, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ReadImportPageResponse{Issue: issue}, err
+	if err != nil {
+		return nil, err
+	}
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		return failed(status, issue)
 	}
 	reply := &v1.ReadImportPageResponse{}
 	read, size := 0, 0
@@ -89,7 +102,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			}})
 			continue
 		}
-		track, err := item.track(kept, form.Title, questions)
+		track, err := item.track(kept, form.Title, acc.reported(questions))
 		if err != nil {
 			return nil, err
 		}

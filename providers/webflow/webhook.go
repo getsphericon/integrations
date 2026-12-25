@@ -214,13 +214,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if kept.Site != req.GetAccountId() {
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	}
+	// A refused list is of the token, not of this submission: it stays to be resolved.
 	forms, issue, err := a.forms(ctx, token, req.GetAccountId())
-	switch {
-	case err != nil:
+	if err != nil {
 		return nil, err
-	case issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
-		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	}
+	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	i := slices.IndexFunc(forms, func(f form) bool { return f.ID == kept.Form })

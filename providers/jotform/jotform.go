@@ -86,7 +86,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Receive the submissions of your Jotform forms as they are sent, and import the past ones.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/jotform",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create an API key", Body: "In Jotform, open My Account, API, and create a key with Full Access, which creating webhooks takes. Choose the region your account keeps its data in."},
+			{Title: "Create an API key", Body: "In Jotform, open My Account, API, and create a key with Full Access, which creating webhooks takes. Choose the region your account keeps its data in: European Union for an account in EU Safe mode, HIPAA for a HIPAA account. From a HIPAA account no answers are reported."},
 			{Title: "Ask for the email address", Body: "A form needs an Email field, and a submission one address, the person's own. A submission with no address or with several different ones is ignored."},
 			{Title: "No marketing consent", Body: "A submission records no consent, whatever the form asks: Jotform does not tell what the person was shown. A person receives no marketing email until you record their consent."},
 			{Title: "Receive submissions", Body: "List the IDs of your forms, at most 10, and turn on Form submissions. The webhooks are created in Jotform for you. Jotform limits API calls per day by plan, and each submission received takes three."},
@@ -136,9 +136,20 @@ func (a *Adapter) call(ctx context.Context, acc account, method, path string, fo
 	defer func() { _ = resp.Body.Close() }()
 	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
 	status := resp.StatusCode
+	// An account in EU Safe mode is sent on to its own host, by the status or by the answer's code.
+	if status == http.StatusMovedPermanently {
+		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+	}
 	if status >= 200 && status < 300 {
-		var envelope struct{ Content json.RawMessage }
-		if output != nil && (reader.Decode(&envelope) != nil || json.Unmarshal(envelope.Content, output) != nil) {
+		var envelope struct {
+			Code    json.RawMessage `json:"responseCode"`
+			Content json.RawMessage
+		}
+		decoded := reader.Decode(&envelope)
+		if strings.Trim(string(envelope.Code), `"`) == "301" {
+			return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		}
+		if output != nil && (decoded != nil || json.Unmarshal(envelope.Content, output) != nil) {
 			return status, 0, errResponse
 		}
 		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
@@ -188,6 +199,22 @@ func (a *Adapter) form(ctx context.Context, acc account, connected, id string) (
 		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
 	}
 	return found, status, issue, err
+}
+
+// formIssue reads a refusal of a request for one form. Jotform refuses a form that is not the key's as
+// it refuses a wrong key, so the key is asked whose it is: a good one leaves the form to set right.
+func (a *Adapter) formIssue(ctx context.Context, acc account, connected string, status int, issue v1.CheckIssue) (v1.CheckIssue, error) {
+	if status != http.StatusUnauthorized || issue != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		return issue, nil
+	}
+	owner, userIssue, err := a.user(ctx, acc)
+	switch {
+	case err != nil || userIssue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+		return userIssue, err
+	case owner != connected:
+		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+	}
+	return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
 }
 
 // CheckConnection names the user of the key in its region, which stays the same when the key is

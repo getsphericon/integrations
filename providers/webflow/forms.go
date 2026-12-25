@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	pageSize     = 100
-	maxFormPages = 10
+	pageSize = 100
+	// maxFormPages bounds the list at ten thousand forms. A longer one is an error, not a shorter list.
+	maxFormPages = 100
 )
 
 // fields are the types of a form's fields, by name.
@@ -47,21 +48,22 @@ func (f *fields) UnmarshalJSON(data []byte) error {
 
 type form struct {
 	ID          string
+	Site        string `json:"siteId"`
 	Element     string `json:"formElementId"`
 	DisplayName string
 	Fields      fields
 }
 
-// forms reads every form of the site.
+// forms reads every form of the site, in the order of their ids.
 func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, v1.CheckIssue, error) {
 	var all []form
-	for page := range maxFormPages {
+	for range maxFormPages {
 		var list struct {
 			Forms      []form
 			Pagination struct{ Total int }
 		}
 		_, issue, err := a.site(ctx, token, site, http.MethodGet,
-			"/forms?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(page*pageSize), nil, &list)
+			"/forms?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(len(all)), nil, &list)
 		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return nil, issue, err
 		}
@@ -71,10 +73,10 @@ func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, v1.Che
 			}
 			all = append(all, item)
 		}
-		if len(list.Forms) == 0 || (page+1)*pageSize >= list.Pagination.Total {
-			break
+		if len(list.Forms) == 0 || len(all) >= list.Pagination.Total {
+			slices.SortFunc(all, func(a, b form) int { return strings.Compare(a.ID, b.ID) })
+			return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
 		}
 	}
-	slices.SortFunc(all, func(a, b form) int { return strings.Compare(a.ID, b.ID) })
-	return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, 0, errResponse
 }
