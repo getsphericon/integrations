@@ -1,0 +1,16 @@
+# Amazon SES
+
+The Connection supplies a region, access key ID and secret access key. An optional HTTPS endpoint
+supports compatible services. Private addresses and redirects are blocked. Sending settings
+include the optional configuration set. SES receives raw MIME, including its existing headers
+and signatures. An uncertain result must never be replayed.
+
+Read-only inspection checks account quota and enforcement, configuration-set existence and
+domain identity settings. A compatible service without the account call is checked without a
+send quota, and no MAIL FROM records are recommended for any compatible endpoint. The executor
+forwards no upstream error payload. Configure SNS signature verification for a specific topic,
+or configure EventBridge event publishing with HTTP Basic authentication. Route the callback
+through the application so it can persist verified delivery, bounce and complaint notices. A
+verified SNS subscription confirmation asks the caller to confirm the subscription.
+
+Logo: [source](https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/main/dist/BusinessApplications/SimpleEmailService.png)
