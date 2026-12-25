@@ -1,0 +1,1 @@
+{"event":"review/created","platform":"shopify","shop_domain":"example.myshopify.com","review":{"id":434,"title":"private-value","body":"private-value","rating":5,"source":"email","reviewer":{"id":602,"email":"laura@example.com","name":"private-value"}}}

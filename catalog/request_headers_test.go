@@ -18,7 +18,7 @@ func TestBundledAdaptersDeclareTheHeadersTheyRead(t *testing.T) {
 		"mailjet": {"Authorization"}, "smtp2go": {"Authorization"},
 		"onesignal": {"Authorization"}, "pusher-beams": {"Webhook-Signature"},
 		"sinch": {"X-Sinch-Webhook-Signature", "X-Sinch-Webhook-Signature-Nonce", "X-Sinch-Webhook-Signature-Timestamp"},
-		"brevo": {"Authorization"}, "infobip": {"X-Hub-Signature"}, "intercom": {"X-Hub-Signature"},
+		"brevo": {"Authorization"}, "infobip": {"X-Hub-Signature"}, "intercom": {"X-Hub-Signature"}, "judge-me": {"JUDGEME-HMAC-SHA256"},
 		"meta": {"X-Hub-Signature-256"}, "meta-lead-ads": {"X-Hub-Signature-256"}, "pipedrive": {"Authorization"},
 		"plivo":    {"X-Plivo-Signature-V2", "X-Plivo-Signature-V2-Nonce"},
 		"postmark": {"Authorization"}, "resend": resend, "sendgrid": sendgrid, "ses": {"Authorization"},

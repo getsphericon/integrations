@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/intercom"
+	"github.com/getsphericon/integrations/providers/judgeme"
 	"github.com/getsphericon/integrations/providers/magento"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/metaleads"
@@ -86,6 +87,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		hubspot.New(options.HTTPClient),
 		infobip.New(options.HTTPClient),
 		intercom.New(options.HTTPClient),
+		judgeme.New(options.HTTPClient),
 		magento.New(options.AccountHTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
 		metaleads.New(options.HTTPClient),
