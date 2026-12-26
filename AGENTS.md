@@ -8,8 +8,10 @@ Each provider is one package under `providers/<name>/`, with its own tests, `tes
 one provider is written there: the root README holds the rules of all of them and lists none.
 A provider's tests run each call embedded and through `integrationstest.Remote`.
 
-Run `go test ./...` for the local HTTP and gRPC contract tests. Run Go builds, vet, lint and tests
-through `heavy --`. Run `mise run check` (vet, golangci-lint, buf lint, `gen/` drift) before landing.
+The full `mise run check` and `go test ./...` are CI's job, on every pull request and push to `main`. Before
+landing, run locally only what the change touches: `go vet`, `golangci-lint run` and `go test` on the changed
+packages and those that import them (`heavy -- go test ./providers/<name>/...`), and for a change in `proto/`
+also `buf lint proto` and `mise run gen`. Run Go builds, vet, lint and tests through `heavy --`.
 Run live tests only upon explicit request. Follow the
 documented opt-in command in the provider's README.
 
