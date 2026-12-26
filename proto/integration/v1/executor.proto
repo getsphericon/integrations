@@ -1013,6 +1013,7 @@ message OAuthRequest {
     OAuthRefresh refresh = 8;
     OAuthRevoke revoke = 9;
     OAuthVerifyCallback verify_callback = 11;
+    OAuthClientCredentials client_credentials = 12;
   }
   // Settings other than the account identifier, declared by the Provider's account schema.
   map<string, string> settings = 10;
@@ -1047,6 +1048,15 @@ message OAuthVerifyCallback {
   string callback_query = 2;
 }
 
+// Issues a token for the account's own keys: account and client_id are the client ID, client_secret
+// is its secret. Only a Provider whose grant is CLIENT_CREDENTIALS answers it.
+//
+// A Provider may limit how many tokens an account has at once, so a caller keeps one token, refreshes
+// it, and asks for another only when the refresh is refused. At the limit the answer is
+// SETUP_REQUIRED: someone has to revoke a token at the Provider, since the adapter cannot tell which
+// of them another program uses.
+message OAuthClientCredentials {}
+
 message OAuthRefresh {
   string refresh_token = 1;
 }
@@ -1066,6 +1076,8 @@ message OAuthResponse {
 
 message OAuthTokens {
   string access_token = 1;
+  // Empty when the Provider refreshes no token of the account's own keys: the caller asks for another
+  // with client_credentials. An authorization of a member always has one.
   string refresh_token = 2;
   int64 expires_in_seconds = 3;
   int64 refresh_expires_in_seconds = 4;
@@ -1076,6 +1088,17 @@ message OAuthSetup {
   bool supports_pkce = 1;
   bool supports_incremental_scopes = 2;
   repeated string required_scopes = 3;
+  OAuthGrant grant = 4;
+}
+
+// How an account authorizes the caller.
+enum OAuthGrant {
+  // A member authorizes the caller's app on a page of the Provider: begin, verify_callback, exchange.
+  O_AUTH_GRANT_UNSPECIFIED = 0;
+  // The account has keys of its own (RFC 6749, section 4.4) and the caller has no app at the Provider.
+  // The account schema requires clientId, its x-identity, and clientSecret, which is writeOnly.
+  // client_credentials issues the token.
+  O_AUTH_GRANT_CLIENT_CREDENTIALS = 1;
 }
 
 // Read one page without changing provider state. The caller owns retries and checkpoints.
@@ -1113,7 +1136,9 @@ message ReadImportPageResponse {
 message ImportOperation {
   oneof effect {
     Customer customer = 1;
-    // Historical Track operations include a stable message ID and explicit occurrence time.
+    // A Track with a stable message ID and an explicit occurrence time. An Identify with the message
+    // ID of the Track that follows it tells what the record says of the person. The caller decides
+    // whether an occurrence is history.
     EventSourceResult event = 2;
     SkippedRecord skipped = 3;
   }

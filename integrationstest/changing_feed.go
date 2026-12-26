@@ -96,7 +96,13 @@ func (f *ChangingFeed) ReadImportPage(ctx context.Context, req *v1.ReadImportPag
 	if err != nil || account.GetAccountId() != "team-42" || req.GetAccountId() != account.GetAccountId() {
 		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, err
 	}
+	return f.page(req)
+}
+
+// page reads one record of a stream for an account that may read it.
+func (f *ChangingFeed) page(req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	var from, until time.Time
+	var err error
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		from, err = time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 		if err == nil {

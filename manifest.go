@@ -16,7 +16,8 @@ func validateManifest(manifest *v1.ProviderManifest) error {
 		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
 		return errors.New("invalid provider manifest")
 	}
-	if err := cmp.Or(validateRequestHeaders(manifest.GetRequestHeaders()), validateCategories(manifest.GetCategories())); err != nil {
+	if err := cmp.Or(validateRequestHeaders(manifest.GetRequestHeaders()), validateCategories(manifest.GetCategories()),
+		validateOAuthSetup(manifest)); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
 	}
 	return nil
