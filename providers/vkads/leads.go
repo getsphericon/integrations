@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"golang.org/x/net/idna"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -34,8 +36,9 @@ var (
 	// change of its offset.
 	moscow        = time.FixedZone("Europe/Moscow", 3*60*60)
 	international = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
-	// national is a Russian number typed with its trunk prefix, or with the country code and no plus.
-	national   = regexp.MustCompile(`^[78][0-9]{10}$`)
+	// national is a Russian mobile number typed with its trunk prefix, or with the country code and no
+	// plus. No other country's number reads the same.
+	national   = regexp.MustCompile(`^[78]9[0-9]{9}$`)
 	separators = regexp.MustCompile(`[\s().-]`)
 )
 
@@ -45,7 +48,8 @@ type text string
 func (t *text) UnmarshalJSON(data []byte) error {
 	var value string
 	if json.Unmarshal(data, &value) == nil {
-		*t = text(strings.TrimSpace(value))
+		// A database takes no NUL, and one lead would hold up all the others.
+		*t = text(strings.TrimSpace(strings.ReplaceAll(value, "\x00", "")))
 		return nil
 	}
 	var number json.Number
@@ -225,7 +229,11 @@ func (l lead) answers() map[string]string {
 			given = append(given, string(answer.Text))
 		}
 		if answer.Question != "" && len(given) != 0 && len(answers) < maxAnswers {
-			answers[cut(string(answer.Question), maxQuestion)] = cut(strings.Join(given, ", "), maxValue)
+			question := cut(string(answer.Question), maxQuestion)
+			for i := 2; answers[question] != ""; i++ {
+				question = fmt.Sprintf("%s (%d)", cut(string(answer.Question), maxQuestion), i)
+			}
+			answers[question] = cut(strings.Join(given, ", "), maxValue)
 		}
 	}
 	return answers
@@ -242,6 +250,9 @@ func cut(value string, limit int) string {
 func address(raw string) string {
 	parsed, err := mail.ParseAddress(raw)
 	if err != nil || parsed.Address != raw || len(raw) > maxEmail {
+		return ""
+	}
+	if _, err := idna.Lookup.ToASCII(raw[strings.LastIndex(raw, "@")+1:]); err != nil {
 		return ""
 	}
 	return raw
