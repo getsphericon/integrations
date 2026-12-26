@@ -45,11 +45,3 @@ func Classify(code int) (Failure, bool) {
 	}
 	return Failure{diagnostic, kind}, true
 }
-
-// failureKind is the kind a delivery failure code carries, ambiguous when Meta's code is unknown.
-func failureKind(code int) v1.FailureKind {
-	if f, ok := Classify(code); ok {
-		return f.Kind
-	}
-	return v1.FailureKind_FAILURE_KIND_AMBIGUOUS
-}

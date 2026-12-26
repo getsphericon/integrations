@@ -332,7 +332,8 @@ permissions, so every sender of the account meets them. `SENDER_REFUSED` concern
 `FeatureCheck.send_quota` and the account's 24-hour limit in `send_quota`, where the provider tells them.
 
 `VerifyCallback` returns delivery notices (delivered, read, failed) and `WhatsAppUpdate`s for inbound text,
-quick-reply button taps and marketing stop or resume changes. The adapter stores nothing: the caller maps a
+quick-reply button taps, marketing stop or resume changes and, where the provider reports them, changes of a
+person's identifiers. The adapter stores nothing: the caller maps a
 STOP, a stop request in a button or a marketing preference change to consent. A person may be identified only by
 `user_id` when WhatsApp withholds the phone number. Deduplicate by `event_id`.
 

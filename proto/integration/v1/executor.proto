@@ -442,20 +442,38 @@ message SendWhatsAppResponse {
   int32 error_code = 5;
 }
 
-// A person's message or preference change on WhatsApp. The caller decides what it means for consent.
+// A person's message, preference change or change of identifiers on WhatsApp. The caller decides what it
+// means for consent.
 message WhatsAppUpdate {
   // Stable across webhook retries.
   string event_id = 1;
-  // E.164 with the leading +, empty when WhatsApp withheld it.
+  // E.164 with the leading +, empty when WhatsApp withheld it. On a change of identifiers it is the
+  // number the person had before.
   string phone = 2;
-  // Business-scoped user id, empty when absent.
+  // Business-scoped user id, empty when absent. On a change of identifiers it is the new one.
   string user_id = 3;
   google.protobuf.Timestamp occurred_at = 4;
   oneof kind {
     string text = 5;
     WhatsAppButtonReply button = 6;
     WhatsAppMarketingPreference marketing = 7;
+    // The person has another phone number and, with it, another user id.
+    WhatsAppIdentityChange number_changed = 10;
+    // The person has another user id, and WhatsApp names no new number.
+    WhatsAppIdentityChange user_id_changed = 11;
   }
+  // The parent business-scoped user id, empty when absent. On a change of identifiers it is the new one.
+  string parent_user_id = 8;
+  // Meta's id of the business phone number the update is about, empty when the provider does not tell it.
+  string business_phone_number_id = 9;
+}
+
+// The identifiers a person had before a change. The new user ids are those of the update.
+message WhatsAppIdentityChange {
+  string previous_user_id = 1;
+  string previous_parent_user_id = 2;
+  // E.164 with the leading +, empty when WhatsApp did not tell it.
+  string new_phone = 3;
 }
 
 message WhatsAppButtonReply {
@@ -710,6 +728,20 @@ message DeliveryNotice {
   EmailDeliveryDetails email = 6;
   // Safe provider error code without the provider response text.
   string code = 7;
+  WhatsAppDeliveryDetails whatsapp = 8;
+}
+
+// What a WhatsApp delivery notice says beyond the common members. The person's number is the
+// notice's destination.
+message WhatsAppDeliveryDetails {
+  // Meta's id of the business phone number that sent the message.
+  string business_phone_number_id = 1;
+  // The person's business-scoped user id, empty when absent: a failed status of a message sent to a
+  // phone number has none.
+  string user_id = 2;
+  string parent_user_id = 3;
+  // What a failed delivery is about, as on a refused send. Unspecified for an unknown code.
+  Diagnostic diagnostic = 4;
 }
 
 message EmailDeliveryDetails {

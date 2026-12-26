@@ -45,10 +45,25 @@ account or its payment leaves access available and the feature unavailable.
 ## Webhooks
 
 Pass the signed POST bytes and `X-Hub-Signature-256` header unchanged to `VerifyCallback`. It returns
-delivery notices (delivered, read, failed) and `WhatsAppUpdate`s for inbound text, quick-reply
-button taps and marketing stop or resume changes. The adapter stores nothing. The caller maps a
-STOP, a stop request in a button or a marketing preference change to consent. A person may be
-identified only by `user_id` when WhatsApp withholds the phone number. Deduplicate by `event_id`.
+delivery notices (delivered, read, failed) and `WhatsAppUpdate`s for inbound text, quick-reply button taps,
+marketing stop or resume changes and changes of a person's identifiers. The adapter stores nothing. The caller
+maps a STOP, a stop request in a button or a marketing preference change to consent. Deduplicate by `event_id`.
+
+One webhook can hold changes for several numbers of the account, so every item names its own by Meta's phone
+number id: `business_phone_number_id` of an update and `whatsapp.business_phone_number_id` of a notice.
+
+A person is named by their number, their business-scoped user id and parent user id, each only when Meta sends
+it. A notice carries the number as `destination` and the ids in `whatsapp`. A failed status of a message sent to
+a number has no user id. A failed status with a code of the table above also has that diagnostic in
+`whatsapp.diagnostic`.
+
+A change of identifiers is `number_changed` (Meta's `user_changed_number`) or `user_id_changed`
+(`user_changed_user_id`). The update's `phone` is the number the person had, when Meta names it, its `user_id`
+and `parent_user_id` are the new ids, and the change holds the previous ids and `new_phone`, empty when Meta
+withholds it.
+
+An entry that cannot be used, such as a status without a message id or a preference that names nobody, is
+skipped. A known member of an unexpected shape makes the whole webhook `MALFORMED`.
 [WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api)
 
 ## Deployment option

@@ -279,6 +279,7 @@ func TestNormalizesWebhooks(t *testing.T) {
 			`"contacts":[{"profile":{"name":"Ann"},"wa_id":"12025550101"}],"messages":[{"context":{"from":"15550000000","id":"wamid.OUT"},`+
 			`"from":"12025550101","id":"wamid.IN","timestamp":"1700000000","type":"button","button":{"text":"No","payload":"No-Button-Payload"}}]}`))
 		if updates := reply.GetWhatsapp().GetUpdates(); len(updates) != 1 || updates[0].GetPhone() != "+12025550101" ||
+			updates[0].GetBusinessPhoneNumberId() != "106540352242922" ||
 			updates[0].GetButton().GetPayload() != "No-Button-Payload" || updates[0].GetButton().GetMessageId() != "wamid.OUT" {
 			t.Errorf("unexpected updates %v", updates)
 		}

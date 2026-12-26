@@ -7,6 +7,7 @@ check reports a key of another number than `phoneNumber`, when 360dialog's answe
 
 It sends marketing templates only, to `/marketing_messages`: a template of another category is refused. The template
 body, webhook envelope and error codes are those of Meta's Cloud API.
+[The `meta` provider](../meta/README.md#webhooks) describes what a webhook's items carry.
 
 Webhooks are verified by `x-360dialog-signature`, the hex HMAC-SHA256 of the raw body keyed with the platform secret.
 The signature carries no time. There is no verification challenge. The customer sets the webhook URL in the Hub: hook
