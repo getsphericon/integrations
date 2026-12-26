@@ -78,6 +78,7 @@ func TestRegistrationRefusesAGrantByKeysThatNamesNoKeys(t *testing.T) {
 		"no schema":            {grantProvider{&v1.OAuthSetup{Grant: keys}, ""}, true},
 		"PKCE":                 {grantProvider{&v1.OAuthSetup{Grant: keys, SupportsPkce: true}, keysSchema}, true},
 		"incremental scopes":   {grantProvider{&v1.OAuthSetup{Grant: keys, SupportsIncrementalScopes: true}, keysSchema}, true},
+		"an unsigned callback": {grantProvider{&v1.OAuthSetup{Grant: keys, UnsignedCallback: true}, keysSchema}, true},
 		"an unknown grant":     {grantProvider{&v1.OAuthSetup{Grant: 99}, keysSchema}, true},
 		"a secret shown":       {grantProvider{&v1.OAuthSetup{Grant: keys}, `{"x-identity":["clientId"],"required":["clientId","clientSecret"],"properties":{"clientId":{},"clientSecret":{}}}`}, true},
 		"a secret left out":    {grantProvider{&v1.OAuthSetup{Grant: keys}, `{"x-identity":["clientId"],"required":["clientId"],"properties":{"clientId":{},"clientSecret":{"writeOnly":true}}}`}, true},

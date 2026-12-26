@@ -43,6 +43,7 @@ import (
 	"github.com/getsphericon/integrations/providers/vkads"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/woocommerce"
+	"github.com/getsphericon/integrations/providers/yandexaudience"
 	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
@@ -130,6 +131,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"smsc":          smsc.New(nil).Manifest(),
 		"smsru":         smsru.New(nil).Manifest(),
 		"vk ads":        vkads.New(nil).Manifest(),
+		"yandex":        yandexaudience.New(nil).Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if manifest.GetDocumentationUrl() == "" {

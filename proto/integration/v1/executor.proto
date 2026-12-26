@@ -17,6 +17,12 @@ service ExecutorV5Service {
   rpc MigrateSettings(MigrateSettingsRequest) returns (MigrateSettingsResponse);
   rpc OAuth(OAuthRequest) returns (OAuthResponse);
   rpc ReadImportPage(ReadImportPageRequest) returns (ReadImportPageResponse);
+  // Makes one audience of an advertising platform hold the people of the list and nobody else. The
+  // first message names the audience and every later one carries a part of the list. The list ends
+  // when the caller closes the stream; a stream that breaks off changes nothing.
+  rpc ReplaceAdAudience(stream ReplaceAdAudienceRequest) returns (ReplaceAdAudienceResponse);
+  rpc ReadAdAudience(ReadAdAudienceRequest) returns (ReadAdAudienceResponse);
+  rpc DeleteAdAudience(DeleteAdAudienceRequest) returns (DeleteAdAudienceResponse);
   rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
@@ -98,6 +104,13 @@ message ProviderManifest {
   // Content-Type, unmodified, and no other. Registration refuses a header that carries the browser's or
   // a proxy's own credentials or addresses.
   repeated string request_headers = 28;
+  // The Provider is an advertising platform that keeps audiences of an account.
+  AdAudienceDefinition ad_audiences = 29;
+}
+
+message AdAudienceDefinition {
+  // The fewest people an audience is used in ads with; 0 names none.
+  uint32 minimum_members = 1;
 }
 
 // A guide-only source can supply instructions without declaring an operation.
@@ -1040,8 +1053,8 @@ message OAuthExchange {
 // who authorized before the Provider replaces any grant. A callback that fails a check answers
 // INVALID_CREDENTIALS. The exchange checks the callback again.
 //
-// An adapter of a Provider that does not sign its callback answers UNSUPPORTED: nothing in such a
-// callback can be verified before the code is exchanged.
+// An adapter of a Provider that does not sign its callback (OAuthSetup.unsigned_callback) answers
+// UNSUPPORTED: nothing in such a callback can be verified before the code is exchanged.
 message OAuthVerifyCallback {
   string state = 1;
   // Original callback query, including the provider signature.
@@ -1089,6 +1102,10 @@ message OAuthSetup {
   bool supports_incremental_scopes = 2;
   repeated string required_scopes = 3;
   OAuthGrant grant = 4;
+  // The Provider signs no callback, so verify_callback is UNSUPPORTED. The exchange asks the Provider
+  // whose authorization the code brought and answers INVALID_CREDENTIALS for any other account than
+  // the one named, so its tokens prove who authorized. A new grant leaves the earlier ones working.
+  bool unsigned_callback = 5;
 }
 
 // How an account authorizes the caller.
@@ -1356,4 +1373,94 @@ message EventSourceRefusal {
   string reason = 1;
   // The bytes could not be read as a platform message or delivery envelope.
   bool invalid_body = 2;
+}
+
+// The audience a list is for.
+message AdAudienceTarget {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+  // The audience to replace, as an earlier answer named it. Empty makes a new one.
+  string external_id = 6;
+  // What a new audience is called at the platform. The caller gives each audience of an account a name
+  // of its own and never another: an audience that already has the name is one whose making was cut
+  // short, and the adapter takes it instead of making a second.
+  string name = 7;
+}
+
+// One person of the list. The adapter writes each identifier the way the platform does before it
+// hashes it, and sends the platform nothing but the hashes. It leaves out an identifier the platform
+// cannot take, and a person who has no other.
+message AdAudienceMember {
+  string email = 1;
+  // E.164, with the plus sign.
+  string phone = 2;
+}
+
+message AdAudienceMembers {
+  repeated AdAudienceMember items = 1;
+}
+
+message ReplaceAdAudienceRequest {
+  oneof part {
+    AdAudienceTarget target = 1;
+    AdAudienceMembers members = 2;
+  }
+}
+
+message ReplaceAdAudienceResponse {
+  // Empty beside TOO_SMALL when the platform keeps no audience that small: the adapter has deleted the
+  // one that stood, and the caller makes a new one with a longer list.
+  string external_id = 1;
+  AdAudienceState state = 2;
+  // How many people of the list were sent.
+  int64 members_sent = 3;
+  // Set when the list did not take the place of the one before, which may still stand.
+  CheckIssue issue = 4;
+}
+
+message ReadAdAudienceRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+  string external_id = 6;
+}
+
+message ReadAdAudienceResponse {
+  AdAudienceState state = 1;
+  CheckIssue issue = 2;
+}
+
+message DeleteAdAudienceRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+  string external_id = 6;
+}
+
+// An audience that is already gone is deleted.
+message DeleteAdAudienceResponse {
+  // SETUP_REQUIRED means that the platform keeps the audience until someone removes there what is
+  // built on it.
+  CheckIssue issue = 1;
+}
+
+enum AdAudienceState {
+  AD_AUDIENCE_STATE_UNSPECIFIED = 0;
+  // The platform is matching the list to its users.
+  AD_AUDIENCE_STATE_PROCESSING = 1;
+  AD_AUDIENCE_STATE_READY = 2;
+  // The platform matched too few people to show them ads.
+  AD_AUDIENCE_STATE_TOO_SMALL = 3;
+  // The platform took the list and could not process it. The people of the list before may still be in
+  // the audience.
+  AD_AUDIENCE_STATE_FAILED = 4;
+  // The account has no such audience: someone deleted it at the platform.
+  AD_AUDIENCE_STATE_MISSING = 5;
 }

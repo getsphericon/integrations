@@ -23,6 +23,7 @@ func (versionReader) Manifest() *v1.ProviderManifest {
 		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_HOOK_SETUP},
 		AccountSchemaJson: `{}`,
 		Oauth:             &v1.OAuthSetup{},
+		AdAudiences:       &v1.AdAudienceDefinition{},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT, NotificationReferences: true, AccountConsentForms: true,
@@ -126,6 +127,26 @@ func (p versionReader) MigrateSettings(_ context.Context, req *v1.MigrateSetting
 	return &v1.MigrateSettingsResponse{Settings: req.GetSettings()}, nil
 }
 
+func (p versionReader) ReplaceAdAudience(_ context.Context, _ *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
+	p.record("replace audience")
+	for _, err := range members {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &v1.ReplaceAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_TOO_SMALL}, nil
+}
+
+func (p versionReader) ReadAdAudience(context.Context, *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
+	p.record("read audience")
+	return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_READY}, nil
+}
+
+func (p versionReader) DeleteAdAudience(context.Context, *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
+	p.record("delete audience")
+	return &v1.DeleteAdAudienceResponse{}, nil
+}
+
 // forwardedReader is a source whose events arrive already authenticated.
 type forwardedReader struct{ versionReader }
 
@@ -194,6 +215,24 @@ func settingsOperations(ctx context.Context, executor integrations.Executor, ver
 		"subscription": call(func() error {
 			_, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
 				ProviderId: id, SettingsVersion: version, AccountId: "store", TopicId: "orders", Url: "https://example.com/receive",
+			})
+			return err
+		}),
+		"replace audience": call(func() error {
+			_, err := executor.(integrations.AdAudienceExecutor).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{
+				ProviderId: id, SettingsVersion: version, AccountId: "store", Name: "Buyers",
+			}, func(func(*v1.AdAudienceMember, error) bool) {})
+			return err
+		}),
+		"read audience": call(func() error {
+			_, err := executor.(integrations.AdAudienceExecutor).ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{
+				ProviderId: id, SettingsVersion: version, AccountId: "store", ExternalId: "1",
+			})
+			return err
+		}),
+		"delete audience": call(func() error {
+			_, err := executor.(integrations.AdAudienceExecutor).DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{
+				ProviderId: id, SettingsVersion: version, AccountId: "store", ExternalId: "1",
 			})
 			return err
 		}),
