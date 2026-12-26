@@ -232,7 +232,7 @@ func replace(t *testing.T, executor executor, id string, members integrations.Ad
 func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
+		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -243,7 +243,7 @@ func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse
 func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
+		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
 	})
 	if err != nil {
 		t.Fatal(err)

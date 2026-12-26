@@ -10066,12 +10066,15 @@ func (*ReplaceAdAudienceRequest_Members) isReplaceAdAudienceRequest_Part() {}
 type ReplaceAdAudienceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty beside TOO_SMALL when the platform keeps no audience that small: the adapter has deleted the
-	// one that stood, and the caller makes a new one with a longer list.
+	// one that stood, and the caller makes a new one with a longer list. With an issue beside it, a list of
+	// the deleted audience is still at the platform: a replacement by an empty list, with the name and no
+	// external_id, tries to delete it again.
 	ExternalId string          `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
 	State      AdAudienceState `protobuf:"varint,2,opt,name=state,proto3,enum=integration.v1.AdAudienceState" json:"state,omitempty"`
 	// How many people of the list were sent.
 	MembersSent int64 `protobuf:"varint,3,opt,name=members_sent,json=membersSent,proto3" json:"members_sent,omitempty"`
-	// Set when the list did not take the place of the one before, which may still stand.
+	// Set when the list did not take the place of the one before, which may still stand. A later reading that
+	// finds the audience ready does not mean that this list was taken.
 	Issue         CheckIssue `protobuf:"varint,4,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10143,8 +10146,10 @@ type ReadAdAudienceRequest struct {
 	Credentials     map[string]string      `protobuf:"bytes,4,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Oauth           *OAuthConnection       `protobuf:"bytes,5,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	ExternalId      string                 `protobuf:"bytes,6,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The name the audience was made with. A platform that builds an audience of lists has them under it.
+	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReadAdAudienceRequest) Reset() {
@@ -10219,10 +10224,21 @@ func (x *ReadAdAudienceRequest) GetExternalId() string {
 	return ""
 }
 
+func (x *ReadAdAudienceRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+// The adapter may finish a replacement here: once the platform has processed the new list, the one before
+// goes.
 type ReadAdAudienceResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	State         AdAudienceState        `protobuf:"varint,1,opt,name=state,proto3,enum=integration.v1.AdAudienceState" json:"state,omitempty"`
-	Issue         CheckIssue             `protobuf:"varint,2,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	State AdAudienceState        `protobuf:"varint,1,opt,name=state,proto3,enum=integration.v1.AdAudienceState" json:"state,omitempty"`
+	// Set beside the state when the list before could not be taken out: people who left are still at the
+	// platform. SETUP_REQUIRED means that it keeps them until someone removes there what is built on that list.
+	Issue         CheckIssue `protobuf:"varint,2,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10279,8 +10295,10 @@ type DeleteAdAudienceRequest struct {
 	Credentials     map[string]string      `protobuf:"bytes,4,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Oauth           *OAuthConnection       `protobuf:"bytes,5,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	ExternalId      string                 `protobuf:"bytes,6,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The name the audience was made with. A platform that builds an audience of lists has them under it.
+	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeleteAdAudienceRequest) Reset() {
@@ -10351,6 +10369,13 @@ func (x *DeleteAdAudienceRequest) GetOauth() *OAuthConnection {
 func (x *DeleteAdAudienceRequest) GetExternalId() string {
 	if x != nil {
 		return x.ExternalId
+	}
+	return ""
+}
+
+func (x *DeleteAdAudienceRequest) GetName() string {
+	if x != nil {
+		return x.Name
 	}
 	return ""
 }
@@ -11275,7 +11300,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"externalId\x125\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1f.integration.v1.AdAudienceStateR\x05state\x12!\n" +
 	"\fmembers_sent\x18\x03 \x01(\x03R\vmembersSent\x120\n" +
-	"\x05issue\x18\x04 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\xf4\x02\n" +
+	"\x05issue\x18\x04 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\x88\x03\n" +
 	"\x15ReadAdAudienceRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -11285,13 +11310,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vcredentials\x18\x04 \x03(\v26.integration.v1.ReadAdAudienceRequest.CredentialsEntryR\vcredentials\x125\n" +
 	"\x05oauth\x18\x05 \x01(\v2\x1f.integration.v1.OAuthConnectionR\x05oauth\x12\x1f\n" +
 	"\vexternal_id\x18\x06 \x01(\tR\n" +
-	"externalId\x1a>\n" +
+	"externalId\x12\x12\n" +
+	"\x04name\x18\a \x01(\tR\x04name\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x81\x01\n" +
 	"\x16ReadAdAudienceResponse\x125\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1f.integration.v1.AdAudienceStateR\x05state\x120\n" +
-	"\x05issue\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\xf8\x02\n" +
+	"\x05issue\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\x8c\x03\n" +
 	"\x17DeleteAdAudienceRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -11301,7 +11327,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vcredentials\x18\x04 \x03(\v28.integration.v1.DeleteAdAudienceRequest.CredentialsEntryR\vcredentials\x125\n" +
 	"\x05oauth\x18\x05 \x01(\v2\x1f.integration.v1.OAuthConnectionR\x05oauth\x12\x1f\n" +
 	"\vexternal_id\x18\x06 \x01(\tR\n" +
-	"externalId\x1a>\n" +
+	"externalId\x12\x12\n" +
+	"\x04name\x18\a \x01(\tR\x04name\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"L\n" +
