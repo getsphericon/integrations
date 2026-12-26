@@ -74,7 +74,8 @@ certificate from the configured CA. Keep the listener on a trusted operator netw
 different address.
 
 On `SIGTERM` the daemon reports `NOT_SERVING` to the standard gRPC health service, tells its clients
-it is going away, finishes the calls it has and stops, after 35 seconds at the latest. Give the
+it is going away, finishes the calls it has and stops, after 35 seconds at the latest. A replacement of an ad
+audience can take longer than that and is then cut off, for the caller to make again. Give the
 process manager at least that long (`--stop-timeout` in Docker, `terminationGracePeriodSeconds` in
 Kubernetes).
 
@@ -257,6 +258,29 @@ adapter whose streams read changes.
 
 `integrationstest.ManagedSupportDesk` is a test adapter for a caller's tests of subscriptions that
 return a secret, references with facts, a bound account, skipped records and refunded orders.
+
+## Ad audiences
+
+An advertising platform declares `ad_audiences` and implements `AdAudienceExecutor`. There is one way to
+change an audience: `ReplaceAdAudience` makes it hold the people of the list and nobody else, so the caller
+keeps no record of who was sent, and a person who left the list leaves the audience.
+
+- The caller streams the list. Read it to the end before the first change at the platform: a list that breaks
+  off must change nothing. The registry refuses a success that did not read the whole list.
+- The members carry plain addresses and numbers, because each platform writes them its own way before it hashes
+  them. Send the platform the hashes only, and leave out an identifier it cannot take.
+- When the platform refuses a list as too short, delete the audience that stood and answer `TOO_SMALL` with
+  no `external_id`. The people who left the list must not stay in it.
+- An empty `external_id` makes an audience, unless one of that name exists: the answer to its making was lost.
+  A caller gives each audience of an account a name of its own.
+- `MISSING` means that someone deleted the audience at the platform. The adapter does not make another in its
+  place.
+
+A platform that signs no OAuth callback declares `unsigned_callback`. Its `Exchange` finds out whose tokens
+the code brought and refuses those of any account but the one named. Declare it only for a service where a new
+grant leaves the earlier ones working.
+
+`integrationstest.AdPlatform` is a test adapter with both, for a caller's tests.
 
 ## RPC compatibility
 

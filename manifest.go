@@ -13,7 +13,7 @@ import (
 // validateManifest checks what a manifest says by itself, whoever it is read from.
 func validateManifest(manifest *v1.ProviderManifest) error {
 	if manifest.GetProviderId() == "" || manifest.GetDisplayName() == "" ||
-		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil) {
+		(len(manifest.GetCapabilities()) == 0 && manifest.GetDataSource() == nil && manifest.GetAdAudiences() == nil) {
 		return errors.New("invalid provider manifest")
 	}
 	if err := cmp.Or(validateRequestHeaders(manifest.GetRequestHeaders()), validateCategories(manifest.GetCategories()),

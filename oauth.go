@@ -112,8 +112,8 @@ func validateOAuthSetup(manifest *v1.ProviderManifest) error {
 	default:
 		return errors.New("invalid OAuth grant")
 	}
-	if setup.GetSupportsPkce() || setup.GetSupportsIncrementalScopes() {
-		return errors.New("a grant by client credentials has no PKCE and no incremental scopes")
+	if setup.GetSupportsPkce() || setup.GetSupportsIncrementalScopes() || setup.GetUnsignedCallback() {
+		return errors.New("a grant by client credentials has no PKCE, no incremental scopes and no callback")
 	}
 	var schema struct {
 		Identity   []string `json:"x-identity"`

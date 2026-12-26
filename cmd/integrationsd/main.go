@@ -28,9 +28,13 @@ import (
 	"google.golang.org/grpc/keepalive"
 )
 
-// drainTimeout is what a call gets to finish on a connection the server is closing. It is longer
-// than any operation of an executor, the longest of which is an import read at 30 seconds.
+// drainTimeout is what the calls at hand get to finish when the daemon stops. It is longer than any
+// operation of an executor but the replacement of an ad audience, which changes nothing at the platform
+// when it breaks off before the list has been read, and which the caller makes again.
 const drainTimeout = 35 * time.Second
+
+// connectionGrace is what a call gets to finish on a connection that has reached its age.
+const connectionGrace = integrations.MaxCallDuration + time.Minute
 
 // clientPingInterval is how often a client may ping its connection to find a copy of the daemon that
 // vanished without closing it: gRPC clients ping every 10 seconds at most, and may come early.
@@ -89,7 +93,7 @@ func serve(address, certFile, keyFile, caFile, providerOptions string, maxConnec
 		return errors.New("client CA bundle contains no valid certificates")
 	}
 	server := grpc.NewServer(
-		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: drainTimeout}),
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: connectionGrace}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: clientPingInterval, PermitWithoutStream: true}),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))),
 		grpc.Creds(credentials.NewTLS(&tls.Config{

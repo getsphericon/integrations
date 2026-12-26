@@ -65,6 +65,7 @@ import (
 	"github.com/getsphericon/integrations/providers/wix"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/workflows"
+	"github.com/getsphericon/integrations/providers/yandexaudience"
 	"github.com/getsphericon/integrations/providers/zendesk"
 )
 
@@ -159,6 +160,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		webflow.New(options.HTTPClient),
 		wix.New(options.HTTPClient),
 		woocommerce.New(options.AccountHTTPClient),
+		yandexaudience.New(options.HTTPClient),
 		zendesk.New(options.HTTPClient),
 	}
 	providers = append(providers, workflows.Providers()...)

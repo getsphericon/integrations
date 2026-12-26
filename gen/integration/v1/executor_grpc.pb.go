@@ -26,6 +26,9 @@ const (
 	ExecutorV5Service_MigrateSettings_FullMethodName      = "/integration.v1.ExecutorV5Service/MigrateSettings"
 	ExecutorV5Service_OAuth_FullMethodName                = "/integration.v1.ExecutorV5Service/OAuth"
 	ExecutorV5Service_ReadImportPage_FullMethodName       = "/integration.v1.ExecutorV5Service/ReadImportPage"
+	ExecutorV5Service_ReplaceAdAudience_FullMethodName    = "/integration.v1.ExecutorV5Service/ReplaceAdAudience"
+	ExecutorV5Service_ReadAdAudience_FullMethodName       = "/integration.v1.ExecutorV5Service/ReadAdAudience"
+	ExecutorV5Service_DeleteAdAudience_FullMethodName     = "/integration.v1.ExecutorV5Service/DeleteAdAudience"
 	ExecutorV5Service_TopicSubscription_FullMethodName    = "/integration.v1.ExecutorV5Service/TopicSubscription"
 	ExecutorV5Service_SendEmail_FullMethodName            = "/integration.v1.ExecutorV5Service/SendEmail"
 	ExecutorV5Service_InspectHook_FullMethodName          = "/integration.v1.ExecutorV5Service/InspectHook"
@@ -53,6 +56,12 @@ type ExecutorV5ServiceClient interface {
 	MigrateSettings(ctx context.Context, in *MigrateSettingsRequest, opts ...grpc.CallOption) (*MigrateSettingsResponse, error)
 	OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error)
 	ReadImportPage(ctx context.Context, in *ReadImportPageRequest, opts ...grpc.CallOption) (*ReadImportPageResponse, error)
+	// Makes one audience of an advertising platform hold the people of the list and nobody else. The
+	// first message names the audience and every later one carries a part of the list. The list ends
+	// when the caller closes the stream; a stream that breaks off changes nothing.
+	ReplaceAdAudience(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse], error)
+	ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error)
+	DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error)
 	TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error)
@@ -139,6 +148,39 @@ func (c *executorV5ServiceClient) ReadImportPage(ctx context.Context, in *ReadIm
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadImportPageResponse)
 	err := c.cc.Invoke(ctx, ExecutorV5Service_ReadImportPage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorV5ServiceClient) ReplaceAdAudience(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ExecutorV5Service_ServiceDesc.Streams[0], ExecutorV5Service_ReplaceAdAudience_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutorV5Service_ReplaceAdAudienceClient = grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]
+
+func (c *executorV5ServiceClient) ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadAdAudienceResponse)
+	err := c.cc.Invoke(ctx, ExecutorV5Service_ReadAdAudience_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorV5ServiceClient) DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteAdAudienceResponse)
+	err := c.cc.Invoke(ctx, ExecutorV5Service_DeleteAdAudience_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -278,6 +320,12 @@ type ExecutorV5ServiceServer interface {
 	MigrateSettings(context.Context, *MigrateSettingsRequest) (*MigrateSettingsResponse, error)
 	OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error)
 	ReadImportPage(context.Context, *ReadImportPageRequest) (*ReadImportPageResponse, error)
+	// Makes one audience of an advertising platform hold the people of the list and nobody else. The
+	// first message names the audience and every later one carries a part of the list. The list ends
+	// when the caller closes the stream; a stream that breaks off changes nothing.
+	ReplaceAdAudience(grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]) error
+	ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error)
+	DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error)
 	TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error)
@@ -320,6 +368,15 @@ func (UnimplementedExecutorV5ServiceServer) OAuth(context.Context, *OAuthRequest
 }
 func (UnimplementedExecutorV5ServiceServer) ReadImportPage(context.Context, *ReadImportPageRequest) (*ReadImportPageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadImportPage not implemented")
+}
+func (UnimplementedExecutorV5ServiceServer) ReplaceAdAudience(grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]) error {
+	return status.Error(codes.Unimplemented, "method ReplaceAdAudience not implemented")
+}
+func (UnimplementedExecutorV5ServiceServer) ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadAdAudience not implemented")
+}
+func (UnimplementedExecutorV5ServiceServer) DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteAdAudience not implemented")
 }
 func (UnimplementedExecutorV5ServiceServer) TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TopicSubscription not implemented")
@@ -500,6 +557,49 @@ func _ExecutorV5Service_ReadImportPage_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutorV5ServiceServer).ReadImportPage(ctx, req.(*ReadImportPageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorV5Service_ReplaceAdAudience_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(ExecutorV5ServiceServer).ReplaceAdAudience(&grpc.GenericServerStream[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutorV5Service_ReplaceAdAudienceServer = grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]
+
+func _ExecutorV5Service_ReadAdAudience_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadAdAudienceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV5ServiceServer).ReadAdAudience(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV5Service_ReadAdAudience_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV5ServiceServer).ReadAdAudience(ctx, req.(*ReadAdAudienceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorV5Service_DeleteAdAudience_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteAdAudienceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV5ServiceServer).DeleteAdAudience(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV5Service_DeleteAdAudience_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV5ServiceServer).DeleteAdAudience(ctx, req.(*DeleteAdAudienceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -756,6 +856,14 @@ var ExecutorV5Service_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutorV5Service_ReadImportPage_Handler,
 		},
 		{
+			MethodName: "ReadAdAudience",
+			Handler:    _ExecutorV5Service_ReadAdAudience_Handler,
+		},
+		{
+			MethodName: "DeleteAdAudience",
+			Handler:    _ExecutorV5Service_DeleteAdAudience_Handler,
+		},
+		{
 			MethodName: "TopicSubscription",
 			Handler:    _ExecutorV5Service_TopicSubscription_Handler,
 		},
@@ -804,6 +912,12 @@ var ExecutorV5Service_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutorV5Service_VerifyCallback_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ReplaceAdAudience",
+			Handler:       _ExecutorV5Service_ReplaceAdAudience_Handler,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "integration/v1/executor.proto",
 }
