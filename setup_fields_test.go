@@ -22,6 +22,7 @@ import (
 	"github.com/getsphericon/integrations/providers/insales"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/getsphericon/integrations/providers/meta"
+	"github.com/getsphericon/integrations/providers/metaads"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/getsphericon/integrations/providers/onesignal"
 	"github.com/getsphericon/integrations/providers/pipedrive"
@@ -95,6 +96,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"salesforce":   salesforce.New(nil).Manifest(),
 		"pipedrive":    pipedrive.New(nil).Manifest(),
 		"typeform":     typeform.New(nil).Manifest(),
+		"meta ads":     metaads.New(nil).Manifest(),
 		"meta leads":   metaleads.New(nil).Manifest(),
 		"hubspot":      hubspot.New(nil).Manifest(),
 		"infobip":      infobip.New(nil).Manifest(),

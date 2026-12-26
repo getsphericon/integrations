@@ -31,6 +31,7 @@ import (
 	"github.com/getsphericon/integrations/providers/kajabi"
 	"github.com/getsphericon/integrations/providers/magento"
 	"github.com/getsphericon/integrations/providers/meta"
+	"github.com/getsphericon/integrations/providers/metaads"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/getsphericon/integrations/providers/onesignal"
 	"github.com/getsphericon/integrations/providers/paddle"
@@ -118,6 +119,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		kajabi.New(options.HTTPClient),
 		magento.New(options.AccountHTTPClient),
 		meta.New(options.HTTPClient, deployment.metaEndpoint),
+		metaads.New(options.HTTPClient),
 		metaleads.New(options.HTTPClient),
 		onesignal.New(options.HTTPClient),
 		paddle.New(options.HTTPClient),
