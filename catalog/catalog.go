@@ -59,6 +59,7 @@ import (
 	"github.com/getsphericon/integrations/providers/tilda"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
+	"github.com/getsphericon/integrations/providers/vkads"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/webflow"
 	"github.com/getsphericon/integrations/providers/wix"
@@ -153,6 +154,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		tilda.New(),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		typeform.New(options.HTTPClient),
+		vkads.New(options.HTTPClient),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
 		webflow.New(options.HTTPClient),
 		wix.New(options.HTTPClient),

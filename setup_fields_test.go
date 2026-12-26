@@ -40,6 +40,7 @@ import (
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
+	"github.com/getsphericon/integrations/providers/vkads"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -128,6 +129,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"retailcrm":     retailcrm.New(nil).Manifest(),
 		"smsc":          smsc.New(nil).Manifest(),
 		"smsru":         smsru.New(nil).Manifest(),
+		"vk ads":        vkads.New(nil).Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if manifest.GetDocumentationUrl() == "" {
