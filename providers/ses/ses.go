@@ -81,6 +81,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		PeriodicSendQuota:    true,
 		ReadsMailFrom:        true,
 		MailFromPermission:   "ses:GetEmailIdentity",
+		SendQuotaPermission:  "ses:GetAccount",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/ses",
 		Description:          "Send email through Amazon SES or a compatible API and receive verified delivery feedback.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,

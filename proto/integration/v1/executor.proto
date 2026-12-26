@@ -106,6 +106,9 @@ message ProviderManifest {
   repeated string request_headers = 28;
   // The Provider is an advertising platform that keeps audiences of an account.
   AdAudienceDefinition ad_audiences = 29;
+  // The permission the Provider's account needs to read its send quota (periodic_send_quota), named as
+  // the Provider's own console does; the caller shows it when the read has no answer. Empty names none.
+  string send_quota_permission = 30;
 }
 
 message AdAudienceDefinition {

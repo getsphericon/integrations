@@ -52,6 +52,12 @@ func TestManifestReadsMailFrom(t *testing.T) {
 	}
 }
 
+func TestManifestNamesTheSendQuotaPermission(t *testing.T) {
+	if permission := ses.New(nil).Manifest().GetSendQuotaPermission(); permission != "ses:GetAccount" {
+		t.Fatalf("the permission to read the send quota is %q", permission)
+	}
+}
+
 func TestManifestNamesTheMailFromPermissionAndEchoesOrigin(t *testing.T) {
 	manifest := ses.New(nil).Manifest()
 	if manifest.GetMailFromPermission() != "ses:GetEmailIdentity" {
