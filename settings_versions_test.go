@@ -226,13 +226,13 @@ func settingsOperations(ctx context.Context, executor integrations.Executor, ver
 		}),
 		"read audience": call(func() error {
 			_, err := executor.(integrations.AdAudienceExecutor).ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{
-				ProviderId: id, SettingsVersion: version, AccountId: "store", ExternalId: "1",
+				Name: "Buyers fixture", ProviderId: id, SettingsVersion: version, AccountId: "store", ExternalId: "1",
 			})
 			return err
 		}),
 		"delete audience": call(func() error {
 			_, err := executor.(integrations.AdAudienceExecutor).DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{
-				ProviderId: id, SettingsVersion: version, AccountId: "store", ExternalId: "1",
+				Name: "Buyers fixture", ProviderId: id, SettingsVersion: version, AccountId: "store", ExternalId: "1",
 			})
 			return err
 		}),

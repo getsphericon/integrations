@@ -12,6 +12,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/peoplefile"
 )
 
 //go:embed yandexaudience.png
@@ -121,7 +122,7 @@ func (a *Adapter) send(req *http.Request, output any) (refusal, error) {
 }
 
 // manage asks the Audience API at path, which is below managementURL.
-func (a *Adapter) manage(ctx context.Context, token, method, path string, query url.Values, body *upload, output any) (refusal, error) {
+func (a *Adapter) manage(ctx context.Context, token, method, path string, query url.Values, body *peoplefile.Form, output any) (refusal, error) {
 	target := managementURL + path
 	if len(query) != 0 {
 		target += "?" + query.Encode()
@@ -131,8 +132,8 @@ func (a *Adapter) manage(ctx context.Context, token, method, path string, query 
 		return unreachable, errResponse
 	}
 	if body != nil {
-		req.Body, req.ContentLength = io.NopCloser(body.content), body.length
-		req.Header.Set("Content-Type", body.contentType)
+		req.Body, req.ContentLength = io.NopCloser(body.Content), body.Length
+		req.Header.Set("Content-Type", body.ContentType)
 	}
 	req.Header.Set("Authorization", "OAuth "+token)
 	return a.send(req, output)

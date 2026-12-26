@@ -68,7 +68,7 @@ func TestAnAudienceHoldsTheListAndNobodyElse(t *testing.T) {
 			t.Errorf("%s: the audience stands after its deletion, %v", mode, err)
 		}
 		read, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-			ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, ExternalId: id, Oauth: adTarget("", "").GetOauth(),
+			Name: "Buyers fixture", ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, ExternalId: id, Oauth: adTarget("", "").GetOauth(),
 		})
 		if err != nil || read.GetState() != v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING {
 			t.Errorf("%s: a deleted audience reads %v, %v", mode, read, err)
@@ -78,7 +78,7 @@ func TestAnAudienceHoldsTheListAndNobodyElse(t *testing.T) {
 
 func adRequest(id string) *v1.DeleteAdAudienceRequest {
 	return &v1.DeleteAdAudienceRequest{
-		ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, ExternalId: id, Oauth: adTarget("", "").GetOauth(),
+		Name: "Buyers fixture", ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, ExternalId: id, Oauth: adTarget("", "").GetOauth(),
 	}
 }
 

@@ -43,7 +43,7 @@ func (r *Registry) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceT
 	ctx, cancel := context.WithTimeout(ctx, MaxCallDuration)
 	defer cancel()
 	entry, executor := r.adAudiences(target)
-	if executor == nil || !validAdAudienceTarget(target) {
+	if executor == nil || !validAdAudienceCall(target) {
 		return unsupportedAdAudience(), nil
 	}
 	list := &trackedList{members: sendable(members)}
@@ -163,7 +163,7 @@ func (r *remote) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTar
 	// Canceling the stream is what tells the server that a list broke off.
 	ctx, cancel := context.WithTimeout(ctx, MaxCallDuration)
 	defer cancel()
-	if !validAdAudienceTarget(target) {
+	if !validAdAudienceCall(target) {
 		return unsupportedAdAudience(), nil
 	}
 	stream, err := r.client.ReplaceAdAudience(ctx)
@@ -330,24 +330,22 @@ func validateAdAudiences(provider Provider, manifest *v1.ProviderManifest) error
 	return nil
 }
 
-func validAdAudienceTarget(target *v1.AdAudienceTarget) bool {
-	return validAdAudienceAccount(target) && target.GetName() != "" && utf8.RuneCountInString(target.GetName()) <= maxAdAudienceName
-}
-
 type adAudienceRequest interface {
 	proto.Message
 	GetProviderId() string
 	GetSettingsVersion() uint32
 	GetAccountId() string
 	GetExternalId() string
+	GetName() string
 }
 
 func validAdAudienceRequest(req adAudienceRequest) bool {
-	return validAdAudienceAccount(req) && req.GetExternalId() != ""
+	return validAdAudienceCall(req) && req.GetExternalId() != ""
 }
 
-func validAdAudienceAccount(req adAudienceRequest) bool {
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" || proto.Size(req) > 32<<10 {
+func validAdAudienceCall(req adAudienceRequest) bool {
+	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" || proto.Size(req) > 32<<10 ||
+		req.GetName() == "" || utf8.RuneCountInString(req.GetName()) > maxAdAudienceName {
 		return false
 	}
 	_, err := proto.Marshal(req)

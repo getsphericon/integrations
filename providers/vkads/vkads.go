@@ -1,4 +1,5 @@
-// Package vkads imports the leads of the lead forms of a VK Ads account.
+// Package vkads imports the leads of the lead forms of a VK Ads account and keeps its audiences in step with
+// lists of people.
 package vkads
 
 import (
@@ -61,7 +62,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 				ReadsChanges: true, ReconcileInterval: durationpb.New(5 * time.Minute),
 			}},
 		},
-		Description:      "Receive the leads of your VK Ads lead forms within minutes, with the answers people gave in the form.",
+		AdAudiences:      &v1.AdAudienceDefinition{MinimumMembers: minimumMembers},
+		Description:      "Receive the leads of your VK Ads lead forms within minutes, and show ads to the people of a segment or keep ads away from them.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/vk-ads",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Ask for access to the API", Body: "In your VK Ads account, open Settings, API access, and send a request. VK reviews it."},
@@ -69,16 +71,18 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Keep a token free", Body: "VK Ads gives one account at most five access tokens at a time, for all the programs that use these keys. This connection keeps one, and each failed attempt to connect can use another. At the limit nothing more can connect until a token ends, which an unused one does after a month. VK can also delete them all at once through its API, which stops every program that uses the keys."},
 			{Title: "Ask for the email address", Body: "A lead form asks for a name and a phone number by default. Add the email question to the form to reach people by email too."},
 			{Title: "No marketing consent", Body: "A lead form holds an agreement to process personal data, not one to receive marketing, so people from leads receive no marketing email until you record their consent."},
+			{Title: "Audiences for ads", Body: "A list of at least 100 people becomes an audience of your account. Choose it in the settings of an ad group, to show the ads to these people or to leave them out."},
+			{Title: "What VK gets", Body: "Only hashes of email addresses and phone numbers are sent. VK takes email hashes as MD5 only, and says that it recognizes fewer people by them than by plain addresses."},
+			{Title: "Tell people about it", Body: "The rules of VK Ads ask you to have the consent of people to pass on their data for advertising."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"x-identity":["clientId"],"required":["clientId","clientSecret"],"properties":{"clientId":{"type":"string","title":"Client ID","description":"In VK Ads, open Settings, API access, and copy the client ID.","pattern":"^[A-Za-z0-9_-]{1,128}$"},"clientSecret":{"type":"string","title":"Client secret","description":"Shown next to the client ID for a short time after access is given.","minLength":1,"maxLength":256,"writeOnly":true}}}`,
 	}
 }
 
-// issueOf is what the status of an answer says of the account or of the service. VK Ads documents its
-// statuses and not the body of a refusal, so none is read.
+// issueOf is what the status of an answer says of the account or of the service.
 func issueOf(status int) v1.CheckIssue {
 	switch status {
-	case http.StatusOK:
+	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
 	case http.StatusUnauthorized:
 		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
@@ -91,7 +95,8 @@ func issueOf(status int) v1.CheckIssue {
 	}
 }
 
-// send sends one request and decodes a successful answer into output. A status of zero is no answer.
+// send sends one request and decodes a successful answer into output, unless it is nil. A status of zero is
+// no answer.
 func (a *Adapter) send(req *http.Request, output any) (status int, err error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := a.client.Do(req)
@@ -99,10 +104,18 @@ func (a *Adapter) send(req *http.Request, output any) (status int, err error) {
 		return 0, req.Context().Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusCreated:
+	case http.StatusBadRequest:
+		// The text of a refusal can repeat the request, so only the codes of an upload are read.
+		if upload, ok := output.(*uploaded); ok {
+			_ = json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(upload)
+		}
+		return resp.StatusCode, nil
+	default:
 		return resp.StatusCode, nil
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
+	if output != nil && json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
 		return resp.StatusCode, errResponse
 	}
 	return resp.StatusCode, nil

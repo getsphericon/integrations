@@ -3,9 +3,11 @@ package yandexaudience
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"io"
-	"mime/multipart"
+	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,17 +16,26 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/peoplefile"
 )
 
 const (
+	// header names the columns of a universal segment. The suffix says that the values are hashes.
+	header = "email_SHA256,phone_SHA256"
 	// minimumMembers is the shortest list Yandex makes a segment of, and the fewest people it shows
 	// ads to.
 	minimumMembers = 100
+	maxFileLength  = 1 << 30
 	segmentsPage   = 1000
 	discardTimeout = 15 * time.Second
 )
 
 var segmentID = regexp.MustCompile("^[1-9][0-9]{0,18}$")
+
+func sha256Of(value []byte) string {
+	sum := sha256.Sum256(value)
+	return hex.EncodeToString(sum[:])
+}
 
 type segment struct {
 	ID     int64  `json:"id"`
@@ -55,17 +66,14 @@ type segmentAnswer struct {
 	Segment segment `json:"segment"`
 }
 
-type upload struct {
-	content     io.Reader
-	length      int64
-	contentType string
-}
-
 // ReplaceAdAudience uploads the whole list. A list too short for Yandex makes no segment, and one
 // that Yandex does not take in place of a longer one deletes the segment, so that the people who left
 // the list do not stay in it.
 func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
-	list, err := listOf(members)
+	list, err := peoplefile.Read(members, header, sha256Of, peoplefile.Limits{People: math.MaxInt64, Bytes: maxFileLength})
+	if errors.Is(err, peoplefile.ErrTooLong) {
+		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -86,21 +94,21 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	if !segmentID.MatchString(id) {
 		return &v1.ReplaceAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING}, nil
 	}
-	if list.people == 0 {
+	if list.People() == 0 {
 		return a.drop(ctx, token, id)
 	}
 	return a.replace(ctx, token, id, list)
 }
 
-func (a *Adapter) replace(ctx context.Context, token, id string, list *list) (*v1.ReplaceAdAudienceResponse, error) {
-	file, err := list.upload()
+func (a *Adapter) replace(ctx context.Context, token, id string, list *peoplefile.File) (*v1.ReplaceAdAudienceResponse, error) {
+	file, err := list.Form()
 	if err != nil {
 		return nil, err
 	}
 	var answer segmentAnswer
 	query := url.Values{"modification_type": {"replace"}, "check_size": {"false"}}
 	refused, err := a.manage(ctx, token, http.MethodPost, "segment/"+id+"/modify_data", query, file, &answer)
-	response := &v1.ReplaceAdAudienceResponse{ExternalId: id, MembersSent: list.people}
+	response := &v1.ReplaceAdAudienceResponse{ExternalId: id, MembersSent: list.People()}
 	switch {
 	case err != nil:
 		return nil, err
@@ -109,7 +117,7 @@ func (a *Adapter) replace(ctx context.Context, token, id string, list *list) (*v
 	case refused.status == 0:
 		response.State = answer.Segment.state()
 		return response, nil
-	case refused.status == http.StatusNotFound && list.people < minimumMembers:
+	case refused.status == http.StatusNotFound && list.People() < minimumMembers:
 		// An earlier try may have deleted it for its size, with the answer lost.
 		return tooSmall(), nil
 	case refused.status == http.StatusNotFound:
@@ -119,7 +127,7 @@ func (a *Adapter) replace(ctx context.Context, token, id string, list *list) (*v
 		reading, err := a.read(ctx, token, id)
 		response.State, response.Issue = reading.GetState(), reading.GetIssue()
 		return response, err
-	case refused.status == http.StatusBadRequest && list.people < minimumMembers:
+	case refused.status == http.StatusBadRequest && list.People() < minimumMembers:
 		return a.drop(ctx, token, id)
 	default:
 		return &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: refused.issue()}, nil
@@ -127,11 +135,11 @@ func (a *Adapter) replace(ctx context.Context, token, id string, list *list) (*v
 }
 
 // create uploads a file and names the segment Yandex made of it, which becomes one only then.
-func (a *Adapter) create(ctx context.Context, token, name string, list *list) (*v1.ReplaceAdAudienceResponse, error) {
-	if list.people < minimumMembers {
+func (a *Adapter) create(ctx context.Context, token, name string, list *peoplefile.File) (*v1.ReplaceAdAudienceResponse, error) {
+	if list.People() < minimumMembers {
 		return tooSmall(), nil
 	}
-	file, err := list.upload()
+	file, err := list.Form()
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +160,7 @@ func (a *Adapter) create(ctx context.Context, token, name string, list *list) (*
 	}
 	var answer segmentAnswer
 	refused, err = a.manage(ctx, token, http.MethodPost, "segment/"+id+"/confirm", nil,
-		&upload{content: bytes.NewReader(body), length: int64(len(body)), contentType: "application/json"}, &answer)
+		&peoplefile.Form{Content: bytes.NewReader(body), Length: int64(len(body)), ContentType: "application/json"}, &answer)
 	if err == nil && refused.status == 0 && answer.Segment.ID != uploaded.Segment.ID {
 		err = errResponse
 	}
@@ -160,7 +168,7 @@ func (a *Adapter) create(ctx context.Context, token, name string, list *list) (*
 		a.discard(ctx, token, id)
 		return &v1.ReplaceAdAudienceResponse{Issue: refused.issue()}, err
 	}
-	return &v1.ReplaceAdAudienceResponse{ExternalId: id, State: answer.Segment.state(), MembersSent: list.people}, nil
+	return &v1.ReplaceAdAudienceResponse{ExternalId: id, State: answer.Segment.state(), MembersSent: list.People()}, nil
 }
 
 // discard deletes an upload that did not become a segment, also after the deadline of its request.
@@ -246,20 +254,4 @@ func (a *Adapter) remove(ctx context.Context, token, id string) (v1.CheckIssue, 
 		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
 	}
 	return refused.issue(), err
-}
-
-// fileOf is the form of one file, sent with its length and without a copy of the rows.
-func fileOf(rows []io.Reader, length int64) (*upload, error) {
-	var form bytes.Buffer
-	writer := multipart.NewWriter(&form)
-	if _, err := writer.CreateFormFile("file", "people.csv"); err != nil {
-		return nil, errResponse
-	}
-	opening := form.Len()
-	if err := writer.Close(); err != nil {
-		return nil, errResponse
-	}
-	content := append([]io.Reader{bytes.NewReader(form.Bytes()[:opening])}, rows...)
-	content = append(content, bytes.NewReader(form.Bytes()[opening:]))
-	return &upload{content: io.MultiReader(content...), length: length + int64(form.Len()), contentType: writer.FormDataContentType()}, nil
 }

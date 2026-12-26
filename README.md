@@ -273,6 +273,9 @@ keeps no record of who was sent, and a person who left the list leaves the audie
   no `external_id`. The people who left the list must not stay in it.
 - An empty `external_id` makes an audience, unless one of that name exists: the answer to its making was lost.
   A caller gives each audience of an account a name of its own.
+- Every request names the audience by its `name` too: a platform that builds an audience of lists has them
+  under it. While the state is `PROCESSING` a caller reads the audience again, since a reading may finish a
+  replacement.
 - `MISSING` means that someone deleted the audience at the platform. The adapter does not make another in its
   place.
 

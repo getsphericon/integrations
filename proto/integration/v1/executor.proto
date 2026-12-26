@@ -1412,12 +1412,15 @@ message ReplaceAdAudienceRequest {
 
 message ReplaceAdAudienceResponse {
   // Empty beside TOO_SMALL when the platform keeps no audience that small: the adapter has deleted the
-  // one that stood, and the caller makes a new one with a longer list.
+  // one that stood, and the caller makes a new one with a longer list. With an issue beside it, a list of
+  // the deleted audience is still at the platform: a replacement by an empty list, with the name and no
+  // external_id, tries to delete it again.
   string external_id = 1;
   AdAudienceState state = 2;
   // How many people of the list were sent.
   int64 members_sent = 3;
-  // Set when the list did not take the place of the one before, which may still stand.
+  // Set when the list did not take the place of the one before, which may still stand. A later reading that
+  // finds the audience ready does not mean that this list was taken.
   CheckIssue issue = 4;
 }
 
@@ -1428,10 +1431,16 @@ message ReadAdAudienceRequest {
   map<string, string> credentials = 4;
   OAuthConnection oauth = 5;
   string external_id = 6;
+  // The name the audience was made with. A platform that builds an audience of lists has them under it.
+  string name = 7;
 }
 
+// The adapter may finish a replacement here: once the platform has processed the new list, the one before
+// goes.
 message ReadAdAudienceResponse {
   AdAudienceState state = 1;
+  // Set beside the state when the list before could not be taken out: people who left are still at the
+  // platform. SETUP_REQUIRED means that it keeps them until someone removes there what is built on that list.
   CheckIssue issue = 2;
 }
 
@@ -1442,6 +1451,8 @@ message DeleteAdAudienceRequest {
   map<string, string> credentials = 4;
   OAuthConnection oauth = 5;
   string external_id = 6;
+  // The name the audience was made with. A platform that builds an audience of lists has them under it.
+  string name = 7;
 }
 
 // An audience that is already gone is deleted.
