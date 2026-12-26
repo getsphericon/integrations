@@ -10074,8 +10074,15 @@ type ReplaceAdAudienceResponse struct {
 	// How many people of the list were sent.
 	MembersSent int64 `protobuf:"varint,3,opt,name=members_sent,json=membersSent,proto3" json:"members_sent,omitempty"`
 	// Set when the list did not take the place of the one before, which may still stand. A later reading that
-	// finds the audience ready does not mean that this list was taken.
-	Issue         CheckIssue `protobuf:"varint,4,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	// finds the audience ready does not mean that this list was taken. With no state beside it, external_id may
+	// name an audience that was made and not filled, which the caller stores.
+	Issue CheckIssue `protobuf:"varint,4,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	// What a platform that replaces a list in steps has begun, for the next reading. It is opaque to the
+	// caller, which stores the progress of every answer that has a state, an empty one too, and passes it to
+	// the next reading. An error, and an issue with no state beside it, leave the stored one. A caller does
+	// not replace a list while a progress is stored, except after a bound of its own. Empty when nothing is
+	// under way. It holds no secret and no personal data. At most 64 KiB.
+	Progress      string `protobuf:"bytes,5,opt,name=progress,proto3" json:"progress,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10138,6 +10145,13 @@ func (x *ReplaceAdAudienceResponse) GetIssue() CheckIssue {
 	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
 }
 
+func (x *ReplaceAdAudienceResponse) GetProgress() string {
+	if x != nil {
+		return x.Progress
+	}
+	return ""
+}
+
 type ReadAdAudienceRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
@@ -10147,7 +10161,9 @@ type ReadAdAudienceRequest struct {
 	Oauth           *OAuthConnection       `protobuf:"bytes,5,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	ExternalId      string                 `protobuf:"bytes,6,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
 	// The name the audience was made with. A platform that builds an audience of lists has them under it.
-	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	// The progress of the last answer about this audience, of a replacement or of a reading.
+	Progress      string `protobuf:"bytes,8,opt,name=progress,proto3" json:"progress,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10231,14 +10247,25 @@ func (x *ReadAdAudienceRequest) GetName() string {
 	return ""
 }
 
+func (x *ReadAdAudienceRequest) GetProgress() string {
+	if x != nil {
+		return x.Progress
+	}
+	return ""
+}
+
 // The adapter may finish a replacement here: once the platform has processed the new list, the one before
 // goes.
 type ReadAdAudienceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	State AdAudienceState        `protobuf:"varint,1,opt,name=state,proto3,enum=integration.v1.AdAudienceState" json:"state,omitempty"`
-	// Set beside the state when the list before could not be taken out: people who left are still at the
-	// platform. SETUP_REQUIRED means that it keeps them until someone removes there what is built on that list.
-	Issue         CheckIssue `protobuf:"varint,2,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	// Set beside the state when something is left to do: the list before could not be taken out, so that people
+	// who left are still at the platform, or a replacement failed. SETUP_REQUIRED means that it stays so until
+	// someone changes something there, such as what is built on a list.
+	Issue CheckIssue `protobuf:"varint,2,opt,name=issue,proto3,enum=integration.v1.CheckIssue" json:"issue,omitempty"`
+	// What is still under way, for the next reading. The caller stores it and passes it on as that of
+	// ReplaceAdAudienceResponse: from every answer that has a state, an empty one too.
+	Progress      string `protobuf:"bytes,3,opt,name=progress,proto3" json:"progress,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10285,6 +10312,13 @@ func (x *ReadAdAudienceResponse) GetIssue() CheckIssue {
 		return x.Issue
 	}
 	return CheckIssue_CHECK_ISSUE_UNSPECIFIED
+}
+
+func (x *ReadAdAudienceResponse) GetProgress() string {
+	if x != nil {
+		return x.Progress
+	}
+	return ""
 }
 
 type DeleteAdAudienceRequest struct {
@@ -11294,13 +11328,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x18ReplaceAdAudienceRequest\x12:\n" +
 	"\x06target\x18\x01 \x01(\v2 .integration.v1.AdAudienceTargetH\x00R\x06target\x12=\n" +
 	"\amembers\x18\x02 \x01(\v2!.integration.v1.AdAudienceMembersH\x00R\amembersB\x06\n" +
-	"\x04part\"\xc8\x01\n" +
+	"\x04part\"\xe4\x01\n" +
 	"\x19ReplaceAdAudienceResponse\x12\x1f\n" +
 	"\vexternal_id\x18\x01 \x01(\tR\n" +
 	"externalId\x125\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1f.integration.v1.AdAudienceStateR\x05state\x12!\n" +
 	"\fmembers_sent\x18\x03 \x01(\x03R\vmembersSent\x120\n" +
-	"\x05issue\x18\x04 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\x88\x03\n" +
+	"\x05issue\x18\x04 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x12\x1a\n" +
+	"\bprogress\x18\x05 \x01(\tR\bprogress\"\xa4\x03\n" +
 	"\x15ReadAdAudienceRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -11311,13 +11346,15 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05oauth\x18\x05 \x01(\v2\x1f.integration.v1.OAuthConnectionR\x05oauth\x12\x1f\n" +
 	"\vexternal_id\x18\x06 \x01(\tR\n" +
 	"externalId\x12\x12\n" +
-	"\x04name\x18\a \x01(\tR\x04name\x1a>\n" +
+	"\x04name\x18\a \x01(\tR\x04name\x12\x1a\n" +
+	"\bprogress\x18\b \x01(\tR\bprogress\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x81\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9d\x01\n" +
 	"\x16ReadAdAudienceResponse\x125\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1f.integration.v1.AdAudienceStateR\x05state\x120\n" +
-	"\x05issue\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\"\x8c\x03\n" +
+	"\x05issue\x18\x02 \x01(\x0e2\x1a.integration.v1.CheckIssueR\x05issue\x12\x1a\n" +
+	"\bprogress\x18\x03 \x01(\tR\bprogress\"\x8c\x03\n" +
 	"\x17DeleteAdAudienceRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +

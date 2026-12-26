@@ -147,6 +147,9 @@ func TestAnAnswerThatDoesNotCoverTheListIsRefused(t *testing.T) {
 		"no answer":                {nil, 0, true},
 		"no state":                 {&v1.ReplaceAdAudienceResponse{ExternalId: "1"}, 0, true},
 		"no audience":              {&v1.ReplaceAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING}, 0, true},
+		"a progress past 64 KiB": {&v1.ReplaceAdAudienceResponse{
+			ExternalId: "1", State: v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING, Progress: strings.Repeat("a", 64<<10+1),
+		}, 0, true},
 	} {
 		for mode, executor := range adExecutors(t, &hastyPlatform{answer: tc.answer}) {
 			response, err := executor.ReplaceAdAudience(t.Context(), adTarget("Buyers", ""), people(tc.count, nil))
@@ -191,5 +194,40 @@ func TestAudiencesAreDeclaredWithTheirOperations(t *testing.T) {
 	platform := &integrationstest.AdPlatform{}
 	if err := integrations.NewRegistry().Register(declared{platform, platform.Manifest()}); err == nil {
 		t.Error("registered audiences without their operations")
+	}
+}
+
+// wordyPlatform answers a reading with a progress of the given length.
+type wordyPlatform struct {
+	integrationstest.AdPlatform
+	length int
+}
+
+func (p *wordyPlatform) ReadAdAudience(context.Context, *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
+	return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING, Progress: strings.Repeat("a", p.length)}, nil
+}
+
+func TestTheProgressHasABoundBesideThatOfTheRequest(t *testing.T) {
+	platform := &wordyPlatform{}
+	for mode, executor := range adExecutors(t, platform) {
+		for name, tc := range map[string]struct {
+			sent, rest, answered int
+			refused, unsupported bool
+		}{
+			"the longest progress both ways": {sent: 64 << 10, rest: 31 << 10, answered: 64 << 10},
+			"a longer one in an answer":      {answered: 64<<10 + 1, refused: true},
+			"a longer one in a request":      {sent: 64<<10 + 1, unsupported: true},
+			"the rest past its own bound":    {rest: 32 << 10, unsupported: true},
+		} {
+			platform.length = tc.answered
+			oauth := adTarget("", "").GetOauth()
+			response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
+				ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, Name: "Buyers fixture",
+				ExternalId: "1", Oauth: oauth, Progress: strings.Repeat("a", tc.sent), Credentials: map[string]string{"key": strings.Repeat("a", tc.rest)},
+			})
+			if tc.refused != (err != nil) || tc.unsupported != (response.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED) {
+				t.Errorf("%s, %s: answers %v, %v", mode, name, response.GetIssue(), err)
+			}
+		}
 	}
 }

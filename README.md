@@ -276,6 +276,14 @@ keeps no record of who was sent, and a person who left the list leaves the audie
 - Every request names the audience by its `name` too: a platform that builds an audience of lists has them
   under it. While the state is `PROCESSING` a caller reads the audience again, since a reading may finish a
   replacement.
+- A platform that replaces a list in steps answers `progress`, what it has begun. A caller stores the progress
+  of every answer that has a `state`, of a replacement or a reading, an empty one too, and passes it to the next
+  reading. An error, and an issue with no state beside it, leave the stored one: a replacement that failed
+  would otherwise lose the one under way.
+- A caller does not replace a list while a progress is stored, except after a bound of its own, since a
+  replacement drops what the one before had begun.
+- To the caller progress is opaque. It is empty when nothing is under way, holds no secret and no personal
+  data, and is at most 64 KiB.
 - `MISSING` means that someone deleted the audience at the platform. The adapter does not make another in its
   place.
 

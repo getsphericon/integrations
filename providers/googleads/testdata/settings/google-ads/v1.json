@@ -1,0 +1,1 @@
+{"account":{"customerId":"123-456-7890","managerId":"9876543210","serviceAccountKey":"{\"type\":\"service_account\",\"client_email\":\"sync@example-project.iam.gserviceaccount.com\",\"private_key\":\"example-private-key\",\"private_key_id\":\"example-key-id\"}","euConsent":"granted"}}

@@ -31,6 +31,8 @@ const (
 	MaxCallDuration = 15 * time.Minute
 
 	adAudienceTimeout = 30 * time.Second
+	// maxAdAudienceProgress is in bytes.
+	maxAdAudienceProgress = 64 << 10
 	// maxAdAudienceName is in characters.
 	maxAdAudienceName = 200
 	// adAudienceBatch is how many people one message of the stream carries.
@@ -344,7 +346,13 @@ func validAdAudienceRequest(req adAudienceRequest) bool {
 }
 
 func validAdAudienceCall(req adAudienceRequest) bool {
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" || proto.Size(req) > 32<<10 ||
+	progress := ""
+	if reading, ok := req.(interface{ GetProgress() string }); ok {
+		progress = reading.GetProgress()
+	}
+	// The progress has a bound of its own, beside that of the rest of the request.
+	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
+		len(progress) > maxAdAudienceProgress || proto.Size(req)-len(progress) > 32<<10 ||
 		req.GetName() == "" || utf8.RuneCountInString(req.GetName()) > maxAdAudienceName {
 		return false
 	}
@@ -354,7 +362,7 @@ func validAdAudienceCall(req adAudienceRequest) bool {
 
 // validAdAudienceReplacement refuses an answer that leaves unsaid what became of the audience.
 func validAdAudienceReplacement(response *v1.ReplaceAdAudienceResponse) bool {
-	if response == nil || response.GetMembersSent() < 0 {
+	if response == nil || response.GetMembersSent() < 0 || len(response.GetProgress()) > maxAdAudienceProgress {
 		return false
 	}
 	if response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
@@ -371,8 +379,9 @@ func validAdAudienceReplacement(response *v1.ReplaceAdAudienceResponse) bool {
 }
 
 func validAdAudienceReading(response *v1.ReadAdAudienceResponse) bool {
-	return response != nil && (response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED ||
-		response.GetState() != v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED)
+	return response != nil && len(response.GetProgress()) <= maxAdAudienceProgress &&
+		(response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED ||
+			response.GetState() != v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED)
 }
 
 func unsupportedAdAudience() *v1.ReplaceAdAudienceResponse {

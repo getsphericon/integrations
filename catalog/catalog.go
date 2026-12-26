@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/eventbrite"
 	"github.com/getsphericon/integrations/providers/getcourse"
+	"github.com/getsphericon/integrations/providers/googleads"
 	"github.com/getsphericon/integrations/providers/googleleads"
 	"github.com/getsphericon/integrations/providers/helpscout"
 	"github.com/getsphericon/integrations/providers/hubspot"
@@ -108,6 +109,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		dialog360.New(options.HTTPClient),
 		eventbrite.New(options.HTTPClient),
 		getcourse.New(options.HTTPClient),
+		googleads.New(options.HTTPClient),
 		googleleads.New(),
 		helpscout.New(options.HTTPClient),
 		hubspot.New(options.HTTPClient),

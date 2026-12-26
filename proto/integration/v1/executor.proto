@@ -1420,8 +1420,15 @@ message ReplaceAdAudienceResponse {
   // How many people of the list were sent.
   int64 members_sent = 3;
   // Set when the list did not take the place of the one before, which may still stand. A later reading that
-  // finds the audience ready does not mean that this list was taken.
+  // finds the audience ready does not mean that this list was taken. With no state beside it, external_id may
+  // name an audience that was made and not filled, which the caller stores.
   CheckIssue issue = 4;
+  // What a platform that replaces a list in steps has begun, for the next reading. It is opaque to the
+  // caller, which stores the progress of every answer that has a state, an empty one too, and passes it to
+  // the next reading. An error, and an issue with no state beside it, leave the stored one. A caller does
+  // not replace a list while a progress is stored, except after a bound of its own. Empty when nothing is
+  // under way. It holds no secret and no personal data. At most 64 KiB.
+  string progress = 5;
 }
 
 message ReadAdAudienceRequest {
@@ -1433,15 +1440,21 @@ message ReadAdAudienceRequest {
   string external_id = 6;
   // The name the audience was made with. A platform that builds an audience of lists has them under it.
   string name = 7;
+  // The progress of the last answer about this audience, of a replacement or of a reading.
+  string progress = 8;
 }
 
 // The adapter may finish a replacement here: once the platform has processed the new list, the one before
 // goes.
 message ReadAdAudienceResponse {
   AdAudienceState state = 1;
-  // Set beside the state when the list before could not be taken out: people who left are still at the
-  // platform. SETUP_REQUIRED means that it keeps them until someone removes there what is built on that list.
+  // Set beside the state when something is left to do: the list before could not be taken out, so that people
+  // who left are still at the platform, or a replacement failed. SETUP_REQUIRED means that it stays so until
+  // someone changes something there, such as what is built on a list.
   CheckIssue issue = 2;
+  // What is still under way, for the next reading. The caller stores it and passes it on as that of
+  // ReplaceAdAudienceResponse: from every answer that has a state, an empty one too.
+  string progress = 3;
 }
 
 message DeleteAdAudienceRequest {
