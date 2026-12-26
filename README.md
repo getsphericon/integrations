@@ -152,6 +152,13 @@ exchanging its code: nothing is sent to the Provider and no token is returned. O
 is connected already, before an exchange that can retire the tokens issued earlier. A Provider that
 does not sign its callback answers `UNSUPPORTED`.
 
+A Provider whose accounts have keys of their own sets `grant` to `O_AUTH_GRANT_CLIENT_CREDENTIALS`.
+Nobody is sent to the Provider: a member enters `clientId` and `clientSecret`, which the account schema
+requires, and `OAuth` with `client_credentials` issues the token. Pass the token in `oauth` as for any
+OAuth account, and keep the keys out of `credentials`. Keep one token and refresh it. Ask for another
+with the keys only when the Provider refuses the refresh, or gave no refresh token: many Providers
+limit the tokens an account has at once, and answer `SETUP_REQUIRED` at the limit.
+
 ### Callback headers
 
 `request_headers` of the manifest names every header the adapter reads of any callback of the

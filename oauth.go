@@ -2,6 +2,9 @@ package integrations
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -28,7 +31,7 @@ func (r *Registry) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRe
 	entry := r.providers[req.GetProviderId()]
 	r.mu.RUnlock()
 	executor, ok := entry.provider.(OAuthExecutor)
-	if !ok || entry.manifest.GetOauth() == nil || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
+	if !ok || !offersOAuth(entry.manifest, req) || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
 		return unsupportedOAuth(), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "OAuth", req, executor.OAuth)
@@ -73,6 +76,62 @@ func validOAuthRequest(req *v1.OAuthRequest) bool {
 	}
 	_, err := proto.Marshal(req)
 	return err == nil
+}
+
+// offersOAuth says whether the Provider grants an authorization by the operation of req. A refresh and
+// a revocation are of either grant.
+func offersOAuth(manifest *v1.ProviderManifest, req *v1.OAuthRequest) bool {
+	if manifest.GetOauth() == nil {
+		return false
+	}
+	byKeys := manifest.GetOauth().GetGrant() == v1.OAuthGrant_O_AUTH_GRANT_CLIENT_CREDENTIALS
+	switch req.GetOperation().(type) {
+	case *v1.OAuthRequest_ClientCredentials:
+		return byKeys
+	case *v1.OAuthRequest_Begin, *v1.OAuthRequest_VerifyCallback, *v1.OAuthRequest_Exchange:
+		return !byKeys
+	default:
+		return true
+	}
+}
+
+// The account settings of a Provider that authorizes by the account's own keys.
+const (
+	clientIDSetting     = "clientId"
+	clientSecretSetting = "clientSecret"
+)
+
+// validateOAuthSetup refuses a grant by keys whose account schema does not say which settings the
+// keys are, or that offers what only a member's authorization has.
+func validateOAuthSetup(manifest *v1.ProviderManifest) error {
+	setup := manifest.GetOauth()
+	switch setup.GetGrant() {
+	case v1.OAuthGrant_O_AUTH_GRANT_UNSPECIFIED:
+		return nil
+	case v1.OAuthGrant_O_AUTH_GRANT_CLIENT_CREDENTIALS:
+	default:
+		return errors.New("invalid OAuth grant")
+	}
+	if setup.GetSupportsPkce() || setup.GetSupportsIncrementalScopes() {
+		return errors.New("a grant by client credentials has no PKCE and no incremental scopes")
+	}
+	var schema struct {
+		Identity   []string `json:"x-identity"`
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			WriteOnly bool `json:"writeOnly"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(manifest.GetAccountSchemaJson()), &schema); err != nil {
+		return errors.New("a grant by client credentials requires an account schema")
+	}
+	id, hasID := schema.Properties[clientIDSetting]
+	secret, hasSecret := schema.Properties[clientSecretSetting]
+	if !hasID || id.WriteOnly || !hasSecret || !secret.WriteOnly || !slices.Equal(schema.Identity, []string{clientIDSetting}) ||
+		!slices.Contains(schema.Required, clientIDSetting) || !slices.Contains(schema.Required, clientSecretSetting) {
+		return errors.New("a grant by client credentials requires clientId, the identity, and a writeOnly clientSecret")
+	}
+	return nil
 }
 
 func unsupportedOAuth() *v1.OAuthResponse {
