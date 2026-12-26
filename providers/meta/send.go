@@ -22,11 +22,15 @@ func unconfirmed(diagnostic v1.Diagnostic) *v1.SendWhatsAppResponse {
 	}
 }
 
+func parameterOf(p *v1.WhatsAppParameter) whatsapp.Parameter {
+	return whatsapp.Parameter{Name: p.GetName(), Text: p.GetText()}
+}
+
 func templateMessage(to string, t *v1.WhatsAppTemplate) whatsapp.TemplateMessage {
 	message := whatsapp.TemplateMessage{To: to, Name: t.GetName(), Language: t.GetLanguage()}
 	switch header := t.GetHeader().(type) {
 	case *v1.WhatsAppTemplate_HeaderText:
-		message.HeaderText = &whatsapp.Parameter{Text: header.HeaderText}
+		message.HeaderText = new(parameterOf(header.HeaderText))
 	case *v1.WhatsAppTemplate_HeaderMedia:
 		media := &whatsapp.Media{Link: header.HeaderMedia.GetLink()}
 		switch header.HeaderMedia.GetKind() {
@@ -39,12 +43,12 @@ func templateMessage(to string, t *v1.WhatsAppTemplate) whatsapp.TemplateMessage
 		}
 		message.HeaderMedia = media
 	}
-	for _, text := range t.GetBodyParameters() {
-		message.Body = append(message.Body, whatsapp.Parameter{Text: text})
+	for _, p := range t.GetBodyParameters() {
+		message.Body = append(message.Body, parameterOf(p))
 	}
 	for _, button := range t.GetUrlButtons() {
 		message.URLButtons = append(message.URLButtons, whatsapp.URLButton{
-			Index: int(button.GetIndex()), Suffix: whatsapp.Parameter{Text: button.GetSuffix()},
+			Index: int(button.GetIndex()), Suffix: whatsapp.Parameter{Name: button.GetParameterName(), Text: button.GetSuffix()},
 		})
 	}
 	return message

@@ -201,6 +201,8 @@ the route. Treat a foreign URL as sensitive and show only its ownership. `Config
 ownership again before it sets or clears a URL. Registering an already-matching URL keeps it. To
 rotate an address, supply the old address as `previous_url`. Release clears only the expected
 address. Inspect again after an interrupted write before offering a retry.
+A provider that keeps an address for the whole account beside each sender's reads a request without
+`settings` as about the account's; its README says so.
 
 The registry requires both operations from each adapter advertising the capability. An adapter
 without it leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
@@ -325,6 +327,18 @@ reports: a deep link cannot pass through the caller's own redirect.
 
 `WhatsAppExecutor.SendWhatsApp` sends one approved marketing template to one E.164 number. A transport error
 leaves acceptance unknown, so never replay it.
+
+A template of the NAMED parameter format takes each value under its variable's `name`; a positional one takes the
+values in the order of their numbers, with no names. The executor refuses a body with both.
+
+`WhatsAppTemplateLister.ListWhatsAppTemplates` returns every template of the Messaging account behind a sender,
+of every status and category, with the variables each needs and whether a send can fill them all (`fillable`).
+It is advertised as `CAPABILITY_WHATSAPP_TEMPLATES`. A list that cannot be read to its end comes back empty with
+a diagnostic.
+
+A webhook of Meta's envelope of which a part cannot be read is `VERIFIED` with what could be, and
+`incomplete`: accept it, since the Provider would send the same body again, and record the loss. Telemetry
+reports such a call with the result `partial`.
 
 A refusal's diagnostic says what it is about. `UNAUTHORIZED` and `FORBIDDEN` concern the account's token and
 permissions, so every sender of the account meets them. `SENDER_REFUSED` concerns this sender alone. A

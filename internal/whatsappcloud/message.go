@@ -10,11 +10,12 @@ import (
 )
 
 type parameter struct {
-	Type     string     `json:"type"`
-	Text     string     `json:"text,omitempty"`
-	Image    *mediaLink `json:"image,omitempty"`
-	Video    *mediaLink `json:"video,omitempty"`
-	Document *mediaLink `json:"document,omitempty"`
+	Type          string     `json:"type"`
+	ParameterName string     `json:"parameter_name,omitempty"`
+	Text          string     `json:"text,omitempty"`
+	Image         *mediaLink `json:"image,omitempty"`
+	Video         *mediaLink `json:"video,omitempty"`
+	Document      *mediaLink `json:"document,omitempty"`
 }
 
 type mediaLink struct {
@@ -46,11 +47,15 @@ type outbound struct {
 	Template         template `json:"template"`
 }
 
+func textParameter(name, text string) parameter {
+	return parameter{Type: "text", ParameterName: name, Text: text}
+}
+
 func components(t *v1.WhatsAppTemplate) []component {
 	var out []component
 	switch header := t.GetHeader().(type) {
 	case *v1.WhatsAppTemplate_HeaderText:
-		out = append(out, component{Type: "header", Parameters: []parameter{{Type: "text", Text: header.HeaderText}}})
+		out = append(out, component{Type: "header", Parameters: []parameter{textParameter(header.HeaderText.GetName(), header.HeaderText.GetText())}})
 	case *v1.WhatsAppTemplate_HeaderMedia:
 		link := &mediaLink{Link: header.HeaderMedia.GetLink()}
 		p := parameter{}
@@ -66,15 +71,15 @@ func components(t *v1.WhatsAppTemplate) []component {
 	}
 	if len(t.GetBodyParameters()) > 0 {
 		body := component{Type: "body"}
-		for _, text := range t.GetBodyParameters() {
-			body.Parameters = append(body.Parameters, parameter{Type: "text", Text: text})
+		for _, p := range t.GetBodyParameters() {
+			body.Parameters = append(body.Parameters, textParameter(p.GetName(), p.GetText()))
 		}
 		out = append(out, body)
 	}
 	for _, button := range t.GetUrlButtons() {
 		out = append(out, component{
 			Type: "button", SubType: "url", Index: new(button.GetIndex()),
-			Parameters: []parameter{{Type: "text", Text: button.GetSuffix()}},
+			Parameters: []parameter{textParameter(button.GetParameterName(), button.GetSuffix())},
 		})
 	}
 	return out

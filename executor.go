@@ -67,6 +67,9 @@ func (r *Registry) Register(provider Provider) error {
 	if err := validateAdAudiences(provider, manifest); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
 	}
+	if err := whatsAppTemplatesPaired(provider, manifest); err != nil {
+		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
+	}
 	if !hookSetupPaired(provider) {
 		return errors.New("provider must declare hook setup exactly when it implements InspectHook and ConfigureHook")
 	}

@@ -17,14 +17,17 @@ func outcome(o v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 // ReadWebhook normalizes a webhook whose sender the caller has verified. An envelope of another object
 // is verified and carries nothing. Each item names its business phone number, so that a caller can hand
 // the items of one webhook to several senders. An item that cannot be used is skipped, so that it does
-// not take the others with it.
+// not take the others with it. A part that could not be read at all marks the response incomplete: the
+// reason is not passed on, since it can quote the webhook.
 func ReadWebhook(body []byte) *v1.VerifyCallbackResponse {
 	webhook, err := whatsapp.ParseWebhook(body)
 	if err != nil {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
+	response := outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
 	events := &v1.WhatsAppEvents{}
 	for _, change := range webhook.Changes {
+		response.Incomplete = response.Incomplete || change.Err != nil
 		number := change.Number.PhoneNumberID
 		for _, status := range change.Statuses {
 			if notice := notice(number, status); notice != nil {
@@ -42,7 +45,6 @@ func ReadWebhook(body []byte) *v1.VerifyCallbackResponse {
 			}
 		}
 	}
-	response := outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
 	if len(events.Notices)+len(events.Updates) != 0 {
 		response.Result = &v1.VerifyCallbackResponse_Whatsapp{Whatsapp: events}
 	}

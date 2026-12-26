@@ -174,3 +174,23 @@ func TestSkipsWhatItCannotUse(t *testing.T) {
 		}
 	})
 }
+
+// Meta sends a refused webhook again for days, so what can be read is taken and the loss is told.
+func TestTakesWhatItCanReadOfAWebhook(t *testing.T) {
+	each(t, http.NotFoundHandler(), func(t *testing.T, executor integrations.Executor) {
+		bad := change("messages", `{"statuses":[{"id":"w1","status":"delivered","timestamp":"soon"}],"messages":[7]}`)
+		response := webhook(t, executor, together(t, bad, change("messages", `"not an object"`), example(t, "message_text")))
+		updates := response.GetWhatsapp().GetUpdates()
+		if !response.GetIncomplete() || len(updates) != 1 || updates[0].GetText() != "Does it come in another color?" ||
+			len(response.GetWhatsapp().GetNotices()) != 0 {
+			t.Errorf("want the readable message of an incomplete webhook, got %v", response)
+		}
+		if response := webhook(t, executor, example(t, "message_text")); response.GetIncomplete() {
+			t.Errorf("want a complete webhook, got %v", response)
+		}
+		response = webhook(t, executor, `{"object":"whatsapp_business_account"}`)
+		if response.GetIncomplete() || response.GetResult() != nil {
+			t.Errorf("want an empty webhook, got %v", response)
+		}
+	})
+}

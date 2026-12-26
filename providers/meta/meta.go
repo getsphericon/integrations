@@ -31,9 +31,10 @@ const settingsVersion = 2
 var objectID = regexp.MustCompile(`^[0-9]{1,32}$`)
 
 type Adapter struct {
-	client   *whatsapp.Client
-	meClient http.Client
-	meURL    string
+	client *whatsapp.Client
+	// appClient and graphURL serve the one request the client library has no call for.
+	appClient http.Client
+	graphURL  string
 }
 
 // New uses Meta's production Graph API unless a fixture endpoint, without the API version, is
@@ -45,12 +46,12 @@ func New(client *http.Client, baseURL string) *Adapter {
 	if baseURL == "" {
 		baseURL = whatsapp.DefaultBaseURL
 	}
-	me := *client
-	me.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	app := *client
+	app.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Adapter{
-		client:   whatsapp.New(client, baseURL),
-		meClient: me,
-		meURL:    strings.TrimRight(baseURL, "/") + "/" + whatsapp.APIVersion + "/me",
+		client:    whatsapp.New(client, baseURL),
+		appClient: app,
+		graphURL:  strings.TrimRight(baseURL, "/") + "/" + whatsapp.APIVersion,
 	}
 }
 
@@ -59,12 +60,15 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "WhatsApp (Meta Cloud API)",
 		SettingsVersion: settingsVersion, SettingsVersionsRead: []uint32{settingsVersion},
-		Description:          "Send approved WhatsApp marketing templates and receive delivery reports, replies and marketing preference changes through Meta's Cloud API.",
-		DocumentationUrl:     "https://getsphericon.com/docs/integrations/whatsapp",
-		Maturity:             v1.Maturity_MATURITY_BETA,
-		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryChat()},
-		RequestHeaders:       []string{signatureHeader},
-		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
+		Description:      "Send approved WhatsApp marketing templates and receive delivery reports, replies and marketing preference changes through Meta's Cloud API.",
+		DocumentationUrl: "https://getsphericon.com/docs/integrations/whatsapp",
+		Maturity:         v1.Maturity_MATURITY_BETA,
+		Categories:       []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryChat()},
+		RequestHeaders:   []string{signatureHeader},
+		Capabilities: []v1.Capability{
+			v1.Capability_CAPABILITY_WHATSAPP_SEND, v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES,
+			v1.Capability_CAPABILITY_DELIVERY_CALLBACK, v1.Capability_CAPABILITY_HOOK_SETUP,
+		},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND},
 		PeriodicSendQuota:    true,
 		AccountSchemaJson:    accountSchema,

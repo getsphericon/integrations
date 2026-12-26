@@ -74,6 +74,13 @@ func providerResult(response any, err error) string {
 		if result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 			return "rejected"
 		}
+		if incomplete, ok := response.(interface{ GetIncomplete() bool }); ok && incomplete.GetIncomplete() {
+			return "partial"
+		}
+	case interface{ GetDiagnostic() v1.Diagnostic }:
+		if result.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
+			return "refused"
+		}
 	case interface{ GetIssue() v1.CheckIssue }:
 		if result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
 			return "unavailable"

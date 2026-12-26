@@ -22,6 +22,9 @@ The Infobip provider also sends approved WhatsApp marketing templates from the s
 
 Infobip has one endpoint for templates and routes marketing ones itself.
 
+Named body and header parameters are sent as Infobip's named ones. Its URL button takes a value only, so a
+`parameter_name` on a button is refused before the call.
+
 Infobip's buttons have no index: it takes them in the order the template registered them. The adapter sends the URL
 buttons sorted by index. A template that also has quick-reply buttons needs an entry with a payload for each of
 them, which the contract does not carry; Infobip's docs do not say what it answers when they are missing, so do

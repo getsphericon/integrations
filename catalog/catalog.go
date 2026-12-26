@@ -206,6 +206,9 @@ func implementsCapability(provider integrations.Provider, capability v1.Capabili
 	case v1.Capability_CAPABILITY_WHATSAPP_SEND:
 		_, ok := provider.(integrations.WhatsAppExecutor)
 		return ok
+	case v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES:
+		_, ok := provider.(integrations.WhatsAppTemplateLister)
+		return ok
 	case v1.Capability_CAPABILITY_MOBILE_PUSH_SEND:
 		_, ok := provider.(integrations.MobilePushExecutor)
 		return ok

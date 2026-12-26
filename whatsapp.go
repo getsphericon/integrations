@@ -29,7 +29,7 @@ func checkWhatsApp(req *v1.SendWhatsAppRequest) *v1.SendWhatsAppResponse {
 	}
 	template := req.GetTemplate()
 	valid := req.GetProviderId() != "" && req.GetSettingsVersion() != 0 && whatsAppPhone.MatchString(req.GetTo()) &&
-		template.GetName() != "" && template.GetLanguage() != ""
+		template.GetName() != "" && template.GetLanguage() != "" && namedAlike(template.GetBodyParameters())
 	if media := template.GetHeaderMedia(); valid && media != nil {
 		link, err := url.Parse(media.GetLink())
 		valid = err == nil && link.Scheme == "https" && link.Host != "" &&
@@ -39,6 +39,16 @@ func checkWhatsApp(req *v1.SendWhatsAppRequest) *v1.SendWhatsAppResponse {
 		return refuseWhatsApp(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
 	}
 	return nil
+}
+
+// namedAlike reports whether all the parameters have names or none does: a template has one format.
+func namedAlike(parameters []*v1.WhatsAppParameter) bool {
+	for _, p := range parameters {
+		if (p.GetName() == "") != (parameters[0].GetName() == "") {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Registry) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {

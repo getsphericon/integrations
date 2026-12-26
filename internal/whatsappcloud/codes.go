@@ -29,7 +29,7 @@ func Classify(code int) (Failure, bool) {
 		diagnostic, kind = v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION
 	case slices.Contains([]int{132001, 132015, 132016, 134100, 134101, 134102}, code):
 		diagnostic, kind = v1.Diagnostic_DIAGNOSTIC_TEMPLATE_UNAVAILABLE, v1.FailureKind_FAILURE_KIND_CONTENT
-	case slices.Contains([]int{4, 80007, 130429, 131048, 131056, 131057}, code):
+	case slices.Contains([]int{4, 80007, 80008, 130429, 131048, 131056, 131057}, code):
 		diagnostic, kind = v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED
 	case code == 131050:
 		diagnostic, kind = v1.Diagnostic_DIAGNOSTIC_MARKETING_STOPPED, v1.FailureKind_FAILURE_KIND_OPTED_OUT

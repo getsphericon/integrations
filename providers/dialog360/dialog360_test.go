@@ -75,8 +75,8 @@ func sendRequest() *v1.SendWhatsAppRequest {
 		ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials, To: "+12025550101",
 		Template: &v1.WhatsAppTemplate{
 			Name: "order_update", Language: "en",
-			BodyParameters: []string{"Ann"},
-			Header:         &v1.WhatsAppTemplate_HeaderText{HeaderText: "A-1"},
+			BodyParameters: []*v1.WhatsAppParameter{{Text: "Ann"}},
+			Header:         &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Text: "A-1"}},
 			UrlButtons:     []*v1.WhatsAppURLButton{{Index: 0, Suffix: "abc"}},
 		},
 	}
@@ -111,6 +111,28 @@ func TestSendsTemplatesToTheMarketingEndpoint(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSendsNamedParameters(t *testing.T) {
+	const want = `"components":[{"type":"header","parameters":[{"type":"text","parameter_name":"shop","text":"Acme"}]},` +
+		`{"type":"body","parameters":[{"type":"text","parameter_name":"first_name","text":"Ann"}]},` +
+		`{"type":"button","sub_type":"url","index":0,"parameters":[{"type":"text","parameter_name":"code","text":"abc"}]}]`
+	each(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), want) {
+			t.Errorf("unexpected body %s", body)
+		}
+		_, _ = io.WriteString(w, `{"messages":[{"id":"wamid.X"}]}`)
+	}, func(t *testing.T, executor integrations.Executor) {
+		request := sendRequest()
+		request.Template.Header = &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Name: "shop", Text: "Acme"}}
+		request.Template.BodyParameters = []*v1.WhatsAppParameter{{Name: "first_name", Text: "Ann"}}
+		request.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "abc", ParameterName: "code"}}
+		response, err := send(t, executor, request)
+		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			t.Fatalf("want acceptance, got %v, %v", response, err)
+		}
+	})
 }
 
 func TestSendClassifiesRefusals(t *testing.T) {
@@ -255,6 +277,20 @@ func TestChecksWebhookSignatures(t *testing.T) {
 			if response := verify(t, executor, tc.request); response.GetOutcome() != tc.want {
 				t.Errorf("%s: want %v, got %v", name, tc.want, response)
 			}
+		}
+	})
+}
+
+// What can be read of a webhook is taken and the loss is told, as with Meta.
+func TestTakesWhatItCanReadOfAWebhook(t *testing.T) {
+	body := `{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{` +
+		`"statuses":[{"id":"w1","status":"delivered","timestamp":"soon"},{"id":"w2","status":"delivered","timestamp":"1700000000"}]}}]}]}`
+	each(t, answer(http.StatusOK, ""), func(t *testing.T, executor integrations.Executor) {
+		response := verify(t, executor, callbackRequest(http.MethodPost, body, sign([]byte(body))))
+		notices := response.GetWhatsapp().GetNotices()
+		if response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || !response.GetIncomplete() ||
+			len(notices) != 1 || notices[0].GetMessageId() != "w2" {
+			t.Fatalf("want the readable status of an incomplete webhook, got %v", response)
 		}
 	})
 }

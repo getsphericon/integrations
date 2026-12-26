@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go/metrics/smithyotelmetrics v1.0.49
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
-	github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20261226154420-440dca60956d
+	github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20261226172557-3fb1d1e206a7
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/maypok86/otter/v2 v2.4.0

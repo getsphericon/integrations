@@ -4,9 +4,8 @@ The `meta` provider sends approved WhatsApp marketing templates through Meta's C
 [`libs/whatsapp`](https://github.com/getsphericon/sphericon/tree/main/libs/whatsapp) client, and takes the
 account's webhooks. In Meta's app dashboard, create a system user token with the
 `whatsapp_business_messaging` and `whatsapp_business_management` permissions, copy the app ID and app secret,
-and choose a verify token. Then set the callback URL under WhatsApp, Configuration to the caller's public
-route and subscribe to `messages` and `user_preferences`. Answer the subscription request by passing the
-original GET URL to `VerifyCallback`: the adapter returns the challenge bytes.
+and choose a verify token. Answer each subscription request by passing the original GET URL to
+`VerifyCallback`: the adapter returns the challenge bytes.
 
 One account is one Meta app (`accessToken`, `appId`, `appSecret`, `verifyToken`). Each sender of it is a
 business phone number with its `phoneNumberId` and the `messagingAccountId` of its WhatsApp Business account.
@@ -16,17 +15,29 @@ These are settings version 2; version 1 kept the number in the account and is no
 Meta refuses a template of another category, and there is no fallback to `/messages`. A transport error or a
 5xx leaves acceptance unknown, so never replay it.
 
+A template of the NAMED parameter format takes its header and body values by name.
+
 | Meta's error code | Diagnostic |
 | --- | --- |
 | 0, 190 | `UNAUTHORIZED` |
 | 3, 10, 200 to 299 | `FORBIDDEN` |
 | 368, 131005, 131031, 131037, 131042, 131045, 133006, 133010 | `SENDER_REFUSED` |
 | 132001, 132015, 132016, 134100, 134101, 134102 | `TEMPLATE_UNAVAILABLE` |
-| 4, 80007, 130429, 131048, 131056, 131057 | `THROTTLED` |
+| 4, 80007, 80008, 130429, 131048, 131056, 131057 | `THROTTLED` |
 | 131050 | `MARKETING_STOPPED` |
 | 130472, 131049, 131066 | `RECIPIENT_LIMITED` |
 | 130403, 130497, 131021, 131026 | `RECIPIENT_UNREACHABLE` |
 | any other | `INVALID_MESSAGE` |
+
+## Templates
+
+`ListWhatsAppTemplates` reads every page of the templates of the sender's `messagingAccountId`. A refusal reads as
+in the table above, except that 100, which Meta answers to an unknown account id, is `INVALID_SETTINGS` and any
+other code `PROVIDER_REFUSED`.
+
+A template is not `fillable`, and so cannot be sent, when it needs a value the send request does not carry: a
+copy-code button's coupon or a location header. The same goes for what the adapter does not know, such as a
+carousel, a limited-time offer or a flow button.
 
 ## Connection check
 
@@ -41,6 +52,34 @@ account or its payment leaves access available and the feature unavailable.
   number shared with the WhatsApp Business app, limited to 20, is not told apart.
 - `send_quota.per_day` is the messaging limit, the people the business portfolio may write to first within 24
   hours, which its numbers share. An unlimited or unknown tier reports none.
+
+## Callback setup
+
+Meta delivers a number's webhooks to the first address that is set: the number's alternate callback, its
+WhatsApp Business account's, the app's. `InspectHook` and `ConfigureHook` serve two of them. A request with
+the sender's `settings` is about the number's address, one without them about the app's. Both write only over
+an address that is free, the request's `url` or its `previous_url`, and changing one leaves the other.
+
+| | Number's address | App's address |
+| --- | --- | --- |
+| Receives | the `messages` field | every other field, `user_preferences` among them |
+| `settings` | `phoneNumberId`, `messagingAccountId` | empty |
+| Credentials | `accessToken` | `appId`, `appSecret`; `verifyToken` to register |
+| Verify token | the request's `secret`, required to register | the account's `verifyToken` |
+
+- Register the app's address too: a number's alternate callback takes only `messages`, which the app has to
+  be subscribed to.
+- Registering a number's address first subscribes the app to the WhatsApp Business account. That removes the
+  account's alternate callback, so a foreign one there is reported as `held_elsewhere` and stays.
+- Registering the app's address keeps the subscribed fields and adds `messages` and `user_preferences`. It
+  also writes when the address is already the request's but a field is missing or the subscription is
+  inactive. `InspectHook` reports the address alone.
+- Releasing the app's address removes the app's subscription to WhatsApp. Other webhook objects stay.
+- A registration Meta refuses answers `registered: false` with its `error_code` and no `issue`: show the URL
+  and verify token to paste, under WhatsApp, Configuration in the app dashboard for the app's address, with
+  the `messages` and `user_preferences` fields. A refused token, throttling and an outage are an `issue`.
+- A webhook at a number's address is verified by `VerifyCallback` with the request's `secret` as
+  `verifyToken` and the account's `appSecret`.
 
 ## Webhooks
 
@@ -63,7 +102,10 @@ and `parent_user_id` are the new ids, and the change holds the previous ids and 
 withholds it.
 
 An entry that cannot be used, such as a status without a message id or a preference that names nobody, is
-skipped. A known member of an unexpected shape makes the whole webhook `MALFORMED`.
+skipped. A part that cannot be read, such as a known member of an unexpected shape, is left out and the response is
+`incomplete`: accept the delivery, since Meta would send the same body again. Only a body that is not Meta's
+envelope is `MALFORMED`.
+
 [WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api)
 
 ## Deployment option

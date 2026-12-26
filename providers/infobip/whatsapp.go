@@ -17,13 +17,23 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// templateBody holds the placeholders of a positional template, or the named parameters of a named
+// one.
 type templateBody struct {
-	Type         string   `json:"type"`
-	Placeholders []string `json:"placeholders"`
+	Type         string           `json:"type"`
+	Placeholders []string         `json:"placeholders,omitzero"`
+	Named        []namedParameter `json:"namedParameters,omitempty"`
+}
+
+type namedParameter struct {
+	Name string `json:"parameterName"`
+	Text string `json:"text"`
 }
 
 type templateHeader struct {
 	Type        string `json:"type"`
+	Name        string `json:"parameterName,omitempty"`
+	Text        string `json:"text,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
 	MediaURL    string `json:"mediaUrl,omitempty"`
 	Filename    string `json:"filename,omitempty"`
@@ -54,12 +64,14 @@ type templateMessage struct {
 
 func dataOf(t *v1.WhatsAppTemplate) templateData {
 	// Infobip requires the body, also of a template without placeholders.
-	data := templateData{Body: templateBody{
-		Type: "POSITIONAL_PARAMETERS", Placeholders: append([]string{}, t.GetBodyParameters()...),
-	}}
+	data := templateData{Body: bodyOf(t.GetBodyParameters())}
 	switch header := t.GetHeader().(type) {
 	case *v1.WhatsAppTemplate_HeaderText:
-		data.Header = &templateHeader{Type: "TEXT", Placeholder: header.HeaderText}
+		if name := header.HeaderText.GetName(); name != "" {
+			data.Header = &templateHeader{Type: "TEXT_NAMED_PARAMETERS", Name: name, Text: header.HeaderText.GetText()}
+		} else {
+			data.Header = &templateHeader{Type: "TEXT", Placeholder: header.HeaderText.GetText()}
+		}
 	case *v1.WhatsAppTemplate_HeaderMedia:
 		data.Header = &templateHeader{MediaURL: header.HeaderMedia.GetLink()}
 		switch header.HeaderMedia.GetKind() {
@@ -79,6 +91,22 @@ func dataOf(t *v1.WhatsAppTemplate) templateData {
 		data.Buttons = append(data.Buttons, templateButton{Type: "URL", Parameter: button.GetSuffix()})
 	}
 	return data
+}
+
+// bodyOf reads parameters that all have names or none, which the executor checked.
+func bodyOf(parameters []*v1.WhatsAppParameter) templateBody {
+	if len(parameters) > 0 && parameters[0].GetName() != "" {
+		body := templateBody{Type: "NAMED_PARAMETERS"}
+		for _, p := range parameters {
+			body.Named = append(body.Named, namedParameter{Name: p.GetName(), Text: p.GetText()})
+		}
+		return body
+	}
+	body := templateBody{Type: "POSITIONAL_PARAMETERS", Placeholders: []string{}}
+	for _, p := range parameters {
+		body.Placeholders = append(body.Placeholders, p.GetText())
+	}
+	return body
 }
 
 // filename names a document after its link, because Infobip requires a name and the request has none.
@@ -101,6 +129,10 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 		return refusedWhatsApp(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	t := req.GetTemplate()
+	// Infobip's URL button takes a value and no name for it.
+	if slices.ContainsFunc(t.GetUrlButtons(), func(b *v1.WhatsAppURLButton) bool { return b.GetParameterName() != "" }) {
+		return refusedWhatsApp(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
+	}
 	payload, err := json.Marshal(map[string]any{"messages": []templateMessage{{
 		From: strings.TrimPrefix(from, "+"), To: strings.TrimPrefix(req.GetTo(), "+"),
 		Content: templateContent{Name: t.GetName(), Language: t.GetLanguage(), Data: dataOf(t)},

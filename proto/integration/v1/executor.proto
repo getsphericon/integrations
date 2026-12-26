@@ -29,6 +29,7 @@ service ExecutorV5Service {
   rpc ConfigureHook(ConfigureHookRequest) returns (ConfigureHookResponse);
   rpc SendSMS(SendSMSRequest) returns (SendSMSResponse);
   rpc SendWhatsApp(SendWhatsAppRequest) returns (SendWhatsAppResponse);
+  rpc ListWhatsAppTemplates(ListWhatsAppTemplatesRequest) returns (ListWhatsAppTemplatesResponse);
   rpc SendMobilePush(SendMobilePushRequest) returns (SendMobilePushResponse);
   rpc SendTelegram(SendTelegramRequest) returns (SendTelegramResponse);
   rpc AcknowledgeTelegram(AcknowledgeTelegramRequest) returns (AcknowledgeTelegramResponse);
@@ -268,6 +269,8 @@ enum Capability {
   CAPABILITY_HOOK_SETUP = 11;
   // Send a notification to a person's apps through a push service.
   CAPABILITY_MOBILE_PUSH_SEND = 12;
+  // Read the message templates of a sender's WhatsApp Business account.
+  CAPABILITY_WHATSAPP_TEMPLATES = 13;
 }
 
 enum Maturity {
@@ -319,7 +322,8 @@ message ConfigureHookRequest {
   uint32 settings_version = 2;
   // The account's authorization.
   map<string, string> credentials = 3;
-  // The sender's values, as the use schema of the capability describes them.
+  // The sender's values, as the use schema of the capability describes them. A provider that also
+  // keeps an address for the whole account reads a request without them as about that one.
   map<string, string> settings = 4;
   Capability capability = 5;
   HookAction action = 6;
@@ -350,6 +354,7 @@ message InspectHookRequest {
   string provider_id = 1;
   uint32 settings_version = 2;
   map<string, string> credentials = 3;
+  // As in ConfigureHookRequest.
   map<string, string> settings = 4;
   Capability capability = 5;
 }
@@ -402,15 +407,22 @@ message SendWhatsAppRequest {
 message WhatsAppTemplate {
   string name = 1;
   string language = 2;
-  reserved 3;
+  reserved 3, 4, 5;
   reserved "category";
-  // Values for the body placeholders, in order.
-  repeated string body_parameters = 4;
+  // Values for the body variables: in the order of their numbers, or each under its name.
+  repeated WhatsAppParameter body_parameters = 8;
   oneof header {
-    string header_text = 5;
+    WhatsAppParameter header_text = 9;
     WhatsAppMedia header_media = 6;
   }
   repeated WhatsAppURLButton url_buttons = 7;
+}
+
+// The value of one template variable.
+message WhatsAppParameter {
+  // The variable's name in a template of the NAMED parameter format, empty in a POSITIONAL one.
+  string name = 1;
+  string text = 2;
 }
 
 message WhatsAppMedia {
@@ -430,6 +442,8 @@ message WhatsAppURLButton {
   uint32 index = 1;
   // Appended to the template's URL.
   string suffix = 2;
+  // The name of the URL's variable when it has one, else empty.
+  string parameter_name = 3;
 }
 
 message SendWhatsAppResponse {
@@ -440,6 +454,101 @@ message SendWhatsAppResponse {
   FailureKind failure_kind = 4;
   // The provider's numeric error code of a refusal, when it gave one.
   int32 error_code = 5;
+}
+
+// ListWhatsAppTemplates reads every template of the Messaging account that the sender's settings name,
+// of every status and category.
+message ListWhatsAppTemplatesRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  map<string, string> settings = 4;
+}
+
+message ListWhatsAppTemplatesResponse {
+  // The whole list. It is empty when diagnostic is set: a list that could not be read to its end is
+  // not returned in part.
+  repeated WhatsAppTemplateDefinition templates = 1;
+  // Why the list could not be read, UNSPECIFIED when it was. It reads as in SendWhatsAppResponse.
+  Diagnostic diagnostic = 2;
+  FailureKind failure_kind = 3;
+  // The provider's numeric error code of a refusal, when it gave one.
+  int32 error_code = 4;
+}
+
+// A template as the Messaging account holds it.
+message WhatsAppTemplateDefinition {
+  string name = 1;
+  string language = 2;
+  // Meta's value, for example MARKETING or UTILITY. Only a marketing template can be sent.
+  string category = 3;
+  // Meta's value, for example APPROVED, PENDING, REJECTED or PAUSED. Only an approved template can be
+  // sent. Meta may add values.
+  string status = 4;
+  // UNSPECIFIED is a format the adapter does not know.
+  WhatsAppParameterFormat parameter_format = 5;
+  // Absent when the template has no header.
+  WhatsAppTemplateHeader header = 6;
+  WhatsAppTemplateBody body = 7;
+  repeated WhatsAppTemplateButton buttons = 8;
+  // Whether a send request can carry every value the template needs: the variables and the header
+  // media reported here. False for a template that needs anything else, such as a coupon code, a
+  // location or a part the adapter does not know: it cannot be sent. It says nothing of the status or
+  // the category.
+  bool fillable = 9;
+  // The footer's text, empty when the template has none. It holds no variables.
+  string footer = 10;
+}
+
+enum WhatsAppParameterFormat {
+  WHATS_APP_PARAMETER_FORMAT_UNSPECIFIED = 0;
+  WHATS_APP_PARAMETER_FORMAT_POSITIONAL = 1;
+  WHATS_APP_PARAMETER_FORMAT_NAMED = 2;
+}
+
+message WhatsAppTemplateVariable {
+  // What stands between the braces in the text, for example "1" or "first_name".
+  string placeholder = 1;
+  // The name its value is sent under: WhatsAppParameter.name or WhatsAppURLButton.parameter_name.
+  // Empty for a numbered variable, whose value goes by its place in the list.
+  string parameter_name = 2;
+}
+
+message WhatsAppTemplateHeader {
+  // Set for a text header. One variable is filled by header_text.
+  string text = 1;
+  repeated WhatsAppTemplateVariable variables = 2;
+  // Set for a media header, which every send fills with header_media of this kind.
+  WhatsAppMediaKind media_kind = 3;
+}
+
+message WhatsAppTemplateBody {
+  string text = 1;
+  // In the order body_parameters takes their values.
+  repeated WhatsAppTemplateVariable variables = 2;
+}
+
+message WhatsAppTemplateButton {
+  // The button's place among the template's buttons, from 0, as WhatsAppURLButton.index takes it.
+  uint32 index = 1;
+  // UNSPECIFIED is a kind the adapter does not know.
+  WhatsAppButtonKind kind = 2;
+  string text = 3;
+  // Set for a URL button.
+  string url = 4;
+  // The variable of the URL, whose value is the button's suffix. A URL button without one takes no
+  // entry in url_buttons.
+  repeated WhatsAppTemplateVariable variables = 5;
+  // Set for a phone number button.
+  string phone_number = 6;
+}
+
+enum WhatsAppButtonKind {
+  WHATS_APP_BUTTON_KIND_UNSPECIFIED = 0;
+  WHATS_APP_BUTTON_KIND_URL = 1;
+  WHATS_APP_BUTTON_KIND_PHONE_NUMBER = 2;
+  WHATS_APP_BUTTON_KIND_QUICK_REPLY = 3;
+  WHATS_APP_BUTTON_KIND_COPY_CODE = 4;
 }
 
 // A person's message, preference change or change of identifiers on WhatsApp. The caller decides what it
@@ -619,6 +728,10 @@ message VerifyCallbackResponse {
   // the caller remembers it per account for a day at least and accepts one body with it: the same
   // body again is a retry, and another body is not authentic.
   string signed_nonce = 10;
+  // A part of the verified callback could not be read and is missing from the result. Take the rest
+  // and accept the delivery: the Provider would send the same body again. Set only by the WhatsApp
+  // adapters of Meta's webhooks.
+  bool incomplete = 11;
 }
 
 message DeliveryNotices {

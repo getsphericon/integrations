@@ -19,28 +19,29 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecutorV5Service_CheckConnection_FullMethodName      = "/integration.v1.ExecutorV5Service/CheckConnection"
-	ExecutorV5Service_ListConsentForms_FullMethodName     = "/integration.v1.ExecutorV5Service/ListConsentForms"
-	ExecutorV5Service_ListOptions_FullMethodName          = "/integration.v1.ExecutorV5Service/ListOptions"
-	ExecutorV5Service_ListProviders_FullMethodName        = "/integration.v1.ExecutorV5Service/ListProviders"
-	ExecutorV5Service_MigrateSettings_FullMethodName      = "/integration.v1.ExecutorV5Service/MigrateSettings"
-	ExecutorV5Service_OAuth_FullMethodName                = "/integration.v1.ExecutorV5Service/OAuth"
-	ExecutorV5Service_ReadImportPage_FullMethodName       = "/integration.v1.ExecutorV5Service/ReadImportPage"
-	ExecutorV5Service_ReplaceAdAudience_FullMethodName    = "/integration.v1.ExecutorV5Service/ReplaceAdAudience"
-	ExecutorV5Service_ReadAdAudience_FullMethodName       = "/integration.v1.ExecutorV5Service/ReadAdAudience"
-	ExecutorV5Service_DeleteAdAudience_FullMethodName     = "/integration.v1.ExecutorV5Service/DeleteAdAudience"
-	ExecutorV5Service_TopicSubscription_FullMethodName    = "/integration.v1.ExecutorV5Service/TopicSubscription"
-	ExecutorV5Service_SendEmail_FullMethodName            = "/integration.v1.ExecutorV5Service/SendEmail"
-	ExecutorV5Service_InspectHook_FullMethodName          = "/integration.v1.ExecutorV5Service/InspectHook"
-	ExecutorV5Service_ConfigureHook_FullMethodName        = "/integration.v1.ExecutorV5Service/ConfigureHook"
-	ExecutorV5Service_SendSMS_FullMethodName              = "/integration.v1.ExecutorV5Service/SendSMS"
-	ExecutorV5Service_SendWhatsApp_FullMethodName         = "/integration.v1.ExecutorV5Service/SendWhatsApp"
-	ExecutorV5Service_SendMobilePush_FullMethodName       = "/integration.v1.ExecutorV5Service/SendMobilePush"
-	ExecutorV5Service_SendTelegram_FullMethodName         = "/integration.v1.ExecutorV5Service/SendTelegram"
-	ExecutorV5Service_AcknowledgeTelegram_FullMethodName  = "/integration.v1.ExecutorV5Service/AcknowledgeTelegram"
-	ExecutorV5Service_NormalizeEventSource_FullMethodName = "/integration.v1.ExecutorV5Service/NormalizeEventSource"
-	ExecutorV5Service_ResolveNotification_FullMethodName  = "/integration.v1.ExecutorV5Service/ResolveNotification"
-	ExecutorV5Service_VerifyCallback_FullMethodName       = "/integration.v1.ExecutorV5Service/VerifyCallback"
+	ExecutorV5Service_CheckConnection_FullMethodName       = "/integration.v1.ExecutorV5Service/CheckConnection"
+	ExecutorV5Service_ListConsentForms_FullMethodName      = "/integration.v1.ExecutorV5Service/ListConsentForms"
+	ExecutorV5Service_ListOptions_FullMethodName           = "/integration.v1.ExecutorV5Service/ListOptions"
+	ExecutorV5Service_ListProviders_FullMethodName         = "/integration.v1.ExecutorV5Service/ListProviders"
+	ExecutorV5Service_MigrateSettings_FullMethodName       = "/integration.v1.ExecutorV5Service/MigrateSettings"
+	ExecutorV5Service_OAuth_FullMethodName                 = "/integration.v1.ExecutorV5Service/OAuth"
+	ExecutorV5Service_ReadImportPage_FullMethodName        = "/integration.v1.ExecutorV5Service/ReadImportPage"
+	ExecutorV5Service_ReplaceAdAudience_FullMethodName     = "/integration.v1.ExecutorV5Service/ReplaceAdAudience"
+	ExecutorV5Service_ReadAdAudience_FullMethodName        = "/integration.v1.ExecutorV5Service/ReadAdAudience"
+	ExecutorV5Service_DeleteAdAudience_FullMethodName      = "/integration.v1.ExecutorV5Service/DeleteAdAudience"
+	ExecutorV5Service_TopicSubscription_FullMethodName     = "/integration.v1.ExecutorV5Service/TopicSubscription"
+	ExecutorV5Service_SendEmail_FullMethodName             = "/integration.v1.ExecutorV5Service/SendEmail"
+	ExecutorV5Service_InspectHook_FullMethodName           = "/integration.v1.ExecutorV5Service/InspectHook"
+	ExecutorV5Service_ConfigureHook_FullMethodName         = "/integration.v1.ExecutorV5Service/ConfigureHook"
+	ExecutorV5Service_SendSMS_FullMethodName               = "/integration.v1.ExecutorV5Service/SendSMS"
+	ExecutorV5Service_SendWhatsApp_FullMethodName          = "/integration.v1.ExecutorV5Service/SendWhatsApp"
+	ExecutorV5Service_ListWhatsAppTemplates_FullMethodName = "/integration.v1.ExecutorV5Service/ListWhatsAppTemplates"
+	ExecutorV5Service_SendMobilePush_FullMethodName        = "/integration.v1.ExecutorV5Service/SendMobilePush"
+	ExecutorV5Service_SendTelegram_FullMethodName          = "/integration.v1.ExecutorV5Service/SendTelegram"
+	ExecutorV5Service_AcknowledgeTelegram_FullMethodName   = "/integration.v1.ExecutorV5Service/AcknowledgeTelegram"
+	ExecutorV5Service_NormalizeEventSource_FullMethodName  = "/integration.v1.ExecutorV5Service/NormalizeEventSource"
+	ExecutorV5Service_ResolveNotification_FullMethodName   = "/integration.v1.ExecutorV5Service/ResolveNotification"
+	ExecutorV5Service_VerifyCallback_FullMethodName        = "/integration.v1.ExecutorV5Service/VerifyCallback"
 )
 
 // ExecutorV5ServiceClient is the client API for ExecutorV5Service service.
@@ -68,6 +69,7 @@ type ExecutorV5ServiceClient interface {
 	ConfigureHook(ctx context.Context, in *ConfigureHookRequest, opts ...grpc.CallOption) (*ConfigureHookResponse, error)
 	SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error)
 	SendWhatsApp(ctx context.Context, in *SendWhatsAppRequest, opts ...grpc.CallOption) (*SendWhatsAppResponse, error)
+	ListWhatsAppTemplates(ctx context.Context, in *ListWhatsAppTemplatesRequest, opts ...grpc.CallOption) (*ListWhatsAppTemplatesResponse, error)
 	SendMobilePush(ctx context.Context, in *SendMobilePushRequest, opts ...grpc.CallOption) (*SendMobilePushResponse, error)
 	SendTelegram(ctx context.Context, in *SendTelegramRequest, opts ...grpc.CallOption) (*SendTelegramResponse, error)
 	AcknowledgeTelegram(ctx context.Context, in *AcknowledgeTelegramRequest, opts ...grpc.CallOption) (*AcknowledgeTelegramResponse, error)
@@ -247,6 +249,16 @@ func (c *executorV5ServiceClient) SendWhatsApp(ctx context.Context, in *SendWhat
 	return out, nil
 }
 
+func (c *executorV5ServiceClient) ListWhatsAppTemplates(ctx context.Context, in *ListWhatsAppTemplatesRequest, opts ...grpc.CallOption) (*ListWhatsAppTemplatesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWhatsAppTemplatesResponse)
+	err := c.cc.Invoke(ctx, ExecutorV5Service_ListWhatsAppTemplates_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorV5ServiceClient) SendMobilePush(ctx context.Context, in *SendMobilePushRequest, opts ...grpc.CallOption) (*SendMobilePushResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendMobilePushResponse)
@@ -332,6 +344,7 @@ type ExecutorV5ServiceServer interface {
 	ConfigureHook(context.Context, *ConfigureHookRequest) (*ConfigureHookResponse, error)
 	SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error)
 	SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error)
+	ListWhatsAppTemplates(context.Context, *ListWhatsAppTemplatesRequest) (*ListWhatsAppTemplatesResponse, error)
 	SendMobilePush(context.Context, *SendMobilePushRequest) (*SendMobilePushResponse, error)
 	SendTelegram(context.Context, *SendTelegramRequest) (*SendTelegramResponse, error)
 	AcknowledgeTelegram(context.Context, *AcknowledgeTelegramRequest) (*AcknowledgeTelegramResponse, error)
@@ -395,6 +408,9 @@ func (UnimplementedExecutorV5ServiceServer) SendSMS(context.Context, *SendSMSReq
 }
 func (UnimplementedExecutorV5ServiceServer) SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendWhatsApp not implemented")
+}
+func (UnimplementedExecutorV5ServiceServer) ListWhatsAppTemplates(context.Context, *ListWhatsAppTemplatesRequest) (*ListWhatsAppTemplatesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListWhatsAppTemplates not implemented")
 }
 func (UnimplementedExecutorV5ServiceServer) SendMobilePush(context.Context, *SendMobilePushRequest) (*SendMobilePushResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendMobilePush not implemented")
@@ -712,6 +728,24 @@ func _ExecutorV5Service_SendWhatsApp_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorV5Service_ListWhatsAppTemplates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWhatsAppTemplatesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV5ServiceServer).ListWhatsAppTemplates(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV5Service_ListWhatsAppTemplates_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV5ServiceServer).ListWhatsAppTemplates(ctx, req.(*ListWhatsAppTemplatesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorV5Service_SendMobilePush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendMobilePushRequest)
 	if err := dec(in); err != nil {
@@ -886,6 +920,10 @@ var ExecutorV5Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendWhatsApp",
 			Handler:    _ExecutorV5Service_SendWhatsApp_Handler,
+		},
+		{
+			MethodName: "ListWhatsAppTemplates",
+			Handler:    _ExecutorV5Service_ListWhatsAppTemplates_Handler,
 		},
 		{
 			MethodName: "SendMobilePush",

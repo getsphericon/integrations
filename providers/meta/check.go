@@ -2,9 +2,7 @@ package meta
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -80,37 +78,12 @@ func (a *Adapter) checkSender(ctx context.Context, token string, settings map[st
 	return report
 }
 
-// checkToken reads the user the token was issued to. The client library has no call that needs no
-// object id, so this one request is made here.
+// checkToken reads the user the token was issued to, which needs no object id.
 func (a *Adapter) checkToken(ctx context.Context, token string) *v1.CheckConnectionResponse {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.meURL, nil)
-	if err != nil {
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+	if _, err := a.client.TokenUser(ctx, token); err != nil {
+		return checkFailure(err, false)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := a.meClient.Do(req)
-	if err != nil {
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
-	}
-	var answer struct {
-		ID    string `json:"id"`
-		Error struct {
-			Code *int `json:"code"`
-		} `json:"error"`
-	}
-	decoded := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) == nil
-	switch {
-	case decoded && resp.StatusCode == http.StatusOK && answer.ID != "":
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE}
-	case decoded && answer.Error.Code != nil:
-		return checkFailure(&whatsapp.APIError{Status: resp.StatusCode, Code: *answer.Error.Code}, false)
-	default:
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
-	}
+	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE}
 }
 
 // checkFailure reads the failure of a check's request. ofSender says the request named a number.

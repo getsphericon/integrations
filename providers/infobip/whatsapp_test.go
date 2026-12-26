@@ -22,14 +22,17 @@ func whatsAppRequest() *v1.SendWhatsAppRequest {
 
 func TestSendWhatsApp(t *testing.T) {
 	full := whatsAppRequest()
-	full.Template.BodyParameters = []string{"Ann"}
-	full.Template.Header = &v1.WhatsAppTemplate_HeaderText{HeaderText: "A-1"}
+	full.Template.BodyParameters = []*v1.WhatsAppParameter{{Text: "Ann"}}
+	full.Template.Header = &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Text: "A-1"}}
 	full.Template.UrlButtons = []*v1.WhatsAppURLButton{{Index: 2, Suffix: "second"}, {Index: 1, Suffix: "first"}}
 	media := func(kind v1.WhatsAppMediaKind, link string) *v1.SendWhatsAppRequest {
 		req := whatsAppRequest()
 		req.Template.Header = &v1.WhatsAppTemplate_HeaderMedia{HeaderMedia: &v1.WhatsAppMedia{Kind: kind, Link: link}}
 		return req
 	}
+	named := whatsAppRequest()
+	named.Template.BodyParameters = []*v1.WhatsAppParameter{{Name: "first_name", Text: "Ann"}}
+	named.Template.Header = &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Name: "shop", Text: "Acme"}}
 	const body = `"body":{"type":"POSITIONAL_PARAMETERS","placeholders":[]}`
 	for _, tc := range []struct {
 		name string
@@ -40,6 +43,8 @@ func TestSendWhatsApp(t *testing.T) {
 		{"text header and buttons", full, `{"body":{"type":"POSITIONAL_PARAMETERS","placeholders":["Ann"]},` +
 			`"header":{"type":"TEXT","placeholder":"A-1"},` +
 			`"buttons":[{"type":"URL","parameter":"first"},{"type":"URL","parameter":"second"}]}`},
+		{"named parameters", named, `{"body":{"type":"NAMED_PARAMETERS","namedParameters":[{"parameterName":"first_name","text":"Ann"}]},` +
+			`"header":{"type":"TEXT_NAMED_PARAMETERS","parameterName":"shop","text":"Acme"}}`},
 		{"image", media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_IMAGE, "https://example.com/a.png"),
 			`{` + body + `,"header":{"type":"IMAGE","mediaUrl":"https://example.com/a.png"}}`},
 		{"video", media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_VIDEO, "https://example.com/a.mp4"),
@@ -289,6 +294,24 @@ func TestWhatsAppCallbacks(t *testing.T) {
 			forged := callback(text, "00")
 			forged.Use = v1.Capability_CAPABILITY_WHATSAPP_SEND
 			verify(t, forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
+		})
+	}
+}
+
+// Infobip's URL button takes a value and no name for it.
+func TestSendWhatsAppRefusesANamedButtonParameterBeforeAnyCall(t *testing.T) {
+	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("a refused request reached Infobip")
+	}) {
+		t.Run(mode, func(t *testing.T) {
+			request := whatsAppRequest()
+			request.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "ann", ParameterName: "code"}}
+			response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), request)
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
+				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
+				t.Fatalf("want a refusal, got %v, %v", response, err)
+			}
 		})
 	}
 }
