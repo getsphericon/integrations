@@ -1,0 +1,235 @@
+// Package metaads keeps custom audiences of a Meta ad account in step with lists of people.
+package metaads
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/getsphericon/integrations"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+)
+
+//go:embed metaads.png
+var logo string
+
+const (
+	ID              = "meta-ads"
+	SettingsVersion = 1
+
+	accountSetting = "adAccountId"
+	tokenSetting   = "accessToken"
+
+	baseURL         = "https://graph.facebook.com/v27.0"
+	maxResponseSize = 4 << 20
+)
+
+var (
+	// requestTimeout ends a request that gets no answer long before the call that makes it does.
+	requestTimeout = time.Minute
+
+	errResponse = errors.New("invalid Meta response")
+	accountID   = regexp.MustCompile(`^(?:act_)?([0-9]{1,32})$`)
+	objectID    = regexp.MustCompile(`^[0-9]{1,32}$`)
+)
+
+type Adapter struct {
+	client http.Client
+}
+
+func New(client *http.Client) *Adapter {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	copy := *client
+	// The access token must never be forwarded to a redirect destination.
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Adapter{client: copy}
+}
+
+func (*Adapter) Manifest() *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		LogoPng:    []byte(logo),
+		ProviderId: ID, DisplayName: "Meta Ads", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
+		Maturity:   v1.Maturity_MATURITY_BETA,
+		Categories: []*v1.Category{integrations.CategoryAdvertising()},
+		// Meta publishes no smallest size, so none is named: it says itself when an audience is too small.
+		AdAudiences:      &v1.AdAudienceDefinition{},
+		Description:      "Show ads on Facebook and Instagram to the people of a segment, or keep the ads away from them.",
+		DocumentationUrl: "https://getsphericon.com/docs/integrations/meta-ads",
+		SetupSections: []*v1.SetupSection{
+			{Title: "Create a Meta app", Body: "In the Meta app dashboard, create a Business app of your own in the business portfolio that owns the ad account."},
+			{Title: "Create an access token", Body: "In Meta Business Settings, add an admin system user, assign it the ad account with full control and the app, and generate a token for the app with the permission ads_management. Choose a token that never expires. Leave Require app secret off in the app's advanced settings."},
+			{Title: "Accept the audience terms", Body: "A person of the business, not the system user, has to accept the Custom Audience terms once: open https://business.facebook.com/ads/manage/customaudiences/tos/?act= followed by the digits of the ad account ID, without act_."},
+			{Title: "What Meta gets", Body: "Only hashes of email addresses and phone numbers are sent, as SHA-256."},
+			{Title: "An emptied segment", Body: "When nobody is left in the segment, the audience is deleted. Ads that use it stop, and they cannot be restarted on it."},
+			{Title: "Tell people about it", Body: "The Custom Audience terms ask you to have a lawful ground for passing on the data of people, and to remove those who opt out."},
+		},
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"x-identity":["adAccountId"],"required":["adAccountId","accessToken"],"properties":{"adAccountId":{"type":"string","title":"Ad account ID","description":"The number of your ad account, with or without act_. Ads Manager shows it in the list of accounts and in the address of the page.","pattern":"^(act_)?[0-9]{1,32}$"},"accessToken":{"type":"string","title":"Access token","description":"A system user token of your own Meta app with the permission ads_management. Create it in Meta Business Settings under Users, System users.","minLength":1,"maxLength":4096,"writeOnly":true}}}`,
+	}
+}
+
+// account is one ad account and the token that reaches it.
+type account struct {
+	*Adapter
+	id, token string
+}
+
+// account reads the settings, which have to name the account the caller has saved, if it has one.
+func (a *Adapter) account(credentials map[string]string, saved string) (*account, bool) {
+	named := accountID.FindStringSubmatch(credentials[accountSetting])
+	token := credentials[tokenSetting]
+	if named == nil || token == "" || (saved != "" && saved != named[1]) {
+		return nil, false
+	}
+	return &account{Adapter: a, id: named[1], token: token}, true
+}
+
+// refusal is a request Meta did not carry out, by the status and the codes of its answer. A status of zero is
+// no answer at all. The text of an answer can repeat the request, so it is never read.
+type refusal struct{ status, code, subcode int }
+
+func (r refusal) Error() string { return "Meta refused: " + r.issue().String() }
+
+func (r refusal) issue() v1.CheckIssue {
+	// is matches a number that Meta's documentation does not say to be a code or a subcode.
+	is := func(numbers ...int) bool {
+		return slices.Contains(numbers, r.code) || slices.Contains(numbers, r.subcode)
+	}
+	switch code := r.code; {
+	case code == 190, code == 102, code == 0 && r.status == http.StatusUnauthorized:
+		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	case r.status == http.StatusTooManyRequests, code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
+		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+	// The terms are not accepted, a look-alike is built on the audience, or Meta has flagged it.
+	case is(1870090, 1870034, 2656, 1713230):
+		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	// The list is longer than Meta takes.
+	case code == 2650 && r.subcode == 1870144:
+		return v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED
+	case r.unknownObject(), code == 10, code >= 200 && code < 300, code == 294, code == 2654 && r.subcode == 1713092,
+		code == 0 && r.status == http.StatusForbidden:
+		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+	// Any other invalid request, as Meta answers when the app asks for its secret with every call.
+	case code == 100:
+		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	default:
+		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	}
+}
+
+// unknownObject is what Meta says of an object that the token may not see, and of one that is not there.
+func (r refusal) unknownObject() bool { return r.code == 803 || (r.code == 100 && r.subcode == 33) }
+
+// issueIn takes a refusal out of err.
+func issueIn(err error) (v1.CheckIssue, error) {
+	if refused, ok := errors.AsType[refusal](err); ok {
+		return refused.issue(), nil
+	}
+	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+}
+
+// call sends one request and decodes a successful answer into output, unless it is nil. What Meta did not
+// carry out is a refusal.
+func (a *account) call(ctx context.Context, method, path string, params url.Values, output any) error {
+	target, body := baseURL+path, io.Reader(nil)
+	if method == http.MethodPost {
+		body = strings.NewReader(params.Encode())
+	} else if len(params) != 0 {
+		target += "?" + params.Encode()
+	}
+	request, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(request, method, target, body)
+	if err != nil {
+		return errResponse
+	}
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return refusal{}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var answer struct {
+			Error struct {
+				Code    int `json:"code"`
+				Subcode int `json:"error_subcode"`
+			} `json:"error"`
+		}
+		// An answer without the envelope is judged by its status alone.
+		_ = reader.Decode(&answer)
+		return refusal{status: resp.StatusCode, code: answer.Error.Code, subcode: answer.Error.Subcode}
+	}
+	if output != nil && reader.Decode(output) != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errResponse
+	}
+	return nil
+}
+
+// CheckConnection reads the ad account: whether the token reaches it, whether it is active and whether the
+// Custom Audience terms are accepted.
+func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
+	if !ok {
+		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+	}
+	var read struct {
+		ID     string          `json:"account_id"`
+		Status int             `json:"account_status"`
+		Terms  json.RawMessage `json:"tos_accepted"`
+	}
+	err := held.call(ctx, http.MethodGet, "/act_"+held.id, url.Values{"fields": {"account_id,account_status,tos_accepted"}}, &read)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err == nil && (read.ID != held.id || read.Status == 0) {
+		err = errResponse
+	}
+	if err != nil {
+		issue, rest := issueIn(err)
+		if rest != nil {
+			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		}
+		return unavailable(issue), nil
+	}
+	var terms struct {
+		Audiences int `json:"custom_audience_tos"`
+	}
+	// Terms that nobody accepted may be left out, or written as something else than an object.
+	_ = json.Unmarshal(read.Terms, &terms)
+	// An account in its grace period still runs ads.
+	const active, gracePeriod = 1, 9
+	if (read.Status != active && read.Status != gracePeriod) || terms.Audiences != 1 {
+		return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+	}
+	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: held.id}, nil
+}
+
+func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	access := v1.CheckState_CHECK_STATE_UNAVAILABLE
+	switch issue {
+	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+		access = v1.CheckState_CHECK_STATE_UNKNOWN
+	}
+	return &v1.CheckConnectionResponse{Access: access, Issue: issue}
+}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"iter"
 	"mime/multipart"
 	"regexp"
 	"strings"
@@ -65,6 +66,27 @@ func Read(members integrations.AdAudienceList, header string, hash func(value []
 
 // People is how many people the file has.
 func (f *File) People() int64 { return f.people }
+
+// Rows yields the hashes of each person in turn, empty where they have no such identifier, for a platform
+// that takes them as something else than a file.
+func (f *File) Rows() iter.Seq2[string, string] {
+	return func(yield func(email, phone string) bool) {
+		header := true
+		for _, chunk := range f.chunks {
+			// A row is written whole into one chunk.
+			for row := range bytes.Lines(chunk.Bytes()) {
+				if header {
+					header = false
+					continue
+				}
+				email, phone, _ := bytes.Cut(bytes.TrimSuffix(row, []byte("\n")), []byte(","))
+				if !yield(string(email), string(phone)) {
+					return
+				}
+			}
+		}
+	}
+}
 
 func (f *File) write(row string) {
 	last := len(f.chunks) - 1
