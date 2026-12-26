@@ -155,6 +155,7 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 		"a refresh that is forbidden":           {refresh, 403, "", denied, "refresh_token", ""},
 		"a refresh that is malformed":           {refresh, 400, "", invalid, "refresh_token", ""},
 		"throttled":                             {issue, 429, "", throttled, "client_credentials", ""},
+		"an address that is not there":          {refresh, 404, "", down, "refresh_token", ""},
 		"down":                                  {refresh, 502, "<html>", down, "refresh_token", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -247,6 +248,7 @@ func TestALeadSaysWhoLeftItAndWhatTheyAnswered(t *testing.T) {
 		{"block_id": "1", "question_text": "Which size?", "answer_options": []map[string]any{{"id": "1", "text": "Small"}, {"id": "2", "text": "Large"}}},
 		{"block_id": "2", "question_text": "Anything else?", "answer_options": []map[string]any{{"id": "3"}}, "answer_text": "Call after six"},
 		{"block_id": "3", "question_text": "Left out"},
+		{"block_id": "4", "question_text": "Which size?", "answer_text": "Any\x00"},
 	}
 	each(t, func() *service { return &service{leads: []map[string]any{full}} }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		t.Helper()
@@ -267,7 +269,7 @@ func TestALeadSaysWhoLeftItAndWhatTheyAnswered(t *testing.T) {
 			t.Errorf("track = %v", what.GetTrack())
 		}
 		same(t, what.GetTrack().GetPropertiesJson(), `{"leadId":"2523","formId":"6617841","formName":"Spring form","campaignId":"11","adGroupId":"22","adId":"33",
-			"vkConversionId":"vkcid_example","birthDate":"1990-05-17","city":"Example City","answers":{"Which size?":"Small, Large","Anything else?":"Call after six"}}`)
+			"vkConversionId":"vkcid_example","birthDate":"1990-05-17","city":"Example City","answers":{"Which size?":"Small, Large","Which size? (2)":"Any","Anything else?":"Call after six"}}`)
 	})
 }
 
@@ -287,10 +289,12 @@ func same(t *testing.T, got []byte, want string) {
 func TestALeadIsNamedByWhatCanBeRead(t *testing.T) {
 	for name, tc := range map[string]struct{ email, phone, wantEmail, wantPhone string }{
 		"a phone alone":                 {"", "+1 (555) 555-0100", "", "+15555550100"},
-		"a phone with the trunk prefix": {"", "8 (000) 555-01-00", "", "+70005550100"},
-		"a phone without the plus":      {"", "70005550100", "", "+70005550100"},
+		"a phone with the trunk prefix": {"", "8 (900) 000-00-00", "", "+79000000000"},
+		"a phone without the plus":      {"", "79000000000", "", "+79000000000"},
 		"a number abroad":               {"", "+84900000000", "", "+84900000000"},
 		"an email that is none":         {"anna at example", "+15555550100", "", "+15555550100"},
+		"a number abroad without plus":  {"anna@example.com", "84900000000", "anna@example.com", ""},
+		"an email of no real domain":    {"anna@example.com_", "+15555550100", "", "+15555550100"},
 		"a phone of no known country":   {"anna@example.com", "555-0100", "anna@example.com", ""},
 		"neither":                       {"anna", "555-0100", "", ""},
 	} {

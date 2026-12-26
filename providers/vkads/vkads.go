@@ -61,12 +61,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 				ReadsChanges: true, ReconcileInterval: durationpb.New(5 * time.Minute),
 			}},
 		},
-		Description:      "Import the leads of your VK Ads lead forms and receive new ones within minutes, with the answers people gave in the form.",
+		Description:      "Receive the leads of your VK Ads lead forms within minutes, with the answers people gave in the form.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/vk-ads",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Ask for access to the API", Body: "In your VK Ads account, open Settings, API access, and send a request. VK reviews it."},
 			{Title: "Copy the keys", Body: "Once access is given, copy the client ID and the client secret from the same page. VK shows the secret for a short time only, so save it at once."},
-			{Title: "Keep a token free", Body: "VK Ads gives one account at most five access tokens at a time, for all the programs that use these keys. This connection keeps one. At the limit it cannot connect until you revoke a token you do not use."},
+			{Title: "Keep a token free", Body: "VK Ads gives one account at most five access tokens at a time, for all the programs that use these keys. This connection keeps one, and each failed attempt to connect can use another. At the limit nothing more can connect until a token ends, which an unused one does after a month. VK can also delete them all at once through its API, which stops every program that uses the keys."},
 			{Title: "Ask for the email address", Body: "A lead form asks for a name and a phone number by default. Add the email question to the form to reach people by email too."},
 			{Title: "No marketing consent", Body: "A lead form holds an agreement to process personal data, not one to receive marketing, so people from leads receive no marketing email until you record their consent."},
 		},
@@ -133,7 +133,6 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	var tokens struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
-		Scope        string
 		// VK Ads writes it as a number or as a string.
 		ExpiresIn json.Number `json:"expires_in"`
 	}
@@ -146,7 +145,7 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	case status == http.StatusForbidden && refresh == "":
 		// The account has all the tokens VK Ads allows it.
 		issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	case status == http.StatusBadRequest || status == http.StatusNotFound:
+	case status == http.StatusBadRequest:
 		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
 	}
 	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
@@ -161,7 +160,6 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	}
 	return &v1.OAuthResponse{Tokens: &v1.OAuthTokens{
 		AccessToken: tokens.AccessToken, RefreshToken: tokens.RefreshToken, ExpiresInSeconds: expires,
-		GrantedScopes: strings.FieldsFunc(tokens.Scope, func(r rune) bool { return r == ',' || r == ' ' }),
 	}}, nil
 }
 
