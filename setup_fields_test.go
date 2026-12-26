@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/providers/cloudpayments"
 	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/getcourse"
+	"github.com/getsphericon/integrations/providers/googleads"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/getsphericon/integrations/providers/infobip"
 	"github.com/getsphericon/integrations/providers/insales"
@@ -108,6 +109,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"sinch":        sinch.New(nil).Manifest(),
 		"intercom":     intercom.New(nil).Manifest(),
 		"telnyx":       telnyx.New(nil).Manifest(),
+		"google ads":   googleads.New(nil).Manifest(),
 		"meta":         meta.New(nil, "").Manifest(), "plivo": plivo.New(nil, "").Manifest(), "ses": ses.New(nil).Manifest(), "shopify": shopify.New(nil).Manifest(),
 		"smtp":         smtp.New(smtp.Connection{}, false).Manifest(),
 		"private smtp": smtp.New(smtp.Connection{}, true).Manifest(),
