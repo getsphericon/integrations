@@ -1718,9 +1718,12 @@ type ProviderManifest struct {
 	// a proxy's own credentials or addresses.
 	RequestHeaders []string `protobuf:"bytes,28,rep,name=request_headers,json=requestHeaders,proto3" json:"request_headers,omitempty"`
 	// The Provider is an advertising platform that keeps audiences of an account.
-	AdAudiences   *AdAudienceDefinition `protobuf:"bytes,29,opt,name=ad_audiences,json=adAudiences,proto3" json:"ad_audiences,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AdAudiences *AdAudienceDefinition `protobuf:"bytes,29,opt,name=ad_audiences,json=adAudiences,proto3" json:"ad_audiences,omitempty"`
+	// The permission the Provider's account needs to read its send quota (periodic_send_quota), named as
+	// the Provider's own console does; the caller shows it when the read has no answer. Empty names none.
+	SendQuotaPermission string `protobuf:"bytes,30,opt,name=send_quota_permission,json=sendQuotaPermission,proto3" json:"send_quota_permission,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ProviderManifest) Reset() {
@@ -1954,6 +1957,13 @@ func (x *ProviderManifest) GetAdAudiences() *AdAudienceDefinition {
 		return x.AdAudiences
 	}
 	return nil
+}
+
+func (x *ProviderManifest) GetSendQuotaPermission() string {
+	if x != nil {
+		return x.SendQuotaPermission
+	}
+	return ""
 }
 
 type AdAudienceDefinition struct {
@@ -10424,7 +10434,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\"\x82\x01\n" +
 	"\x15ListProvidersResponse\x12>\n" +
 	"\tproviders\x18\x01 \x03(\v2 .integration.v1.ProviderManifestR\tproviders\x12)\n" +
-	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\"\xad\f\n" +
+	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\"\xe1\f\n" +
 	"\x10ProviderManifest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12!\n" +
@@ -10459,7 +10469,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vdata_source\x18\x1b \x01(\v2$.integration.v1.DataSourceDefinitionR\n" +
 	"dataSource\x12'\n" +
 	"\x0frequest_headers\x18\x1c \x03(\tR\x0erequestHeaders\x12G\n" +
-	"\fad_audiences\x18\x1d \x01(\v2$.integration.v1.AdAudienceDefinitionR\vadAudiences\x1aA\n" +
+	"\fad_audiences\x18\x1d \x01(\v2$.integration.v1.AdAudienceDefinitionR\vadAudiences\x122\n" +
+	"\x15send_quota_permission\x18\x1e \x01(\tR\x13sendQuotaPermission\x1aA\n" +
 	"\x13UseSchemasJsonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"?\n" +
