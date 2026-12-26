@@ -57,6 +57,7 @@ import (
 	"github.com/getsphericon/integrations/providers/tally"
 	"github.com/getsphericon/integrations/providers/teachable"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/telegramads"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/tilda"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -155,6 +156,7 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		tally.New(options.HTTPClient),
 		teachable.New(options.HTTPClient),
 		telegram.New(options.HTTPClient, deployment.telegramAPIURL),
+		telegramads.New(options.HTTPClient),
 		telnyx.New(options.HTTPClient),
 		tilda.New(),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),

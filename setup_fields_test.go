@@ -39,6 +39,7 @@ import (
 	"github.com/getsphericon/integrations/providers/smtp"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/getsphericon/integrations/providers/telegramads"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
@@ -135,6 +136,7 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 		"smsc":          smsc.New(nil).Manifest(),
 		"smsru":         smsru.New(nil).Manifest(),
 		"vk ads":        vkads.New(nil).Manifest(),
+		"telegram ads":  telegramads.New(nil).Manifest(),
 		"yandex":        yandexaudience.New(nil).Manifest(),
 	} {
 		t.Run(name, func(t *testing.T) {
