@@ -22,28 +22,19 @@ func unconfirmed(diagnostic v1.Diagnostic) *v1.SendWhatsAppResponse {
 	}
 }
 
-// SendWhatsApp sends one template. Marketing templates go to the Marketing Messages API.
+// SendWhatsApp sends one marketing template to the Marketing Messages API.
 func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
 	acct, ok := accountOf(req.GetCredentials())
 	if !ok || req.GetSettingsVersion() != 1 {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
-	t := req.GetTemplate()
-	path := "messages"
-	switch t.GetCategory() {
-	case v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_MARKETING:
-		path = "marketing_messages"
-	case v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY:
-	default:
-		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
-	}
 	// 360dialog's examples write a recipient as digits, without the plus.
 	// https://docs.360dialog.com/docs/resources/phone-numbers/usernames-and-bsuid
-	payload, err := whatsappcloud.Message(strings.TrimPrefix(req.GetTo(), "+"), t, false)
+	payload, err := whatsappcloud.Message(strings.TrimPrefix(req.GetTo(), "+"), req.GetTemplate())
 	if err != nil {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
-	status, body, err := a.call(ctx, acct.key, http.MethodPost, path, payload)
+	status, body, err := a.call(ctx, acct.key, http.MethodPost, "marketing_messages", payload)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

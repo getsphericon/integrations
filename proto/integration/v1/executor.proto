@@ -74,7 +74,9 @@ message ProviderManifest {
   // Plain-text operator instructions. The caller supplies the actual URL and Key.
   string setup_instructions = 15;
   // Opt in to periodic account checks for changing send limits and account
-  // standing. CheckConnection without a target returns send_quota when the Provider tells it.
+  // standing. CheckConnection without a target returns send_quota when the Provider tells it. A
+  // Provider that keeps limits for each sender returns them to a check with that sender's
+  // use_settings: the account's in send_quota and the sender's in its FeatureCheck.send_quota.
   bool periodic_send_quota = 16;
   // Optional catalog logo. PNG up to 16 KiB and 256 pixels per side.
   bytes logo_png = 17;
@@ -381,7 +383,7 @@ message SendSMSResponse {
   int32 error_code = 5;
 }
 
-// SendWhatsApp sends one approved template message. Outside the 24-hour customer
+// SendWhatsApp sends one approved marketing template. Outside the 24-hour customer
 // service window a business may send only a template.
 message SendWhatsAppRequest {
   string provider_id = 1;
@@ -397,7 +399,8 @@ message SendWhatsAppRequest {
 message WhatsAppTemplate {
   string name = 1;
   string language = 2;
-  WhatsAppTemplateCategory category = 3;
+  reserved 3;
+  reserved "category";
   // Values for the body placeholders, in order.
   repeated string body_parameters = 4;
   oneof header {
@@ -405,13 +408,6 @@ message WhatsAppTemplate {
     WhatsAppMedia header_media = 6;
   }
   repeated WhatsAppURLButton url_buttons = 7;
-}
-
-// The category the template was approved under. It decides how the message is billed and routed.
-enum WhatsAppTemplateCategory {
-  WHATS_APP_TEMPLATE_CATEGORY_UNSPECIFIED = 0;
-  WHATS_APP_TEMPLATE_CATEGORY_MARKETING = 1;
-  WHATS_APP_TEMPLATE_CATEGORY_UTILITY = 2;
 }
 
 message WhatsAppMedia {
@@ -963,6 +959,9 @@ message FeatureCheck {
   HookState hook_state = 4;
   // Account-derived values of read-only properties declared by this Capability's use schema.
   map<string, string> use_settings = 5;
+  // The limits of the sender named by the request's use_settings alone, apart from the account's in
+  // CheckConnectionResponse.send_quota. Absent when the Provider keeps none for a sender.
+  SendQuota send_quota = 6;
 }
 
 enum HookState {

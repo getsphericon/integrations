@@ -1,20 +1,16 @@
-// Package meta implements WhatsApp template sending and webhooks through
+// Package meta implements WhatsApp marketing sending and webhooks through
 // Meta's WhatsApp Business Cloud API.
 package meta
 
 import (
-	"bytes"
-	"context"
 	_ "embed"
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/sphericon/libs/whatsapp"
 )
 
 //go:embed meta.png
@@ -23,97 +19,65 @@ var logo string
 //go:embed schema/account.json
 var accountSchema string
 
-const (
-	ID = "meta"
-	// DefaultAPIURL is the Graph API version this adapter is written against.
-	DefaultAPIURL = "https://graph.facebook.com/v23.0"
-)
+//go:embed schema/whatsapp_send.json
+var whatsAppSendSchema string
 
-var phoneNumberID = regexp.MustCompile(`^[0-9]{1,32}$`)
+const ID = "meta"
+
+// settingsVersion 2 moved the number out of the account and into the sender's settings.
+const settingsVersion = 2
+
+// objectID matches the ids Meta gives apps, WhatsApp Business accounts and phone numbers.
+var objectID = regexp.MustCompile(`^[0-9]{1,32}$`)
 
 type Adapter struct {
-	client http.Client
-	base   string
+	client   *whatsapp.Client
+	meClient http.Client
+	meURL    string
 }
 
-// New uses Meta's production Graph API unless a fixture endpoint is supplied.
+// New uses Meta's production Graph API unless a fixture endpoint, without the API version, is
+// supplied.
 func New(client *http.Client, baseURL string) *Adapter {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	cfg := *client
-	cfg.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if baseURL == "" {
-		baseURL = DefaultAPIURL
+		baseURL = whatsapp.DefaultBaseURL
 	}
-	return &Adapter{client: cfg, base: strings.TrimRight(baseURL, "/")}
+	me := *client
+	me.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Adapter{
+		client:   whatsapp.New(client, baseURL),
+		meClient: me,
+		meURL:    strings.TrimRight(baseURL, "/") + "/" + whatsapp.APIVersion + "/me",
+	}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
-		ProviderId: ID, DisplayName: "WhatsApp (Meta Cloud API)", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
-		Description:          "Send approved WhatsApp templates and receive delivery reports, replies and marketing preference changes through Meta's Cloud API.",
+		ProviderId: ID, DisplayName: "WhatsApp (Meta Cloud API)",
+		SettingsVersion: settingsVersion, SettingsVersionsRead: []uint32{settingsVersion},
+		Description:          "Send approved WhatsApp marketing templates and receive delivery reports, replies and marketing preference changes through Meta's Cloud API.",
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/whatsapp",
 		Maturity:             v1.Maturity_MATURITY_BETA,
 		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryChat()},
 		RequestHeaders:       []string{signatureHeader},
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_WHATSAPP_SEND},
+		PeriodicSendQuota:    true,
 		AccountSchemaJson:    accountSchema,
+		UseSchemasJson:       map[string]string{v1.Capability_CAPABILITY_WHATSAPP_SEND.String(): whatsAppSendSchema},
 	}
 }
 
-type account struct {
-	token, phoneNumberID string
+// sender is the business phone number of one use of an account.
+type sender struct {
+	phoneNumberID, messagingAccountID string
 }
 
-func accountOf(credentials map[string]string) (account, bool) {
-	a := account{token: credentials["accessToken"], phoneNumberID: credentials["phoneNumberId"]}
-	return a, a.token != "" && phoneNumberID.MatchString(a.phoneNumberID)
-}
-
-// apiError is the envelope Meta wraps every failure in. Only the numeric code is read.
-type apiError struct {
-	Error struct {
-		Code *int `json:"code"`
-	} `json:"error"`
-}
-
-// call performs one authorized request and returns the status and the bounded body.
-// A non-nil error means no usable response arrived.
-func (a *Adapter) call(ctx context.Context, acct account, method, endpoint string, payload []byte) (int, []byte, error) {
-	var body io.Reader
-	if payload != nil {
-		body = bytes.NewReader(payload)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+acct.token)
-	req.Header.Set("Accept", "application/json")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, errors.New("provider transport failure")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit {
-		return resp.StatusCode, nil, errors.New("cannot read provider response")
-	}
-	return resp.StatusCode, data, nil
-}
-
-// errorCode reads the code of an error envelope. Absent means the body carried none.
-func errorCode(body []byte) (int, bool) {
-	var e apiError
-	if json.Unmarshal(body, &e) != nil || e.Error.Code == nil {
-		return 0, false
-	}
-	return *e.Error.Code, true
+func senderOf(settings map[string]string) (sender, bool) {
+	s := sender{phoneNumberID: settings["phoneNumberId"], messagingAccountID: settings["messagingAccountId"]}
+	return s, objectID.MatchString(s.phoneNumberID) && objectID.MatchString(s.messagingAccountID)
 }

@@ -180,7 +180,7 @@ func settingsOperations(ctx context.Context, executor integrations.Executor, ver
 		"whatsapp": call(func() error {
 			_, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(ctx, &v1.SendWhatsAppRequest{
 				ProviderId: id, SettingsVersion: version, To: "+15005550006",
-				Template: &v1.WhatsAppTemplate{Name: "news", Language: "en", Category: v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY},
+				Template: &v1.WhatsAppTemplate{Name: "news", Language: "en"},
 			})
 			return err
 		}),

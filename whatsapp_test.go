@@ -19,7 +19,7 @@ func TestSendWhatsAppRefusesAnUnsupportedProvider(t *testing.T) {
 			response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), &integrationv1.SendWhatsAppRequest{
 				ProviderId: "vonage", SettingsVersion: 1, To: "+12025550101",
 				Template: &integrationv1.WhatsAppTemplate{
-					Name: "hello", Language: "en", Category: integrationv1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY,
+					Name: "hello", Language: "en",
 				},
 			})
 			if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||

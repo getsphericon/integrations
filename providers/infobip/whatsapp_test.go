@@ -16,15 +16,12 @@ func whatsAppRequest() *v1.SendWhatsAppRequest {
 	return &v1.SendWhatsAppRequest{
 		ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": baseURL, "apiKey": apiKey},
 		Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101",
-		Template: &v1.WhatsAppTemplate{
-			Name: "order_update", Language: "en_GB", Category: v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY,
-		},
+		Template: &v1.WhatsAppTemplate{Name: "order_update", Language: "en_GB"},
 	}
 }
 
 func TestSendWhatsApp(t *testing.T) {
 	full := whatsAppRequest()
-	full.Template.Category = v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_MARKETING
 	full.Template.BodyParameters = []string{"Ann"}
 	full.Template.Header = &v1.WhatsAppTemplate_HeaderText{HeaderText: "A-1"}
 	full.Template.UrlButtons = []*v1.WhatsAppURLButton{{Index: 2, Suffix: "second"}, {Index: 1, Suffix: "first"}}

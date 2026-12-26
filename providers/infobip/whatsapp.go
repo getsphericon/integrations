@@ -92,8 +92,8 @@ func filename(link string) string {
 	return "document.pdf"
 }
 
-// SendWhatsApp sends one template. The category changes nothing: Infobip has no field for it and
-// routes marketing templates itself. https://www.infobip.com/docs/whatsapp/mm-lite
+// SendWhatsApp sends one marketing template, on the endpoint of every template: Infobip routes a
+// marketing one itself. https://www.infobip.com/docs/whatsapp/mm-lite
 func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
 	name, key := host(req.GetCredentials()["baseUrl"]), req.GetCredentials()["apiKey"]
 	from := req.GetSettings()["from"]

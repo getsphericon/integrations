@@ -323,8 +323,13 @@ reports: a deep link cannot pass through the caller's own redirect.
 
 ## WhatsApp templates
 
-`WhatsAppExecutor.SendWhatsApp` sends one approved template to one E.164 number. Pass the category the template
-was approved under. A transport error leaves acceptance unknown, so never replay it.
+`WhatsAppExecutor.SendWhatsApp` sends one approved marketing template to one E.164 number. A transport error
+leaves acceptance unknown, so never replay it.
+
+A refusal's diagnostic says what it is about. `UNAUTHORIZED` and `FORBIDDEN` concern the account's token and
+permissions, so every sender of the account meets them. `SENDER_REFUSED` concerns this sender alone. A
+`CheckConnection` with a sender's `use_settings` reports that sender's per-second limit on its
+`FeatureCheck.send_quota` and the account's 24-hour limit in `send_quota`, where the provider tells them.
 
 `VerifyCallback` returns delivery notices (delivered, read, failed) and `WhatsAppUpdate`s for inbound text,
 quick-reply button taps and marketing stop or resume changes. The adapter stores nothing: the caller maps a

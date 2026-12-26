@@ -2,11 +2,12 @@ package meta
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/whatsappcloud"
+	"github.com/getsphericon/sphericon/libs/whatsapp"
 )
 
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendWhatsAppResponse {
@@ -21,58 +22,80 @@ func unconfirmed(diagnostic v1.Diagnostic) *v1.SendWhatsAppResponse {
 	}
 }
 
-// SendWhatsApp sends one template. Marketing templates go to the Marketing Messages API.
+func templateMessage(to string, t *v1.WhatsAppTemplate) whatsapp.TemplateMessage {
+	message := whatsapp.TemplateMessage{To: to, Name: t.GetName(), Language: t.GetLanguage()}
+	switch header := t.GetHeader().(type) {
+	case *v1.WhatsAppTemplate_HeaderText:
+		message.HeaderText = &whatsapp.Parameter{Text: header.HeaderText}
+	case *v1.WhatsAppTemplate_HeaderMedia:
+		media := &whatsapp.Media{Link: header.HeaderMedia.GetLink()}
+		switch header.HeaderMedia.GetKind() {
+		case v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_IMAGE:
+			media.Kind = whatsapp.MediaImage
+		case v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_VIDEO:
+			media.Kind = whatsapp.MediaVideo
+		default:
+			media.Kind = whatsapp.MediaDocument
+		}
+		message.HeaderMedia = media
+	}
+	for _, text := range t.GetBodyParameters() {
+		message.Body = append(message.Body, whatsapp.Parameter{Text: text})
+	}
+	for _, button := range t.GetUrlButtons() {
+		message.URLButtons = append(message.URLButtons, whatsapp.URLButton{
+			Index: int(button.GetIndex()), Suffix: whatsapp.Parameter{Text: button.GetSuffix()},
+		})
+	}
+	return message
+}
+
+// SendWhatsApp sends one marketing template on the Marketing Messages API.
 func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
-	acct, ok := accountOf(req.GetCredentials())
-	if !ok || req.GetSettingsVersion() != 1 {
+	token := req.GetCredentials()["accessToken"]
+	from, ok := senderOf(req.GetSettings())
+	if !ok || token == "" || req.GetSettingsVersion() != settingsVersion {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
-	t := req.GetTemplate()
-	endpoint := a.base + "/" + acct.phoneNumberID + "/messages"
-	switch t.GetCategory() {
-	case v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_MARKETING:
-		endpoint = a.base + "/" + acct.phoneNumberID + "/marketing_messages"
-	case v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY:
-	default:
-		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
-	}
-	payload, err := whatsappcloud.Message(req.GetTo(), t, true)
-	if err != nil {
-		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
-	}
-	status, body, err := a.call(ctx, acct, http.MethodPost, endpoint, payload)
+	sent, err := a.client.SendTemplate(ctx, token, from.phoneNumberID, templateMessage(req.GetTo(), req.GetTemplate()))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if status == 0 {
-		return unconfirmed(v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT), nil
+	if err != nil {
+		return sendFailure(err), nil
 	}
+	return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.ID}, nil
+}
+
+// sendFailure reads the client's error. Only Meta's own answer outside 5xx is a definite refusal.
+// Meta's words stay out of the response: they can quote the message or the recipient.
+func sendFailure(err error) *v1.SendWhatsAppResponse {
+	var refused *whatsapp.APIError
+	var unusable *whatsapp.ResponseError
+	var lost *whatsapp.TransportError
 	switch {
-	case status >= 200 && status < 300:
-		var result struct {
-			Messages []struct {
-				ID string `json:"id"`
-			} `json:"messages"`
+	case errors.As(err, &refused):
+		if refused.Status < 400 || refused.Status >= 500 || refused.Status == http.StatusRequestTimeout {
+			return unconfirmed(v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS)
 		}
-		if err != nil || json.Unmarshal(body, &result) != nil || len(result.Messages) == 0 || result.Messages[0].ID == "" {
-			return unconfirmed(v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE), nil
+		failure, known := whatsappcloud.Classify(refused.Code)
+		if !known {
+			return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_CONTENT, refused.Code)
 		}
-		return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: result.Messages[0].ID}, nil
-	case status >= 400 && status < 500:
-		code, hasCode := errorCode(body)
-		if f, known := whatsappcloud.Classify(code); hasCode && known {
-			return refusal(f.Diagnostic, f.Kind, code), nil
+		return refusal(failure.Diagnostic, failure.Kind, refused.Code)
+	case errors.As(err, &unusable):
+		// A proxy can throttle with a body of its own, and a 429 takes no message.
+		if unusable.Status == http.StatusTooManyRequests {
+			return refusal(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED, 0)
 		}
-		switch status {
-		case http.StatusUnauthorized:
-			return refusal(v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, code), nil
-		case http.StatusForbidden:
-			return refusal(v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, v1.FailureKind_FAILURE_KIND_PERMISSION, code), nil
-		case http.StatusTooManyRequests:
-			return refusal(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED, code), nil
+		if unusable.Status >= 200 && unusable.Status < 300 {
+			return unconfirmed(v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE)
 		}
-		return refusal(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, code), nil
+		return unconfirmed(v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS)
+	case errors.As(err, &lost):
+		return unconfirmed(v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT)
 	default:
-		return unconfirmed(v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS), nil
+		// The client refused the message before sending it.
+		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION, 0)
 	}
 }

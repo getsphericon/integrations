@@ -17,10 +17,10 @@ when the key also has `account-management:manage`.
 
 ## Infobip WhatsApp
 
-The Infobip provider also sends approved WhatsApp templates from the same account. The API key needs the scope
+The Infobip provider also sends approved WhatsApp marketing templates from the same account. The API key needs the scope
 `whatsapp:message:send`; the WhatsApp use has one setting, `from`, the number of the WhatsApp sender.
 
-Infobip routes marketing templates itself, so the template category changes nothing in the request.
+Infobip has one endpoint for templates and routes marketing ones itself.
 
 Infobip's buttons have no index: it takes them in the order the template registered them. The adapter sends the URL
 buttons sorted by index. A template that also has quick-reply buttons needs an entry with a payload for each of

@@ -70,11 +70,11 @@ func answer(status int, body string) http.HandlerFunc {
 	}
 }
 
-func sendRequest(category v1.WhatsAppTemplateCategory) *v1.SendWhatsAppRequest {
+func sendRequest() *v1.SendWhatsAppRequest {
 	return &v1.SendWhatsAppRequest{
 		ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials, To: "+12025550101",
 		Template: &v1.WhatsAppTemplate{
-			Name: "order_update", Language: "en", Category: category,
+			Name: "order_update", Language: "en",
 			BodyParameters: []string{"Ann"},
 			Header:         &v1.WhatsAppTemplate_HeaderText{HeaderText: "A-1"},
 			UrlButtons:     []*v1.WhatsAppURLButton{{Index: 0, Suffix: "abc"}},
@@ -87,33 +87,24 @@ func send(t *testing.T, executor integrations.Executor, request *v1.SendWhatsApp
 	return executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), request)
 }
 
-const utility = v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UTILITY
-
-func TestSendsTemplatesToTheRightEndpoint(t *testing.T) {
+func TestSendsTemplatesToTheMarketingEndpoint(t *testing.T) {
 	const want = `{"messaging_product":"whatsapp","recipient_type":"individual","to":"12025550101","type":"template",` +
 		`"template":{"name":"order_update","language":{"code":"en"},"components":[` +
 		`{"type":"header","parameters":[{"type":"text","text":"A-1"}]},` +
 		`{"type":"body","parameters":[{"type":"text","text":"Ann"}]},` +
 		`{"type":"button","sub_type":"url","index":0,"parameters":[{"type":"text","text":"abc"}]}]}}`
-	for _, tc := range []struct {
-		category     v1.WhatsAppTemplateCategory
-		path, status string
-	}{
-		{v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_MARKETING, "/marketing_messages", "accepted"},
-		{utility, "/messages", "held_for_quality_assessment"},
-		{utility, "/messages", "paused"},
-	} {
-		t.Run(tc.status, func(t *testing.T) {
+	for _, status := range []string{"accepted", "held_for_quality_assessment", "paused"} {
+		t.Run(status, func(t *testing.T) {
 			each(t, func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
-				if r.Method != http.MethodPost || r.Host != "waba-v2.360dialog.io" || r.URL.Path != tc.path ||
+				if r.Method != http.MethodPost || r.Host != "waba-v2.360dialog.io" || r.URL.Path != "/marketing_messages" ||
 					r.Header.Get("D360-API-KEY") != key || r.Header.Get("Authorization") != "" ||
 					r.Header.Get("Content-Type") != "application/json" || string(body) != want {
 					t.Errorf("unexpected request %s %s %s", r.Method, r.URL, body)
 				}
-				_, _ = fmt.Fprintf(w, `{"messaging_product":"whatsapp","contacts":[{"input":"12025550101","wa_id":"12025550101"}],"messages":[{"id":"wamid.X","message_status":%q}]}`, tc.status)
+				_, _ = fmt.Fprintf(w, `{"messaging_product":"whatsapp","contacts":[{"input":"12025550101","wa_id":"12025550101"}],"messages":[{"id":"wamid.X","message_status":%q}]}`, status)
 			}, func(t *testing.T, executor integrations.Executor) {
-				response, err := send(t, executor, sendRequest(tc.category))
+				response, err := send(t, executor, sendRequest())
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "wamid.X" {
 					t.Fatalf("want acceptance, got %v, %v", response, err)
 				}
@@ -135,7 +126,9 @@ func TestSendClassifiesRefusals(t *testing.T) {
 		"blocked":              {403, `{"error":"The endpoint is blocked"}`, 0, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, v1.FailureKind_FAILURE_KIND_PERMISSION},
 		"wrapped code":         {400, `{"detail":{"error":{"message":"(#131055) Method not allowed","type":"OAuthException","code":131055}}}`, 131055, v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_CONTENT},
 		"bare code":            {400, `{"error":{"code":132001}}`, 132001, v1.Diagnostic_DIAGNOSTIC_TEMPLATE_UNAVAILABLE, v1.FailureKind_FAILURE_KIND_CONTENT},
-		"unknown code":         {400, `{"error":{"code":131042}}`, 131042, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		"unpaid number":        {400, `{"error":{"code":131042}}`, 131042, v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION},
+		"not marketing":        {400, `{"error":{"code":134100}}`, 134100, v1.Diagnostic_DIAGNOSTIC_TEMPLATE_UNAVAILABLE, v1.FailureKind_FAILURE_KIND_CONTENT},
+		"unknown code":         {400, `{"error":{"code":135000}}`, 135000, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 		"rate limit prose":     {400, `{"error":"You have exceeded the endpoint rate limit."}`, 0, v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED},
 		"payment prose":        {400, `{"meta":{"success":false,"http_code":400,"developer_message":"Could not send message due to lack of payment."}}`, 0, v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, v1.FailureKind_FAILURE_KIND_QUOTA},
 		"other prose":          {400, `{"error":"Your WhatsApp for Business API has been disabled"}`, 0, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
@@ -144,7 +137,7 @@ func TestSendClassifiesRefusals(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, answer(tc.status, tc.body), func(t *testing.T, executor integrations.Executor) {
-				response, err := send(t, executor, sendRequest(utility))
+				response, err := send(t, executor, sendRequest())
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetDiagnostic() != tc.diagnostic ||
 					response.GetFailureKind() != tc.kind || response.GetErrorCode() != tc.code || response.GetMessageId() != "" {
 					t.Fatalf("want %v/%v with code %d, got %v, %v", tc.diagnostic, tc.kind, tc.code, response, err)
@@ -176,7 +169,7 @@ func TestSendLeavesAcceptanceUnknown(t *testing.T) {
 				tc.handler(w, r)
 			}, func(t *testing.T, executor integrations.Executor) {
 				calls.Store(0)
-				response, err := send(t, executor, sendRequest(utility))
+				response, err := send(t, executor, sendRequest())
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || response.GetDiagnostic() != tc.diagnostic ||
 					response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_AMBIGUOUS || calls.Load() != 1 {
 					t.Fatalf("want unknown acceptance after one call, got %v, %v, %d calls", response, err, calls.Load())
@@ -196,7 +189,7 @@ func TestSendRefusesBadSettingsWithoutACall(t *testing.T) {
 			{"phoneNumber": "+1 202-555-0100", "apiKey": key},
 			{"phoneNumber": "12025550100", "apiKey": key},
 		} {
-			request := sendRequest(utility)
+			request := sendRequest()
 			request.Credentials = incomplete
 			response, err := send(t, executor, request)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||

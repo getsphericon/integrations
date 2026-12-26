@@ -1,10 +1,10 @@
-// Package whatsappcloud holds what Meta's WhatsApp Cloud API and the services that pass it through
-// share: the body of a template message, the webhook envelope and the error codes.
+// Package whatsappcloud holds what the adapters of Meta's WhatsApp Cloud API and of the services that
+// pass it through share: the webhook envelope, the error codes and the body of a passed-through
+// template message.
 package whatsappcloud
 
 import (
 	"encoding/json"
-	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -22,10 +22,10 @@ type mediaLink struct {
 }
 
 type component struct {
-	Type       string          `json:"type"`
-	SubType    string          `json:"sub_type,omitempty"`
-	Index      json.RawMessage `json:"index,omitempty"`
-	Parameters []parameter     `json:"parameters"`
+	Type       string      `json:"type"`
+	SubType    string      `json:"sub_type,omitempty"`
+	Index      *uint32     `json:"index,omitempty"`
+	Parameters []parameter `json:"parameters"`
 }
 
 type language struct {
@@ -46,7 +46,7 @@ type outbound struct {
 	Template         template `json:"template"`
 }
 
-func components(t *v1.WhatsAppTemplate, quotedIndex bool) []component {
+func components(t *v1.WhatsAppTemplate) []component {
 	var out []component
 	switch header := t.GetHeader().(type) {
 	case *v1.WhatsAppTemplate_HeaderText:
@@ -72,23 +72,19 @@ func components(t *v1.WhatsAppTemplate, quotedIndex bool) []component {
 		out = append(out, body)
 	}
 	for _, button := range t.GetUrlButtons() {
-		index := strconv.FormatUint(uint64(button.GetIndex()), 10)
-		if quotedIndex {
-			index = `"` + index + `"`
-		}
 		out = append(out, component{
-			Type: "button", SubType: "url", Index: json.RawMessage(index),
+			Type: "button", SubType: "url", Index: new(button.GetIndex()),
 			Parameters: []parameter{{Type: "text", Text: button.GetSuffix()}},
 		})
 	}
 	return out
 }
 
-// Message is the body that sends the template to the recipient. quotedIndex writes the index of a
-// button as a string, which Meta takes; the schemas of other services type it as an integer.
-func Message(to string, t *v1.WhatsAppTemplate, quotedIndex bool) ([]byte, error) {
+// Message is the body that sends the template to the recipient through a service that passes it on to
+// Meta.
+func Message(to string, t *v1.WhatsAppTemplate) ([]byte, error) {
 	return json.Marshal(outbound{
 		MessagingProduct: "whatsapp", RecipientType: "individual", To: to, Type: "template",
-		Template: template{Name: t.GetName(), Language: language{Code: t.GetLanguage()}, Components: components(t, quotedIndex)},
+		Template: template{Name: t.GetName(), Language: language{Code: t.GetLanguage()}, Components: components(t)},
 	})
 }

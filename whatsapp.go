@@ -12,7 +12,7 @@ import (
 
 var whatsAppPhone = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 
-// WhatsAppExecutor sends one approved WhatsApp template message. An execution
+// WhatsAppExecutor sends one approved WhatsApp marketing template. An execution
 // error leaves acceptance unknown. Callers must not replay such a request.
 type WhatsAppExecutor interface {
 	SendWhatsApp(context.Context, *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error)
@@ -29,8 +29,7 @@ func checkWhatsApp(req *v1.SendWhatsAppRequest) *v1.SendWhatsAppResponse {
 	}
 	template := req.GetTemplate()
 	valid := req.GetProviderId() != "" && req.GetSettingsVersion() != 0 && whatsAppPhone.MatchString(req.GetTo()) &&
-		template.GetName() != "" && template.GetLanguage() != "" &&
-		template.GetCategory() != v1.WhatsAppTemplateCategory_WHATS_APP_TEMPLATE_CATEGORY_UNSPECIFIED
+		template.GetName() != "" && template.GetLanguage() != ""
 	if media := template.GetHeaderMedia(); valid && media != nil {
 		link, err := url.Parse(media.GetLink())
 		valid = err == nil && link.Scheme == "https" && link.Host != "" &&
