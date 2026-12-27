@@ -12,6 +12,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -99,8 +100,13 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if _, ok := names[consentField]; ok {
 		query.Set("include_fields", consentField)
 	}
-	var page personPage
-	answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons?"+query.Encode(), nil, &page)
+	page, answer, err := a.persons(ctx, token, query)
+	// Pipedrive does not say how long a cursor lasts. A refused one would be refused for ever, so the
+	// listing starts over.
+	if err == nil && cursor != "" && (answer.Status == http.StatusBadRequest || answer.Status == http.StatusNotFound) {
+		query.Del("cursor")
+		page, answer, err = a.persons(ctx, token, query)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +114,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	next := page.AdditionalData.NextCursor
-	if next != "" && next == cursor {
+	if next != "" && next == string(req.GetCheckpoint()) {
 		return nil, errResponse
 	}
 	out := &v1.ReadImportPageResponse{Checkpoint: []byte(next), Complete: next == ""}
@@ -130,6 +136,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 type personPage struct {
 	Data           list[person] `json:"data" exchange:"required"`
 	AdditionalData nextPage     `json:"additional_data"`
+}
+
+func (a *Adapter) persons(ctx context.Context, token string, query url.Values) (page personPage, answer exchange.Answer, err error) {
+	answer, err = a.call(ctx, token, http.MethodGet, "/api/v2/persons?"+query.Encode(), nil, &page)
+	return page, answer, err
 }
 
 // changedIn bounds the read by the window's period. Pipedrive takes whole seconds, so the period is

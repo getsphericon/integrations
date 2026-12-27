@@ -23,6 +23,8 @@ type company struct {
 	answers map[string]string
 	status  map[string]int
 	html    bool
+	// refused is a cursor the service does not take.
+	refused string
 	sent    []string
 	bodies  []string
 	queries map[string]string
@@ -48,6 +50,9 @@ func (c *company) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if set := c.status[call]; set != 0 {
 		status = set
+	}
+	if c.refused != "" && req.URL.Query().Get("cursor") == c.refused {
+		status, answer = http.StatusBadRequest, `{"success":false}`
 	}
 	header := http.Header{"Content-Type": {"application/json; charset=utf-8"}}
 	if c.html {
@@ -403,4 +408,31 @@ func TestAPageWithoutItsPeopleIsNotTheEnd(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestARefusedCursorStartsTheListingOver(t *testing.T) {
+	each(t, func() *company {
+		return &company{
+			answers: map[string]string{"GET /api/v2/personFields": `{"data":[` + customFields + `]}`, "GET /api/v2/persons": `{"data":[]}`},
+			refused: "gone",
+		}
+	}, func(t *testing.T, executor integrations.Executor, c *company) {
+		if page := read(t, executor, "gone", nil); !page.GetComplete() || page.GetIssue() != nil || len(c.sent) != 3 {
+			t.Errorf("page = %v after %v", page, c.sent)
+		}
+		if query := c.queries["GET /api/v2/persons"]; strings.Contains(query, "cursor") {
+			t.Errorf("query = %s", query)
+		}
+	})
+	// A first page that is refused stays a refusal.
+	each(t, func() *company {
+		return &company{
+			answers: map[string]string{"GET /api/v2/personFields": `{"data":[` + customFields + `]}`, "GET /api/v2/persons": `{"success":false}`},
+			status:  map[string]int{"GET /api/v2/persons": http.StatusBadRequest},
+		}
+	}, func(t *testing.T, executor integrations.Executor, c *company) {
+		if page := read(t, executor, "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || len(c.sent) != 2 {
+			t.Errorf("page = %v after %v", page, c.sent)
+		}
+	})
 }

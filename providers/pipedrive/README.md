@@ -3,7 +3,7 @@
 The account is the personal API token of a Pipedrive user (`apiToken`), which sees the people and
 deals its user sees. `CheckConnection` returns the company's ID as `account_id`. The `persons` stream
 reads every person, or those changed in a period, with their labels, the owner's ID and the company's
-own fields. Pipedrive names a field by a hash, so its property is the field's label with the start of
+own fields. An import whose cursor Pipedrive refuses starts over from the first page. Pipedrive names a field by a hash, so its property is the field's label with the start of
 the hash, such as `custom.lead_source_9dc80c`; renaming the field in Pipedrive renames the property. A
 text longer than 512 bytes is left out. A
 company with Campaigns also has a marketing status for each person, which comes without a time.
