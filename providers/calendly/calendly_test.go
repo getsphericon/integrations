@@ -343,7 +343,7 @@ func TestSubscriptionRefusals(t *testing.T) {
 	}{
 		"not an admin": {reply{403, `{"message":"You do not have permission"}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"address":      {reply{400, `{}`}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"address":      {reply{400, `{}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"taken":        {reply{409, `{"title":"Already Exists"}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"throttled":    {reply{429, `{}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -277,79 +279,46 @@ type webhookPage struct {
 	Pagination pagination
 }
 
-// webhooksAt lists the webhooks of the organization whose address is prefix and a token.
-func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix string) ([]webhook, *v1.Issue, error) {
-	var found []webhook
-	for at := ""; ; {
-		var page webhookPage
-		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+organization+"/webhooks/", continued(at), nil, &page)
-		if err != nil || got.Issue != nil {
-			return nil, got.Issue, err
-		}
-		for _, hook := range page.Webhooks {
-			secret, ours := strings.CutPrefix(hook.Endpoint, prefix)
-			if !ours || strings.Contains(secret, "&") {
-				continue
-			}
-			if !objectID.MatchString(hook.ID) {
-				return nil, nil, errResponse
-			}
-			found = append(found, hook)
-		}
-		if at, err = page.Pagination.next(at); err != nil || at == "" {
-			return found, nil, err
-		}
-	}
-}
-
 // SetTopicSubscription keeps one webhook of the ticket actions at the address with a secret token added,
 // or removes every one of the address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-	}
 	if req.GetTopicId() != ticketsTopic {
-		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	separator := "?"
-	if strings.Contains(req.GetUrl(), "?") {
-		separator = "&"
+	organization := "/organizations/" + req.GetAccountId() + "/webhooks/"
+	want := webhooks.Subscription{
+		Address: req.GetUrl(), Active: req.GetActive(),
+		Token: webhooks.Token{Name: tokenParameter, Secret: req.GetVerificationSettings()[secretSetting]},
 	}
-	prefix := req.GetUrl() + separator + tokenParameter + "="
-	hooks, issue, err := a.webhooksAt(ctx, token, req.GetAccountId(), prefix)
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	secret := req.GetVerificationSettings()[secretSetting]
-	address := prefix + url.QueryEscape(secret)
-	kept := false
-	for _, hook := range hooks {
-		if req.GetActive() && !kept && hook.Endpoint == address && hook.subscribed() {
-			kept = true
-			continue
-		}
-		got, err := a.call(ctx, token, http.MethodDelete, "/webhooks/"+hook.ID+"/", nil, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if got.Status != http.StatusNotFound && got.Issue != nil {
-			return answered(got.Issue)
-		}
-	}
-	if !req.GetActive() {
-		return answered(nil)
-	}
-	if kept {
-		return answered(nil)
-	}
-	got, err := a.call(ctx, token, http.MethodPost, "/organizations/"+req.GetAccountId()+"/webhooks/", nil,
-		map[string]string{"endpoint_url": address, "actions": strings.Join(webhookActions, ",")}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return answered(got.Issue)
+	return webhooks.Reconcile(ctx, want, webhooks.Service{
+		List: func(ctx context.Context, at string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var page webhookPage
+			answer, err := a.call(ctx, token, http.MethodGet, organization, continued(at), nil, &page)
+			if err != nil || answer.Issue != nil {
+				return nil, "", answer, err
+			}
+			hooks := make([]webhooks.Hook, len(page.Webhooks))
+			for i, hook := range page.Webhooks {
+				hooks[i] = webhooks.Hook{ID: objectID.FindString(hook.ID), Address: hook.Endpoint}
+				// A webhook's actions are not changed: one that lacks some is replaced.
+				if !hook.subscribed() {
+					hooks[i].State = webhooks.Unfit
+				}
+			}
+			next, err := page.Pagination.next(at)
+			return hooks, next, answer, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := a.call(ctx, token, http.MethodPost, organization, nil,
+				map[string]string{"endpoint_url": hook.Address, "actions": strings.Join(webhookActions, ",")}, nil)
+			return hook, answer, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, token, http.MethodDelete, "/webhooks/"+hook.ID+"/", nil, nil, nil)
+		},
+	})
 }

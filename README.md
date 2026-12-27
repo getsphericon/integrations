@@ -211,6 +211,12 @@ An adapter without a client library of its vendor calls the service through `int
 redirect, repeats no request, reads at most 16 MiB of an answer and names the `issue` or the outcome of a
 send by the status. An adapter adds only what its service says differently, and its README tells that.
 
+An adapter that registers webhooks of a subscription's address does it through `internal/webhooks`, which finds those
+of the address, keeps one of each event, replaces and removes the others and reads refusals alike for every
+service. The new webhook is made before the old one is removed, unless the service cannot have both. An address
+is one subscription's own: never pass one that something else uses too. A provider that fills fixed fields of an
+account, or writes by a name of its own, does not use it.
+
 ### What a callback and a read return
 
 - An SMS webhook answers with `sms`, which holds delivery notices and replies together. `opted_out`

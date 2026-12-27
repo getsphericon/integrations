@@ -3,9 +3,12 @@ package shopify
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 )
 
 const orderSubscriptionTopic = "orders"
@@ -56,8 +59,10 @@ type webhookSubscription struct {
 
 type writtenSubscription struct {
 	WebhookSubscription *webhookSubscription
-	UserErrors          []struct{ Field []string }
+	UserErrors          []userError
 }
+
+type userError struct{ Field []string }
 
 type subscriptionData struct {
 	WebhookSubscriptions *struct {
@@ -68,7 +73,7 @@ type subscriptionData struct {
 	Update *writtenSubscription `json:"webhookSubscriptionUpdate"`
 	Delete *struct {
 		DeletedWebhookSubscriptionID string
-		UserErrors                   []struct{ Field []string }
+		UserErrors                   []userError
 	} `json:"webhookSubscriptionDelete"`
 }
 
@@ -79,83 +84,85 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	credentials := topicCredentials{req}
-	present, issue, err := a.orderSubscriptions(ctx, credentials)
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	topics := make([]string, len(orderTopics))
+	for i, topic := range orderTopics {
+		topics[i] = topic.name
 	}
-	if req.GetActive() {
-		for _, topic := range orderTopics {
-			issue, err := a.writeSubscription(ctx, credentials, topic.name, present)
-			if err != nil || issue != nil {
-				return &v1.TopicSubscriptionResponse{Issue: issue}, err
-			}
-		}
-		return &v1.TopicSubscriptionResponse{}, nil
-	}
-	for _, subscription := range present {
-		response, issue, err := graphql[subscriptionData](ctx, a, credentials, deleteSubscription, map[string]any{"id": subscription.ID})
-		if err != nil || issue != nil {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, err
-		}
-		if response.Delete == nil {
-			return nil, errResponse
-		}
-		result := response.Delete
-		if len(result.UserErrors) != 0 || result.DeletedWebhookSubscriptionID != subscription.ID {
-			return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
-		}
-	}
-	return &v1.TopicSubscriptionResponse{}, nil
-}
-
-// writeSubscription creates the topic's subscription, or gives the one present the fields it lacks.
-func (a *Adapter) writeSubscription(ctx context.Context, req topicCredentials, topic string, present []webhookSubscription) (*v1.Issue, error) {
 	input := map[string]any{"uri": req.GetUrl(), "format": "JSON", "includeFields": includeFields}
-	query, variables := createSubscription, map[string]any{"topic": topic, "subscription": input}
-	if i := slices.IndexFunc(present, func(s webhookSubscription) bool { return s.Topic == topic }); i >= 0 {
-		if slices.Equal(slices.Sorted(slices.Values(present[i].IncludeFields)), slices.Sorted(slices.Values(includeFields))) {
-			return nil, nil
+	// A mutation says what it refuses in userErrors, beside a successful status.
+	// An error of the id is a subscription that is not there.
+	refused := func(errors []userError) exchange.Answer {
+		answer := exchange.Answer{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}
+		if slices.ContainsFunc(errors, func(e userError) bool { return slices.Equal(e.Field, []string{"id"}) }) {
+			answer.Status = http.StatusNotFound
 		}
-		query, variables = updateSubscription, map[string]any{"id": present[i].ID, "subscription": input}
+		return answer
 	}
-	response, issue, err := graphql[subscriptionData](ctx, a, req, query, variables)
-	if err != nil || issue != nil {
-		return issue, err
-	}
-	result := cmp.Or(response.Create, response.Update)
-	if result == nil {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
-	}
-	if len(result.UserErrors) != 0 || result.WebhookSubscription == nil || result.WebhookSubscription.ID == "" {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	}
-	return nil, nil
-}
-
-func (a *Adapter) orderSubscriptions(ctx context.Context, req topicCredentials) ([]webhookSubscription, *v1.Issue, error) {
-	var found []webhookSubscription
-	var after string
-	for {
-		response, issue, err := graphql[subscriptionData](ctx, a, req, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
+	write := func(ctx context.Context, query string, variables map[string]any) (string, exchange.Answer, error) {
+		response, issue, err := graphql[subscriptionData](ctx, a, credentials, query, variables)
 		if err != nil || issue != nil {
-			return nil, issue, err
+			return "", exchange.Answer{Issue: issue}, err
 		}
-		page := response.WebhookSubscriptions
-		if page == nil {
-			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
+		result := cmp.Or(response.Create, response.Update)
+		if result == nil {
+			return "", exchange.Answer{}, errResponse
 		}
-		for _, row := range page.Nodes {
-			if row.URI == req.GetUrl() && row.ID != "" &&
-				slices.ContainsFunc(orderTopics, func(t struct{ header, name string }) bool { return t.name == row.Topic }) {
-				found = append(found, row)
-			}
+		if len(result.UserErrors) != 0 || result.WebhookSubscription == nil || result.WebhookSubscription.ID == "" {
+			return "", refused(result.UserErrors), nil
 		}
-		if !page.PageInfo.HasNextPage {
-			return found, nil, nil
-		}
-		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
-		}
-		after = page.PageInfo.EndCursor
+		return result.WebhookSubscription.ID, exchange.Answer{}, nil
 	}
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive(), Events: topics}, webhooks.Service{
+		List: func(ctx context.Context, after string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			response, issue, err := graphql[subscriptionData](ctx, a, credentials, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
+			if err != nil || issue != nil {
+				return nil, "", exchange.Answer{Issue: issue}, err
+			}
+			page := response.WebhookSubscriptions
+			if page == nil {
+				return nil, "", exchange.Answer{}, errResponse
+			}
+			hooks := make([]webhooks.Hook, len(page.Nodes))
+			for i, row := range page.Nodes {
+				hooks[i].ID = row.ID
+				if row.ID == "" || !slices.Contains(topics, row.Topic) {
+					continue
+				}
+				state := webhooks.Outdated
+				if slices.Equal(slices.Sorted(slices.Values(row.IncludeFields)), slices.Sorted(slices.Values(includeFields))) {
+					state = webhooks.Right
+				}
+				hooks[i] = webhooks.Hook{ID: row.ID, Address: row.URI, Event: row.Topic, State: state}
+			}
+			next := ""
+			if page.PageInfo.HasNextPage {
+				if next = page.PageInfo.EndCursor; next == "" {
+					return nil, "", exchange.Answer{}, errResponse
+				}
+			}
+			return hooks, next, exchange.Answer{}, nil
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			id, answer, err := write(ctx, createSubscription, map[string]any{"topic": hook.Event, "subscription": input})
+			hook.ID = id
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			_, answer, err := write(ctx, updateSubscription, map[string]any{"id": hook.ID, "subscription": input})
+			return answer, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			response, issue, err := graphql[subscriptionData](ctx, a, credentials, deleteSubscription, map[string]any{"id": hook.ID})
+			if err != nil || issue != nil {
+				return exchange.Answer{Issue: issue}, err
+			}
+			if response.Delete == nil {
+				return exchange.Answer{}, errResponse
+			}
+			if len(response.Delete.UserErrors) != 0 || response.Delete.DeletedWebhookSubscriptionID != hook.ID {
+				return refused(response.Delete.UserErrors), nil
+			}
+			return exchange.Answer{}, nil
+		},
+	})
 }

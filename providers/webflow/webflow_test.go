@@ -399,7 +399,7 @@ func TestASubscriptionMakesOneWebhookAndKeepsItsSecret(t *testing.T) {
 		if reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["webhookSecret"] != secret || reply.GetVerificationSettings()["webhookId"] != "new" {
 			t.Fatalf("reply = %v", reply)
 		}
-		if got := changes(s); !slices.Equal(got, []string{"DELETE /webhooks/old", makeCall}) {
+		if got := changes(s); !slices.Equal(got, []string{makeCall, "DELETE /webhooks/old"}) {
 			t.Fatalf("changes = %v", got)
 		}
 		if got, want := strings.TrimSpace(s.bodies[makeCall]), `{"triggerType":"form_submission","url":"`+address+`"}`; got != want {
@@ -412,8 +412,24 @@ func TestASubscriptionMakesOneWebhookAndKeepsItsSecret(t *testing.T) {
 		}
 		s.sent = nil
 		if reply := subscribe(t, executor, false, again.GetVerificationSettings()); reply.GetIssue().GetKind() != 0 ||
-			!slices.Equal(changes(s), []string{"DELETE /webhooks/new", "DELETE /webhooks/copy"}) {
+			!slices.Equal(changes(s), []string{"DELETE /webhooks/copy", "DELETE /webhooks/new"}) {
 			t.Fatalf("off = %v after %v", reply, s.sent)
+		}
+	})
+}
+
+// An address is the subscription's own, so a webhook of another trigger to it is removed too.
+func TestAWebhookOfAnotherTriggerAtTheAddressIsRemoved(t *testing.T) {
+	each(t, func() *service {
+		return open(map[string]string{
+			hooksCall:                hooks(strings.Replace(hook("other", address), "form_submission", "page_created", 1)),
+			makeCall:                 `{"id":"new","secretKey":"` + secret + `"}`,
+			"DELETE /webhooks/other": ``,
+		})
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		if reply := subscribe(t, executor, true, nil); reply.GetIssue().GetKind() != 0 ||
+			!slices.Equal(changes(s), []string{makeCall, "DELETE /webhooks/other"}) {
+			t.Fatalf("reply = %v after %v", reply, s.sent)
 		}
 	})
 }

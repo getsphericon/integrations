@@ -676,7 +676,7 @@ func TestSubscription(t *testing.T) {
 	}{
 		"first":    {`[]`, true, []string{"GET /webhooks", "POST /webhooks", "POST /webhooks"}},
 		"again":    {present, true, []string{"GET /webhooks", "PUT /webhooks/1", "POST /webhooks", "DELETE /webhooks/2"}},
-		"released": {present, false, []string{"GET /webhooks", "DELETE /webhooks/1", "DELETE /webhooks/2"}},
+		"released": {present, false, []string{"GET /webhooks", "DELETE /webhooks/2", "DELETE /webhooks/1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, webhooks(test.list, reply{status: 201, body: `{"id":9}`}), func(t *testing.T, executor integrations.Executor, s *shop) {

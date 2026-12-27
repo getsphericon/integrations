@@ -383,7 +383,7 @@ func TestDroppedFormsAndAnInactiveTopicLoseTheirWebhooks(t *testing.T) {
 			t.Fatalf("reply = %v", reply)
 		}
 		// One list serves every form.
-		if want := []string{"GET /webhooks", "DELETE /webhooks/h", "DELETE /webhooks/i"}; !slices.Equal(s.sent, want) ||
+		if want := []string{"GET /webhooks", "DELETE /webhooks/i", "DELETE /webhooks/h"}; !slices.Equal(s.sent, want) ||
 			s.queries["GET /webhooks"].Has("formId") {
 			t.Fatalf("sent = %v", s.sent)
 		}
@@ -408,7 +408,7 @@ func TestAListThatCannotBeReadIsNoRemoval(t *testing.T) {
 	})
 }
 
-func TestAListWithoutAnEndIsNoFullRemoval(t *testing.T) {
+func TestAListThatDoesNotAdvanceIsNoFullRemoval(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{
 			"GET /webhooks":      `{"hasMore":true,"webhooks":[` + hook("h", "bbb", address) + `]}`,
@@ -416,7 +416,7 @@ func TestAListWithoutAnEndIsNoFullRemoval(t *testing.T) {
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, false, "bbb")
-		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || s.queries["GET /webhooks"].Get("page") != "10" ||
+		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || s.queries["GET /webhooks"].Get("page") != "2" ||
 			!slices.Contains(s.sent, "DELETE /webhooks/h") {
 			t.Fatalf("reply = %v after %v", reply, s.sent)
 		}

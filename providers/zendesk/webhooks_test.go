@@ -40,6 +40,8 @@ type hooks struct {
 	// hangs is the call, or the scope of a token, that is never answered.
 	hangs   string
 	refusal any
+	// room is how many webhooks the account may have, without a limit when zero.
+	room int
 }
 
 func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -91,6 +93,8 @@ func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
 			page, meta = page[:1], map[string]any{"has_more": true, "after_cursor": page[0].ID}
 		}
 		return answer(http.StatusOK, map[string]any{"webhooks": page, "meta": meta})
+	case call == "POST /api/v2/webhooks" && h.room != 0 && len(h.list) >= h.room:
+		return answer(http.StatusForbidden, h.refusal)
 	case call == "POST /api/v2/webhooks":
 		h.made++
 		input.Webhook.ID = fmt.Sprintf("new%d", h.made)
@@ -211,7 +215,7 @@ func TestOtherWebhooksOfTheAddressAreRemoved(t *testing.T) {
 		return &hooks{list: []hook{partial, ticketHook("off", address, "inactive"), ticketHook("on", address, "active")}}
 	}, func(t *testing.T, executor integrations.Executor, h *hooks) {
 		signedWith(t, subscribe(t, executor, true), "secret-on")
-		changed(t, h, "delete partial", "delete off")
+		changed(t, h, "delete off", "delete partial")
 	})
 	against(t, func() *hooks { return &hooks{list: []hook{partial}} },
 		func(t *testing.T, executor integrations.Executor, h *hooks) {
@@ -294,6 +298,18 @@ func TestTheLimitOfWebhooksIsNoRefusedPermission(t *testing.T) {
 			t.Errorf("response = %v", response)
 		}
 	})
+}
+
+// At the limit our own webhook that lacks an event makes room for the new one.
+func TestAtTheLimitAnOutdatedWebhookMakesRoom(t *testing.T) {
+	partial := ticketHook("partial", address, "active")
+	partial.Subscriptions = partial.Subscriptions[:1]
+	limit := map[string]any{"errors": []map[string]string{{"code": "WebhookLimitExceeded"}}}
+	against(t, func() *hooks { return &hooks{list: []hook{partial}, room: 1, refusal: limit} },
+		func(t *testing.T, executor integrations.Executor, h *hooks) {
+			signedWith(t, subscribe(t, executor, true), "secret-new1")
+			changed(t, h, "delete partial", "create new1")
+		})
 }
 
 // A request for the webhook scopes that fails says nothing about the access already proven.

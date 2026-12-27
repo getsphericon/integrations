@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"slices"
@@ -29,88 +31,69 @@ type webhook struct {
 	Secret  string `json:"secretKey"`
 }
 
-func (a *Adapter) remove(ctx context.Context, token, id string) (*v1.Issue, error) {
+func (a *Adapter) remove(ctx context.Context, token, id string) (exchange.Answer, error) {
 	status, issue, err := a.call(ctx, token, http.MethodDelete, "/webhooks/"+url.PathEscape(id), nil, nil)
-	if status == http.StatusNotFound {
-		issue = nil
-	}
-	return issue, err
+	return exchange.Answer{Status: status, Issue: issue}, err
 }
 
 // SetTopicSubscription keeps one webhook of the form submissions of the site at the address, or
 // removes every one. Webflow gives a webhook's secret only when it is made: a webhook is kept while the
 // secret and id an earlier answer returned are passed back, and replaced otherwise.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-	}
 	if req.GetTopicId() != submissionsTopic {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	token, issue := access(req.GetCredentials(), req.GetAccountId())
 	if issue != nil {
-		return answer(issue)
+		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
-	var list struct{ Webhooks []webhook }
-	_, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodGet, "/webhooks", nil, &list)
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	var hooks []string
-	for _, hook := range list.Webhooks {
-		if hook.URL == req.GetUrl() && hook.Trigger == submissionEvent && objectID.MatchString(hook.ID) {
-			hooks = append(hooks, hook.ID)
-		}
-	}
-	secret, kept := req.GetVerificationSettings()[secretSetting], req.GetVerificationSettings()[webhookSetting]
-	if !req.GetActive() || secret == "" || !slices.Contains(hooks, kept) {
-		kept = ""
-	}
-	for _, id := range hooks {
-		if id == kept {
-			continue
-		}
-		if issue, err := a.remove(ctx, token, id); err != nil || issue != nil {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, err
-		}
-	}
-	if !req.GetActive() {
-		return answer(nil)
-	}
-	settings := func(id, secret string) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{webhookSetting: id, secretSetting: secret}}, nil
-	}
-	if kept != "" {
-		return settings(kept, secret)
-	}
-	var made webhook
-	status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodPost, "/webhooks",
-		map[string]string{"triggerType": submissionEvent, "url": req.GetUrl()}, &made)
-	if err != nil {
-		return nil, err
-	}
-	// The list was just read, so the token is good: what it may not do is make webhooks.
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
-	}
-	// Webflow takes no webhook of a site until it is published.
-	if status == http.StatusConflict {
-		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-	}
-	if issue != nil {
-		return answer(issue)
-	}
-	if !objectID.MatchString(made.ID) {
-		return nil, errResponse
-	}
-	// Without a secret of its own nothing it sends can be verified.
-	if made.Secret == "" {
-		if issue, err := a.remove(ctx, token, made.ID); err != nil || issue != nil {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, err
-		}
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
-	}
-	return settings(made.ID, made.Secret)
+	secret, saved := req.GetVerificationSettings()[secretSetting], req.GetVerificationSettings()[webhookSetting]
+	want := webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive(), Events: []string{submissionEvent}}
+	return webhooks.Reconcile(ctx, want, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var list struct{ Webhooks []webhook }
+			status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodGet, "/webhooks", nil, &list)
+			var hooks []webhooks.Hook
+			for _, row := range list.Webhooks {
+				if !objectID.MatchString(row.ID) {
+					continue
+				}
+				hook := webhooks.Hook{ID: row.ID, Address: row.URL, Event: row.Trigger, State: webhooks.Unfit}
+				if row.ID == saved && secret != "" {
+					hook.State, hook.Settings = webhooks.Right, map[string]string{webhookSetting: row.ID, secretSetting: secret}
+				}
+				hooks = append(hooks, hook)
+			}
+			return hooks, "", exchange.Answer{Status: status, Issue: issue}, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			var made webhook
+			status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodPost, "/webhooks",
+				map[string]string{"triggerType": hook.Event, "url": hook.Address}, &made)
+			// Webflow takes no webhook of a site until it is published, which its 409 says.
+			answer := exchange.Answer{Status: status, Issue: issue}
+			if err != nil || issue != nil {
+				return hook, answer, err
+			}
+			if !objectID.MatchString(made.ID) {
+				return hook, answer, errResponse
+			}
+			// Without a secret of its own nothing it sends can be verified.
+			if made.Secret == "" {
+				removed, err := a.remove(ctx, token, made.ID)
+				if err != nil || (removed.Issue != nil && removed.Status != http.StatusNotFound) {
+					return hook, removed, err
+				}
+				answer.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+				return hook, answer, nil
+			}
+			hook.ID, hook.Settings = made.ID, map[string]string{webhookSetting: made.ID, secretSetting: made.Secret}
+			return hook, answer, nil
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.remove(ctx, token, hook.ID)
+		},
+	})
 }
 
 func header(req *v1.VerifyCallbackRequest, name string) string {

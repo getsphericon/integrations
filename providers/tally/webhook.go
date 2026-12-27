@@ -3,6 +3,8 @@ package tally
 import (
 	"context"
 	"encoding/json"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,10 +16,7 @@ import (
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
-const (
-	responseEvent   = "FORM_RESPONSE"
-	maxWebhookPages = 10
-)
+const responseEvent = "FORM_RESPONSE"
 
 var signature = webhookhmac.Scheme{SignatureHeader: "Tally-Signature", Encoding: webhookhmac.Base64}
 
@@ -31,72 +30,61 @@ func formIDs(parameter string) []string {
 	return ids
 }
 
-// webhooks are the ids of the webhooks to the address by form, of one form or, without one, of all the
-// key can reach. An issue beside some ids says that the list was not read to its end.
-func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[string][]string, *v1.Issue, error) {
-	ids := map[string][]string{}
-	for page := 1; page <= maxWebhookPages; page++ {
-		var list struct {
-			Webhooks []struct {
-				ID   string
-				Form string `json:"formId"`
-				URL  string
+// webhooks are the calls for the webhooks of the given forms. form narrows the list to one, which is
+// also the form a webhook is made on; without it the list is of all the key can reach.
+func (a *Adapter) webhooks(key, secret, form string, forms []string) webhooks.Service {
+	settings := func() map[string]any {
+		return map[string]any{"signingSecret": secret, "eventTypes": []string{responseEvent}}
+	}
+	return webhooks.Service{
+		List: webhooks.Pages(func(ctx context.Context, page int) ([]webhooks.Hook, bool, exchange.Answer, error) {
+			var list struct {
+				Webhooks []struct {
+					ID   string
+					Form string `json:"formId"`
+					URL  string
+				}
+				paged
 			}
-			paged
-		}
-		query := url.Values{"page": {strconv.Itoa(page)}, "limit": {"100"}}
-		if form != "" {
-			query.Set("formId", form)
-		}
-		status, issue, err := a.call(ctx, key, http.MethodGet, "/webhooks?"+query.Encode(), nil, &list)
-		if form != "" {
-			issue = ofForm(status, issue)
-		}
-		if err != nil || issue != nil {
-			return nil, issue, err
-		}
-		for _, hook := range list.Webhooks {
-			if hook.URL == address && hook.ID != "" {
-				ids[hook.Form] = append(ids[hook.Form], hook.ID)
+			query := url.Values{"page": {strconv.Itoa(page)}, "limit": {"100"}}
+			if form != "" {
+				query.Set("formId", form)
 			}
-		}
-		if !*list.More {
-			return ids, nil, nil
-		}
+			status, issue, err := a.call(ctx, key, http.MethodGet, "/webhooks?"+query.Encode(), nil, &list)
+			if form != "" {
+				issue = ofForm(status, issue)
+			}
+			answer := exchange.Answer{Status: status, Issue: issue}
+			if err != nil || issue != nil {
+				return nil, false, answer, err
+			}
+			hooks := make([]webhooks.Hook, len(list.Webhooks))
+			for i, hook := range list.Webhooks {
+				// The secret is not shown, so it is written again.
+				hooks[i] = webhooks.Hook{ID: hook.ID, State: webhooks.Outdated}
+				if hook.ID != "" && slices.Contains(forms, hook.Form) {
+					hooks[i].Address = hook.URL
+				}
+			}
+			return hooks, *list.More, answer, nil
+		}),
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			body := settings()
+			body["url"], body["formId"] = hook.Address, form
+			status, issue, err := a.call(ctx, key, http.MethodPost, "/webhooks", body, nil)
+			return hook, exchange.Answer{Status: status, Issue: ofForm(status, issue)}, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			body := settings()
+			body["url"], body["isEnabled"] = hook.Address, true
+			status, issue, err := a.call(ctx, key, http.MethodPatch, "/webhooks/"+url.PathEscape(hook.ID), body, nil)
+			return exchange.Answer{Status: status, Issue: issue}, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			status, issue, err := a.call(ctx, key, http.MethodDelete, "/webhooks/"+url.PathEscape(hook.ID), nil, nil)
+			return exchange.Answer{Status: status, Issue: issue}, err
+		},
 	}
-	return ids, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
-}
-
-func (a *Adapter) remove(ctx context.Context, key string, ids []string) (*v1.Issue, error) {
-	for _, id := range ids {
-		status, issue, err := a.call(ctx, key, http.MethodDelete, "/webhooks/"+url.PathEscape(id), nil, nil)
-		if err != nil || (issue != nil && status != http.StatusNotFound) {
-			return issue, err
-		}
-	}
-	return nil, nil
-}
-
-// register keeps one webhook of the form to the address. Tally makes a new one on every create, so an
-// earlier one is updated instead.
-func (a *Adapter) register(ctx context.Context, key, form, address, secret string) (*v1.Issue, error) {
-	found, issue, err := a.webhooks(ctx, key, form, address)
-	if err != nil || issue != nil {
-		return issue, err
-	}
-	ids := found[form]
-	hook := map[string]any{"url": address, "signingSecret": secret, "eventTypes": []string{responseEvent}}
-	if len(ids) == 0 {
-		hook["formId"] = form
-		status, issue, err := a.call(ctx, key, http.MethodPost, "/webhooks", hook, nil)
-		return ofForm(status, issue), err
-	}
-	hook["isEnabled"] = true
-	_, issue, err = a.call(ctx, key, http.MethodPatch, "/webhooks/"+url.PathEscape(ids[0]), hook, nil)
-	if err != nil || issue != nil {
-		return issue, err
-	}
-	return a.remove(ctx, key, ids[1:])
 }
 
 // SetTopicSubscription keeps a webhook to the address on each form the Member names, and removes it
@@ -131,26 +119,18 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	var refused *v1.Issue
 	if len(dropped) != 0 {
 		// One list of all webhooks, so that many forms take no more time to look up than one.
-		found, issue, err := a.webhooks(ctx, key, "", req.GetUrl())
+		response, err := webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl()}, a.webhooks(key, secret, "", dropped))
 		if err != nil {
 			return nil, err
 		}
-		refused = issue
-		for _, form := range dropped {
-			issue, err := a.remove(ctx, key, found[form])
-			if err != nil {
-				return nil, err
-			}
-			if issue != nil {
-				refused = issue
-			}
-		}
+		refused = response.GetIssue()
 	}
 	if req.GetActive() {
 		for _, form := range named {
-			issue, err := a.register(ctx, key, form, req.GetUrl(), secret)
-			if err != nil || issue != nil {
-				return &v1.TopicSubscriptionResponse{Issue: issue}, err
+			response, err := webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: true},
+				a.webhooks(key, secret, form, []string{form}))
+			if err != nil || response.GetIssue() != nil {
+				return response, err
 			}
 		}
 	}

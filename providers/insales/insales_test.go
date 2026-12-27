@@ -403,13 +403,13 @@ func TestSubscription(t *testing.T) {
 		if response.Issue.GetKind() != 0 || len(response.VerificationSettings) != 0 {
 			t.Fatal(response)
 		}
-		want := []string{"GET /admin/webhooks.json", "DELETE /admin/webhooks/2.json", "POST /admin/webhooks.json"}
+		want := []string{"GET /admin/webhooks.json", "POST /admin/webhooks.json", "DELETE /admin/webhooks/2.json"}
 		if !slices.Equal(s.calls, want) || !strings.Contains(s.bodies[0], `"topic":"orders/update"`) || !strings.Contains(s.bodies[0], `"format_type":"json"`) {
 			t.Fatal(s.calls, s.bodies)
 		}
 		s.calls = nil
 		subscribe(t, executor, false, map[string]string{"webhookToken": secret})
-		want = []string{"GET /admin/webhooks.json", "DELETE /admin/webhooks/1.json", "DELETE /admin/webhooks/2.json"}
+		want = []string{"GET /admin/webhooks.json", "DELETE /admin/webhooks/2.json", "DELETE /admin/webhooks/1.json"}
 		if !slices.Equal(s.calls, want) {
 			t.Fatal(s.calls)
 		}

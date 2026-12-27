@@ -3,6 +3,8 @@ package acuity
 import (
 	"context"
 	"encoding/json"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -163,58 +165,37 @@ type webhook struct {
 // SetTopicSubscription keeps one active webhook of each appointment event at the address, or removes
 // every one. Acuity signs them with the account's API key, which is returned to verify them with.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-	}
 	if req.GetTopicId() != appointmentsTopic {
-		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	c, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	var hooks []webhook
-	listed, err := a.call(ctx, c, http.MethodGet, "/webhooks", nil, &hooks)
-	if err != nil || listed.Issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: listed.Issue}, err
-	}
-	var missing []string
-	if req.GetActive() {
-		missing = slices.Clone(webhookEvents)
-	}
-	for _, hook := range hooks {
-		if hook.Target != req.GetUrl() {
-			continue
-		}
-		if i := slices.Index(missing, hook.Event); i >= 0 && hook.Status == "active" {
-			missing = slices.Delete(missing, i, i+1)
-			continue
-		}
-		// A disabled webhook, a second one of an event, or one that is no longer wanted.
-		answer, err := a.call(ctx, c, http.MethodDelete, "/webhooks/"+strconv.FormatInt(hook.ID, 10), nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if answer.Status != http.StatusNotFound && answer.Issue != nil {
-			return answered(answer.Issue)
-		}
-	}
-	if !req.GetActive() {
-		return answered(nil)
-	}
-	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{signingSetting: c.key}}
-	for _, event := range missing {
-		answer, err := a.call(ctx, c, http.MethodPost, "/webhooks", map[string]string{"event": event, "target": req.GetUrl()}, nil)
-		if err != nil {
-			return nil, err
-		}
-		// Acuity answers 400 when the account holds its 25 webhooks already.
-		if answer.Status == http.StatusBadRequest {
-			answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-		}
-		if response.Issue = answer.Issue; response.Issue != nil {
-			break
-		}
-	}
-	return response, nil
+	signing := map[string]string{signingSetting: c.key}
+	want := webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive(), Events: webhookEvents}
+	return webhooks.Reconcile(ctx, want, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var rows []webhook
+			answer, err := a.call(ctx, c, http.MethodGet, "/webhooks", nil, &rows)
+			hooks := make([]webhooks.Hook, len(rows))
+			for i, row := range rows {
+				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.Target, Event: row.Event, Settings: signing}
+				// Acuity has no call that turns a disabled webhook on.
+				if row.Status != "active" {
+					hooks[i].State = webhooks.Unfit
+				}
+			}
+			return hooks, "", answer, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			// Acuity answers 400 when the account holds its 25 webhooks already.
+			answer, err := a.call(ctx, c, http.MethodPost, "/webhooks", map[string]string{"event": hook.Event, "target": hook.Address}, nil)
+			hook.Settings = signing
+			return hook, answer, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, c, http.MethodDelete, "/webhooks/"+hook.ID, nil, nil)
+		},
+	})
 }

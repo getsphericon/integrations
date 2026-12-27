@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -694,8 +695,16 @@ func TestSubscription(t *testing.T) {
 		if got := subscribe(t, executor, false); got.GetIssue().GetKind() != 0 {
 			t.Fatal(got)
 		}
-		if calls := changed(s); calls != "GET ;DELETE /wbhk_1;DELETE /wbhk_2" {
+		if calls := changed(s); calls != "GET ;DELETE /wbhk_2;DELETE /wbhk_1" {
 			t.Errorf("calls = %s", calls)
+		}
+	})
+	kept := maps.Clone(existing)
+	kept["DELETE "+hooks+"/wbhk_2"] = reply{status: 400}
+	each(t, func() *api { return shop(sampleOrder, kept) }, func(t *testing.T, executor integrations.Executor, _ *api) {
+		got := subscribe(t, executor, true)
+		if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || got.GetVerificationSettings()["signatureKey"] != key {
+			t.Errorf("the key beside a webhook that stays: %v", got)
 		}
 	})
 	refused := map[string]reply{"GET " + hooks: {body: `{}`}, "POST " + hooks: {status: 400, body: `{"errors":[{"detail":"secret detail"}]}`}}

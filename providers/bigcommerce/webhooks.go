@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 )
 
 const (
@@ -161,82 +163,57 @@ type webhook struct {
 // present secret, or none. The store lists only the webhooks of this API account. A present one is
 // written again each time, which also turns back on one the store turned off.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
+		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != ordersTopic {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	secret := req.GetVerificationSettings()[webhookSecret]
 	if req.GetActive() && secret == "" {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
-	present := make(map[string]int64)
-	var stale []int64
-	for page, totalPages := 1, 1; page <= totalPages; page++ {
-		var reply struct {
-			Data []webhook
-			Meta struct {
-				Pagination struct {
-					TotalPages int `json:"total_pages"`
+	write := func(ctx context.Context, method, path string, input any) (exchange.Answer, error) {
+		status, issue, err := a.call(ctx, s, method, path, nil, input, nil)
+		return exchange.Answer{Status: status, Issue: issue}, err
+	}
+	values := func(hook webhooks.Hook) map[string]any {
+		return map[string]any{
+			"scope": hook.Event, "destination": req.GetUrl(), "is_active": true,
+			"headers": map[string]string{secretHeader: secret},
+		}
+	}
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive(), Events: orderScopes}, webhooks.Service{
+		List: webhooks.Pages(func(ctx context.Context, page int) ([]webhooks.Hook, bool, exchange.Answer, error) {
+			var reply struct {
+				Data []webhook
+				Meta struct {
+					Pagination struct {
+						TotalPages int `json:"total_pages"`
+					}
 				}
 			}
-		}
-		query := url.Values{"limit": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}}
-		_, issue, err := a.call(ctx, s, http.MethodGet, "/v3/hooks", query, nil, &reply)
-		if err != nil || issue != nil {
-			return answer(issue, err)
-		}
-		totalPages = min(reply.Meta.Pagination.TotalPages, 20)
-		for _, hook := range reply.Data {
-			if hook.Destination != req.GetUrl() {
-				continue
+			query := url.Values{"limit": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}}
+			status, issue, err := a.call(ctx, s, http.MethodGet, "/v3/hooks", query, nil, &reply)
+			hooks := make([]webhooks.Hook, len(reply.Data))
+			for i, row := range reply.Data {
+				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.Destination, Event: row.Scope, State: webhooks.Outdated}
 			}
-			if req.GetActive() && present[hook.Scope] == 0 && slices.Contains(orderScopes, hook.Scope) {
-				present[hook.Scope] = hook.ID
-				continue
-			}
-			stale = append(stale, hook.ID)
-		}
-	}
-	if req.GetActive() {
-		for _, scope := range orderScopes {
-			method, path := http.MethodPost, "/v3/hooks"
-			if id := present[scope]; id != 0 {
-				method, path = http.MethodPut, "/v3/hooks/"+strconv.FormatInt(id, 10)
-			}
-			values := map[string]any{
-				"scope": scope, "destination": req.GetUrl(), "is_active": true,
-				"headers": map[string]string{secretHeader: secret},
-			}
-			status, issue, err := a.call(ctx, s, method, path, nil, values, nil)
-			// Removed since the list was read.
-			if method == http.MethodPut && status == http.StatusNotFound {
-				status, issue, err = a.call(ctx, s, http.MethodPost, "/v3/hooks", nil, values, nil)
-			}
-			if err != nil || issue != nil {
-				return answer(writeIssue(status, issue), err)
-			}
-		}
-	}
-	for _, id := range stale {
-		status, issue, err := a.call(ctx, s, http.MethodDelete, "/v3/hooks/"+strconv.FormatInt(id, 10), nil, nil, nil)
-		if err != nil || (issue != nil && status != http.StatusNotFound) {
-			return answer(writeIssue(status, issue), err)
-		}
-	}
-	return answer(nil, nil)
-}
-
-// writeIssue reads the answer to a change made with a token that has just listed the webhooks: the
-// store refuses an address it will not post to.
-func writeIssue(status int, issue *v1.Issue) *v1.Issue {
-	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
-	return issue
+			return hooks, page < reply.Meta.Pagination.TotalPages, exchange.Answer{Status: status, Issue: issue}, err
+		}),
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := write(ctx, http.MethodPost, "/v3/hooks", values(hook))
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return write(ctx, http.MethodPut, "/v3/hooks/"+hook.ID, values(hook))
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return write(ctx, http.MethodDelete, "/v3/hooks/"+hook.ID, nil)
+		},
+	})
 }

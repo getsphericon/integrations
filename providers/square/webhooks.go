@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 )
 
 const (
@@ -226,95 +228,69 @@ const subscriptions = "/v2/webhooks/subscriptions"
 // SetTopicSubscription keeps one enabled subscription of the application at the address, with the
 // present events, or none. An existing one is written again, which turns a disabled one back on.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
+	answered := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if req.GetTopicId() != ordersTopic {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
 	s, ok := sellerOf(req.GetCredentials())
 	if !ok {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
-		return answer(issue, err)
-	}
-	var present []string
-	cursor := ""
-	for page := 0; page < 20; page++ {
-		query := url.Values{"include_disabled": {"true"}, "limit": {"100"}}
-		if cursor != "" {
-			query.Set("cursor", cursor)
-		}
-		var reply struct {
-			Subscriptions []subscription
-			Cursor        string
-		}
-		_, issue, err := a.call(ctx, s, http.MethodGet, subscriptions, query, nil, &reply)
-		if err != nil || issue != nil {
-			return answer(issue, err)
-		}
-		for _, hook := range reply.Subscriptions {
-			if hook.URL == req.GetUrl() && recordID.MatchString(hook.ID) {
-				present = append(present, hook.ID)
-			}
-		}
-		if cursor = reply.Cursor; cursor == "" {
-			break
-		}
+		return answered(issue, err)
 	}
 	wanted := subscription{Name: "Sphericon", Enabled: true, EventTypes: eventTypes, URL: req.GetUrl(), APIVersion: apiVersion}
-	var key string
-	for _, id := range present {
-		path := subscriptions + "/" + id
-		if req.GetActive() && key == "" {
-			var reply struct{ Subscription subscription }
-			status, issue, err := a.call(ctx, s, http.MethodGet, path, nil, nil, &reply)
-			if status == http.StatusNotFound {
-				continue
+	call := func(ctx context.Context, method, path string, query url.Values, input, output any) (exchange.Answer, error) {
+		status, issue, err := a.call(ctx, s, method, path, query, input, output)
+		return exchange.Answer{Status: status, Issue: issue}, err
+	}
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive()}, webhooks.Service{
+		List: func(ctx context.Context, cursor string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			query := url.Values{"include_disabled": {"true"}, "limit": {"100"}}
+			if cursor != "" {
+				query.Set("cursor", cursor)
 			}
-			if err != nil || issue != nil {
-				return answer(issue, err)
+			var page struct {
+				Subscriptions []subscription
+				Cursor        string
 			}
-			if reply.Subscription.Key != "" {
-				status, issue, err = a.call(ctx, s, http.MethodPut, path, nil, map[string]any{"subscription": wanted}, nil)
-				if status != http.StatusNotFound {
-					if err != nil || issue != nil {
-						return answer(writeIssue(status, issue), err)
-					}
-					key = reply.Subscription.Key
-					continue
+			answer, err := call(ctx, http.MethodGet, subscriptions, query, nil, &page)
+			var hooks []webhooks.Hook
+			for _, row := range page.Subscriptions {
+				if recordID.MatchString(row.ID) {
+					hooks = append(hooks, webhooks.Hook{ID: row.ID, Address: row.URL, State: webhooks.Outdated})
 				}
 			}
-		}
-		status, issue, err := a.call(ctx, s, http.MethodDelete, path, nil, nil, nil)
-		if err != nil || (issue != nil && status != http.StatusNotFound) {
-			return answer(issue, err)
-		}
-	}
-	if !req.GetActive() {
-		return answer(nil, nil)
-	}
-	if key == "" {
-		var reply struct{ Subscription subscription }
-		status, issue, err := a.call(ctx, s, http.MethodPost, subscriptions, nil, map[string]any{
-			"idempotency_key": rand.Text(), "subscription": wanted,
-		}, &reply)
-		if err != nil || issue != nil {
-			return answer(writeIssue(status, issue), err)
-		}
-		if key = reply.Subscription.Key; key == "" {
-			return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil)
-		}
-	}
-	return &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{keySetting: key}}, nil
-}
-
-// writeIssue reads the answer to a change made with a token that has just listed the subscriptions:
-// Square refuses an address it will not post to.
-func writeIssue(status int, issue *v1.Issue) *v1.Issue {
-	if status == http.StatusBadRequest {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
-	return issue
+			return hooks, page.Cursor, answer, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			var reply struct{ Subscription subscription }
+			answer, err := call(ctx, http.MethodPost, subscriptions, nil, map[string]any{
+				"idempotency_key": rand.Text(), "subscription": wanted,
+			}, &reply)
+			if key := reply.Subscription.Key; key != "" {
+				hook.Settings = map[string]string{keySetting: key}
+			} else if answer.Issue == nil {
+				answer.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+			}
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return call(ctx, http.MethodPut, subscriptions+"/"+hook.ID, nil, map[string]any{"subscription": wanted}, nil)
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return call(ctx, http.MethodDelete, subscriptions+"/"+hook.ID, nil, nil, nil)
+		},
+		// The list leaves the key out.
+		Settings: func(ctx context.Context, id string) (map[string]string, exchange.Answer, error) {
+			var reply struct{ Subscription subscription }
+			answer, err := call(ctx, http.MethodGet, subscriptions+"/"+id, nil, nil, &reply)
+			if reply.Subscription.Key == "" {
+				return nil, answer, err
+			}
+			return map[string]string{keySetting: reply.Subscription.Key}, answer, err
+		},
+	})
 }

@@ -631,7 +631,7 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 			}
 		}
 		if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 ||
-			!slices.Equal(deleted, []string{"2", "3", "4"}) || len(s.bodies) != 3 {
+			!slices.Equal(deleted, []string{"4", "3", "2"}) || len(s.bodies) != 3 {
 			t.Errorf("deleted %v, made %d, %v", deleted, len(s.bodies), response)
 		}
 	})

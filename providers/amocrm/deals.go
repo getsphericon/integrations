@@ -6,12 +6,13 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -53,19 +54,6 @@ type webhook struct {
 	Settings    []string
 }
 
-// split is an address's place, its host and path, and its token.
-func split(address string) (place, token string) {
-	parsed, err := url.Parse(address)
-	if err != nil {
-		return address, ""
-	}
-	host := strings.ToLower(parsed.Hostname())
-	if port := parsed.Port(); port != "" && port != "443" {
-		host += ":" + port
-	}
-	return host + strings.TrimSuffix(parsed.EscapedPath(), "/"), parsed.Query().Get(tokenParameter)
-}
-
 // webhookList requires its count in place of the list: the documentation does not say how an empty one is
 // answered.
 type webhookList struct {
@@ -76,98 +64,55 @@ type webhookList struct {
 // SetTopicSubscription keeps one webhook at the address, with a secret token, or removes every webhook
 // of the address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-	}
-	address, err := url.Parse(req.GetUrl())
-	if req.GetTopicId() != dealsTopic || err != nil {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
+	if req.GetTopicId() != dealsTopic {
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	acc, _, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	var list webhookList
-	listed, err := a.call(ctx, acc, http.MethodGet, "/api/v4/webhooks", nil, nil, &list)
-	if err != nil {
-		return nil, err
+	post := func(ctx context.Context, destination string) (exchange.Answer, error) {
+		return a.call(ctx, acc, http.MethodPost, "/api/v4/webhooks", nil, map[string]any{"destination": destination, "settings": webhookEvents}, nil)
 	}
-	if listed.Issue != nil {
-		return answer(listed.Issue)
+	remove := func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+		return a.call(ctx, acc, http.MethodDelete, "/api/v4/webhooks", nil, map[string]string{"destination": hook.ID}, nil)
 	}
-	response := &v1.TopicSubscriptionResponse{}
-	var secret, wanted string
-	if req.GetActive() {
-		secret = req.GetVerificationSettings()[webhookToken]
-		query := address.Query()
-		query.Set(tokenParameter, secret)
-		address.RawQuery = query.Encode()
-		wanted = address.String()
+	want := webhooks.Subscription{
+		Address: req.GetUrl(), Active: req.GetActive(),
+		Token: webhooks.Token{Name: tokenParameter, Secret: req.GetVerificationSettings()[webhookToken]},
 	}
-	present := false
-	var stale []string
-	off := ""
-	for _, hook := range list.Embedded.Webhooks {
-		// amoCRM may give an address back written another way, so it is compared by its parts.
-		place, token := split(hook.Destination)
-		if here, _ := split(req.GetUrl()); place != here {
-			continue
-		}
-		ours := secret != "" && token == secret
-		whole := !hook.Disabled && !slices.ContainsFunc(webhookEvents, func(event string) bool { return !slices.Contains(hook.Settings, event) })
-		if ours && whole {
-			present = true
-			continue
-		}
-		if ours {
-			off = hook.Destination
-		}
-		stale = append(stale, hook.Destination)
-	}
-	remove := func(destination string) (*v1.Issue, error) {
-		reply, err := a.call(ctx, acc, http.MethodDelete, "/api/v4/webhooks", nil, map[string]string{"destination": destination}, nil)
-		if err != nil || reply.Status == http.StatusNotFound {
-			return nil, err
-		}
-		return reply.Issue, nil
-	}
-	// A failed write is answered with an issue.
-	failed := func(issue *v1.Issue, err error) bool {
-		if err != nil {
-			issue = unavailable()
-		}
-		response.Issue = issue
-		return issue != nil
-	}
-	// A webhook with the token that was turned off is removed first, so that it starts anew.
-	if at := slices.Index(stale, off); off != "" && at >= 0 {
-		if failed(remove(off)) {
-			return response, nil
-		}
-		stale = slices.Delete(stale, at, at+1)
-	}
-	if req.GetActive() && !present {
-		made, err := a.call(ctx, acc, http.MethodPost, "/api/v4/webhooks", nil, map[string]any{"destination": wanted, "settings": webhookEvents}, nil)
-		if err != nil {
-			response.Issue = unavailable()
-			return response, nil
-		}
-		if made.Status == http.StatusBadRequest || made.Status == http.StatusUnprocessableEntity {
-			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-			return response, nil
-		}
-		if made.Status != http.StatusCreated && made.Status != http.StatusOK {
-			response.Issue = cmp.Or(made.Issue, unavailable())
-			return response, nil
-		}
-	}
-	// The ones it replaces go last, so that no change of a deal falls between the two.
-	for _, destination := range stale {
-		if failed(remove(destination)) {
-			return response, nil
-		}
-	}
-	return response, nil
+	// A webhook has no id: it is named by its destination.
+	return webhooks.Reconcile(ctx, want, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var list webhookList
+			answer, err := a.call(ctx, acc, http.MethodGet, "/api/v4/webhooks", nil, nil, &list)
+			if list.Total != nil && *list.Total > len(list.Embedded.Webhooks) {
+				answer.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}
+			}
+			hooks := make([]webhooks.Hook, len(list.Embedded.Webhooks))
+			for i, row := range list.Embedded.Webhooks {
+				hooks[i] = webhooks.Hook{ID: row.Destination, Address: row.Destination}
+				if row.Disabled || slices.ContainsFunc(webhookEvents, func(event string) bool { return !slices.Contains(row.Settings, event) }) {
+					hooks[i].State = webhooks.Outdated
+				}
+			}
+			return hooks, "", answer, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := post(ctx, hook.Address)
+			return hook, answer, err
+		},
+		// amoCRM joins what is posted for a destination it has already, so a webhook that was turned off
+		// or lacks events starts anew only when it is removed first.
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			answer, err := remove(ctx, hook)
+			if err != nil || (answer.Issue != nil && answer.Status != http.StatusNotFound) {
+				return answer, err
+			}
+			return post(ctx, hook.ID)
+		},
+		Delete: remove,
+	})
 }
 
 func outcome(o v1.CallbackOutcome) *v1.VerifyCallbackResponse {

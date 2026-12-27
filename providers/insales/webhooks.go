@@ -6,10 +6,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -99,87 +100,46 @@ func operations(item *v1.EventSourceResult) *v1.ResolveNotificationResponse {
 	}}
 }
 
-type webhook struct {
-	ID      int64
-	Topic   string
-	Address string
-}
-
-// bare is an address without the token.
-func bare(address string) string {
-	parsed, err := url.Parse(address)
-	if err != nil {
-		return address
-	}
-	query := parsed.Query()
-	query.Del(tokenParameter)
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
-}
-
 // SetTopicSubscription keeps one webhook of each order topic to the address, with a secret token, or
-// none. A webhook to the same address with another token is removed.
+// none.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
 	if req.GetTopicId() != ordersTopic {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	s, issue := shopOf(req.GetCredentials())
 	if issue != nil {
-		return answer(issue, nil)
+		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	// The credentials must be of the connected store.
 	if s.host != req.GetAccountId() {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	secret := req.GetVerificationSettings()[tokenSetting]
-	wanted, err := url.Parse(req.GetUrl())
-	if err != nil {
-		return nil, errResponse
+	want := webhooks.Subscription{
+		Address: req.GetUrl(), Active: req.GetActive(), Events: orderTopics,
+		Token: webhooks.Token{Name: tokenParameter, Secret: req.GetVerificationSettings()[tokenSetting]},
 	}
-	query := wanted.Query()
-	query.Set(tokenParameter, secret)
-	wanted.RawQuery = query.Encode()
-	var hooks []webhook
-	_, issue, err = a.call(ctx, s, http.MethodGet, "/admin/webhooks.json", nil, nil, &hooks)
-	if err != nil || issue != nil {
-		return answer(issue, err)
-	}
-	present := make(map[string]bool)
-	for _, hook := range hooks {
-		if bare(hook.Address) != bare(req.GetUrl()) {
-			continue
-		}
-		if req.GetActive() && !present[hook.Topic] && hook.Address == wanted.String() && slices.Contains(orderTopics, hook.Topic) {
-			present[hook.Topic] = true
-			continue
-		}
-		status, issue, err := a.call(ctx, s, http.MethodDelete, "/admin/webhooks/"+strconv.FormatInt(hook.ID, 10)+".json", nil, nil, nil)
-		if err != nil || (issue != nil && status != http.StatusNotFound) {
-			return answer(issue, err)
-		}
-	}
-	if !req.GetActive() {
-		return answer(nil, nil)
-	}
-	for _, topic := range orderTopics {
-		if present[topic] {
-			continue
-		}
-		values := map[string]any{"webhook": map[string]string{"address": wanted.String(), "topic": topic, "format_type": "json"}}
-		status, issue, err := a.call(ctx, s, http.MethodPost, "/admin/webhooks.json", nil, values, nil)
-		if err != nil {
-			return nil, err
-		}
-		if issue != nil {
-			// The store refuses an address it will not post to.
-			if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-				issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	return webhooks.Reconcile(ctx, want, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var rows []struct {
+				ID      int64
+				Topic   string
+				Address string
 			}
-			return answer(issue, nil)
-		}
-	}
-	return answer(nil, nil)
+			status, issue, err := a.call(ctx, s, http.MethodGet, "/admin/webhooks.json", nil, nil, &rows)
+			hooks := make([]webhooks.Hook, len(rows))
+			for i, row := range rows {
+				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.Address, Event: row.Topic}
+			}
+			return hooks, "", exchange.Answer{Status: status, Issue: issue}, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			status, issue, err := a.call(ctx, s, http.MethodPost, "/admin/webhooks.json", nil,
+				map[string]any{"webhook": map[string]string{"address": hook.Address, "topic": hook.Event, "format_type": "json"}}, nil)
+			return hook, exchange.Answer{Status: status, Issue: issue}, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			status, issue, err := a.call(ctx, s, http.MethodDelete, "/admin/webhooks/"+hook.ID+".json", nil, nil, nil)
+			return exchange.Answer{Status: status, Issue: issue}, err
+		},
+	})
 }

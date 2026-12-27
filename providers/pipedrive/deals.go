@@ -12,6 +12,8 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -43,52 +45,35 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && password == "" {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
-	var hooks struct {
-		Data list[webhook] `json:"data" exchange:"required"`
-	}
-	answer, err := a.call(ctx, token, http.MethodGet, "/v1/webhooks", nil, &hooks)
-	if err != nil || answer.Issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, err
-	}
-	var stale []int64
-	present := false
-	for _, hook := range hooks.Data {
-		if hook.URL != req.GetUrl() {
-			continue
-		}
-		active := string(hook.Active) == "1" || string(hook.Active) == "true"
-		if req.GetActive() && !present && active && hook.Object == "deal" && hook.User == webhookUser && hook.Password == password {
-			present = true
-			continue
-		}
-		stale = append(stale, hook.ID)
-	}
-	if req.GetActive() && !present {
-		answer, err := a.call(ctx, token, http.MethodPost, "/v1/webhooks", map[string]string{
-			"name": "Sphericon", "subscription_url": req.GetUrl(), "event_action": "*", "event_object": "deal",
-			"http_auth_user": webhookUser, "http_auth_password": password, "version": "2.0",
-		}, nil)
-		if err != nil {
-			return nil, err
-		}
-		if answer.Status == http.StatusBadRequest {
-			answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-		}
-		if answer.Issue != nil {
-			return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, nil
-		}
-	}
-	// The one it replaces goes last, so that no change of a deal falls between the two.
-	for _, id := range stale {
-		answer, err := a.call(ctx, token, http.MethodDelete, "/v1/webhooks/"+strconv.FormatInt(id, 10), nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if answer.Issue != nil && answer.Status != http.StatusNotFound {
-			return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, nil
-		}
-	}
-	return &v1.TopicSubscriptionResponse{}, nil
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive()}, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var rows struct {
+				Data list[webhook] `json:"data" exchange:"required"`
+			}
+			answer, err := a.call(ctx, token, http.MethodGet, "/v1/webhooks", nil, &rows)
+			hooks := make([]webhooks.Hook, len(rows.Data))
+			for i, row := range rows.Data {
+				// Pipedrive has no update of a webhook.
+				state := webhooks.Unfit
+				active := string(row.Active) == "1" || string(row.Active) == "true"
+				if active && row.Object == "deal" && row.User == webhookUser && row.Password == password {
+					state = webhooks.Right
+				}
+				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.URL, State: state}
+			}
+			return hooks, "", answer, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := a.call(ctx, token, http.MethodPost, "/v1/webhooks", map[string]string{
+				"name": "Sphericon", "subscription_url": hook.Address, "event_action": "*", "event_object": "deal",
+				"http_auth_user": webhookUser, "http_auth_password": password, "version": "2.0",
+			}, nil)
+			return hook, answer, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, token, http.MethodDelete, "/v1/webhooks/"+hook.ID, nil, nil)
+		},
+	})
 }
 
 // dealFacts are what a webhook says of a deal, kept in the reference: a read made later would see the

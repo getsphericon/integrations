@@ -623,6 +623,23 @@ func TestTheDestinationIsKeptAtTheAddress(t *testing.T) {
 	}
 }
 
+// Another destination of the address may take the room that the kept one needs to be active.
+func TestADestinationThatCannotBeActivatedIsTriedOnceMore(t *testing.T) {
+	partial := strings.Replace(destination(second, true, address), `{"name":"transaction.completed"},`, "", 1)
+	patch, remove := "PATCH /notification-settings/"+first, "DELETE /notification-settings/"+second
+	each(t, func() *account {
+		return &account{answers: map[string]string{
+			"GET /notification-settings": `{"data":[` + destination(first, false, address) + "," + partial + `],"meta":{"pagination":{"has_more":false}}}`,
+			remove:                       ``,
+		}, status: map[string]int{patch: 400}}
+	}, func(t *testing.T, executor integrations.Executor, a *account) {
+		reply := subscribe(t, executor, true)
+		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || !slices.Equal(a.sent[1:], []string{patch, remove, patch}) {
+			t.Errorf("reply = %v after %v", reply, a.sent)
+		}
+	})
+}
+
 func TestARefusedSubscription(t *testing.T) {
 	for status, issue := range map[int]v1.IssueKind{
 		400: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,

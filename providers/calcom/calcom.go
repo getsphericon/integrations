@@ -15,6 +15,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 )
 
 //go:embed calcom.png
@@ -173,32 +174,6 @@ func (w webhook) name() string {
 	return id
 }
 
-func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhook, *v1.Issue, error) {
-	var found []webhook
-	for skip := 0; ; skip += webhookPageLength {
-		var page struct {
-			Data []webhook `exchange:"required"`
-		}
-		query := url.Values{"take": {strconv.Itoa(webhookPageLength)}, "skip": {strconv.Itoa(skip)}}
-		answer, err := a.call(ctx, key, "", http.MethodGet, "/v2/webhooks?"+query.Encode(), nil, &page)
-		if err != nil || answer.Issue != nil {
-			return nil, answer.Issue, err
-		}
-		for _, hook := range page.Data {
-			if hook.Subscriber != address {
-				continue
-			}
-			if hook.name() == "" {
-				return nil, nil, errResponse
-			}
-			found = append(found, hook)
-		}
-		if len(page.Data) < webhookPageLength {
-			return found, nil, nil
-		}
-	}
-}
-
 // SetTopicSubscription keeps one webhook of the booking events at the address, signed with the secret
 // of the address, or removes it. Cal.com takes one webhook of a user for an address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
@@ -212,38 +187,39 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if key == "" {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
-	hooks, issue, err := a.webhooksAt(ctx, key, req.GetUrl())
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	if !req.GetActive() {
-		for _, hook := range hooks {
-			answer, err := a.call(ctx, key, "", http.MethodDelete, "/v2/webhooks/"+hook.name(), nil, nil)
-			if err != nil {
-				return nil, err
-			}
-			if answer.Status != http.StatusNotFound && answer.Issue != nil {
-				return answered(answer.Issue)
-			}
-		}
-		return answered(nil)
-	}
-	secret := req.GetVerificationSettings()[secretSetting]
-	method, path := http.MethodPost, "/v2/webhooks"
-	if len(hooks) != 0 {
-		method, path = http.MethodPatch, "/v2/webhooks/"+hooks[0].name()
-	}
 	// Written on every call, which also turns a deactivated webhook on and sets a secret changed in Cal.com
 	// back.
-	answer, err := a.call(ctx, key, "", method, path, map[string]any{
-		"active": true, "subscriberUrl": req.GetUrl(), "triggers": webhookKinds, "secret": secret, "version": webhookPayload,
-	}, nil)
-	if err != nil {
-		return nil, err
+	write := func(ctx context.Context, method, path string) (exchange.Answer, error) {
+		return a.call(ctx, key, "", method, path, map[string]any{
+			"active": true, "subscriberUrl": req.GetUrl(), "triggers": webhookKinds,
+			"secret": req.GetVerificationSettings()[secretSetting], "version": webhookPayload,
+		}, nil)
 	}
-	// A webhook is at the address that the list does not show, which the Member has to remove.
-	if answer.Status == http.StatusConflict {
-		answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-	}
-	return answered(answer.Issue)
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive()}, webhooks.Service{
+		List: webhooks.Pages(func(ctx context.Context, number int) ([]webhooks.Hook, bool, exchange.Answer, error) {
+			var page struct {
+				Data []webhook `exchange:"required"`
+			}
+			query := url.Values{"take": {strconv.Itoa(webhookPageLength)}, "skip": {strconv.Itoa((number - 1) * webhookPageLength)}}
+			answer, err := a.call(ctx, key, "", http.MethodGet, "/v2/webhooks?"+query.Encode(), nil, &page)
+			if err != nil || answer.Issue != nil {
+				return nil, false, answer, err
+			}
+			hooks := make([]webhooks.Hook, len(page.Data))
+			for i, row := range page.Data {
+				hooks[i] = webhooks.Hook{ID: row.name(), Address: row.Subscriber, State: webhooks.Outdated}
+			}
+			return hooks, len(page.Data) == webhookPageLength, answer, nil
+		}),
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := write(ctx, http.MethodPost, "/v2/webhooks")
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return write(ctx, http.MethodPatch, "/v2/webhooks/"+hook.ID)
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, key, "", http.MethodDelete, "/v2/webhooks/"+hook.ID, nil, nil)
+		},
+	})
 }

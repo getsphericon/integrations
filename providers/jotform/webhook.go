@@ -6,8 +6,11 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"html"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -46,68 +49,47 @@ func (a *Adapter) webhooks(ctx context.Context, acc account, form string) (map[s
 	return hooks, status, issue, nil
 }
 
-// bare is an address without the token.
-func bare(address string) string {
-	parsed, err := url.Parse(address)
-	if err != nil {
-		return address
-	}
-	query := parsed.Query()
-	query.Del(tokenParameter)
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
-}
-
-// reconcile leaves a form with one webhook to the wanted address among those of the base address, or
-// with none when none is wanted. The key was checked before: a form it may not list is gone, deleted or
-// another's.
-func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted string) (gone bool, _ *v1.Issue, _ error) {
-	hooks, status, issue, err := a.webhooks(ctx, acc, form)
-	if status == http.StatusNotFound || (status == http.StatusUnauthorized && issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS) {
-		return true, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, err
-	}
-	if err != nil || issue != nil {
-		return false, issue, err
-	}
-	var remove []int
-	kept := false
-	for id, address := range hooks {
-		address = html.UnescapeString(address)
-		if bare(address) != bare(base) {
-			continue
-		}
-		if !kept && address == wanted {
-			kept = true
-			continue
-		}
-		number, err := strconv.Atoi(id)
-		if err != nil {
-			return false, nil, errResponse
-		}
-		remove = append(remove, number)
-	}
-	// An id is a place in the list, so the last goes first and the others keep theirs.
-	slices.Sort(remove)
-	for _, id := range slices.Backward(remove) {
-		status, issue, err := a.call(ctx, acc, http.MethodDelete, "/form/"+form+"/webhooks/"+strconv.Itoa(id), nil, nil)
-		if err != nil || (issue != nil && status != http.StatusNotFound) {
-			return false, writeIssue(status, issue), err
-		}
-	}
-	if wanted == "" || kept {
-		return false, nil, nil
-	}
-	status, issue, err = a.call(ctx, acc, http.MethodPost, "/form/"+form+"/webhooks", url.Values{"webhookURL": {wanted}}, nil)
-	return false, writeIssue(status, issue), err
-}
-
-// writeIssue reads a refused write that follows a read with the same key: the key is good, and what it
-// may not do is change the form.
-func writeIssue(status int, issue *v1.Issue) *v1.Issue {
-	if status == http.StatusUnauthorized && issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	}
-	return issue
+// reconcile leaves a form with one webhook to the address, or with none when the subscription is not
+// active. The key was checked before: a form it may not list is gone, deleted or another's.
+func (a *Adapter) reconcile(ctx context.Context, acc account, form string, want webhooks.Subscription) (gone bool, _ *v1.Issue, _ error) {
+	path := "/form/" + form + "/webhooks"
+	response, err := webhooks.Reconcile(ctx, want, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			addresses, status, issue, err := a.webhooks(ctx, acc, form)
+			if status == http.StatusNotFound || (status == http.StatusUnauthorized && issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS) {
+				gone, issue = true, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+			}
+			answer := exchange.Answer{Status: status, Issue: issue}
+			if err != nil || issue != nil {
+				return nil, "", answer, err
+			}
+			places := make(map[int]string, len(addresses))
+			for id, address := range addresses {
+				number, err := strconv.Atoi(id)
+				if err != nil {
+					return nil, "", answer, errResponse
+				}
+				places[number] = address
+			}
+			var hooks []webhooks.Hook
+			for _, number := range slices.Sorted(maps.Keys(places)) {
+				hooks = append(hooks, webhooks.Hook{ID: strconv.Itoa(number), Address: html.UnescapeString(places[number])})
+			}
+			return hooks, "", answer, nil
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			status, issue, err := a.call(ctx, acc, http.MethodPost, path, url.Values{"webhookURL": {hook.Address}}, nil)
+			return hook, exchange.Answer{Status: status, Issue: issue}, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			status, issue, err := a.call(ctx, acc, http.MethodDelete, path+"/"+hook.ID, nil, nil)
+			return exchange.Answer{Status: status, Issue: issue}, err
+		},
+		// An id is a place in the form's list, so a webhook made before the removals could take the id of
+		// one to remove.
+		DeleteFirst: true,
+	})
+	return gone, response.GetIssue(), err
 }
 
 // SetTopicSubscription keeps a webhook to the address, with a secret token, on each form the Member
@@ -146,10 +128,14 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if owner != req.GetAccountId() {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
+	want := webhooks.Subscription{
+		Address: req.GetUrl(),
+		Token:   webhooks.Token{Name: tokenParameter, Secret: req.GetVerificationSettings()[secretSetting]},
+	}
 	// Removals come first, so that no later failure keeps a form the Member dropped sending.
 	var refused *v1.Issue
 	for _, form := range dropped {
-		gone, issue, err := a.reconcile(ctx, acc, form, req.GetUrl(), "")
+		gone, issue, err := a.reconcile(ctx, acc, form, want)
 		if err != nil {
 			return nil, err
 		}
@@ -161,17 +147,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if !req.GetActive() {
 		return answer(refused)
 	}
-	secret := req.GetVerificationSettings()[secretSetting]
-	wanted, err := url.Parse(req.GetUrl())
-	if err != nil {
-		return nil, errResponse
-	}
-	query := wanted.Query()
-	query.Set(tokenParameter, secret)
-	wanted.RawQuery = query.Encode()
+	want.Active = true
 	response := &v1.TopicSubscriptionResponse{Issue: refused}
 	for _, form := range named {
-		_, issue, err := a.reconcile(ctx, acc, form, req.GetUrl(), wanted.String())
+		_, issue, err := a.reconcile(ctx, acc, form, want)
 		if err != nil {
 			return nil, err
 		}

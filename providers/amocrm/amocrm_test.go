@@ -422,20 +422,38 @@ func TestDealSubscription(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{
-				list: ok(`{"_total_items":1,"_embedded":{"webhooks":[` + strings.Join(test.hooks, ",") + `]}}`), create: {201, `{}`}, remove: {204, ""},
+				list: ok(fmt.Sprintf(`{"_total_items":%d,"_embedded":{"webhooks":[`, len(test.hooks)) + strings.Join(test.hooks, ",") + `]}}`), create: {201, `{}`}, remove: {204, ""},
 			}, func(t *testing.T, executor integrations.Executor, c *crm) {
 				response := subscribe(t, executor, test.active, secret)
 				sent := slices.DeleteFunc(slices.Clone(c.sent), func(call string) bool { return call == "GET /api/v4/account" })
 				if response.GetIssue().GetKind() != 0 || !slices.Equal(sent, test.want) {
 					t.Errorf("issue %v after %v, want %v", response.GetIssue().GetKind(), sent, test.want)
 				}
+				// A webhook that is started anew keeps its destination as the account wrote it.
+				posted := wanted
+				if name == "turned off, written another way" {
+					posted = "https://EXAMPLE.com:443/hook?token=" + secret
+				}
 				if slices.Contains(sent, create) && !slices.ContainsFunc(c.bodies, func(body string) bool {
-					return body == `{"destination":"`+wanted+`","settings":["add_lead","status_lead"]}`
+					return body == `{"destination":"`+posted+`","settings":["add_lead","status_lead"]}`
 				}) {
 					t.Errorf("bodies = %v", c.bodies)
 				}
 			})
 		})
+	}
+}
+
+func TestAListWithoutSomeOfItsWebhooksIsAnIssue(t *testing.T) {
+	list := ok(`{"_total_items":2,"_embedded":{"webhooks":[{"destination":"https://example.com/hook?token=old","settings":[]}]}}`)
+	for active, sent := range map[bool]string{true: "GET /api/v4/webhooks", false: "DELETE /api/v4/webhooks"} {
+		each(t, map[string]reply{"GET /api/v4/webhooks": list, "DELETE /api/v4/webhooks": {204, ""}},
+			func(t *testing.T, executor integrations.Executor, c *crm) {
+				response := subscribe(t, executor, active, secret)
+				if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || c.sent[len(c.sent)-1] != sent {
+					t.Errorf("response = %v after %v", response, c.sent)
+				}
+			})
 	}
 }
 

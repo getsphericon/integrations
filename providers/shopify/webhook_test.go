@@ -71,6 +71,43 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 	}
 }
 
+// A subscription that goes between the list and the write is made anew, or is removed already.
+func TestShopifySubscriptionThatIsGone(t *testing.T) {
+	const url = "https://app.example.com/hooks/commerce/example-key"
+	for active, want := range map[bool][]string{true: {"Update", "Create", "Create"}, false: {"Delete"}} {
+		var writes []string
+		client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+			query, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			body := `{"data":{"webhookSubscriptions":{"nodes":[{"id":"gid://shopify/WebhookSubscription/8","uri":"` + url + `","topic":"ORDERS_PAID"}]}}}`
+			for _, name := range []string{"Create", "Update", "Delete"} {
+				if !strings.Contains(string(query), "webhookSubscription"+name) {
+					continue
+				}
+				writes = append(writes, name)
+				body = `{"data":{"webhookSubscription` + name + `":{"userErrors":[{"field":["id"],"message":"Webhook subscription does not exist"}]}}}`
+				if name == "Create" {
+					body = fmt.Sprintf(`{"data":{"webhookSubscriptionCreate":{"webhookSubscription":{"id":"gid://shopify/WebhookSubscription/%d"}}}}`, 8+len(writes))
+				}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		registry := integrations.NewRegistry()
+		if err := registry.Register(shopify.New(client)); err != nil {
+			t.Fatal(err)
+		}
+		result, err := registry.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+			ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", TopicId: "orders",
+			Oauth: &v1.OAuthConnection{AccessToken: "fixture-access"}, Url: url, Active: active,
+		})
+		if err != nil || result.GetIssue() != nil || !slices.Equal(writes, want) {
+			t.Errorf("active=%v: %v, %v after %v", active, result, err, writes)
+		}
+	}
+}
+
 // An existing subscription of orders/paid alone, with the fields an earlier release asked for, gets
 // them and the other topic; asking again writes nothing.
 func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {

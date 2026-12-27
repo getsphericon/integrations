@@ -1,15 +1,14 @@
 package helpscout
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 )
 
 const (
@@ -43,46 +42,44 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	hooks, issue, err := a.webhooksAt(ctx, token, req.GetUrl())
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	write := func(ctx context.Context, method, path string) (exchange.Answer, error) {
+		return a.call(ctx, token, method, path, nil, definition{
+			URL: req.GetUrl(), Events: []string{createdEvent, statusEvent}, Secret: req.GetVerificationSettings()[signingSetting],
+			PayloadVersion: "V3", Label: webhookLabel,
+		}, nil)
 	}
-	// A webhook Help Scout deactivated is replaced: an update cannot set its state.
-	kept := -1
-	if req.GetActive() {
-		kept = slices.IndexFunc(hooks, func(hook webhook) bool { return hook.State == enabled })
-	}
-	for index, hook := range hooks {
-		if index == kept {
-			continue
-		}
-		answer, err := a.call(ctx, token, http.MethodDelete, "/v2/webhooks/"+strconv.FormatInt(hook.ID, 10), nil, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if answer.Status != http.StatusNoContent && answer.Status != http.StatusNotFound {
-			return &v1.TopicSubscriptionResponse{Issue: webhookIssue(answer)}, nil
-		}
-	}
-	if !req.GetActive() {
-		return &v1.TopicSubscriptionResponse{}, nil
-	}
-	secret := req.GetVerificationSettings()[signingSetting]
-	method, path, done := http.MethodPost, "/v2/webhooks", http.StatusCreated
-	if kept >= 0 {
-		method, path, done = http.MethodPut, path+"/"+strconv.FormatInt(hooks[kept].ID, 10), http.StatusNoContent
-	}
-	response := &v1.TopicSubscriptionResponse{}
-	answer, err := a.call(ctx, token, method, path, nil, definition{
-		URL: req.GetUrl(), Events: []string{createdEvent, statusEvent}, Secret: secret, PayloadVersion: "V3", Label: webhookLabel,
-	}, nil)
-	switch {
-	case err != nil:
-		response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	case answer.Status != done:
-		response.Issue = webhookIssue(answer)
-	}
-	return response, nil
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive()}, webhooks.Service{
+		List: webhooks.Pages(func(ctx context.Context, number int) ([]webhooks.Hook, bool, exchange.Answer, error) {
+			var page webhookPage
+			answer, err := a.call(ctx, token, http.MethodGet, "/v2/webhooks", url.Values{"page": {strconv.Itoa(number)}}, nil, &page)
+			if err != nil || answer.Issue != nil {
+				return nil, false, answer, err
+			}
+			hooks := make([]webhooks.Hook, len(page.Embedded.Webhooks))
+			for i, row := range page.Embedded.Webhooks {
+				if row.URL == req.GetUrl() && row.ID <= 0 {
+					return nil, false, answer, errResponse
+				}
+				// A webhook Help Scout deactivated is replaced: an update cannot set its state.
+				state := webhooks.Unfit
+				if row.State == enabled {
+					state = webhooks.Outdated
+				}
+				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.URL, State: state}
+			}
+			return hooks, number < page.Page.TotalPages && len(hooks) > 0, answer, nil
+		}),
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := write(ctx, http.MethodPost, "/v2/webhooks")
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return write(ctx, http.MethodPut, "/v2/webhooks/"+hook.ID)
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, token, http.MethodDelete, "/v2/webhooks/"+hook.ID, nil, nil, nil)
+		},
+	})
 }
 
 // webhookPage requires its number in place of its list, which Help Scout leaves out when it is empty.
@@ -91,42 +88,4 @@ type webhookPage struct {
 	Page     *struct {
 		TotalPages int `json:"totalPages"`
 	} `exchange:"required"`
-}
-
-// webhooksAt lists the webhooks whose address is the given one.
-func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webhook, *v1.Issue, error) {
-	var found []webhook
-	for number := 1; ; number++ {
-		var page webhookPage
-		answer, err := a.call(ctx, token, http.MethodGet, "/v2/webhooks", url.Values{"page": {strconv.Itoa(number)}}, nil, &page)
-		if err != nil {
-			return nil, nil, err
-		}
-		if answer.Issue != nil || answer.Status != http.StatusOK {
-			return nil, webhookIssue(answer), nil
-		}
-		for _, hook := range page.Embedded.Webhooks {
-			if hook.URL != address {
-				continue
-			}
-			if hook.ID <= 0 {
-				return nil, nil, errResponse
-			}
-			found = append(found, hook)
-		}
-		if number >= page.Page.TotalPages || len(page.Embedded.Webhooks) == 0 {
-			return found, nil, nil
-		}
-	}
-}
-
-// webhookIssue reads a refusal of the Webhooks API: a request it takes for wrong or conflicting names
-// something of the account to set right. Any other answer of success than the documented one is not
-// understood.
-func webhookIssue(answer exchange.Answer) *v1.Issue {
-	switch answer.Status {
-	case http.StatusBadRequest, http.StatusConflict:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
-	return cmp.Or(answer.Issue, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }

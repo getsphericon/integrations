@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
@@ -91,12 +92,6 @@ func header(req *v1.VerifyCallbackRequest, name string) string {
 	return ""
 }
 
-type webhook struct {
-	ID    int64
-	Topic string
-	URL   string `json:"delivery_url"`
-}
-
 // SetTopicSubscription keeps one active webhook of each order topic at the address, signing with the
 // present secret, or none. The store does not tell a webhook's secret, and turns a failing webhook
 // off, so a present one is written again each time.
@@ -112,86 +107,34 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && secret == "" {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
-	hooks, issue, err := a.webhooks(ctx, s)
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	present := make(map[string]int64)
-	var stale []int64
-	for _, hook := range hooks {
-		if hook.URL != req.GetUrl() {
-			continue
-		}
-		if req.GetActive() && present[hook.Topic] == 0 && slices.Contains(orderTopics, hook.Topic) {
-			present[hook.Topic] = hook.ID
-			continue
-		}
-		stale = append(stale, hook.ID)
-	}
-	if req.GetActive() {
-		for _, topic := range orderTopics {
-			method, path := http.MethodPost, "/webhooks"
-			values := map[string]string{"name": "Sphericon " + topic, "secret": secret, "status": "active"}
-			if id := present[topic]; id != 0 {
-				method, path = http.MethodPut, "/webhooks/"+strconv.FormatInt(id, 10)
-			} else {
-				values["topic"], values["delivery_url"] = topic, req.GetUrl()
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive(), Events: orderTopics}, webhooks.Service{
+		List: webhooks.Pages(func(ctx context.Context, page int) ([]webhooks.Hook, bool, exchange.Answer, error) {
+			var rows []struct {
+				ID    int64
+				Topic string
+				URL   string `json:"delivery_url"`
 			}
-			reply, err := a.call(ctx, s, method, path, nil, values, nil)
-			if err != nil {
-				return nil, err
+			answer, err := a.call(ctx, s, http.MethodGet, "/webhooks",
+				url.Values{"per_page": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}, "orderby": {"id"}, "order": {"asc"}}, nil, &rows)
+			hooks := make([]webhooks.Hook, len(rows))
+			for i, row := range rows {
+				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.URL, Event: row.Topic, State: webhooks.Outdated}
 			}
-			if issue := writeIssue(reply); issue != nil {
-				return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-			}
-		}
-	}
-	for _, id := range stale {
-		reply, err := a.call(ctx, s, http.MethodDelete, "/webhooks/"+strconv.FormatInt(id, 10), url.Values{"force": {"true"}}, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if issue := writeIssue(reply); issue != nil && (!answered(reply) || reply.Status != http.StatusNotFound) {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-		}
-	}
-	return &v1.TopicSubscriptionResponse{}, nil
-}
-
-// writeIssue reads the answer to a change made with a key that has just listed the webhooks: a 401
-// then says the key may only read.
-func writeIssue(reply exchange.Answer) *v1.Issue {
-	switch issue := reply.Issue; {
-	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case answered(reply) && reply.Status == http.StatusBadRequest:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	// Someone deleted the webhook since it was listed: the next try makes another.
-	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED && reply.Status == http.StatusNotFound:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	default:
-		return issue
-	}
-}
-
-func (a *Adapter) webhooks(ctx context.Context, s store) ([]webhook, *v1.Issue, error) {
-	var all []webhook
-	var last int64
-	for page := 1; ; page++ {
-		var hooks []webhook
-		reply, err := a.call(ctx, s, http.MethodGet, "/webhooks",
-			url.Values{"per_page": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}, "orderby": {"id"}, "order": {"asc"}}, nil, &hooks)
-		if issue := reply.Issue; err != nil || issue != nil {
-			return nil, issue, err
-		}
-		all = append(all, hooks...)
-		if len(hooks) < webhooksPerPage {
-			return all, nil, nil
-		}
-		// A store that ignores the page would be read for ever.
-		if hooks[len(hooks)-1].ID <= last {
-			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
-		}
-		last = hooks[len(hooks)-1].ID
-	}
+			return hooks, len(rows) == webhooksPerPage, answer, err
+		}),
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			answer, err := a.call(ctx, s, http.MethodPost, "/webhooks", nil, map[string]string{
+				"name": "Sphericon " + hook.Event, "secret": secret, "status": "active", "topic": hook.Event, "delivery_url": hook.Address,
+			}, nil)
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, s, http.MethodPut, "/webhooks/"+hook.ID, nil, map[string]string{
+				"name": "Sphericon " + hook.Event, "secret": secret, "status": "active",
+			}, nil)
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, s, http.MethodDelete, "/webhooks/"+hook.ID, url.Values{"force": {"true"}}, nil, nil)
+		},
+	})
 }

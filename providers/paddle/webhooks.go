@@ -9,6 +9,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 )
 
 const (
@@ -53,114 +54,64 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	key := req.GetCredentials()[keySetting]
-	found, issue, err := a.destinationsAt(ctx, key, req.GetUrl())
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	response := &v1.TopicSubscriptionResponse{}
-	var kept destination
-	if req.GetActive() {
-		// An active one is kept before a deactivated one.
-		index := slices.IndexFunc(found, func(d destination) bool { return d.delivers() && d.Active })
-		if index < 0 {
-			index = slices.IndexFunc(found, destination.delivers)
-		}
-		if index >= 0 {
-			kept = found[index]
-		} else {
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive()}, webhooks.Service{
+		// The API filters by neither the type nor the address.
+		List: func(ctx context.Context, cursor string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			query := url.Values{"per_page": {"200"}, "order_by": {"id[ASC]"}}
+			if cursor != "" {
+				query.Set("after", cursor)
+			}
+			var page struct {
+				Data []destination `exchange:"required"`
+				Meta struct{ Pagination pagination }
+			}
+			answer, err := a.get(ctx, key, "/notification-settings?"+query.Encode(), &page)
+			if err != nil || answer.Issue != nil {
+				return nil, "", answer, err
+			}
+			var hooks []webhooks.Hook
+			for _, row := range page.Data {
+				if row.Type != destinationType {
+					continue
+				}
+				state := webhooks.Unfit
+				switch {
+				case !row.delivers():
+				case row.Active:
+					state = webhooks.Right
+				default:
+					state = webhooks.Outdated
+				}
+				if row.URL == req.GetUrl() && (!destinationID.MatchString(row.ID) || (req.GetActive() && state != webhooks.Unfit && row.Secret == "")) {
+					return nil, "", answer, errResponse
+				}
+				hooks = append(hooks, webhooks.Hook{ID: row.ID, Address: row.URL, State: state, Settings: map[string]string{secretSetting: row.Secret}})
+			}
+			next := ""
+			if page.Meta.Pagination.HasMore {
+				if len(page.Data) == 0 || page.Data[len(page.Data)-1].ID == "" {
+					return nil, "", answer, errResponse
+				}
+				next = page.Data[len(page.Data)-1].ID
+			}
+			return hooks, next, answer, nil
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
 			var created struct{ Data destination }
 			answer, err := a.call(ctx, key, http.MethodPost, "/notification-settings", newDestination{
-				Description: destinationName, Type: destinationType, URL: req.GetUrl(), Events: eventTypes, Traffic: "platform",
+				Description: destinationName, Type: destinationType, URL: hook.Address, Events: eventTypes, Traffic: "platform",
 			}, &created)
-			if err != nil {
-				return nil, err
+			if err == nil && answer.Issue == nil && (!destinationID.MatchString(created.Data.ID) || created.Data.Secret == "") {
+				err = errResponse
 			}
-			if answer.Issue != nil || answer.Status != http.StatusCreated {
-				return &v1.TopicSubscriptionResponse{Issue: destinationIssue(answer)}, nil
-			}
-			kept = created.Data
-		}
-		if !destinationID.MatchString(kept.ID) || kept.Secret == "" {
-			return nil, errResponse
-		}
-		// The secret goes with every answer from here on: the destination it signs for may be in use.
-		response.VerificationSettings = map[string]string{secretSetting: kept.Secret}
-		if !kept.Active {
-			answer, err := a.call(ctx, key, http.MethodPatch, "/notification-settings/"+kept.ID, map[string]bool{"active": true}, nil)
-			if err != nil {
-				response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-				return response, nil
-			}
-			if answer.Status != http.StatusOK {
-				response.Issue = destinationIssue(answer)
-				return response, nil
-			}
-		}
-	}
-	// The ones replaced go last, so that no event falls between the two.
-	for _, old := range found {
-		if old.ID == kept.ID {
-			continue
-		}
-		answer, err := a.call(ctx, key, http.MethodDelete, "/notification-settings/"+old.ID, nil, nil)
-		switch {
-		case err != nil:
-			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-		case answer.Status != http.StatusNoContent && answer.Status != http.StatusNotFound:
-			response.Issue = destinationIssue(answer)
-		}
-		if response.Issue != nil {
-			break
-		}
-	}
-	return response, nil
-}
-
-// destinationsAt lists the webhook destinations of the address. The API filters by neither.
-func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]destination, *v1.Issue, error) {
-	query := url.Values{"per_page": {"200"}, "order_by": {"id[ASC]"}}
-	var found []destination
-	for {
-		var page struct {
-			Data []destination `exchange:"required"`
-			Meta struct{ Pagination pagination }
-		}
-		answer, err := a.get(ctx, key, "/notification-settings?"+query.Encode(), &page)
-		if err != nil {
-			return nil, nil, err
-		}
-		if answer.Issue != nil || answer.Status != http.StatusOK {
-			return nil, destinationIssue(answer), nil
-		}
-		for _, entry := range page.Data {
-			if entry.Type != destinationType || entry.URL != address {
-				continue
-			}
-			if !destinationID.MatchString(entry.ID) {
-				return nil, nil, errResponse
-			}
-			found = append(found, entry)
-		}
-		if !page.Meta.Pagination.HasMore {
-			return found, nil, nil
-		}
-		if len(page.Data) == 0 || page.Data[len(page.Data)-1].ID == query.Get("after") {
-			return nil, nil, errResponse
-		}
-		query.Set("after", page.Data[len(page.Data)-1].ID)
-	}
-}
-
-// destinationIssue reads a refusal of the notification settings: a request Paddle takes for wrong
-// names something of the account to set right, such as too many active destinations.
-func destinationIssue(answer exchange.Answer) *v1.Issue {
-	issue := answer.Issue
-	// Any other answer of success than the documented one is not understood.
-	if issue == nil {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
-	if answer.Status == http.StatusBadRequest {
-		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-	}
-	return issue
+			hook.ID, hook.Settings = created.Data.ID, map[string]string{secretSetting: created.Data.Secret}
+			return hook, answer, err
+		},
+		Update: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, key, http.MethodPatch, "/notification-settings/"+hook.ID, map[string]bool{"active": true}, nil)
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, key, http.MethodDelete, "/notification-settings/"+hook.ID, nil, nil)
+		},
+	})
 }

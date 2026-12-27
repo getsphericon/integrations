@@ -3,6 +3,8 @@ package judgeme
 import (
 	"context"
 	"encoding/json"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,56 +25,58 @@ var signature = webhookhmac.Scheme{SignatureHeader: "JUDGEME-HMAC-SHA256"}
 // later is the same review, so no other event is asked for. A callback comes without the account, so
 // the token Judge.me signs with is returned as its signing key.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
-	}
 	if req.GetTopicId() != reviewsTopic {
-		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
 	if issue != nil {
-		return answer(issue)
+		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
-	var list struct {
-		Webhooks []struct {
-			Key      string `json:"key"`
-			URL      string `json:"url"`
-			Failures int    `json:"failure_count"`
-		} `json:"webhooks"`
-	}
-	_, issue, err := a.call(ctx, s, http.MethodGet, "/webhooks", nil, nil, &list)
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	found, failing := 0, false
-	for _, hook := range list.Webhooks {
-		if hook.Key == createdEvent && hook.URL == req.GetUrl() {
-			found++
-			failing = failing || hook.Failures > 0
-		}
-	}
-	subscribed := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{keySetting: s.token}}
-	// A webhook is kept only if the key it was made with is known to be the present token: Judge.me does
-	// not say which token one goes on signing with.
-	if req.GetActive() && found == 1 && !failing && req.GetVerificationSettings()[keySetting] == s.token {
-		return subscribed, nil
-	}
-	// One that failed is replaced, since Judge.me does not say when it stops sending to one.
-	if found > 0 {
-		status, issue, err := a.call(ctx, s, http.MethodDelete, "/webhooks", nil, map[string]string{"key": createdEvent, "url": req.GetUrl()}, nil)
-		if err != nil || (issue != nil && status != http.StatusNotFound) {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, err
-		}
-	}
-	if !req.GetActive() {
-		return answer(nil)
-	}
-	hook := map[string]any{"webhook": map[string]string{"key": createdEvent, "url": req.GetUrl()}}
-	_, issue, err = a.call(ctx, s, http.MethodPost, "/webhooks", nil, hook, nil)
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	return subscribed, nil
+	subscribed := map[string]string{keySetting: s.token}
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive()}, webhooks.Service{
+		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			var list struct {
+				Webhooks []struct {
+					Key      string `json:"key"`
+					URL      string `json:"url"`
+					Failures int    `json:"failure_count"`
+				} `json:"webhooks"`
+			}
+			status, issue, err := a.call(ctx, s, http.MethodGet, "/webhooks", nil, nil, &list)
+			found, failing := 0, false
+			for _, hook := range list.Webhooks {
+				if hook.Key == createdEvent && hook.URL == req.GetUrl() {
+					found++
+					failing = failing || hook.Failures > 0
+				}
+			}
+			answer := exchange.Answer{Status: status, Issue: issue}
+			if found == 0 {
+				return nil, "", answer, err
+			}
+			// A webhook has no id, and a removal takes every one of its event and address: they are one.
+			kept := webhooks.Hook{ID: createdEvent, Address: req.GetUrl(), Settings: subscribed}
+			// A webhook is kept only if the key it was made with is known to be the present token: Judge.me
+			// does not say which token one goes on signing with. One that failed is replaced, since Judge.me
+			// does not say when it stops sending to one.
+			if found > 1 || failing || req.GetVerificationSettings()[keySetting] != s.token {
+				kept.State = webhooks.Unfit
+			}
+			return []webhooks.Hook{kept}, "", answer, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			status, issue, err := a.call(ctx, s, http.MethodPost, "/webhooks", nil,
+				map[string]any{"webhook": map[string]string{"key": createdEvent, "url": hook.Address}}, nil)
+			hook.Settings = subscribed
+			return hook, exchange.Answer{Status: status, Issue: issue}, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			status, issue, err := a.call(ctx, s, http.MethodDelete, "/webhooks", nil, map[string]string{"key": createdEvent, "url": hook.Address}, nil)
+			return exchange.Answer{Status: status, Issue: issue}, err
+		},
+		// A removal names a webhook by its event and address, so it would take a new one too.
+		DeleteFirst: true,
+	})
 }
 
 func outcome(o v1.CallbackOutcome) *v1.VerifyCallbackResponse {

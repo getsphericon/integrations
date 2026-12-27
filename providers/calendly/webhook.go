@@ -9,6 +9,8 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/webhooks"
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
@@ -43,34 +45,51 @@ func (o owner) webhookFilter() url.Values {
 	return query
 }
 
-// webhooksAt lists the webhooks of the owner that call the address.
-func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address string) ([]webhook, *v1.Issue, error) {
-	query := o.webhookFilter()
-	query.Set("count", "100")
-	var found []webhook
-	for {
-		var page struct {
-			Collection []webhook `exchange:"required"`
-			Pagination pagination
-		}
-		got, err := a.call(ctx, token, http.MethodGet, "/webhook_subscriptions?"+query.Encode(), nil, &page)
-		if err != nil || got.Issue != nil {
-			return nil, got.Issue, err
-		}
-		for _, hook := range page.Collection {
-			if hook.Callback != address {
-				continue
+// webhookService is the webhooks of the owner's scope, made with the key.
+func (a *Adapter) webhookService(req *v1.TopicSubscriptionRequest, o owner) webhooks.Service {
+	token := req.GetCredentials()[tokenSetting]
+	return webhooks.Service{
+		List: func(ctx context.Context, cursor string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			query := o.webhookFilter()
+			query.Set("count", "100")
+			if cursor != "" {
+				query.Set("page_token", cursor)
 			}
-			if last(hook.URI) == "" {
-				return nil, nil, errResponse
+			var page struct {
+				Collection []webhook `exchange:"required"`
+				Pagination pagination
 			}
-			found = append(found, hook)
-		}
-		next, err := page.Pagination.token(query.Get("page_token"))
-		if err != nil || next == "" {
-			return found, nil, err
-		}
-		query.Set("page_token", next)
+			got, err := a.call(ctx, token, http.MethodGet, "/webhook_subscriptions?"+query.Encode(), nil, &page)
+			if err != nil || got.Issue != nil {
+				return nil, "", got, err
+			}
+			hooks := make([]webhooks.Hook, len(page.Collection))
+			for i, row := range page.Collection {
+				state := webhooks.Unfit
+				if row.State == "active" && !slices.ContainsFunc(webhookEvents, func(event string) bool { return !slices.Contains(row.Events, event) }) {
+					state = webhooks.Right
+				}
+				hooks[i] = webhooks.Hook{ID: last(row.URI), Address: row.Callback, State: state}
+			}
+			next, err := page.Pagination.token(cursor)
+			return hooks, next, got, err
+		},
+		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
+			input := map[string]any{
+				"url": hook.Address, "events": webhookEvents, "organization": o.organization, "scope": "organization",
+				"signing_key": req.GetVerificationSettings()[signingSetting],
+			}
+			if !o.whole {
+				input["scope"], input["user"] = "user", o.user
+			}
+			got, err := a.call(ctx, token, http.MethodPost, "/webhook_subscriptions", input, nil)
+			return hook, got, err
+		},
+		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
+			return a.call(ctx, token, http.MethodDelete, "/webhook_subscriptions/"+hook.ID, nil, nil)
+		},
+		// Calendly refuses a second webhook of an address with 409, beside a disabled one too.
+		DeleteFirst: true,
 	}
 }
 
@@ -118,85 +137,41 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	if !req.GetActive() {
-		issue, err := a.unsubscribe(ctx, token, o, req.GetUrl())
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+		return a.unsubscribe(ctx, req, o)
 	}
 	if o.refused() {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	}
-	hooks, issue, err := a.webhooksAt(ctx, token, o, req.GetUrl())
-	if err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
-	}
-	kept := slices.IndexFunc(hooks, func(hook webhook) bool {
-		return hook.State == "active" &&
-			!slices.ContainsFunc(webhookEvents, func(event string) bool { return !slices.Contains(hook.Events, event) })
-	})
-	// Calendly takes one webhook for an address, so the old one goes before the new one is made.
-	for i, hook := range hooks {
-		if i == kept {
-			continue
-		}
-		if issue, err := a.remove(ctx, token, hook); err != nil || issue != nil {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, err
-		}
-	}
-	if kept >= 0 {
-		return answered(nil)
-	}
-	input := map[string]any{
-		"url": req.GetUrl(), "events": webhookEvents, "organization": o.organization, "scope": "organization", "signing_key": req.GetVerificationSettings()[signingSetting],
-	}
-	if !o.whole {
-		input["scope"], input["user"] = "user", o.user
-	}
-	got, err := a.call(ctx, token, http.MethodPost, "/webhook_subscriptions", input, nil)
-	if err != nil {
-		return nil, err
-	}
-	// A webhook is already at the address, which the Member has to remove.
-	if got.Status == http.StatusConflict {
-		got.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-	}
-	return answered(got.Issue)
+	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: true}, a.webhookService(req, o))
 }
 
 // unsubscribe removes the webhooks of the address from both scopes, for the role may have changed since
 // one was made. A scope the token may not list holds nothing of the account, unless the account's own.
-func (a *Adapter) unsubscribe(ctx context.Context, token string, o owner, address string) (*v1.Issue, error) {
+func (a *Adapter) unsubscribe(ctx context.Context, req *v1.TopicSubscriptionRequest, o owner) (*v1.TopicSubscriptionResponse, error) {
 	var left *v1.Issue
 	for _, whole := range []bool{true, false} {
 		scope := o
 		scope.whole = whole
-		hooks, issue, err := a.webhooksAt(ctx, token, scope, address)
-		if err != nil {
+		service := a.webhookService(req, scope)
+		list, unlisted := service.List, false
+		service.List = func(ctx context.Context, cursor string) ([]webhooks.Hook, string, exchange.Answer, error) {
+			hooks, next, answer, err := list(ctx, cursor)
+			unlisted = answer.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+			return hooks, next, answer, err
+		}
+		response, err := webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl()}, service)
+		switch {
+		case err != nil:
 			return nil, err
-		}
-		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
+		case unlisted:
 			if whole == o.whole {
-				left = issue
+				left = response.GetIssue()
 			}
-			continue
-		}
-		if issue != nil {
-			return issue, nil
-		}
-		for _, hook := range hooks {
-			if issue, err := a.remove(ctx, token, hook); err != nil || issue != nil {
-				return issue, err
-			}
+		case response.GetIssue() != nil:
+			return response, nil
 		}
 	}
-	return left, nil
-}
-
-// remove deletes a webhook, which may be gone already.
-func (a *Adapter) remove(ctx context.Context, token string, hook webhook) (*v1.Issue, error) {
-	got, err := a.call(ctx, token, http.MethodDelete, "/webhook_subscriptions/"+last(hook.URI), nil, nil)
-	if err != nil || got.Status == http.StatusNotFound {
-		return nil, err
-	}
-	return got.Issue, nil
+	return &v1.TopicSubscriptionResponse{Issue: left}, nil
 }
 
 func outcome(value v1.CallbackOutcome) *v1.VerifyCallbackResponse {

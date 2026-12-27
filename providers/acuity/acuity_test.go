@@ -486,19 +486,19 @@ func TestSubscription(t *testing.T) {
 		if got.GetIssue().GetKind() != 0 || got.GetVerificationSettings()["signingKey"] != key {
 			t.Errorf("%s: %v", kind, got)
 		}
-		want := []string{"GET /me", "GET /webhooks", "DELETE /webhooks/2", "POST /webhooks", "POST /webhooks"}
+		want := []string{"GET /me", "GET /webhooks", "POST /webhooks", "POST /webhooks", "DELETE /webhooks/2"}
 		if !slices.Equal(s.sent, want) || !strings.Contains(s.bodies[0], `"appointment.rescheduled"`) ||
 			!strings.Contains(s.bodies[1], `"appointment.canceled"`) {
 			t.Errorf("%s: %v %v", kind, s.sent, s.bodies)
 		}
 		s.sent = nil
 		s.replies["DELETE /webhooks/1"] = []reply{{404, ""}}
-		if got := set(false); got.GetIssue().GetKind() != 0 || !slices.Equal(s.sent, []string{"GET /me", "GET /webhooks", "DELETE /webhooks/1", "DELETE /webhooks/2"}) {
+		if got := set(false); got.GetIssue().GetKind() != 0 || !slices.Equal(s.sent, []string{"GET /me", "GET /webhooks", "DELETE /webhooks/2", "DELETE /webhooks/1"}) {
 			t.Errorf("%s: %v %v", kind, got, s.sent)
 		}
 		s.replies["GET /webhooks"] = []reply{{200, `[]`}}
 		s.replies["POST /webhooks"] = []reply{{400, `{}`}}
-		if got := set(true); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || got.GetVerificationSettings()["signingKey"] != key {
+		if got := set(true); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(got.GetVerificationSettings()) != 0 {
 			t.Errorf("%s: %v", kind, got)
 		}
 	}

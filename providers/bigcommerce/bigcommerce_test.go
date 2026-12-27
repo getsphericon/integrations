@@ -628,7 +628,7 @@ func TestSubscription(t *testing.T) {
 		}
 		s.calls = nil
 		subscribe(t, executor, false)
-		if got := strings.Join(s.calls, ";"); got != "GET /v3/hooks;DELETE /v3/hooks/1;DELETE /v3/hooks/2" {
+		if got := strings.Join(s.calls, ";"); got != "GET /v3/hooks;DELETE /v3/hooks/2;DELETE /v3/hooks/1" {
 			t.Errorf("calls = %s", got)
 		}
 	})

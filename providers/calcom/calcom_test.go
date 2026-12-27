@@ -341,6 +341,24 @@ func TestSubscription(t *testing.T) {
 	}
 }
 
+// The pages shift when a webhook is made between two reads, so ours may come on both.
+func TestAWebhookListedTwiceIsKept(t *testing.T) {
+	ours := `{"id":"hook-1","subscriberUrl":"` + address + `"}`
+	var rows []string
+	for i := range 249 {
+		rows = append(rows, fmt.Sprintf(`{"id":%d,"subscriberUrl":"https://other.example.com/"}`, i+1))
+	}
+	for _, kind := range []string{"embedded", "remote"} {
+		s := newService()
+		s.replies["GET /v2/webhooks"] = []reply{{200, `{"data":[` + strings.Join(rows, ",") + "," + ours + `]}`}, {200, `{"data":[` + ours + `]}`}}
+		s.replies["PATCH /v2/webhooks/hook-1"] = []reply{{200, `{}`}}
+		got := subscribe(t, s.executors(t)[kind], true, map[string]string{"webhookSecret": secret})
+		if got.GetIssue() != nil || !slices.Equal(s.sent, []string{"GET /v2/webhooks", "GET /v2/webhooks", "PATCH /v2/webhooks/hook-1"}) {
+			t.Errorf("%s: %v after %v", kind, got, s.sent)
+		}
+	}
+}
+
 func listed(uid, status, extra string) string {
 	return `{"uid":"` + uid + `","status":"` + status + `","start":"2026-12-28T15:00:00.000Z","end":"2026-12-28T15:30:00.000Z",` +
 		`"createdAt":"2026-12-20T10:00:00.000Z","updatedAt":"2026-12-21T09:00:00.000Z","eventType":{"id":42,"slug":"intro"},` +

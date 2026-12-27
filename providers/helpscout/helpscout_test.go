@@ -430,7 +430,7 @@ func TestARepeatKeepsOneWebhookAndItsSecret(t *testing.T) {
 	each(t, func() *api { return &api{answers: map[string]string{list: hooks}} },
 		func(t *testing.T, executor integrations.Executor, a *api) {
 			response := subscribe(t, executor, true, map[string]string{"signingSecret": secret})
-			want := []string{token, list, "DELETE /v2/webhooks/5", "DELETE /v2/webhooks/7", "PUT /v2/webhooks/6"}
+			want := []string{token, list, "PUT /v2/webhooks/6", "DELETE /v2/webhooks/7", "DELETE /v2/webhooks/5"}
 			if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 || !slices.Equal(a.sent, want) ||
 				!strings.Contains(a.bodies["PUT /v2/webhooks/6"], secret) {
 				t.Errorf("response = %v after %v", response, a.sent)
