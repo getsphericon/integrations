@@ -128,6 +128,9 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			if provider == nil || provider.SpanContext().TraceID() != worker.SpanContext().TraceID() {
 				t.Fatal("missing provider span in worker trace")
 			}
+			if !slices.Contains(provider.Attributes(), attribute.String("provider.diagnostic", "DIAGNOSTIC_PROVIDER_REFUSED")) {
+				t.Fatalf("missing the diagnostic of the refusal: %v", provider.Attributes())
+			}
 			if remote {
 				if client == nil || server == nil || provider.Parent().SpanID() != server.SpanContext().SpanID() ||
 					server.Parent().SpanID() != client.SpanContext().SpanID() || client.Parent().SpanID() != worker.SpanContext().SpanID() {

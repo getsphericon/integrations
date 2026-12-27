@@ -444,7 +444,8 @@ file in the executor process to export traces and metrics. Configure a
 distinct `service.name` resource attribute for each service. gRPC
 propagates W3C Trace Context from instrumented callers. The same
 `provider.<operation>` spans run for embedded and remote provider calls.
-The `sphericon.provider.operation.duration` histogram records seconds
+A span of an answer that has a diagnostic names it in
+`provider.diagnostic`. The `sphericon.provider.operation.duration` histogram records seconds
 by operation and bounded result. Call payloads and provider error text
 are excluded.
 

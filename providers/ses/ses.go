@@ -26,7 +26,9 @@ import (
 	"github.com/getsphericon/integrations/internal/publichttp"
 	"github.com/getsphericon/integrations/internal/sns"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -200,6 +202,9 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 		options.Retryer = aws.NopRetryer{}
 	})
 	if err != nil {
+		code := errorCode(err)
+		span.SetStatus(codes.Error, code)
+		span.SetAttributes(semconv.ErrorTypeKey.String(code))
 		return classify(err, unsent()), nil
 	}
 	if out == nil || aws.ToString(out.MessageId) == "" {
@@ -274,6 +279,26 @@ func invalidCredentials(code string) bool {
 		return true
 	}
 	return false
+}
+
+// errorCode is the code of a failed send as telemetry names it. The list is closed: an endpoint may
+// put anything into a code, and the message of an error never leaves the adapter.
+func errorCode(err error) string {
+	api, ok := errors.AsType[smithy.APIError](err)
+	if !ok {
+		return "other"
+	}
+	code := api.ErrorCode()
+	if _, ok := retry.DefaultThrottleErrorCodes[code]; ok || invalidCredentials(code) {
+		return code
+	}
+	switch code {
+	case "AccountSuspendedException", "SendingPausedException", "AccessDenied", "AccessDeniedException",
+		"MailFromDomainNotVerifiedException", "NotFoundException", "MessageRejected", "BadRequestException",
+		"InternalFailure", "ServiceUnavailable", "ServiceUnavailableException":
+		return code
+	}
+	return "other"
 }
 
 // Only propagate the send span. SDK instrumentation can export raw provider

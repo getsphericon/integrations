@@ -28,7 +28,7 @@ func newProviderTelemetry() providerTelemetry {
 	return providerTelemetry{tracer: otel.Tracer(telemetryScope), duration: duration}
 }
 
-// observe records one call of a provider's adapter. Only these bounded outcomes reach telemetry: provider
+// observe records one call of a provider's adapter. Only bounded values reach telemetry: provider
 // errors and response details can contain account data or echo the submitted message.
 func observe[Response message](ctx context.Context, telemetry providerTelemetry, providerID, operation string, call func(context.Context) (Response, error)) (Response, error) {
 	start := time.Now()
@@ -43,6 +43,11 @@ func observe[Response message](ctx context.Context, telemetry providerTelemetry,
 	}
 	labels := attribute.NewSet(attribute.String("operation", operation), attribute.String("result", result))
 	span.SetAttributes(labels.ToSlice()...)
+	// Why a call was refused goes on the span only, the duration metric is not labelled by it.
+	if answer, ok := any(response).(interface{ GetDiagnostic() v1.Diagnostic }); ok &&
+		err == nil && answer.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
+		span.SetAttributes(attribute.String("provider.diagnostic", answer.GetDiagnostic().String()))
+	}
 	if telemetry.duration != nil {
 		telemetry.duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributeSet(labels))
 	}
