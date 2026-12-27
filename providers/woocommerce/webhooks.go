@@ -166,6 +166,9 @@ func writeIssue(reply exchange.Answer) *v1.Issue {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case answered(reply) && reply.Status == http.StatusBadRequest:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	// Someone deleted the webhook since it was listed: the next try makes another.
+	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED && reply.Status == http.StatusNotFound:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	default:
 		return issue
 	}

@@ -348,6 +348,8 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		"application limit":      {graph(400, 4, 0), throttled},
 		"user limit":             {graph(400, 17, 0), throttled},
 		"page limit":             {graph(400, 32, 0), throttled},
+		"reached limit":          {graph(400, 341, 0), throttled},
+		"blocked for a while":    {graph(400, 368, 0), down},
 		"custom limit":           {graph(400, 613, 0), throttled},
 		"business limit":         {graph(400, 80003, 2446079), throttled},
 		"too many":               {answer{status: 429}, throttled},

@@ -43,8 +43,8 @@ A send has one of three outcomes:
 
 - **Accepted** carries the provider message ID and means the service took the message for delivery.
 - **Refused** carries a diagnostic and a failure kind for a definite rejection.
-  `DIAGNOSTIC_TRANSPORT_FAILURE` says that the request never found a connection: the service has seen
-  nothing of the message, and it may be sent later. `retry_after` is the wait the service asked for.
+  `DIAGNOSTIC_TRANSPORT_FAILURE` says that the message never reached the service, as when no connection
+  was found, and it may be sent later. `retry_after` is the wait the service asked for.
 - **Unconfirmed** means the executor cannot establish acceptance. A send with an RPC error or
   expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
 
@@ -183,13 +183,13 @@ the service's own numeric code, when it gave them.
 | ------------------------- | -------------------------------------------------------------------------- |
 | `INVALID_CREDENTIALS`     | The account needs other credentials                                        |
 | `PERMISSION_DENIED`       | The credentials lack a permission                                          |
-| `SETUP_REQUIRED`          | A person has something to set right, here or at the service                |
+| `SETUP_REQUIRED`          | A person has something to set right, here or at the service, a bill too    |
 | `THROTTLED`               | Repeat after `retry_after`, or after a wait of the caller's own            |
 | `TEMPORARILY_UNAVAILABLE` | The service failed or gave no usable answer: repeat later                  |
 | `REQUEST_REFUSED`         | The service refuses this very request, and repeating it brings the same    |
 | `UNSUPPORTED`             | The adapter or the account has no such operation                           |
 
-An adapter calls its service through `internal/exchange`, which holds the common rules: it follows no
+An adapter without a client library of its vendor calls the service through `internal/exchange`, which holds the common rules: it follows no
 redirect, repeats no request, reads at most 16 MiB of an answer and names the `issue` or the outcome of a
 send by the status. An adapter adds only what its service says differently, and its README tells that.
 

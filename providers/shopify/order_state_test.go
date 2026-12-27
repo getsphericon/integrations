@@ -248,6 +248,10 @@ func TestShopifyOrdersThatAreNotReported(t *testing.T) {
 			if throttled.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || throttled.GetResult() != nil {
 				t.Errorf("throttled = %v", throttled)
 			}
+			unread := resolve(t, mode, func(string, map[string]any) any { return map[string]any{"errors": "fixture"} })
+			if unread.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || unread.GetResult() != nil {
+				t.Errorf("errors of another shape = %v", unread)
+			}
 		})
 	}
 }

@@ -84,23 +84,22 @@ func (a *Adapter) call(request *resty.Request, shop, path, token string, output 
 	return answer.Status, answer.Issue, err
 }
 
-// explain reads the errors of a GraphQL answer, which come with a successful status, and the statuses of
-// a shop that is frozen for its unpaid bill (402) or locked (423).
+// explain reads the errors of a GraphQL answer, which come with a successful status, and the 423 of a
+// locked shop.
 // https://shopify.dev/docs/api/usage/response-codes
 func explain(answer exchange.Answer) *v1.Issue {
-	switch answer.Status {
-	case http.StatusOK:
-	case http.StatusPaymentRequired, http.StatusLocked:
+	switch status := answer.Status; {
+	case status == http.StatusLocked:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	default:
+	case status < 200 || status >= 300:
 		return nil
 	}
 	var body struct {
 		Errors []struct{ Extensions struct{ Code string } }
 	}
-	// A body that cannot be read is left to the common rules.
-	if json.Unmarshal(answer.Body, &body) != nil {
-		return nil
+	// Errors of another shape are errors too: without them an order would read as one that is not there.
+	if answer.Status != http.StatusOK || json.Unmarshal(answer.Body, &body) != nil {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	var issue *v1.Issue
 	for _, failure := range body.Errors {

@@ -48,7 +48,7 @@ type Adapter struct {
 // New takes the client that calls BigCommerce's API. The optional client supplies the transport for
 // controlled fixtures or operator policy.
 func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return &Adapter{service: exchange.New(client, exchange.NoContent(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

@@ -35,7 +35,18 @@ type Adapter struct {
 }
 
 func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client)}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+}
+
+// explain reads the statuses HubSpot asks to wait after: of a record it is changing, and of an account it is
+// moving to another data center, for up to a day.
+// https://developers.hubspot.com/docs/api-reference/error-handling
+func explain(answer exchange.Answer) *v1.Issue {
+	const migrating = 477
+	if answer.Status == http.StatusLocked || answer.Status == migrating {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	}
+	return nil
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

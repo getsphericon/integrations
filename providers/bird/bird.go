@@ -40,7 +40,11 @@ const (
 	senderProfile      = "profile"
 )
 
-const defaultCategory = "marketing"
+const (
+	defaultCategory = "marketing"
+	// requestInProgress is Bird's E01004.
+	requestInProgress = 1004
+)
 
 var (
 	apiKey       = regexp.MustCompile(`^[\x21-\x7e]+$`)
@@ -177,12 +181,18 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	if answer.Issue == nil && answer.Status == http.StatusAccepted && messageID.MatchString(accepted.ID) {
 		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.ID}, nil
 	}
-	failure, code := answer.Failure(), 0
-	if answer.Refused() {
-		code = errorCode(answer.Body)
-		if kind, ok := refusalKind(answer.Status, code); ok {
-			failure = failure.As(kind)
-		}
+	failure, code := answer.Failure(), errorCode(answer.Body)
+	switch {
+	case answer.Refused():
+	// A 409 for a request still in progress, or one that says nothing, does not settle whether the message
+	// is accepted. Any other does. https://bird.com/docs/guides/sms/delivery-errors
+	case answer.Status == http.StatusConflict && code != requestInProgress && code != 0:
+		failure = exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED}
+	default:
+		code = 0
+	}
+	if kind, ok := refusalKind(answer.Status, code); ok {
+		failure = failure.As(kind)
 	}
 	return &v1.SendSMSResponse{
 		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,

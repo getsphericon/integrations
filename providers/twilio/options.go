@@ -98,6 +98,9 @@ func (a *Adapter) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (
 	if answer.Issue != nil {
 		return optionsIssue(answer.Issue), nil
 	}
+	if page.Numbers == nil && page.Services == nil {
+		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
+	}
 	reply := &v1.ListOptionsResponse{}
 	search := strings.ToLower(req.GetSearch())
 	for _, item := range page.Numbers {

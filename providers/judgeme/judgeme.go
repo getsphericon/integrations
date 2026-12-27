@@ -104,7 +104,7 @@ func boundShop(credentials map[string]string, account string) (shop, *v1.Issue) 
 func explain(answer exchange.Answer) *v1.Issue {
 	switch answer.Status {
 	// The same request gets the same answer until the shop, its plan or the address is set up for it.
-	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusNotFound, http.StatusUnprocessableEntity:
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return nil

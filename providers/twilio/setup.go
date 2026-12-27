@@ -144,7 +144,7 @@ func (a *Adapter) inMessagingService(ctx context.Context, auth authorization, nu
 	if issue := setupIssue(answer); issue != nil {
 		return false, issue, nil
 	}
-	held := services.Meta.Next != ""
+	held := services.Services == nil || services.Meta.Next != ""
 	for _, svc := range services.Services {
 		if !serviceSID.MatchString(svc.SID) {
 			continue
@@ -164,7 +164,7 @@ func (a *Adapter) inMessagingService(ctx context.Context, auth authorization, nu
 		if issue := setupIssue(answer); issue != nil {
 			return false, issue, nil
 		}
-		if members.Meta.Next != "" && !svc.UseInboundWebhookOnNumber {
+		if (members.Numbers == nil || members.Meta.Next != "") && !svc.UseInboundWebhookOnNumber {
 			held = true
 		}
 		for _, member := range members.Numbers {

@@ -483,6 +483,12 @@ func TestAListNoAudienceTookIsDeleted(t *testing.T) {
 		if refused := replace(t, executor, id, crowd(100)...); refused.GetIssue().GetKind() != down || refused.GetExternalId() != id || len(vk.lists) != 2 {
 			t.Errorf("answers %v, %d lists stand", refused, len(vk.lists))
 		}
+		// VK does not say what it answers for a list still in processing, so the caller comes back.
+		vk.refusals[attach] = answer{status: http.StatusBadRequest}
+		delete(vk.refusals, discard)
+		if refused := replace(t, executor, id, crowd(100)...); refused.GetIssue().GetKind() != down || len(vk.lists) != 2 {
+			t.Errorf("a refused list answers %v, %d lists stand", refused, len(vk.lists))
+		}
 		// The list left behind goes once another has taken its place.
 		clear(vk.refusals)
 		vk.process()

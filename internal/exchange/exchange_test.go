@@ -63,13 +63,13 @@ const large = `{"id":"0123456789"}`
 
 func TestWhatAnAnswerMeans(t *testing.T) {
 	const (
-		done       = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
-		refused    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
-		later      = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
-		badKey     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
-		denied     = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
-		throttled  = v1.IssueKind_ISSUE_KIND_THROTTLED
-		wrongPlace = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+		done      = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+		refused   = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
+		later     = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+		badKey    = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+		denied    = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+		throttled = v1.IssueKind_ISSUE_KIND_THROTTLED
+		setup     = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	)
 	tiny := exchange.Limit(int64(len(large)) - 1)
 	for name, tc := range map[string]struct {
@@ -94,9 +94,10 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		"refusal cut off":         {cut(403), nil, denied},
 		"no answer":               {lost, nil, later},
 		"redirect":                {status(302, ``), nil, refused},
-		"redirect of an entered":  {status(302, ``), []exchange.Option{exchange.EnteredAddress()}, wrongPlace},
+		"redirect of an entered":  {status(302, ``), []exchange.Option{exchange.EnteredAddress()}, setup},
 		"bad request":             {status(400, `{}`), nil, refused},
 		"refused credentials":     {status(401, `{}`), nil, badKey},
+		"unpaid":                  {status(402, `{}`), nil, setup},
 		"no permission":           {status(403, `{}`), nil, denied},
 		"not found":               {status(404, `{}`), nil, refused},
 		"timed out at the server": {status(408, `{}`), nil, later},
@@ -124,7 +125,11 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 }
 
 func TestACompressedAnswerIsLimitedByItsRealSize(t *testing.T) {
-	address := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+	address := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		// Resty cannot read the deflate that servers send.
+		if offered := r.Header.Get("Accept-Encoding"); offered != "gzip" {
+			t.Errorf("Accept-Encoding = %q", offered)
+		}
 		w.Header().Set("Content-Encoding", "gzip")
 		zipped := gzip.NewWriter(w)
 		_, _ = io.WriteString(zipped, `{"id":"`+strings.Repeat("1", 10_000)+`"}`)
@@ -265,10 +270,25 @@ func TestOnlyTheCallersOwnFailureIsAnError(t *testing.T) {
 	}
 }
 
-func TestAnAnswerWithNoContentIsASuccess(t *testing.T) {
+func TestAPageIsNoAnswerToARead(t *testing.T) {
+	if answer := do(t, serve(t, status(200, "<html>")), nil); answer.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+		t.Errorf("answer = %v", answer.Issue)
+	}
+}
+
+func TestAnAnswerWithNoContent(t *testing.T) {
 	output := []string{"kept"}
-	if answer := do(t, serve(t, status(http.StatusNoContent, "")), &output); answer.Issue != nil || len(output) != 1 {
-		t.Fatalf("answer = %v, output = %v", answer.Issue, output)
+	nothing := serve(t, status(http.StatusNoContent, ""))
+	if answer := do(t, nothing, &output, exchange.NoContent()); answer.Issue != nil || len(output) != 1 {
+		t.Errorf("answer = %v, output = %v", answer.Issue, output)
+	}
+	service := exchange.New(nil)
+	if answer, err := service.Do(service.Request(t.Context()), http.MethodPut, nothing, nil); err != nil || answer.Issue != nil {
+		t.Errorf("a change: %v, %v", answer.Issue, err)
+	}
+	// It would pass for an empty list.
+	if answer := do(t, nothing, &output); answer.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+		t.Errorf("another service: %v", answer.Issue)
 	}
 }
 

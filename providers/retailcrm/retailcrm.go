@@ -121,6 +121,8 @@ func explain(answer exchange.Answer) *v1.Issue {
 	// A body of another shape is judged by its status.
 	_ = json.Unmarshal(answer.Body, &envelope)
 	switch status := answer.Status; {
+	case status == http.StatusTooManyRequests:
+		return nil
 	// The service answers 503 to more than 10 requests a second.
 	case status == http.StatusServiceUnavailable:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
@@ -130,7 +132,8 @@ func explain(answer exchange.Answer) *v1.Issue {
 		}
 	case strings.Contains(envelope.ErrorMsg, "apiKey"):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case strings.HasPrefix(envelope.ErrorMsg, "Account does not exist"):
+	// "Account does not exist", or no API at the address.
+	case status == http.StatusNotFound:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return nil

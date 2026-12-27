@@ -165,6 +165,23 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 	}
 }
 
+// A message that found no connection was not taken, so the caller may send it later.
+func TestASendThatFoundNoConnectionIsRefused(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	address, err := url.Parse(closed.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range both(t, awssms.New(&http.Client{Transport: redirect{address}})) {
+		response, err := executor.SendSMS(t.Context(), sendRequest())
+		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+			response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+			t.Errorf("%s: unexpected result: %v, %v", mode, response, err)
+		}
+	}
+}
+
 func TestBadSettingsMakeNoRequest(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was made") }) {
 		for name, change := range map[string]func(*v1.SendSMSRequest){

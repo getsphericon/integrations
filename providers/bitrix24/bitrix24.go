@@ -123,14 +123,12 @@ func explain(answer exchange.Answer) *v1.Issue {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	switch status := answer.Status; {
-	case status >= 200 && status < 300:
-		if said.Error != nil {
-			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-		}
+	case status == http.StatusUnauthorized, status == http.StatusTooManyRequests:
 	// A method refuses its user's rights with an empty code and this text.
-	case status >= 400 && status != http.StatusUnauthorized && status != http.StatusTooManyRequests &&
-		strings.Contains(said.Description, "Access denied"):
+	case strings.Contains(said.Description, "Access denied"):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+	case status >= 200 && status < 300 && said.Error != nil:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	return nil
 }

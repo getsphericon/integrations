@@ -27,10 +27,11 @@ var errRequest = errors.New("cannot make the provider request")
 
 // Service is one Provider's service. It is safe for concurrent use.
 type Service struct {
-	client  *resty.Client
-	limit   int64
-	entered bool
-	explain func(Answer) *v1.Issue
+	client    *resty.Client
+	limit     int64
+	entered   bool
+	noContent bool
+	explain   func(Answer) *v1.Issue
 }
 
 // Option is what a service has of its own.
@@ -45,6 +46,12 @@ func Limit(size int64) Option {
 // one the service answers at.
 func EnteredAddress() Option {
 	return func(s *Service) { s.entered = true }
+}
+
+// NoContent says that the service answers 204 when there is nothing to list, which leaves output as it
+// is. For any other service a 204 in place of what was asked for is no usable answer.
+func NoContent() Option {
+	return func(s *Service) { s.noContent = true }
 }
 
 // Explain reads what a status alone does not tell, such as an error code in the body. It is asked about
@@ -73,6 +80,8 @@ func New(client *http.Client, options ...Option) *Service {
 		SetResponseBodyLimit(s.limit+1).
 		// Without it Resty drops the body of a DELETE.
 		SetMethodDeleteAllowPayload(true).
+		// Resty offers deflate too and reads it as a bare stream, while servers send it wrapped in zlib.
+		SetHeader("Accept-Encoding", "gzip").
 		SetHeader("Accept", "application/json").
 		SetHeader("User-Agent", "sphericon-integrations")
 	return s
@@ -83,11 +92,15 @@ func (s *Service) Request(ctx context.Context) *resty.Request {
 	return s.client.R().SetContext(ctx)
 }
 
-// Do sends the request and decodes the JSON of a successful answer into output, unless output is nil.
-// A 204 leaves output as it is. What went wrong at the service is the Answer's Issue. The error is the caller's own: its context
+// Do sends the request and decodes the JSON of a successful answer into output, unless output is nil. The
+// answer to a GET is JSON in any case: a page of a proxy is not the service's answer.
+// What went wrong at the service is the Answer's Issue. The error is the caller's own: its context
 // ended, or the request could not be made.
 func (s *Service) Do(request *resty.Request, method, address string, output any) (Answer, error) {
 	ctx := request.Context()
+	if output == nil && method == http.MethodGet {
+		output = new(json.RawMessage)
+	}
 	traced, unsent := Trace(ctx)
 	request.SetContext(traced)
 	response, err := request.Execute(method, address)
@@ -149,8 +162,8 @@ func (s *Service) issue(answer Answer, large, cut bool, output any) *v1.Issue {
 	}
 	switch status := answer.Status; {
 	case succeeded:
-		// A 204 has nothing to decode.
-		if output != nil && status != http.StatusNoContent && json.Unmarshal(answer.Body, output) != nil {
+		nothing := s.noContent && status == http.StatusNoContent
+		if output != nil && !nothing && json.Unmarshal(answer.Body, output) != nil {
 			return refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
 		}
 		return nil
@@ -162,7 +175,8 @@ func (s *Service) issue(answer Answer, large, cut bool, output any) *v1.Issue {
 		return refused(v1.IssueKind_ISSUE_KIND_THROTTLED)
 	case status == http.StatusRequestTimeout:
 		return refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
-	case status >= 300 && status < 400 && s.entered:
+	// Someone has to pay the service's bill, or correct the address.
+	case status == http.StatusPaymentRequired, status >= 300 && status < 400 && s.entered:
 		return refused(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)
 	case status >= 300 && status < 500:
 		return refused(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)

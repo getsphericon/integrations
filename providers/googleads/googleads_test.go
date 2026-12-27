@@ -864,6 +864,7 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 		"no such account":            {find, refused{404, "NOT_FOUND"}, denied, unavailable},
 		"a bare 404":                 {find, refused{404, ""}, rejected, unknown},
 		"the API not enabled":        {find, refused{403, "SERVICE_DISABLED"}, setup, unknown},
+		"a conflict":                 {find, refused{409, "ABORTED"}, down, unknown},
 		"terms not signed":           {find, refused{400, "TERMS_AND_CONDITIONS_NOT_SIGNED"}, setup, unknown},
 		"an account not eligible":    {find, refused{400, "ADVERTISER_NOT_ALLOWLISTED_FOR_UPLOADED_DATA"}, setup, unknown},
 		"throttled":                  {find, refused{429, "RESOURCE_EXHAUSTED"}, throttled, unknown},

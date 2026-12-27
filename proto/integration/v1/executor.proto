@@ -306,7 +306,7 @@ message SendEmailResponse {
   string message_id = 2;
   Diagnostic diagnostic = 3;
   FailureKind failure_kind = 4;
-  // How long the provider asked to wait after a throttled refusal, absent when it did not say.
+  // How long the provider asked to wait after a refusal, absent when it did not say.
   google.protobuf.Duration retry_after = 5;
 }
 
@@ -392,7 +392,7 @@ message SendSMSResponse {
   FailureKind failure_kind = 4;
   // The provider's numeric error code of a refusal, when it gave one.
   int32 error_code = 5;
-  // How long the provider asked to wait after a throttled refusal, absent when it did not say.
+  // How long the provider asked to wait after a refusal, absent when it did not say.
   google.protobuf.Duration retry_after = 6;
 }
 
@@ -459,7 +459,7 @@ message SendWhatsAppResponse {
   FailureKind failure_kind = 4;
   // The provider's numeric error code of a refusal, when it gave one.
   int32 error_code = 5;
-  // How long the provider asked to wait after a throttled refusal, absent when it did not say.
+  // How long the provider asked to wait after a refusal, absent when it did not say.
   google.protobuf.Duration retry_after = 6;
 }
 
@@ -923,7 +923,7 @@ message SendMobilePushResponse {
   FailureKind failure_kind = 4;
   reserved 5;
   reserved "retry_after_seconds";
-  // How long the provider asked to wait after a throttled refusal, absent when it did not say.
+  // How long the provider asked to wait after a refusal, absent when it did not say.
   google.protobuf.Duration retry_after = 6;
 }
 
@@ -952,7 +952,7 @@ message SendTelegramResponse {
   Diagnostic diagnostic = 4;
   reserved 5;
   reserved "retry_after_seconds";
-  // How long the provider asked to wait after a throttled refusal, absent when it did not say.
+  // How long the provider asked to wait after a refusal, absent when it did not say.
   google.protobuf.Duration retry_after = 6;
 }
 
@@ -970,7 +970,7 @@ message AcknowledgeTelegramResponse {
   Diagnostic diagnostic = 3;
   reserved 4;
   reserved "retry_after_seconds";
-  // How long the provider asked to wait after a throttled refusal, absent when it did not say.
+  // How long the provider asked to wait after a refusal, absent when it did not say.
   google.protobuf.Duration retry_after = 5;
 }
 

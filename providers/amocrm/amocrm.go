@@ -46,7 +46,7 @@ type Adapter struct {
 
 func New(client *http.Client) *Adapter {
 	// An account that was renamed or moved answers from another address.
-	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.NoContent())}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -83,15 +83,6 @@ type account struct{ host, token string }
 func accountOf(credentials map[string]string) (account, bool) {
 	acc := account{host: strings.ToLower(strings.TrimSpace(credentials[domainSetting])), token: strings.TrimSpace(credentials[tokenSetting])}
 	return acc, domainName.MatchString(acc.host) && acc.token != ""
-}
-
-// explain reads what a status means at amoCRM alone.
-func explain(answer exchange.Answer) *v1.Issue {
-	// The subscription of the account ran out.
-	if answer.Status == http.StatusPaymentRequired {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
-	return nil
 }
 
 func unavailable() *v1.Issue {

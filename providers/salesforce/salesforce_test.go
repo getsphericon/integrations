@@ -389,6 +389,7 @@ func TestCheckConnection(t *testing.T) {
 		"too many logins":      {"", `{"error":"invalid_grant","error_description":"login rate exceeded"}`, 400, ``, 200, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
 		"a hidden opt-out":     {"", tokenAnswer, 200, `[{"errorCode":"INVALID_FIELD"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"no access to objects": {"", tokenAnswer, 200, `[{"errorCode":"INVALID_TYPE"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"a slow query":         {"", tokenAnswer, 200, `[{"errorCode":"QUERY_TIMEOUT"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"out of requests":      {"", tokenAnswer, 200, `[{"errorCode":"REQUEST_LIMIT_EXCEEDED"}]`, 403, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {

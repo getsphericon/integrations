@@ -13,7 +13,10 @@ import (
 func (a *Adapter) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
 	token := req.GetCredentials()["accessToken"]
 	from, ok := senderOf(req.GetSettings())
-	if !ok || token == "" || req.GetSettingsVersion() != settingsVersion {
+	if token == "" {
+		return &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
+	}
+	if !ok || req.GetSettingsVersion() != settingsVersion {
 		return &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	templates, err := a.client.Templates(ctx, token, from.messagingAccountID)

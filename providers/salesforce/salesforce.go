@@ -119,7 +119,7 @@ func (a *Adapter) read(ctx context.Context, s session, method, path string, inpu
 // explain reads the error code of a refusal: of the data API, a list of them, or of the token endpoint,
 // an OAuth error.
 func explain(answer exchange.Answer) *v1.Issue {
-	if answer.Status < http.StatusMultipleChoices {
+	if answer.Status < http.StatusMultipleChoices || answer.Status == http.StatusTooManyRequests {
 		return nil
 	}
 	var refusals []struct{ ErrorCode string }
@@ -138,6 +138,8 @@ func explain(answer exchange.Answer) *v1.Issue {
 	// Salesforce limits the logins of a user by the hour.
 	case code == "REQUEST_LIMIT_EXCEEDED" || strings.Contains(token.Description, "rate exceeded"):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	case code == "QUERY_TIMEOUT":
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	// Salesforce answers for an object the user may not read as for one that does not exist.
 	case code == "INVALID_TYPE" || code == "NOT_FOUND" || code == "INSUFFICIENT_ACCESS":
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}

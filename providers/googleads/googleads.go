@@ -19,6 +19,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/protobuf/proto"
 	"resty.dev/v3"
 )
 
@@ -110,7 +111,7 @@ func issueIn(err error) (*v1.Issue, error) {
 		err = permissionDenied
 	}
 	if refused, ok := errors.AsType[*refusal](err); ok {
-		return refused.issue, nil
+		return proto.CloneOf(refused.issue), nil
 	}
 	return nil, err
 }
@@ -253,7 +254,8 @@ func explain(answer exchange.Answer) *v1.Issue {
 	case named(reasons, setupReasons...):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	// Our clock plays no part in the time of a removal, so Google's refusal of it passes.
-	case answer.Status == http.StatusBadRequest && named(reasons, "INVALID_REMOVE_AS_OF_TIME"):
+	// A conflict is Google's ABORTED, to be tried again (https://cloud.google.com/apis/design/errors).
+	case answer.Status == http.StatusBadRequest && named(reasons, "INVALID_REMOVE_AS_OF_TIME"), answer.Status == http.StatusConflict:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	// What Google refuses for no reason known here, such as the deletion of a list in use, it refuses until
 	// someone changes something.

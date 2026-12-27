@@ -125,7 +125,7 @@ func explain(answer exchange.Answer) *v1.Issue {
 		return nil
 	case strings.Contains(said.Message, "API-Limit"):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	case answer.Status == http.StatusBadRequest, answer.Status == http.StatusPaymentRequired, answer.Status == http.StatusNotFound:
+	case answer.Status == http.StatusBadRequest, answer.Status == http.StatusNotFound:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return nil
@@ -199,9 +199,10 @@ func (a *Adapter) formIssue(ctx context.Context, acc account, connected string, 
 // replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
-		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			state = v1.CheckState_CHECK_STATE_UNKNOWN
+		state := v1.CheckState_CHECK_STATE_UNKNOWN
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
+			state = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}

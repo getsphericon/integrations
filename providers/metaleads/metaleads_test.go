@@ -53,7 +53,7 @@ type sent struct {
 // graph answers "METHOD /path" and refuses a call made with another token than Meta would take.
 type graph struct {
 	answers map[string]string
-	// refusals are the error codes of a call, or "down".
+	// refusals are the error codes of a call, with a 403 when "403 " goes before the code, or "down".
 	refusals map[string]string
 	sent     []sent
 	// onRegister runs while Meta handles the registration of an address.
@@ -93,7 +93,11 @@ func (g *graph) RoundTrip(req *http.Request) (*http.Response, error) {
 	case refusal == "down":
 		status, answer = http.StatusBadGateway, "<html>"
 	case refusal != "":
-		status, answer = http.StatusBadRequest, fmt.Sprintf(`{"error":{"message":"private","code":%s}}`, refusal)
+		code, forbidden := strings.CutPrefix(refusal, "403 ")
+		status, answer = http.StatusBadRequest, fmt.Sprintf(`{"error":{"message":"private","code":%s}}`, code)
+		if forbidden {
+			status = http.StatusForbidden
+		}
 	case answer == "":
 		answer = `{"success":true}`
 	}
@@ -512,6 +516,9 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 		check    func(t *testing.T, reply *v1.ResolveNotificationResponse, err error)
 	}{
 		"gone, or not loaded for now": {refusals: map[string]string{getLead: "100"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)},
+		"while the app is blocked":    {refusals: map[string]string{getLead: "403 368"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
+		"refused with an odd code":    {refusals: map[string]string{getLead: "403 9999"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
+		"past the application limit":  {refusals: map[string]string{getLead: "341"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED)},
 		"withheld": {refusals: map[string]string{getLead: "10"}, check: func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
 			if err != nil || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 				t.Errorf("reply = %v, %v", reply, err)

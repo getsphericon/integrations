@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/meta"
 )
 
 const marketingPath = "/v27.0/" + numberID + "/marketing_messages"
@@ -208,6 +211,23 @@ func TestSendDoesNotReplayALostResponse(t *testing.T) {
 			t.Fatalf("want unknown acceptance after one call, got %v, %v, %d calls", response, err, calls.Load())
 		}
 	})
+}
+
+// A message that found no connection was not taken, so the caller may send it later.
+func TestASendThatFoundNoConnectionIsRefused(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(meta.New(nil, closed.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+		response, err := send(t, executor, sendRequest())
+		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+			response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+			t.Errorf("%s: unexpected result: %v, %v", mode, response, err)
+		}
+	}
 }
 
 func TestSendRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {

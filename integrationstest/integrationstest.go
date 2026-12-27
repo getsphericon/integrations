@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -40,7 +41,7 @@ func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.Serve
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(`{
 			"methodConfig": [{
-				"name": [{"service": "integration.v1.ExecutorV5Service", "method": "SendSMS"}],
+				"name": [{"service": "`+integrationv1.ExecutorV6Service_ServiceDesc.ServiceName+`", "method": "SendSMS"}],
 				"retryPolicy": {
 					"MaxAttempts": 3,
 					"InitialBackoff": "0.001s",

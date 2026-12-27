@@ -128,6 +128,10 @@ func (a *Adapter) replace(ctx context.Context, token, id string, list *peoplefil
 	case answer.Status == http.StatusBadRequest && list.People() < minimumMembers:
 		return a.drop(ctx, token, id)
 	default:
+		// What Yandex answers while it processes the segment is not known, so a refusal may pass.
+		if answer.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+			answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+		}
 		return &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: answer.Issue}, nil
 	}
 }

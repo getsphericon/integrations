@@ -98,7 +98,7 @@ func explain(answer exchange.Answer) *v1.Issue {
 	}
 	var kind v1.IssueKind
 	switch code := codeOf(answer.Body); {
-	case code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
+	case code == 4, code == 17, code == 32, code == 341, code == 613, code >= 80000 && code < 80100:
 		kind = v1.IssueKind_ISSUE_KIND_THROTTLED
 	case code == 190, code == 102:
 		kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
@@ -106,9 +106,12 @@ func explain(answer exchange.Answer) *v1.Issue {
 		kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 	case code == 100, code == 803:
 		kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-	// An unknown error and a service that is down pass whatever the status
+	// An unknown error, a service that is down and a temporary block pass whatever the status
 	// (https://developers.facebook.com/docs/graph-api/guides/error-handling).
-	case code == 1, code == 2:
+	case code == 1, code == 2, code == 368:
+		kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	// A code not known here says nothing of the token, and a lead given up as denied is lost.
+	case code != 0 && (answer.Status == http.StatusUnauthorized || answer.Status == http.StatusForbidden):
 		kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	default:
 		return nil

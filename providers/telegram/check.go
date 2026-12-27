@@ -30,7 +30,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			return invalidCredentials(), nil
 		}
 		if out.code == http.StatusTooManyRequests {
-			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}, nil
+			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{
+				Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: out.code, RetryAfter: out.retryAfter,
+			}}, nil
 		}
 	}
 	if err != nil || me == nil || me.ID <= 0 || me.Username == "" {

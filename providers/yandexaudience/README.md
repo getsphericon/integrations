@@ -61,8 +61,8 @@ These were taken from the documentation:
 
 - That an app for user authorization can be given the rights of Yandex Audience.
 - Whether `check_size=false` lets a replacement hold fewer than 100 people.
-- What Yandex answers to a change of a segment it is still processing. Any refusal but those above is read
-  by its status alone.
+- What Yandex answers to a change of a segment it is still processing. Any refusal but those above is
+  `TEMPORARILY_UNAVAILABLE`.
 - Whether Yandex deletes an upload that nobody confirms.
 - Whether a list whose processing failed is `no_changes` when it is sent again. The segment would then stay
   `FAILED` until the list changes.

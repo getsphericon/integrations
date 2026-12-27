@@ -18,6 +18,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/peoplefile"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -47,7 +48,7 @@ var errInUse = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}
 // issueIn takes a refusal out of err.
 func issueIn(err error) (*v1.Issue, error) {
 	if refused, ok := errors.AsType[*refusal](err); ok {
-		return refused.issue, nil
+		return proto.CloneOf(refused.issue), nil
 	}
 	return nil, err
 }
@@ -221,6 +222,10 @@ func (a *audience) replace(ctx context.Context, external string, people *peoplef
 	}
 	if err != nil {
 		a.discard(ctx, list)
+		// Whether an audience takes a list still in processing is not known, so such a refusal may pass.
+		if refused, ok := errors.AsType[*refusal](err); ok && refused.issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+			refused.issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+		}
 		return nil, err
 	}
 	return &v1.ReplaceAdAudienceResponse{

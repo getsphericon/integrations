@@ -129,7 +129,7 @@ func explain(answer exchange.Answer) *v1.Issue {
 	switch {
 	case code == 190, code == 102:
 		kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
-	case code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
+	case code == 4, code == 17, code == 32, code == 341, code == 613, code >= 80000 && code < 80100:
 		kind = v1.IssueKind_ISSUE_KIND_THROTTLED
 	// The terms are not accepted, a look-alike is built on the audience, or Meta has flagged it.
 	case is(1870090, 1870034, 2656, 1713230):
@@ -142,10 +142,10 @@ func explain(answer exchange.Answer) *v1.Issue {
 	// Any other invalid request, as Meta answers when the app asks for its secret with every call.
 	case code == 100:
 		kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-	// An unknown error and a service that is down pass whatever the status
+	// An unknown error, a service that is down and a temporary block pass whatever the status
 	// (https://developers.facebook.com/docs/graph-api/guides/error-handling), and so does what is said of a
 	// session of a replacement.
-	case code == 1, code == 2, code == 2650:
+	case code == 1, code == 2, code == 368, code == 2650:
 		kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	default:
 		return nil

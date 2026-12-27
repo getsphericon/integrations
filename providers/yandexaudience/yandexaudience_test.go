@@ -339,7 +339,7 @@ func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
 		modify := "POST /v1/management/segment/" + id + "/modify_data"
 		yandex.refuse(modify, http.StatusBadRequest, "invalid_uploading")
 		// A refusal of a long list says nothing of its length.
-		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue().GetKind() != rejected || long.GetExternalId() != id || len(yandex.segments) != 1 {
+		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue().GetKind() != down || long.GetExternalId() != id || len(yandex.segments) != 1 {
 			t.Errorf("a refused list of 100 answers %v", long)
 		}
 		if short := replace(t, executor, id, listOf(crowd(40)...)); short.GetState() != small || short.GetExternalId() != "" || len(yandex.segments) != 0 {

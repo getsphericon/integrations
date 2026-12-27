@@ -124,6 +124,19 @@ func TestAContactIsReadWithItsFields(t *testing.T) {
 	})
 }
 
+// HubSpot asks to come back later, so the import must not stop for good.
+func TestALockedRecordAndAMovingAccountPass(t *testing.T) {
+	for _, status := range []int{423, 477} {
+		hub := oneContact(`{"email":"ada@example.com"}`, `[]`)
+		hub[contactsPath] = says(status, `{}`)
+		each(t, hub, func(t *testing.T, executor integrations.Executor) {
+			if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+				t.Errorf("%d: page = %v", status, page)
+			}
+		})
+	}
+}
+
 // A number typed by hand must not cost the account its contact.
 func TestAnInternationalPhoneIsPreferred(t *testing.T) {
 	for typed, want := range map[string]string{

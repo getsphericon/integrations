@@ -245,7 +245,7 @@ func TestListRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
 			"no version":       {v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 0 }},
 			"other provider":   {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.ProviderId = "other" }},
 			"version not read": {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 1 }},
-			"no token":         {v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, func(r *v1.ListWhatsAppTemplatesRequest) { r.Credentials = nil }},
+			"no token":         {v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, func(r *v1.ListWhatsAppTemplatesRequest) { r.Credentials = nil }},
 			"no account": {v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, func(r *v1.ListWhatsAppTemplatesRequest) {
 				r.Settings = map[string]string{"phoneNumberId": numberID}
 			}},

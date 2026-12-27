@@ -143,7 +143,7 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		{"no rate", 402, refusal("E07003"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 7003},
 		{"throttled", 429, refusal("E01003"), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 1003},
 		{"wrong region", 421, refusal("E01010"), refused, v1.FailureKind_FAILURE_KIND_VALIDATION, 1010},
-		{"reused idempotency key", 409, refusal("E01005"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
+		{"reused idempotency key", 409, refusal("E01005"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 1005},
 		{"unreadable refusal", 404, `<html>`, refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 0},
 		{"in progress", 409, refusal("E01004"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 		{"server failure", 503, refusal("E12000"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
