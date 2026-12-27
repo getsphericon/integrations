@@ -22,6 +22,14 @@ const (
 	statusCancelled   = "cancelled"
 )
 
+// digits: Chargebee counts in hundredths whatever its list does not mark as a zero-decimal currency, UGX and
+// CLF too, and marks MGA. The others are codes it lists that ISO 4217 has no more
+// (https://www.chargebee.com/docs/billing/2.0/site-configuration/supported-currencies).
+var digits = billing.Digits{
+	"UGX": 2, "CLF": 2, "MGA": 0,
+	"ANG": 2, "BGN": 2, "HRK": 2, "MRO": 2, "SLL": 2, "STD": 2, "VEF": 2, "ZWL": 2,
+}
+
 // statuses are Chargebee's statuses in the words the billing sources share. A subscription that will
 // not renew is active until its term ends, which cancelsAt tells.
 var statuses = map[string]string{
@@ -171,8 +179,9 @@ func (e event) payment() (kind, object string, facts billing.Facts) {
 		return "", "", facts
 	}
 	properties := map[string]any{
-		"currency": i.CurrencyCode, "invoiceId": i.ID, "invoiceNumber": i.ID, "total": amount(i.Total, i.CurrencyCode),
+		"currency": i.CurrencyCode, "invoiceId": i.ID, "invoiceNumber": i.ID,
 	}
+	digits.Set(properties, "total", i.Total, i.CurrencyCode)
 	if i.Subscription != "" {
 		properties["subscriptionId"] = i.Subscription
 	}
@@ -180,11 +189,11 @@ func (e event) payment() (kind, object string, facts billing.Facts) {
 	switch {
 	// A payment that leaves the invoice open has not paid it.
 	case e.Type == "payment_succeeded" && i.Status == "paid" && i.Total > 0:
-		properties["amountPaid"] = amount(i.AmountPaid, i.CurrencyCode)
+		digits.Set(properties, "amountPaid", i.AmountPaid, i.CurrencyCode)
 		facts.ID = billing.Paid + ":" + i.ID
 		return billing.Paid, i.ID, facts
 	case e.Type == "payment_failed" && i.AmountDue > 0:
-		properties["amountDue"] = amount(i.AmountDue, i.CurrencyCode)
+		digits.Set(properties, "amountDue", i.AmountDue, i.CurrencyCode)
 		if len(i.Attempts) > 0 {
 			properties["attemptCount"] = len(i.Attempts)
 		}
@@ -228,7 +237,7 @@ func (s *subscription) properties() (map[string]any, map[string]string) {
 		if json.Valid([]byte(item.UnitDecimal)) {
 			properties["unitAmount"] = json.Number(item.UnitDecimal)
 		} else if item.UnitPrice != nil {
-			properties["unitAmount"] = amount(*item.UnitPrice, s.CurrencyCode)
+			digits.Set(properties, "unitAmount", *item.UnitPrice, s.CurrencyCode)
 		}
 		return properties, map[string]string{"price": item.ItemPrice}
 	}
@@ -239,17 +248,6 @@ func setTime(properties map[string]any, name string, seconds int64) {
 	if seconds > 0 {
 		properties[name] = time.Unix(seconds, 0).UTC().Format(time.RFC3339)
 	}
-}
-
-// amount is a sum in the currency's main unit. Chargebee counts hundredths, and whole units of a
-// currency without decimals.
-func amount(minor int64, currency string) json.Number {
-	digits := 2
-	switch currency {
-	case "CLP", "ISK", "JPY", "KRW", "MGA", "PYG", "VND", "XAF", "XOF", "XPF":
-		digits = 0
-	}
-	return billing.Decimal(minor, digits)
 }
 
 // ResolveNotification reads the plan of the subscription's item price: an event names no more than

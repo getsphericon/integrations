@@ -409,6 +409,10 @@ func TestAnEventIsAboutItsCustomer(t *testing.T) {
 			`{"amountDue":500,"attemptCount":2,"billingReason":"subscription_cycle","currency":"JPY","invoiceId":"txn_1",` +
 				`"invoiceNumber":"123-10001","subscriptionId":"sub_1","total":500}`,
 		},
+		"a payment in an unknown currency": {
+			event("transaction.completed", transaction("2905", "ZZZ", `"ctm_1"`)), "Invoice Paid",
+			`{"billingReason":"subscription_cycle","currency":"ZZZ","invoiceId":"txn_1","invoiceNumber":"123-10001","subscriptionId":"sub_1"}`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {

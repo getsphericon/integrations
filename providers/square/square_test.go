@@ -516,6 +516,16 @@ func TestAmountsOfOtherCurrencies(t *testing.T) {
 	}
 }
 
+func TestAnUnknownCurrencyIsSkipped(t *testing.T) {
+	order := strings.ReplaceAll(sampleOrder, `"USD"`, `"ZZZ"`)
+	each(t, func() *api { return shop(order, nil) }, func(t *testing.T, executor integrations.Executor, _ *api) {
+		got := read(t, executor, "orders", "", past).GetOperations()
+		if len(got) != 1 || got[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE {
+			t.Errorf("operations = %v", got)
+		}
+	})
+}
+
 func sign(url, body string) string {
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write([]byte(url + body))

@@ -3,7 +3,6 @@ package teachable
 import (
 	"context"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +12,8 @@ import (
 	"github.com/getsphericon/integrations/internal/billing"
 )
 
-var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+// digits: Teachable does not document the unit of its sums. They are taken for minor units of ISO 4217.
+var digits billing.Digits
 
 // transaction is one charge as the API lists it, with sums in the smallest unit of its currency.
 type transaction struct {
@@ -40,16 +40,6 @@ type transactionPage struct {
 // paid tells whether money was received, whatever was returned afterwards.
 func (t transaction) paid() bool {
 	return t.Status == "paid" && t.FinalPrice+t.Tax > 0 && t.FinalPrice >= 0
-}
-
-func digits(currency string) int {
-	switch currency {
-	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
-		return 0
-	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
-		return 3
-	}
-	return 2
 }
 
 func moment(value string) (time.Time, bool) {
@@ -168,10 +158,12 @@ func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price st
 // unfit is why the contract cannot have the transaction, or unspecified.
 func (t transaction) unfit() v1.SkippedRecordReason {
 	_, dated := t.purchased()
-	switch currency := strings.ToUpper(t.Currency); {
+	currency := strings.ToUpper(t.Currency)
+	_, known := digits.Of(currency)
+	switch {
 	case t.ID <= 0 || !dated || currency == "" || t.Refunded < 0:
 		return v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
-	case !currencyCode.MatchString(currency):
+	case !known:
 		return v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE
 	}
 	return v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED
@@ -181,8 +173,12 @@ func (t transaction) unfit() v1.SkippedRecordReason {
 func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Order, *v1.Issue, error) {
 	paidAt, _ := t.purchased()
 	currency := strings.ToUpper(t.Currency)
-	decimals := digits(currency)
-	line, issue, err := c.line(ctx, t, buyer, string(billing.Decimal(t.FinalPrice, decimals)))
+	// The currency is known, or the transaction would not fit.
+	sum := func(minor int64) string {
+		amount, _ := digits.Amount(minor, currency)
+		return amount.String()
+	}
+	line, issue, err := c.line(ctx, t, buyer, sum(t.FinalPrice))
 	if err != nil || issue != nil {
 		return nil, issue, err
 	}
@@ -196,7 +192,7 @@ func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Or
 	id := strconv.FormatInt(t.ID, 10)
 	order := &v1.Order{
 		ExternalId: id, OccurredAt: paidAt.Format(time.RFC3339Nano), UpdatedAt: updated.Format(time.RFC3339Nano),
-		Currency: currency, Total: string(billing.Decimal(t.FinalPrice+t.Tax, decimals)), Email: buyer.Email,
+		Currency: currency, Total: sum(t.FinalPrice + t.Tax), Email: buyer.Email,
 		Lines: []*v1.OrderLine{line},
 	}
 	// The API keeps one running sum of what was returned, so it is one refund that may grow.
@@ -205,7 +201,7 @@ func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Or
 			refunded = updated
 		}
 		order.Refunds = []*v1.OrderRefund{{
-			ExternalId: id, OccurredAt: refunded.Format(time.RFC3339Nano), Total: string(billing.Decimal(t.Refunded, decimals)),
+			ExternalId: id, OccurredAt: refunded.Format(time.RFC3339Nano), Total: sum(t.Refunded),
 		}}
 	}
 	return order, nil, nil

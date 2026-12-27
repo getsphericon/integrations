@@ -291,6 +291,7 @@ func TestWhichTransactionsWerePaid(t *testing.T) {
 		"no decimals":         {change: []string{`"USD"`, `"JPY"`}, orders: 1, total: "220"},
 		"three decimals":      {change: []string{`"USD"`, `"KWD"`}, orders: 1, total: "0.220"},
 		"no currency":         {change: []string{`"USD"`, `""`}, skipped: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID},
+		"not a currency":      {change: []string{`"USD"`, `"ZZZ"`}, skipped: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE},
 		"not a currency code": {change: []string{`"USD"`, `"POINTS"`}, skipped: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE},
 	} {
 		t.Run(name, func(t *testing.T) {

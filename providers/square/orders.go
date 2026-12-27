@@ -26,10 +26,11 @@ const (
 	customerDelay = 5 * time.Minute
 )
 
-var (
-	currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
-	quantity     = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
-)
+var quantity = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
+
+// digits: Square documents no currency that it counts otherwise than ISO 4217
+// (https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts).
+var digits billing.Digits
 
 type money struct {
 	Amount   int64
@@ -432,15 +433,9 @@ func (r *reading) finding(o orderRecord, paid receipt) finding {
 
 // decimal turns Square's count of the smallest unit into main units.
 func decimal(value money) (string, v1.SkippedRecordReason) {
-	if value.Amount < 0 || value.Amount == math.MaxInt64 || !currencyCode.MatchString(value.Currency) {
+	amount, known := digits.Amount(value.Amount, value.Currency)
+	if value.Amount < 0 || value.Amount == math.MaxInt64 || !known {
 		return "", unrepresentable
 	}
-	digits := 2
-	switch value.Currency {
-	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
-		digits = 0
-	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
-		digits = 3
-	}
-	return billing.Decimal(value.Amount, digits).String(), 0
+	return amount.String(), 0
 }

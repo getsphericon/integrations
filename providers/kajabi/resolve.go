@@ -1,6 +1,7 @@
 package kajabi
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"slices"
@@ -154,15 +155,18 @@ func (r *resolution) offer(id string, properties map[string]any) bool {
 	return true
 }
 
-// amount is a sum in the currency's main unit. Kajabi states sums in cents and does not say how it
-// counts a currency without them, so such a sum is left out.
-func amount(cents int64, currency string) (any, bool) {
-	switch currency {
-	case "BHD", "BIF", "CLP", "DJF", "GNF", "IQD", "ISK", "JOD", "JPY", "KMF", "KRW", "KWD", "LYD", "MGA", "OMR",
-		"PYG", "RWF", "TND", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
-		return nil, false
+// digits: MGA has a minor unit that is not a hundredth in use, and payment services count it in whole units.
+var digits = billing.Digits{"MGA": 0}
+
+// setAmounts gives the properties a sum in the currency's main unit under the names. Kajabi states sums in
+// cents and does not say how it counts a currency without them, so such a sum is left out.
+func setAmounts(properties map[string]any, cents int64, currency string, names ...string) {
+	if places, _ := digits.Of(currency); places != 2 {
+		return
 	}
-	return billing.Decimal(cents, 2), true
+	for _, name := range names {
+		digits.Set(properties, name, cents, currency)
+	}
 }
 
 // ResolveNotification reads the record a delivery named. What it records is what Kajabi says now,
@@ -242,9 +246,7 @@ func (r *resolution) purchase(id string) (fact billing.Fact) {
 	set("couponCode", p.Coupon)
 	// The list price of what was bought, not the money received, which a payment reports.
 	if p.Amount != nil {
-		if value, ok := amount(*p.Amount, p.Currency); ok {
-			properties["unitAmount"] = value
-		}
+		setAmounts(properties, *p.Amount, p.Currency, "unitAmount")
 	}
 	if p.Quantity > 0 {
 		properties["quantity"] = p.Quantity
@@ -300,13 +302,10 @@ func (r *resolution) payment(id string) (fact billing.Fact) {
 	if !ok {
 		return fact
 	}
-	properties := map[string]any{"invoiceId": id}
-	if t.Currency != "" {
-		properties["currency"] = t.Currency
-	}
-	if value, ok := amount(t.Amount, t.Currency); ok {
-		properties["total"], properties["amountPaid"] = value, value
-	}
+	// Kajabi documents USD as the currency of a transaction that names none.
+	currency := cmp.Or(t.Currency, "USD")
+	properties := map[string]any{"invoiceId": id, "currency": currency}
+	setAmounts(properties, t.Amount, currency, "total", "amountPaid")
 	// Only a payment of one purchase names one offer.
 	if purchases := found.Data.relatedMany("purchases"); len(purchases) == 1 {
 		properties["purchaseId"] = purchases[0]

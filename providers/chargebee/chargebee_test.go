@@ -346,6 +346,26 @@ func TestAnEventIsAboutItsCustomer(t *testing.T) {
 			`{"amountDue":500,"attemptCount":2,"currency":"JPY","invoiceId":"INV-1","invoiceNumber":"INV-1",` +
 				`"nextPaymentAttemptAt":"2026-12-01T11:00:00Z","subscriptionId":"sub_1","total":500}`,
 		},
+		"a payment in hundredths of a currency without cents": {
+			event("payment_succeeded", invoice("paid", "UGX", 2900, 2900, 0)), "Invoice Paid",
+			`{"amountPaid":29.00,"currency":"UGX","invoiceId":"INV-1","invoiceNumber":"INV-1","subscriptionId":"sub_1","total":29.00}`,
+		},
+		"a payment in hundredths of a unit with four decimals": {
+			event("payment_succeeded", invoice("paid", "CLF", 2900, 2900, 0)), "Invoice Paid",
+			`{"amountPaid":29.00,"currency":"CLF","invoiceId":"INV-1","invoiceNumber":"INV-1","subscriptionId":"sub_1","total":29.00}`,
+		},
+		"a payment in a code that ISO 4217 has no more": {
+			event("payment_succeeded", invoice("paid", "ANG", 2900, 2900, 0)), "Invoice Paid",
+			`{"amountPaid":29.00,"currency":"ANG","invoiceId":"INV-1","invoiceNumber":"INV-1","subscriptionId":"sub_1","total":29.00}`,
+		},
+		"a payment in whole units": {
+			event("payment_succeeded", invoice("paid", "MGA", 2900, 2900, 0)), "Invoice Paid",
+			`{"amountPaid":2900,"currency":"MGA","invoiceId":"INV-1","invoiceNumber":"INV-1","subscriptionId":"sub_1","total":2900}`,
+		},
+		"a payment in an unknown currency": {
+			event("payment_succeeded", invoice("paid", "ZZZ", 2900, 2900, 0)), "Invoice Paid",
+			`{"currency":"ZZZ","invoiceId":"INV-1","invoiceNumber":"INV-1","subscriptionId":"sub_1"}`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, working, func(t *testing.T, executor integrations.Executor, _ *site) {

@@ -5,8 +5,6 @@ package billing
 import (
 	"encoding/json"
 	"errors"
-	"strconv"
-	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -49,21 +47,6 @@ func Unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}
-}
-
-// Decimal is a sum in the currency's main unit, from a count of minor units of which 10 to the power
-// of digits make the main one.
-func Decimal(minor int64, digits int) json.Number {
-	sign := ""
-	if minor < 0 {
-		sign, minor = "-", -minor
-	}
-	text := strconv.FormatInt(minor, 10)
-	if digits == 0 {
-		return json.Number(sign + text)
-	}
-	text = strings.Repeat("0", max(0, digits+1-len(text))) + text
-	return json.Number(sign + text[:len(text)-digits] + "." + text[len(text)-digits:])
 }
 
 // Fact is one occurrence about one person, named by email alone: an id of the service's could be

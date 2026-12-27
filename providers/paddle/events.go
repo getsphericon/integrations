@@ -39,6 +39,10 @@ const (
 	destinationPermission = "notification_setting.write"
 )
 
+// digits: Paddle counts every currency as ISO 4217 does
+// (https://developer.paddle.com/concepts/sell/supported-currencies).
+var digits billing.Digits
+
 // eventTypes are the events VerifyCallback reads.
 var eventTypes = []string{createdEvent, updatedEvent, canceledEvent, completedEvent, failedEvent}
 
@@ -177,12 +181,13 @@ func (e event) read() (kind, object string, facts billing.Facts, ok bool) {
 }
 
 func (e event) payment(data transaction) (kind, object string, facts billing.Facts, ok bool) {
-	total, totalOK := amount(data.Details.Totals.Total, data.Currency)
-	due, dueOK := amount(data.Details.Totals.GrandTotal, data.Currency)
-	if !totalOK || !dueOK {
+	total, totalErr := strconv.ParseInt(data.Details.Totals.Total, 10, 64)
+	due, dueErr := strconv.ParseInt(data.Details.Totals.GrandTotal, 10, 64)
+	if totalErr != nil || dueErr != nil {
 		return "", "", facts, false
 	}
-	properties := map[string]any{"currency": data.Currency, "invoiceId": data.ID, "total": total}
+	properties := map[string]any{"currency": data.Currency, "invoiceId": data.ID}
+	digits.Set(properties, "total", total, data.Currency)
 	for name, value := range map[string]string{
 		"invoiceNumber": data.InvoiceNumber, "subscriptionId": data.Subscription, "billingReason": billingReasons[data.Origin],
 	} {
@@ -193,15 +198,15 @@ func (e event) payment(data transaction) (kind, object string, facts billing.Fac
 	facts.Read, facts.Properties = map[string]string{"customer": data.Customer}, properties
 	// A transaction of nothing, such as the one that opens a free trial, is no payment. One paid wholly
 	// by credit is: its grand total is zero and its total is not.
-	if strings.Trim(data.Details.Totals.Total, "0") == "" {
+	if total == 0 {
 		return "", data.ID, facts, true
 	}
 	if e.Type == completedEvent {
-		properties["amountPaid"] = due
+		digits.Set(properties, "amountPaid", due, data.Currency)
 		facts.ID = billing.Paid + ":" + data.ID
 		return billing.Paid, data.ID, facts, true
 	}
-	properties["amountDue"] = due
+	digits.Set(properties, "amountDue", due, data.Currency)
 	attempts := 0
 	for _, attempt := range data.Payments {
 		if attempt.Status == "error" {
@@ -253,25 +258,11 @@ func (s subscription) properties() map[string]any {
 	}
 	// A price states its amount in its base currency, which need not be the subscription's.
 	if first.Price.UnitPrice.Currency == s.Currency {
-		if value, ok := amount(first.Price.UnitPrice.Amount, s.Currency); ok {
-			properties["unitAmount"] = value
+		if count, err := strconv.ParseInt(first.Price.UnitPrice.Amount, 10, 64); err == nil {
+			digits.Set(properties, "unitAmount", count, s.Currency)
 		}
 	}
 	return properties
-}
-
-// amount is a sum in the currency's main unit, from Paddle's count of its lowest denomination.
-func amount(minor, currency string) (json.Number, bool) {
-	count, err := strconv.ParseInt(minor, 10, 64)
-	if err != nil {
-		return "", false
-	}
-	digits := 2
-	switch currency {
-	case "CLP", "JPY", "KRW", "VND":
-		digits = 0
-	}
-	return billing.Decimal(count, digits), true
 }
 
 // ResolveNotification reads the customer's email and name and, for an update, what changed.

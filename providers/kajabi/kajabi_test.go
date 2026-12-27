@@ -495,14 +495,24 @@ func TestAPayment(t *testing.T) {
 				}
 			})
 	}
-	yen := strings.Replace(sampleTransaction, `"USD"`, `"JPY"`, 1)
-	each(t, func(replies map[string]reply) { replies["GET /v1/transactions/800"] = reply{body: yen} },
+	unnamed := strings.Replace(sampleTransaction, `"USD"`, `null`, 1)
+	each(t, func(replies map[string]reply) { replies["GET /v1/transactions/800"] = reply{body: unnamed} },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
 			_, _, _, _, properties := tracked(t, resolve(t, executor, "payment_succeeded", "800"))
-			if _, stated := properties["total"]; stated {
+			if properties["currency"] != "USD" || properties["total"] == nil {
 				t.Errorf("properties = %v", properties)
 			}
 		})
+	for _, currency := range []string{"JPY", "KWD", "MGA", "ZZZ"} {
+		body := strings.Replace(sampleTransaction, `"USD"`, `"`+currency+`"`, 1)
+		each(t, func(replies map[string]reply) { replies["GET /v1/transactions/800"] = reply{body: body} },
+			func(t *testing.T, executor integrations.Executor, _ *api) {
+				_, _, _, _, properties := tracked(t, resolve(t, executor, "payment_succeeded", "800"))
+				if _, stated := properties["total"]; stated || properties["currency"] != currency {
+					t.Errorf("properties = %v", properties)
+				}
+			})
+	}
 }
 
 func TestCourseProgress(t *testing.T) {

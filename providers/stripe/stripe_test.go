@@ -505,6 +505,31 @@ func TestAnEventIsAboutItsCustomer(t *testing.T) {
 			`{"amountDue":500,"attemptCount":2,"billingReason":"subscription_cycle","currency":"JPY","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
 				`"invoiceNumber":"A1B2C3D4-0001","nextPaymentAttemptAt":"2026-12-01T11:00:00Z","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":500}`,
 		},
+		"a currency without cents in hundredths": {
+			event("invoice.paid", invoice(500, 500, 500, "isk"), ""), "Invoice Paid",
+			`{"amountPaid":5.00,"billingReason":"subscription_cycle","currency":"ISK","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
+				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":5.00}`,
+		},
+		"another in hundredths": {
+			event("invoice.paid", invoice(500, 500, 500, "ugx"), ""), "Invoice Paid",
+			`{"amountPaid":5.00,"billingReason":"subscription_cycle","currency":"UGX","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
+				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":5.00}`,
+		},
+		"a currency in whole units": {
+			event("invoice.paid", invoice(500, 500, 500, "mga"), ""), "Invoice Paid",
+			`{"amountPaid":500,"billingReason":"subscription_cycle","currency":"MGA","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
+				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":500}`,
+		},
+		"a code that ISO 4217 has no more": {
+			event("invoice.paid", invoice(500, 500, 500, "std"), ""), "Invoice Paid",
+			`{"amountPaid":5.00,"billingReason":"subscription_cycle","currency":"STD","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
+				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":5.00}`,
+		},
+		"an unknown currency": {
+			event("invoice.paid", invoice(500, 500, 500, "zzz"), ""), "Invoice Paid",
+			`{"billingReason":"subscription_cycle","currency":"ZZZ","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
+				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs"}`,
+		},
 		"a currency of three decimals": {
 			event("invoice.paid", invoice(5, 5, 5, "kwd"), ""), "Invoice Paid",
 			`{"amountPaid":0.005,"billingReason":"subscription_cycle","currency":"KWD","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +

@@ -9,7 +9,9 @@ the key to `developers.teachable.com` only.
 
 The `users` stream reads the users, without marketing consent: the API tells none. The `transactions`
 stream reads the paid transactions made before the backfill's end as orders, ten a page, each with the
-course of its pricing plan as its line. The total is the price with tax. What was returned of a
+course of its pricing plan as its line. The total is the price with tax. Teachable does not document the
+unit of its sums: the adapter takes them for minor units of the currency, such as cents, which was not
+checked against a live school. What was returned of a
 transaction is one refund under the transaction's id. A caller counts a refund id once, so a second
 partial refund of a transaction is not added. Each renewal of a subscription and each installment of a
 payment plan is an order of its own, since it is money received. An order's time is the later of

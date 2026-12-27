@@ -27,6 +27,10 @@ var signature = webhookhmac.Combined{
 	Tolerance: signatureTolerance,
 }
 
+// digits: Stripe counts ISK and UGX, which have no minor unit, in hundredths, and MGA in whole units. ANG and
+// STD are codes it uses that ISO 4217 has no more (https://docs.stripe.com/currencies).
+var digits = billing.Digits{"ISK": 2, "UGX": 2, "MGA": 0, "ANG": 2, "STD": 2}
+
 // facts are what an event says, kept in the reference: a read made later would see the objects as
 // they have become. They hold no personal data: the customer is named by Stripe's id alone. Amounts are in the currency's minor unit, times in Unix seconds.
 type facts struct {
@@ -394,28 +398,15 @@ func (f facts) properties() map[string]any {
 		}
 	}
 	if f.UnitAmount != nil {
-		properties["unitAmount"] = amount(*f.UnitAmount, currency)
+		digits.Set(properties, "unitAmount", *f.UnitAmount, currency)
 	}
 	if f.Invoice != "" {
-		properties["total"] = amount(f.Total, currency)
+		digits.Set(properties, "total", f.Total, currency)
 		if f.Due > 0 {
-			properties["amountDue"] = amount(f.Due, currency)
+			digits.Set(properties, "amountDue", f.Due, currency)
 		} else {
-			properties["amountPaid"] = amount(f.Paid, currency)
+			digits.Set(properties, "amountPaid", f.Paid, currency)
 		}
 	}
 	return properties
-}
-
-// amount is a sum in the currency's main unit, from Stripe's count of minor units. ISK and UGX have
-// no minor unit, yet Stripe counts them in hundredths.
-func amount(minor int64, currency string) json.Number {
-	digits := 2
-	switch currency {
-	case "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "VND", "VUV", "XAF", "XOF", "XPF":
-		digits = 0
-	case "BHD", "JOD", "KWD", "OMR", "TND":
-		digits = 3
-	}
-	return billing.Decimal(minor, digits)
 }
