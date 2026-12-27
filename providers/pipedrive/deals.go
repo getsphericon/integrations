@@ -43,7 +43,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && password == "" {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
-	var hooks struct{ Data []webhook }
+	var hooks struct {
+		Data list[webhook] `json:"data" exchange:"required"`
+	}
 	answer, err := a.call(ctx, token, http.MethodGet, "/v1/webhooks", nil, &hooks)
 	if err != nil || answer.Issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, err

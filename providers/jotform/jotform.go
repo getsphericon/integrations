@@ -217,7 +217,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return refused(issue), nil
 	}
-	_, issue, err = a.call(ctx, acc, http.MethodGet, "/user/forms?limit=1", nil, nil)
+	_, issue, err = a.call(ctx, acc, http.MethodGet, "/user/forms?limit=1", nil, new(json.RawMessage))
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

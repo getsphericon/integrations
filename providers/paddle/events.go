@@ -337,7 +337,9 @@ func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) 
 		"occurred_at[LTE]": {facts.At.Add(historyAfter).Format(time.RFC3339)},
 		"per_page":         {"50"},
 	}
-	var page struct{ Data []historyEntry }
+	var page struct {
+		Data []historyEntry `exchange:"required"`
+	}
 	answer, err := a.get(ctx, key, "/subscriptions/"+url.PathEscape(facts.Read["history"])+"/history?"+query.Encode(), &page)
 	if err != nil {
 		return "", "", nil, err

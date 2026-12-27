@@ -562,7 +562,12 @@ func TestALiveOrderIsReadFromTheSite(t *testing.T) {
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := integrations.NewRegistry()
-	s := &api{answer: fixed(reply{body: noOrders})}
+	s := &api{answer: func(path, _ string) reply {
+		if strings.HasPrefix(path, "/contacts/") {
+			return reply{body: noContacts}
+		}
+		return reply{body: noOrders}
+	}}
 	if err := registry.Register(wix.New(&http.Client{Transport: s})); err != nil {
 		t.Fatal(err)
 	}
@@ -575,4 +580,26 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
+}
+
+// The list may be left out when it is empty, so the paging tells a page from another answer.
+func TestAPageWithoutItsPagingIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"contacts":[],"orders":[],"pagingMetadata":{"hasNext":false},"metadata":{"hasNext":false}}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{body: test.body}), func(t *testing.T, executor integrations.Executor, _ *api) {
+				for _, stream := range []string{"contacts", "orders"} {
+					page := read(t, executor, stream, "", past)
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) || len(page.GetOperations()) != 0 {
+						t.Errorf("%s = %v", stream, page)
+					}
+				}
+			})
+		})
+	}
 }

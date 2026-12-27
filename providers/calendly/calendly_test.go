@@ -569,3 +569,19 @@ func TestRoleChange(t *testing.T) {
 		})
 	}
 }
+
+func TestImportOfAPageWithoutItsList(t *testing.T) {
+	s := newService(admin)
+	for kind, executor := range s.executors(t) {
+		reader := executor.(integrations.ImportStreamReader)
+		s.replies["GET /scheduled_events"] = []reply{{200, `{"pagination":{"next_page":null}}`}}
+		missing, err := reader.ReadImportPage(t.Context(), importRequest(nil, ""))
+		if err != nil || missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
+			t.Errorf("%s: a missing list: %v %v", kind, missing, err)
+		}
+		s.replies["GET /scheduled_events"] = []reply{{200, empty}}
+		if got, err := reader.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
+			t.Errorf("%s: an empty list: %v %v", kind, got, err)
+		}
+	}
+}

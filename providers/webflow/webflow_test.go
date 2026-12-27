@@ -453,7 +453,7 @@ func submission(id, submitted, data string) string {
 }
 
 func submissions(items ...string) string {
-	return `{"formSubmissions":[` + strings.Join(items, ",") + `]}`
+	return `{"formSubmissions":[` + strings.Join(items, ",") + `],"pagination":{"total":` + strconv.Itoa(len(items)) + `}}`
 }
 
 const (
@@ -504,8 +504,8 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 			t.Fatalf("skipped = %v, %v", two, friend)
 		}
 		s.answers[firstCall] = submissions()
-		s.answers["GET /forms/65429eadebe8a9f3a30f62d0"] = `{"siteId":"` + site + `","displayName":"Contact Us","fields":{"a":{"displayName":"email","type":"Email"}}}`
-		s.answers["GET /forms/75429eadebe8a9f3a30f62d0"] = `{"siteId":"` + site + `","fields":{}}`
+		s.answers["GET /forms/65429eadebe8a9f3a30f62d0"] = `{"id":"65429eadebe8a9f3a30f62d0","siteId":"` + site + `","displayName":"Contact Us","fields":{"a":{"displayName":"email","type":"Email"}}}`
+		s.answers["GET /forms/75429eadebe8a9f3a30f62d0"] = `{"id":"75429eadebe8a9f3a30f62d0","siteId":"` + site + `","fields":{}}`
 		s.sent = nil
 		second := read(t, executor, first.GetCheckpoint())
 		if s.queries[len(s.queries)-1] != "limit=100&offset=100" || second.GetComplete() {
@@ -545,7 +545,7 @@ type many struct {
 }
 
 func (m *many) RoundTrip(req *http.Request) (*http.Response, error) {
-	body := `{"formSubmissions":[]}`
+	body := `{"formSubmissions":[],"pagination":{"total":0}}`
 	switch {
 	case strings.HasSuffix(req.URL.Path, "/forms"):
 		m.lists.Add(1)
@@ -556,7 +556,7 @@ func (m *many) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		body = fmt.Sprintf(`{"forms":[%s],"pagination":{"total":%d}}`, strings.Join(all, ","), m.total)
 	case strings.HasPrefix(req.URL.Path, "/v2/forms/"):
-		body = `{"fields":{}}`
+		body = `{"id":"f00000","fields":{}}`
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
@@ -610,6 +610,38 @@ func TestSavedSettingsVersions(t *testing.T) {
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)
+			}
+		})
+}
+
+// The documentation makes the list of submissions optional, so the pagination tells a page from another
+// answer.
+func TestAPageWithoutItsPaginationIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {submissions(), v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(map[string]string{formsCall: forms, firstCall: test.body}) },
+				func(t *testing.T, executor integrations.Executor, _ *service) {
+					page := read(t, executor, nil)
+					// Another form of the import follows an empty one.
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() || (len(page.GetCheckpoint()) != 0) != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+						t.Errorf("page = %v", page)
+					}
+				})
+		})
+	}
+}
+
+func TestAListOfFormsWithoutItsListIsNoEnd(t *testing.T) {
+	each(t, func() *service { return open(map[string]string{formsCall: `{"pagination":{"total":0}}`}) },
+		func(t *testing.T, executor integrations.Executor, _ *service) {
+			if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+				t.Errorf("page = %v", page)
 			}
 		})
 }

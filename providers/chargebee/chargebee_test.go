@@ -415,3 +415,18 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsList(t *testing.T) {
+	each(t, func() *site { return &site{answers: map[string]string{"/customers": `{}`}} },
+		func(t *testing.T, executor integrations.Executor, _ *site) {
+			page := read(t, executor, "", nil)
+			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+				t.Errorf("page = %v", page)
+			}
+		})
+	each(t, working, func(t *testing.T, executor integrations.Executor, _ *site) {
+		if page := read(t, executor, "", nil); page.GetIssue() != nil || !page.GetComplete() {
+			t.Errorf("an empty list: %v", page)
+		}
+	})
+}

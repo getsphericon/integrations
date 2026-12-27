@@ -399,3 +399,24 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+// The list may be left out when it is empty, so the end of the stream tells a page from another answer.
+func TestAPageWithoutTheEndOfTheStreamIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"users":[],"after_cursor":null,"end_of_stream":true}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{answers: map[string]string{export: test.body}} },
+				func(t *testing.T, executor integrations.Executor, _ *desk) {
+					page := read(t, executor, "", nil)
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+						t.Errorf("page = %v", page)
+					}
+				})
+		})
+	}
+}

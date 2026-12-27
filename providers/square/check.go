@@ -11,13 +11,14 @@ import (
 
 // merchant is the account id of the seller the token belongs to.
 func (a *Adapter) merchant(ctx context.Context, s seller) (string, *v1.Issue, error) {
-	var reply struct{ Merchant struct{ ID string } }
+	var reply struct {
+		Merchant struct {
+			ID string `exchange:"required"`
+		}
+	}
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/v2/merchants/me", nil, nil, &reply)
 	if err != nil || issue != nil {
 		return "", issue, err
-	}
-	if reply.Merchant.ID == "" {
-		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 	return s.prefix + reply.Merchant.ID, nil, nil
 }
@@ -33,7 +34,9 @@ func (a *Adapter) bound(ctx context.Context, s seller, account string) (*v1.Issu
 
 // locations are the ids of every location of the seller, inactive ones too, in the order of the ids.
 func (a *Adapter) locations(ctx context.Context, s seller) ([]string, *v1.Issue, error) {
-	var reply struct{ Locations []struct{ ID string } }
+	var reply struct {
+		Locations []struct{ ID string } `exchange:"required"`
+	}
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/v2/locations", nil, nil, &reply)
 	ids := make([]string, 0, len(reply.Locations))
 	for _, location := range reply.Locations {

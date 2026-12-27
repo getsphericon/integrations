@@ -1,0 +1,18 @@
+{
+  "accountId": "1",
+  "before": {
+    "GET /api/v2/personFields": {
+      "success": true,
+      "data": [
+        {
+          "field_name": "Name",
+          "field_code": "name",
+          "is_custom_field": false
+        }
+      ],
+      "additional_data": {
+        "next_cursor": null
+      }
+    }
+  }
+}

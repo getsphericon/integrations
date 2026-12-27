@@ -122,16 +122,12 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 }
 
 func (a *Adapter) leads(ctx context.Context, token string, query url.Values) ([]lead, *v1.Issue, error) {
-	var list struct{ Items *[]lead }
+	var list struct {
+		Items []lead `exchange:"required"`
+	}
 	request := a.service.Request(ctx).SetAuthToken(token).SetQueryParamsFromValues(query)
 	answer, err := a.service.Do(request, http.MethodGet, baseURL+leadsPath, &list)
-	if err != nil || answer.Issue != nil {
-		return nil, answer.Issue, err
-	}
-	if list.Items == nil {
-		return nil, nil, errResponse
-	}
-	return *list.Items, nil, nil
+	return list.Items, answer.Issue, err
 }
 
 // CheckConnection reads one lead: an account may have a token and no right to its leads. The account is

@@ -326,3 +326,24 @@ func TestTelegramSendDoesNotReplayWhenTheResponseIsLost(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegramAnswerThatSaysNothingLeavesASendUnconfirmed(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(fixture.Close)
+	registry := integrations.NewRegistry()
+	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		out, err := executor.(integrations.TelegramExecutor).SendTelegram(t.Context(), &v1.SendTelegramRequest{
+			ProviderId: telegram.ID, SettingsVersion: 1, ChatId: "42", Text: "hello",
+			Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+		})
+		if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
+			t.Fatalf("send returned %v, %v", out, err)
+		}
+	}
+}

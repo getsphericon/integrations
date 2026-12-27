@@ -1,0 +1,15 @@
+{
+  "accountId": "example-organization",
+  "parameters": {
+    "responses": {
+      "formIds": "aExample"
+    }
+  },
+  "before": {
+    "GET /forms/aExample": {
+      "id": "aExample",
+      "title": "Example form",
+      "fields": []
+    }
+  }
+}

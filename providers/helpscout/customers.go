@@ -26,6 +26,14 @@ type customer struct {
 	} `json:"_embedded"`
 }
 
+// customerPage requires its links in place of its list, which Help Scout leaves out when it is empty.
+type customerPage struct {
+	Embedded struct{ Customers []customer } `json:"_embedded"`
+	Links    *struct {
+		Next struct{ Href string }
+	} `json:"_links" exchange:"required"`
+}
+
 // ReadImportPage reads one page of the customers. The checkpoint is the cursor of the next page. The
 // list is ordered by creation, newest first, so a change during the read moves no one between pages.
 // It takes no end of a period, so a customer changed at or after it is left for the next read.
@@ -53,12 +61,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	var page struct {
-		Embedded struct{ Customers []customer } `json:"_embedded"`
-		Links    struct {
-			Next struct{ Href string }
-		} `json:"_links"`
-	}
+	var page customerPage
 	answer, err := a.call(ctx, token, http.MethodGet, "/v3/customers", query, nil, &page)
 	if err != nil {
 		return nil, err

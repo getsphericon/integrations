@@ -1,0 +1,20 @@
+{
+  "accountId": "examplesite",
+  "before": {
+    "GET /v2/sites/examplesite/forms": {
+      "forms": [
+        {
+          "id": "exampleform",
+          "siteId": "examplesite",
+          "displayName": "Example form",
+          "fields": {}
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "total": 1
+      }
+    }
+  }
+}

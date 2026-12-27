@@ -5,6 +5,7 @@ package acuity
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -91,7 +92,9 @@ func (a *Adapter) call(ctx context.Context, c credentials, method, path string, 
 
 // account is the id of the user the credentials read, which stays the same when the key is reset.
 func (a *Adapter) account(ctx context.Context, c credentials) (string, *v1.Issue, error) {
-	var me struct{ ID int64 }
+	var me struct {
+		ID int64 `exchange:"required"`
+	}
 	answer, err := a.call(ctx, c, http.MethodGet, "/me", nil, &me)
 	if err != nil || answer.Issue != nil {
 		return "", answer.Issue, err
@@ -132,7 +135,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(resource, path string) *v1.ResourceAccess {
-		answer, err := a.call(ctx, c, http.MethodGet, path, nil, nil)
+		answer, err := a.call(ctx, c, http.MethodGet, path, nil, new([]json.RawMessage))
 		issue := answer.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

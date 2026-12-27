@@ -765,3 +765,25 @@ func TestAPageNamesWhatItCannotReadOfARefund(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAnswerThatIsNoListIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`[]`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{body: test.body}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != test.want {
+					t.Errorf("check = %v", report)
+				}
+				page := read(t, executor, "customers", "", nil)
+				if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+					t.Errorf("page = %v", page)
+				}
+			})
+		})
+	}
+}

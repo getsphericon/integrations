@@ -454,3 +454,17 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsList(t *testing.T) {
+	each(t, map[string]reply{"crm.contact.list": {200, `{"time":{}}`}}, func(t *testing.T, executor integrations.Executor, _ *portal) {
+		page := read(t, executor, host, "", nil)
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+			t.Errorf("page = %v", page)
+		}
+	})
+	each(t, map[string]reply{"crm.contact.list": result(`[]`)}, func(t *testing.T, executor integrations.Executor, _ *portal) {
+		if page := read(t, executor, host, "", nil); page.GetIssue() != nil || !page.GetComplete() {
+			t.Errorf("an empty list: %v", page)
+		}
+	})
+}

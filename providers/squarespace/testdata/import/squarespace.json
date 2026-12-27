@@ -1,0 +1,8 @@
+{
+  "accountId": "example-site",
+  "before": {
+    "GET /1.0/authorization/website": {
+      "id": "example-site"
+    }
+  }
+}

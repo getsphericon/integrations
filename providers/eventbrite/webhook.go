@@ -273,14 +273,16 @@ func (w webhook) subscribed() bool {
 	})
 }
 
+type webhookPage struct {
+	Webhooks   []webhook `exchange:"required"`
+	Pagination pagination
+}
+
 // webhooksAt lists the webhooks of the organization whose address is prefix and a token.
 func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix string) ([]webhook, *v1.Issue, error) {
 	var found []webhook
 	for at := ""; ; {
-		var page struct {
-			Webhooks   []webhook
-			Pagination pagination
-		}
+		var page webhookPage
 		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+organization+"/webhooks/", continued(at), nil, &page)
 		if err != nil || got.Issue != nil {
 			return nil, got.Issue, err

@@ -118,7 +118,7 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 }
 
 type user struct {
-	Login    string `json:"login"`
+	Login    string `json:"login" exchange:"required"`
 	ClientID string `json:"client_id"`
 }
 
@@ -127,9 +127,6 @@ func (a *Adapter) owner(ctx context.Context, token string) (user, *v1.Issue, err
 	var owner user
 	request := a.service.Request(ctx).SetAuthScheme("OAuth").SetAuthToken(token).SetQueryParam("format", "json")
 	answer, err := a.service.Do(request, http.MethodGet, userURL, &owner)
-	if err == nil && answer.Issue == nil && owner.Login == "" {
-		return user{}, nil, errResponse
-	}
 	return owner, answer.Issue, err
 }
 

@@ -110,21 +110,24 @@ func (o orderRecord) normalized() (*v1.Order, v1.SkippedRecordReason) {
 	return order, 0
 }
 
-// refunds reads the refunds of the order's payments, each with its own id and time.
-func (a *Adapter) refunds(ctx context.Context, key, order string) ([]*v1.OrderRefund, v1.SkippedRecordReason, *v1.Issue, error) {
-	var reply struct {
-		Documents []struct {
-			Order    string `json:"salesOrderId"`
-			Payments []struct {
-				Refunds []struct {
-					ID     string
-					Amount money
-					At     string `json:"refundedOn"`
-				}
+// transactions are the payments of orders.
+type transactions struct {
+	paged
+	Documents []struct {
+		Order    string `json:"salesOrderId"`
+		Payments []struct {
+			Refunds []struct {
+				ID     string
+				Amount money
+				At     string `json:"refundedOn"`
 			}
 		}
-		Pagination pagination
 	}
+}
+
+// refunds reads the refunds of the order's payments, each with its own id and time.
+func (a *Adapter) refunds(ctx context.Context, key, order string) ([]*v1.OrderRefund, v1.SkippedRecordReason, *v1.Issue, error) {
+	var reply transactions
 	issue, err := a.call(ctx, key, "/1.0/commerce/transactions", url.Values{"orderId": {order}}, &reply)
 	if err != nil || issue != nil {
 		return nil, 0, issue, err
@@ -181,8 +184,8 @@ func (a *Adapter) readOrders(ctx context.Context, key string, req *v1.ReadImport
 		query = url.Values{"cursor": {string(checkpoint)}}
 	}
 	var reply struct {
-		Result     []orderRecord
-		Pagination pagination
+		Result []orderRecord
+		paged
 	}
 	issue, err := a.call(ctx, key, "/1.0/commerce/orders", query, &reply)
 	if err != nil || issue != nil {

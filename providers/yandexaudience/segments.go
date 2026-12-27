@@ -57,7 +57,7 @@ func (s segment) state() v1.AdAudienceState {
 }
 
 type segmentList struct {
-	Segments []segment `json:"segments"`
+	Segments []segment `json:"segments" exchange:"required"`
 }
 
 type segmentAnswer struct {

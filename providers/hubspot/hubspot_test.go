@@ -361,3 +361,17 @@ func TestSavedSettingsVersions(t *testing.T) {
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestAPageWithoutItsList(t *testing.T) {
+	each(t, account{contactsPath: says(200, `{}`)}, func(t *testing.T, executor integrations.Executor) {
+		page := read(t, executor, nil)
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+			t.Errorf("page = %v", page)
+		}
+	})
+	each(t, account{contactsPath: says(200, `{"results":[]}`)}, func(t *testing.T, executor integrations.Executor) {
+		if page := read(t, executor, nil); page.GetIssue() != nil || !page.GetComplete() {
+			t.Errorf("an empty list: %v", page)
+		}
+	})
+}

@@ -803,3 +803,17 @@ func TestABuyerSquareHasNotAddedYet(t *testing.T) {
 		})
 	}
 }
+
+// Square leaves an empty list out, so an answer with neither records nor a cursor ends the read.
+func TestAnEmptyListIsLeftOut(t *testing.T) {
+	empty := func() *api {
+		return shop(sampleOrder, map[string]reply{"GET /v2/customers": {body: `{}`}, "POST /v2/orders/search": {body: `{}`}})
+	}
+	each(t, empty, func(t *testing.T, executor integrations.Executor, _ *api) {
+		for stream, window := range map[string]*v1.ImportReadWindow{"customers": nil, "orders": past} {
+			if page := read(t, executor, stream, "", window); !page.GetComplete() || page.GetIssue() != nil || len(page.GetOperations()) != 0 {
+				t.Errorf("%s: page = %v", stream, page)
+			}
+		}
+	})
+}

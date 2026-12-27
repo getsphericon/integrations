@@ -135,7 +135,7 @@ func (a *Adapter) organizations(ctx context.Context, token string) ([]string, *v
 	var found []string
 	for at := ""; ; {
 		var page struct {
-			Organizations []struct{ ID string }
+			Organizations []struct{ ID string } `exchange:"required"`
 			Pagination    pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/users/me/organizations/", continued(at), nil, &page)
@@ -204,19 +204,19 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
-	probe := func(resource, path string) *v1.ResourceAccess {
-		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+id+path, nil, nil, nil)
+	probe := func(resource, path string, page any) *v1.ResourceAccess {
+		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+id+path, nil, nil, page)
 		issue := got.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return &v1.ResourceAccess{Id: resource, Availability: access(issue), Issue: issue}
 	}
-	attendees := probe(attendeesStream, "/attendees/")
+	attendees := probe(attendeesStream, "/attendees/", new(attendeePage))
 	tickets := &v1.ResourceAccess{Id: ticketsStream, Availability: attendees.Availability, Issue: attendees.Issue}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: id,
-		SubscriptionTopics: []*v1.ResourceAccess{probe(ticketsTopic, "/webhooks/")},
+		SubscriptionTopics: []*v1.ResourceAccess{probe(ticketsTopic, "/webhooks/", new(webhookPage))},
 		ImportStreams:      []*v1.ResourceAccess{attendees, tickets},
 	}, nil
 }

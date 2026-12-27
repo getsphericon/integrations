@@ -103,8 +103,9 @@ func failure(err error) result {
 	if errors.As(err, &operation) && operation.Op == "dial" {
 		return refused(0, v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED)
 	}
+	// telego wraps a nil error when an answer is neither ok nor says what went wrong.
 	var api *telegoapi.Error
-	if !errors.As(err, &api) || api.ErrorCode < 400 || api.ErrorCode >= 500 {
+	if !errors.As(err, &api) || api == nil || api.ErrorCode < 400 || api.ErrorCode >= 500 {
 		return unconfirmed()
 	}
 	description := strings.ToLower(api.Description)

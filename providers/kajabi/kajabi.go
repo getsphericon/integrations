@@ -107,7 +107,7 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {id}, "client_secret": {secret}}
 	var granted struct {
-		Token string `json:"access_token"`
+		Token string `json:"access_token" exchange:"required"`
 	}
 	answer, err := a.call(a.service.Request(ctx).SetFormDataFromValues(form), "", http.MethodPost, "/v1/oauth/token", &granted)
 	switch {
@@ -118,8 +118,6 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case answer.Issue != nil:
 		return "", answer.Issue, nil
-	case granted.Token == "":
-		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	return granted.Token, nil, nil
 }
@@ -174,7 +172,7 @@ func (r resource) attributes(output any) error {
 type document struct{ Data resource }
 
 type listing struct {
-	Data  []resource
+	Data  []resource `exchange:"required"`
 	Links struct{ Next string }
 }
 

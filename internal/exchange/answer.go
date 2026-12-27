@@ -58,7 +58,7 @@ func (a Answer) Failure() Failure {
 		unconfirmed.Diagnostic = v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS
 		return unconfirmed
 	}
-	return Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: retryAfter(a.Header.Get("Retry-After"))}.
+	return Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: RetryAfter(a.Header)}.
 		As(statusKinds[a.Status])
 }
 
@@ -93,8 +93,10 @@ func (f Failure) As(kind v1.FailureKind) Failure {
 	return f
 }
 
-// retryAfter reads the header's seconds or date. It is nil when the header names no wait.
-func retryAfter(value string) *durationpb.Duration {
+// RetryAfter is the wait an answer asks for in seconds or by a date, nil when it names none. It is for a
+// vendor's client, which reads its own answers; Do needs none.
+func RetryAfter(header http.Header) *durationpb.Duration {
+	value := header.Get("Retry-After")
 	if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
 		return &durationpb.Duration{Seconds: seconds}
 	}

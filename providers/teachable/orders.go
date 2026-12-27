@@ -31,7 +31,7 @@ type transaction struct {
 }
 
 type transactionPage struct {
-	Transactions []transaction
+	Transactions []transaction `exchange:"required"`
 	Meta         struct {
 		NumberOfPages int `json:"number_of_pages"`
 	}

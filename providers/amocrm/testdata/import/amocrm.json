@@ -1,0 +1,6 @@
+{
+  "accountId": "1001",
+  "before": {
+    "GET /api/v4/account": {"id": 1001, "currency": "EUR"}
+  }
+}

@@ -98,7 +98,7 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, 
 	}
 	s := session{origin: "https://" + subdomain + ".zendesk.com"}
 	var granted struct {
-		Token string `json:"access_token"`
+		Token string `json:"access_token" exchange:"required"`
 	}
 	answer, err := a.send(ctx, s, http.MethodPost, "/oauth/tokens", nil, map[string]any{
 		"grant_type": "client_credentials", "client_id": id, "client_secret": secret, "scope": scope, "expires_in": tokenSeconds,
@@ -119,8 +119,6 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, 
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case answer.Issue != nil:
 		return session{}, answer.Issue, nil
-	case granted.Token == "":
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	s.token = granted.Token
 	return s, nil, nil
@@ -152,7 +150,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		User struct {
 			ID   int64
 			Role string
-		}
+		} `exchange:"required"`
 	}
 	answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/users/me", nil, nil, &me)
 	if err != nil {

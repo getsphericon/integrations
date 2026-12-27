@@ -66,6 +66,11 @@ func (a *api) RoundTrip(req *http.Request) (*http.Response, error) {
 		status, answer = http.StatusCreated, ""
 	case req.Method == http.MethodPut, req.Method == http.MethodDelete:
 		status, answer = http.StatusNoContent, ""
+	// Help Scout leaves an empty list out.
+	case call == customers:
+		answer = `{"_links":{}}`
+	case call == list:
+		answer = `{"page":{"number":1,"totalPages":0}}`
 	}
 	if known, ok := a.answers[call]; ok {
 		answer = known
@@ -487,5 +492,24 @@ func TestACancelledContextIsAnError(t *testing.T) {
 	cancel()
 	if _, err := helpscout.New(nil).VerifyCallback(ctx, &v1.VerifyCallbackRequest{}); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestAPageWithoutItsList(t *testing.T) {
+	each(t, func() *api { return &api{answers: map[string]string{customers: `{"_embedded":{"customers":[]}}`}} },
+		func(t *testing.T, executor integrations.Executor, _ *api) {
+			page := read(t, executor, "", nil)
+			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+				t.Errorf("page = %v", page)
+			}
+		})
+	// Help Scout leaves an empty list out.
+	for _, empty := range []string{`{"_links":{}}`, `{"_embedded":{"customers":[]},"_links":{}}`} {
+		each(t, func() *api { return &api{answers: map[string]string{customers: empty}} },
+			func(t *testing.T, executor integrations.Executor, _ *api) {
+				if page := read(t, executor, "", nil); page.GetIssue() != nil || !page.GetComplete() {
+					t.Errorf("an empty list: %v", page)
+				}
+			})
 	}
 }

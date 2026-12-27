@@ -132,7 +132,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
-	var found struct{ User user }
+	var found struct {
+		User user `exchange:"required"`
+	}
 	answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/users/"+facts.Requester, nil, nil, &found)
 	if err != nil {
 		return nil, err

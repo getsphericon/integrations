@@ -2,7 +2,6 @@ package wix
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -15,11 +14,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !ok {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	_, orders, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: query{Paging: paging{Limit: 1}}}, new(json.RawMessage))
+	_, orders, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: query{Paging: paging{Limit: 1}}}, new(ordersPage))
 	if err != nil {
 		return nil, err
 	}
-	_, contacts, err := a.call(ctx, s, http.MethodPost, contactsQueryPath, queryRequest{Query: query{Paging: paging{Limit: 1}}}, new(json.RawMessage))
+	_, contacts, err := a.call(ctx, s, http.MethodPost, contactsQueryPath, queryRequest{Query: query{Paging: paging{Limit: 1}}}, new(contactsPage))
 	if err != nil {
 		return nil, err
 	}

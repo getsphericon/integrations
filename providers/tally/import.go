@@ -25,6 +25,7 @@ type position struct {
 
 // definition is a form with its blocks, of which the choices of its questions are read.
 type definition struct {
+	ID     string `exchange:"required"`
 	Name   string
 	Blocks []struct {
 		UUID    string
@@ -49,8 +50,14 @@ func (d definition) options() map[string]string {
 	return options
 }
 
+// paged is what every page of a list has. The documentation does not say how an empty list is answered, so
+// this is required instead.
+type paged struct {
+	More *bool `json:"hasMore" exchange:"required"`
+}
+
 type submissions struct {
-	More      bool `json:"hasMore"`
+	paged
 	Questions []struct {
 		ID      string
 		Type    string
@@ -171,7 +178,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		reply.Operations = append(reply.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{Event: track}})
 	}
 	next := position{Form: at.Form, Page: at.Page + 1, End: at.End}
-	if !page.More || len(page.Submissions) == 0 {
+	if !*page.More || len(page.Submissions) == 0 {
 		i := slices.Index(forms, at.Form)
 		if i+1 == len(forms) {
 			reply.Complete = true

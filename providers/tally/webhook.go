@@ -42,7 +42,7 @@ func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[
 				Form string `json:"formId"`
 				URL  string
 			}
-			More bool `json:"hasMore"`
+			paged
 		}
 		query := url.Values{"page": {strconv.Itoa(page)}, "limit": {"100"}}
 		if form != "" {
@@ -60,7 +60,7 @@ func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[
 				ids[hook.Form] = append(ids[hook.Form], hook.ID)
 			}
 		}
-		if !list.More {
+		if !*list.More {
 			return ids, nil, nil
 		}
 	}

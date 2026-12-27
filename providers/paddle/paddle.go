@@ -130,11 +130,15 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if _, ok := host(key); !ok {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	var account struct{ Data struct{ ID string } }
+	var account struct {
+		Data struct {
+			ID string `exchange:"required"`
+		}
+	}
 	for _, read := range []struct {
 		path   string
 		output any
-	}{{"/account", &account}, {"/customers?per_page=1", &struct{}{}}} {
+	}{{"/account", &account}, {"/customers?per_page=1", &customerPage{}}} {
 		answer, err := a.get(ctx, key, read.path, read.output)
 		if err != nil {
 			return nil, err
@@ -152,7 +156,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// A key that may not manage destinations still imports.
 	topic := &v1.ResourceAccess{Id: billingTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-	answer, err := a.get(ctx, key, "/notification-settings?per_page=1", &struct{}{})
+	var destinations struct {
+		Data []struct{} `exchange:"required"`
+	}
+	answer, err := a.get(ctx, key, "/notification-settings?per_page=1", &destinations)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +171,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		// for.
 		var root struct {
 			Data struct {
-				Caller struct{ Permissions []string }
+				Caller struct {
+					Permissions []string `exchange:"required"`
+				}
 			}
 		}
 		answer, err := a.get(ctx, key, "/", &root)

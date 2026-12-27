@@ -136,8 +136,8 @@ func (o owner) filter() url.Values {
 func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, *v1.Issue, error) {
 	var me struct {
 		Resource struct {
-			URI          string
-			Organization string `json:"current_organization"`
+			URI          string `exchange:"required"`
+			Organization string `json:"current_organization" exchange:"required"`
 		}
 	}
 	got, err := a.call(ctx, token, http.MethodGet, "/users/me", nil, &me)
@@ -149,7 +149,7 @@ func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, *v1.Is
 		return owner{}, nil, errResponse
 	}
 	var memberships struct {
-		Collection []struct{ Role, Organization string }
+		Collection []struct{ Role, Organization string } `exchange:"required"`
 	}
 	query := url.Values{"user": {o.user}, "organization": {o.organization}}
 	got, err = a.call(ctx, token, http.MethodGet, "/organization_memberships?"+query.Encode(), nil, &memberships)
@@ -188,7 +188,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(id, path string) *v1.ResourceAccess {
-		got, err := a.call(ctx, token, http.MethodGet, path, nil, nil)
+		var page struct {
+			Collection []json.RawMessage `exchange:"required"`
+		}
+		got, err := a.call(ctx, token, http.MethodGet, path, nil, &page)
 		issue := got.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

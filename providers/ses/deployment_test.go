@@ -36,7 +36,7 @@ func TestSESCheckUsesOnlyConfiguredAccount(t *testing.T) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"SendingEnabled":true,"ProductionAccessEnabled":true}`)),
+			Body:       io.NopCloser(strings.NewReader(`{"SendingEnabled":true,"ProductionAccessEnabled":true,"SendQuota":{"Max24HourSend":50000,"MaxSendRate":14,"SentLast24Hours":0}}`)),
 		}, nil
 	})
 	registry := integrations.NewRegistry()

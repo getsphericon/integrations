@@ -80,7 +80,7 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	var granted struct {
-		Token string `json:"access_token"`
+		Token string `json:"access_token" exchange:"required"`
 	}
 	answer, err := a.call(ctx, "", http.MethodPost, "/v2/oauth2/token", nil, map[string]string{
 		"grant_type": "client_credentials", "client_id": id, "client_secret": secret,
@@ -93,8 +93,6 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case answer.Issue != nil:
 		return "", answer.Issue, nil
-	case granted.Token == "":
-		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	return granted.Token, nil, nil
 }
@@ -119,7 +117,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return unavailable(issue), nil
 	}
 	var me struct {
-		CompanyID int64 `json:"companyId"`
+		CompanyID int64 `json:"companyId" exchange:"required"`
 	}
 	answer, err := a.call(ctx, token, http.MethodGet, "/v2/users/me", nil, nil, &me)
 	if err != nil {
@@ -131,7 +129,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if me.CompanyID <= 0 {
 		return nil, errResponse
 	}
-	answer, err = a.call(ctx, token, http.MethodGet, "/v3/customers", nil, nil, nil)
+	answer, err = a.call(ctx, token, http.MethodGet, "/v3/customers", nil, nil, new(customerPage))
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +140,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	topic := &v1.ResourceAccess{Id: conversationsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
 	part, cancel := partOf(ctx)
 	defer cancel()
-	answer, err = a.call(part, token, http.MethodGet, "/v2/webhooks", nil, nil, nil)
+	answer, err = a.call(part, token, http.MethodGet, "/v2/webhooks", nil, nil, new(webhookPage))
 	issue = answer.Issue
 	if err != nil {
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

@@ -94,7 +94,7 @@ func accountOf(credentials map[string]string) (account, bool) {
 
 // envelope is the body around the result of a method and around its refusal.
 type envelope struct {
-	Result      json.RawMessage
+	Result      json.RawMessage `exchange:"required"`
 	Error       json.RawMessage
 	Description string `json:"error_description"`
 }

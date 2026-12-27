@@ -535,3 +535,27 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{"meta":{"number_of_pages":0}}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"users":[],"transactions":[],"meta":{"number_of_pages":0}}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			change := func(replies map[string]reply) {
+				replies["/v1/users"], replies["/v1/transactions"] = reply{body: test.body}, reply{body: test.body}
+			}
+			each(t, change, func(t *testing.T, executor integrations.Executor, _ *api) {
+				for stream, window := range map[string]*v1.ImportReadWindow{"users": nil, "transactions": {OccurredBefore: "2026-12-01T00:00:00Z"}} {
+					page := read(t, executor, stream, "", window)
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+						t.Errorf("%s = %v", stream, page)
+					}
+				}
+			})
+		})
+	}
+}

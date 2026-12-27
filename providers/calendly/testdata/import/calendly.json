@@ -1,0 +1,7 @@
+{
+  "accountId": "ORG1",
+  "before": {
+    "GET /users/me": {"resource": {"uri": "https://api.calendly.com/users/USER1", "current_organization": "https://api.calendly.com/organizations/ORG1"}},
+    "GET /organization_memberships": {"collection": [{"role": "owner", "organization": "https://api.calendly.com/organizations/ORG1"}]}
+  }
+}

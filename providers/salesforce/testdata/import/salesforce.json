@@ -1,0 +1,9 @@
+{
+  "accountId": "00D000000000001AAA",
+  "before": {
+    "POST /services/oauth2/token": {
+      "access_token": "example-access-token",
+      "id": "https://login.salesforce.com/id/00D000000000001AAA/005000000000001AAA"
+    }
+  }
+}

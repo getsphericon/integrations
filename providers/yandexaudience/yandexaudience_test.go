@@ -596,3 +596,29 @@ func TestACheckNamesTheAccount(t *testing.T) {
 		clear(yandex.refusals)
 	})
 }
+
+func TestAnAnswerWithoutTheSegmentsSaysNothingOfOne(t *testing.T) {
+	for name, test := range map[string]struct {
+		body  string
+		want  v1.IssueKind
+		state v1.AdAudienceState
+	}{
+		"missing": {`{}`, down, v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED},
+		"empty":   {`{"segments":[]}`, unspecified, missing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor executor, yandex *service) {
+				yandex.refusals["GET /v1/management/segments"] = refusal{http.StatusOK, test.body}
+				if got := read(t, executor, "1"); got.GetIssue().GetKind() != test.want || got.GetState() != test.state {
+					t.Errorf("read = %v", got)
+				}
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+					ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Oauth: connection(),
+				})
+				if err != nil || report.GetIssue().GetKind() != test.want {
+					t.Errorf("check = %v, %v", report, err)
+				}
+			})
+		})
+	}
+}

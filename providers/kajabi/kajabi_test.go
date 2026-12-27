@@ -664,3 +664,14 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsContactsIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{`{"data":[],"links":{}}`: true, `{"links":{}}`: false} {
+		each(t, func(replies map[string]reply) { replies["GET /v1/contacts"] = reply{body: body} },
+			func(t *testing.T, executor integrations.Executor, _ *api) {
+				if page := read(t, executor, ""); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+					t.Errorf("%s: page = %v", body, page)
+				}
+			})
+	}
+}

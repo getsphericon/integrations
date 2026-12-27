@@ -24,8 +24,8 @@ type person struct {
 }
 
 type accountPage struct {
-	Data    []person
-	HasMore bool `json:"has_more"`
+	Data    []person `exchange:"required"`
+	HasMore bool     `json:"has_more"`
 	Next    string
 }
 

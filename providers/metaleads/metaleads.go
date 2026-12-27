@@ -138,7 +138,7 @@ func (a *Adapter) call(ctx context.Context, token, method, path string, params u
 }
 
 type page struct {
-	ID    string
+	ID    string `exchange:"required"`
 	Name  string
 	Token string `json:"access_token"`
 }
@@ -197,7 +197,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 
 func (a *Adapter) readsLeads(ctx context.Context, p page) (failure, error) {
 	one := url.Values{"fields": {"id"}, "limit": {"1"}}
-	var forms struct{ Data []struct{ ID string } }
+	var forms struct {
+		Data []struct{ ID string } `exchange:"required"`
+	}
 	answer, err := a.call(ctx, p.Token, http.MethodGet, "/"+p.ID+"/leadgen_forms", one, &forms)
 	if err != nil || !answer.ok() || len(forms.Data) == 0 {
 		return answer, err
@@ -205,5 +207,8 @@ func (a *Adapter) readsLeads(ctx context.Context, p page) (failure, error) {
 	if !objectID.MatchString(forms.Data[0].ID) {
 		return answer, errResponse
 	}
-	return a.call(ctx, p.Token, http.MethodGet, "/"+forms.Data[0].ID+"/leads", one, nil)
+	var leads struct {
+		Data []struct{} `exchange:"required"`
+	}
+	return a.call(ctx, p.Token, http.MethodGet, "/"+forms.Data[0].ID+"/leads", one, &leads)
 }

@@ -100,7 +100,7 @@ func (a *Adapter) call(ctx context.Context, acc account, method, path string, qu
 }
 
 type accountInfo struct {
-	ID       int64
+	ID       int64 `exchange:"required"`
 	Currency string
 }
 
@@ -159,12 +159,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	for _, resource := range []struct {
 		path, id string
 		query    url.Values
+		page     any
 		list     *[]*v1.ResourceAccess
 	}{
-		{"/api/v4/contacts", contactsStream, url.Values{"limit": {"1"}}, &out.ImportStreams},
-		{"/api/v4/webhooks", dealsTopic, nil, &out.SubscriptionTopics},
+		{"/api/v4/contacts", contactsStream, url.Values{"limit": {"1"}}, new(contactPage), &out.ImportStreams},
+		{"/api/v4/webhooks", dealsTopic, nil, new(webhookList), &out.SubscriptionTopics},
 	} {
-		reply, err := a.call(ctx, acc, http.MethodGet, resource.path, resource.query, nil, nil)
+		reply, err := a.call(ctx, acc, http.MethodGet, resource.path, resource.query, nil, resource.page)
 		if err != nil {
 			return nil, err
 		}

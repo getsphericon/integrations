@@ -510,3 +510,14 @@ func TestAnotherShopIsNotReached(t *testing.T) {
 		}
 	})
 }
+
+func TestAPageWithoutItsReviewsIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{list(3): true, `{"current_page":1,"per_page":100}`: false} {
+		each(t, func() *service { return open(map[string]string{"GET /reviews": body}) },
+			func(t *testing.T, executor integrations.Executor, _ *service) {
+				if page := read(t, executor, nil, nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+					t.Errorf("%s: page = %v", body, page)
+				}
+			})
+	}
+}

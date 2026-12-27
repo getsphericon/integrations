@@ -34,6 +34,8 @@ type position struct {
 	Since int64 `json:"s,omitempty"`
 }
 
+// pagination is required in place of the lists: the documentation does not say how an empty one is
+// answered, and every page has its pagination.
 type pagination struct {
 	TotalCount     int
 	TotalPageCount int
@@ -43,7 +45,7 @@ type record interface{ recordID() int64 }
 
 // listReply is a page of orders or of customers.
 type listReply[T record] struct {
-	Pagination *pagination
+	Pagination *pagination `exchange:"required"`
 	Orders     []T
 	Customers  []T
 }
@@ -82,9 +84,6 @@ func readFull[T record](ctx context.Context, r reader, path string, size int, qu
 	if err != nil || issue != nil {
 		return nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	if reply.Pagination == nil {
-		return nil, nil, errResponse
-	}
 	rows := reply.rows()
 	out := &v1.ReadImportPageResponse{}
 	next := position{Page: page + 1, Total: reply.Pagination.TotalCount}
@@ -116,14 +115,14 @@ func readChanged[T record](ctx context.Context, r reader, path string, size int,
 		query.Set("filter[endDate]", end.In(r.zone).Format(timeLayout))
 	}
 	var history struct {
-		Pagination *pagination
+		Pagination *pagination `exchange:"required"`
 		History    []historyEntry
 	}
 	issue, err := r.a.call(ctx, r.acc, path+"/history", query, &history)
 	if err != nil || issue != nil {
 		return nil, nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	if history.Pagination == nil || (len(history.History) == 0 && history.Pagination.TotalPageCount > 1) {
+	if len(history.History) == 0 && history.Pagination.TotalPageCount > 1 {
 		return nil, nil, nil, errResponse
 	}
 	out := &v1.ReadImportPageResponse{}
@@ -226,7 +225,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return nil, errResponse
 	}
 	var settings struct {
-		Settings struct{ Timezone struct{ Value string } }
+		Settings struct {
+			Timezone struct {
+				Value string `exchange:"required"`
+			}
+		}
 	}
 	issue, err := a.call(ctx, acc, "/settings", nil, &settings)
 	if err != nil || issue != nil {
@@ -234,8 +237,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	name := settings.Settings.Timezone.Value
 	zone, err := time.LoadLocation(name)
-	// An empty name would read as UTC.
-	if err != nil || name == "" || name == "Local" {
+	if err != nil || name == "Local" {
 		return nil, errResponse
 	}
 	r := reader{a: a, acc: acc, zone: zone}

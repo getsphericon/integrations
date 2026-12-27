@@ -47,21 +47,23 @@ func (f *fields) UnmarshalJSON(data []byte) error {
 }
 
 type form struct {
-	ID          string
+	ID          string `exchange:"required"`
 	Site        string `json:"siteId"`
 	Element     string `json:"formElementId"`
 	DisplayName string
 	Fields      fields
 }
 
+type formsPage struct {
+	Forms      []form `exchange:"required"`
+	Pagination struct{ Total int }
+}
+
 // forms reads every form of the site, in the order of their ids.
 func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, *v1.Issue, error) {
 	var all []form
 	for range maxFormPages {
-		var list struct {
-			Forms      []form
-			Pagination struct{ Total int }
-		}
+		var list formsPage
 		_, issue, err := a.site(ctx, token, site, http.MethodGet,
 			"/forms?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(len(all)), nil, &list)
 		if err != nil || issue != nil {

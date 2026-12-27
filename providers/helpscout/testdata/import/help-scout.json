@@ -1,0 +1,6 @@
+{
+  "accountId": "1",
+  "before": {
+    "POST /v2/oauth2/token": {"access_token": "example-token", "token_type": "bearer", "expires_in": 172800}
+  }
+}

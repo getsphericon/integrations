@@ -58,7 +58,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: ofForm(status, issue)}, err
 	}
-	var page struct{ Items []response }
+	// The documentation does not say how an empty list is answered, so the total is required instead.
+	var page struct {
+		Total *int `json:"total_items" exchange:"required"`
+		Items []response
+	}
 	status, issue, err = a.call(ctx, acc, http.MethodGet, "/forms/"+at.Form+"/responses?"+query.Encode(), nil, &page)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: ofForm(status, issue)}, err

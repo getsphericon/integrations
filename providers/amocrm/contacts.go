@@ -88,7 +88,9 @@ type contactPage struct {
 	Links struct {
 		Next struct{ Href string }
 	} `json:"_links"`
-	Embedded struct{ Contacts []contact } `json:"_embedded"`
+	Embedded struct {
+		Contacts []contact `exchange:"required"`
+	} `json:"_embedded"`
 }
 
 // ReadImportPage reads every contact in the order of the ids, or those changed in a period in the order

@@ -98,7 +98,7 @@ func (a *Adapter) call(ctx context.Context, credentials map[string]string, metho
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	var me struct {
 		App struct {
-			ID string `json:"id_code"`
+			ID string `json:"id_code" exchange:"required"`
 		}
 	}
 	_, issue, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/me", nil, &me)
@@ -108,10 +108,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return unavailable(issue), nil
 	}
-	if me.App.ID == "" {
-		return nil, errResponse
+	var contacts struct {
+		Data []struct{} `exchange:"required"`
 	}
-	var contacts struct{}
 	_, issue, err = a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts?per_page=1", nil, &contacts)
 	if err != nil {
 		return nil, err

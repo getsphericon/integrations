@@ -1,0 +1,6 @@
+{
+  "accountId": "100",
+  "before": {
+    "GET /v3/users/me/organizations/": {"organizations": [{"id": "100"}], "pagination": {"has_more_items": false}}
+  }
+}

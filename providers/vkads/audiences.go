@@ -374,7 +374,7 @@ func (a *audience) find(ctx context.Context) (int64, error) {
 		Items []struct {
 			ID   int64  `json:"id"`
 			Name string `json:"name"`
-		} `json:"items"`
+		} `json:"items" exchange:"required"`
 	}
 	query := pageAt(0)
 	query.Set("_name", a.name)
@@ -408,7 +408,7 @@ func (a *audience) sources(ctx context.Context, id int64) (sources []source, fou
 	}
 	for {
 		var page struct {
-			Items []source `json:"items"`
+			Items []source `json:"items" exchange:"required"`
 		}
 		query := pageAt(len(sources))
 		query.Set("fields", "id,object_type,params")
@@ -433,7 +433,7 @@ func (a *audience) lists(ctx context.Context) (map[int64]usersList, error) {
 	lists := map[int64]usersList{}
 	for offset := 0; ; offset += pageSize {
 		var page struct {
-			Items []usersList `json:"items"`
+			Items []usersList `json:"items" exchange:"required"`
 		}
 		if _, err := a.call(ctx, http.MethodGet, listsPath, pageAt(offset), nil, &page); err != nil {
 			return nil, err

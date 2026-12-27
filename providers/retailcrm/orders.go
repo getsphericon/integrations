@@ -62,7 +62,7 @@ type books struct {
 func (r reader) books(ctx context.Context, orders []orderRecord) (books, *v1.Issue, error) {
 	b := books{groups: map[string]string{}, currencies: map[string]string{}}
 	var statuses struct {
-		Statuses map[string]struct{ Group string }
+		Statuses map[string]struct{ Group string } `exchange:"required"`
 	}
 	issue, err := r.a.call(ctx, r.acc, "/reference/statuses", nil, &statuses)
 	if err != nil || issue != nil {
@@ -76,7 +76,7 @@ func (r reader) books(ctx context.Context, orders []orderRecord) (books, *v1.Iss
 		return b, issue, nil
 	}
 	var sites struct {
-		Sites map[string]struct{ Currency string }
+		Sites map[string]struct{ Currency string } `exchange:"required"`
 	}
 	issue, err = r.a.call(ctx, r.acc, "/reference/sites", nil, &sites)
 	if err != nil || issue != nil {

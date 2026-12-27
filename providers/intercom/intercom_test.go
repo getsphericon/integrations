@@ -118,7 +118,7 @@ func TestCheckConnection(t *testing.T) {
 func TestEachRegionHasItsHost(t *testing.T) {
 	for region, host := range map[string]string{"eu": "api.eu.intercom.io", "au": "api.au.intercom.io"} {
 		each(t, func() *workspace {
-			return &workspace{host: host, answers: map[string]string{me: app, list: `{}`}}
+			return &workspace{host: host, answers: map[string]string{me: app, list: `{"data":[]}`}}
 		}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
 			report := check(t, executor, map[string]string{"region": region, "accessToken": "example-access-token"})
 			if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
@@ -459,7 +459,7 @@ func TestEachObjectHasItsOwnFacts(t *testing.T) {
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := integrations.NewRegistry()
-	transport := &workspace{host: "api.eu.intercom.io", answers: map[string]string{me: app, list: `{}`}}
+	transport := &workspace{host: "api.eu.intercom.io", answers: map[string]string{me: app, list: `{"data":[]}`}}
 	if err := registry.Register(intercom.New(&http.Client{Transport: transport})); err != nil {
 		t.Fatal(err)
 	}
@@ -469,4 +469,15 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v", report)
 			}
 		})
+}
+
+func TestAPageWithoutItsListIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{`{"data":[],"pages":{}}`: true, `{"pages":{}}`: false} {
+		each(t, func() *workspace { return &workspace{answers: map[string]string{search: body}} },
+			func(t *testing.T, executor integrations.Executor, _ *workspace) {
+				if page := read(t, executor, "", nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+					t.Errorf("%s: page = %v", body, page)
+				}
+			})
+	}
 }

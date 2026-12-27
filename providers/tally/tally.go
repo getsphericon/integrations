@@ -112,7 +112,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var user struct {
-		Organization string `json:"organizationId"`
+		Organization string `json:"organizationId" exchange:"required"`
 	}
 	_, issue, err := a.call(ctx, key, http.MethodGet, "/users/me", nil, &user)
 	if err != nil {
@@ -121,10 +121,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return refused(issue), nil
 	}
-	if user.Organization == "" {
-		return nil, errResponse
-	}
-	_, issue, err = a.call(ctx, key, http.MethodGet, "/forms?limit=1", nil, nil)
+	_, issue, err = a.call(ctx, key, http.MethodGet, "/forms?limit=1", nil, new(paged))
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

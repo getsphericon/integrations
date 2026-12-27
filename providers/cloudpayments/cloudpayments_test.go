@@ -726,3 +726,23 @@ func TestARefundThatSaysNothingOfTestModeIsRecorded(t *testing.T) {
 		}
 	})
 }
+
+func TestAPageWithoutItsList(t *testing.T) {
+	listing := func(body string) func() *service {
+		return func() *service { return &service{answers: map[string]string{"/v2/payments/list#1": body}} }
+	}
+	each(t, listing(`{"Success":true}`), func(t *testing.T, executor integrations.Executor, _ *service) {
+		reply, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+			ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, AccountId: public, Credentials: credentials,
+			StreamId: "payments", SyncMode: "all", Window: &v1.ImportReadWindow{OccurredBefore: "2026-06-01T00:00:00Z"},
+		})
+		if err == nil || reply.GetComplete() {
+			t.Errorf("reply = %v, %v", reply, err)
+		}
+	})
+	each(t, listing(model(`[]`)), func(t *testing.T, executor integrations.Executor, _ *service) {
+		if reply := read(t, executor, nil); reply.GetIssue() != nil || !reply.GetComplete() {
+			t.Errorf("an empty list: %v", reply)
+		}
+	})
+}

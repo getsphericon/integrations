@@ -60,7 +60,7 @@ func roundUp(at time.Time) string {
 
 // page is a search result. Total counts the rows of all pages.
 type page[T any] struct {
-	Items      []T `json:"items"`
+	Items      []T `json:"items" exchange:"required"`
 	TotalCount int `json:"total_count"`
 }
 

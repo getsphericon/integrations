@@ -515,3 +515,18 @@ func TestSettingsVersions(t *testing.T) {
 		}
 	})
 }
+
+func TestImportOfAPageWithoutItsList(t *testing.T) {
+	s := newService(t)
+	for kind, executor := range s.executors(t) {
+		s.replies["GET /appointments"] = []reply{{200, `{}`}}
+		missing := read(t, executor, importRequest(nil, ""))
+		if missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
+			t.Errorf("%s: a missing list: %v", kind, missing)
+		}
+		s.replies["GET /appointments"] = []reply{{200, `[]`}}
+		if empty := read(t, executor, importRequest(nil, "")); empty.GetIssue() != nil || !empty.GetComplete() {
+			t.Errorf("%s: an empty list: %v", kind, empty)
+		}
+	}
+}

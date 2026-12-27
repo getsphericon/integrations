@@ -4,7 +4,6 @@ package squarespace
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -79,11 +78,10 @@ func keyOf(credentials map[string]string) string { return strings.TrimSpace(cred
 
 // website is the id of the one site the key belongs to.
 func (a *Adapter) website(ctx context.Context, key string) (string, *v1.Issue, error) {
-	var reply struct{ ID string }
-	issue, err := a.call(ctx, key, "/1.0/authorization/website", nil, &reply)
-	if err == nil && issue == nil && reply.ID == "" {
-		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	var reply struct {
+		ID string `exchange:"required"`
 	}
+	issue, err := a.call(ctx, key, "/1.0/authorization/website", nil, &reply)
 	return reply.ID, issue, err
 }
 
@@ -112,12 +110,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	for _, read := range [...]struct {
 		stream, path string
 		query        url.Values
+		output       any
 	}{
-		{contactsStream, "/v1/contacts", url.Values{"pageSize": {"1"}}},
-		{ordersStream, "/1.0/commerce/orders", nil},
-		{ordersStream, "/1.0/commerce/transactions", nil},
+		{contactsStream, "/v1/contacts", url.Values{"pageSize": {"1"}}, &paged{}},
+		{ordersStream, "/1.0/commerce/orders", nil, &paged{}},
+		{ordersStream, "/1.0/commerce/transactions", nil, &transactions{}},
 	} {
-		issue, err := a.call(ctx, key, read.path, read.query, new(json.RawMessage))
+		issue, err := a.call(ctx, key, read.path, read.query, read.output)
 		if err != nil {
 			return nil, err
 		}

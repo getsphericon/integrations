@@ -363,7 +363,9 @@ func (a *Adapter) refunds(ctx context.Context, s store, orders []string) (map[in
 	seen := make(map[int64]bool)
 	// The list does not say where it ends, so it is read until a page brings nothing new.
 	for page := 1; ; page++ {
-		var reply struct{ Data []refundRecord }
+		var reply struct {
+			Data []refundRecord `exchange:"required"`
+		}
 		query := url.Values{"order_id:in": {strings.Join(orders, ",")}, "page": {strconv.Itoa(page)}, "limit": {"50"}}
 		status, issue, err := a.call(ctx, s, http.MethodGet, "/v3/orders/payment_actions/refunds", query, nil, &reply)
 		if status == http.StatusNotFound {

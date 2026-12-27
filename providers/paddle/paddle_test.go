@@ -655,3 +655,14 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsCustomersIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{`{"data":[],"meta":{"pagination":{"has_more":false}}}`: true, `{"meta":{"pagination":{"has_more":false}}}`: false} {
+		each(t, func() *account { return &account{answers: map[string]string{"GET /customers": body}} },
+			func(t *testing.T, executor integrations.Executor, _ *account) {
+				if page := read(t, executor, ""); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+					t.Errorf("%s: page = %v", body, page)
+				}
+			})
+	}
+}

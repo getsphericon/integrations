@@ -91,8 +91,8 @@ func (a *Adapter) open(ctx context.Context, credentials map[string]string) (sess
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {key}, "client_secret": {secret}}
 	var token struct {
-		AccessToken string `json:"access_token"`
-		ID          string
+		AccessToken string `json:"access_token" exchange:"required"`
+		ID          string `exchange:"required"`
 	}
 	request := a.service.Request(ctx).SetFormDataFromValues(form)
 	answer, err := a.service.Do(request, http.MethodPost, "https://"+host+"/services/oauth2/token", &token)
@@ -100,7 +100,7 @@ func (a *Adapter) open(ctx context.Context, credentials map[string]string) (sess
 		return session{}, answer.Issue, err
 	}
 	organization := organizationID.FindStringSubmatch(token.ID)
-	if token.AccessToken == "" || organization == nil {
+	if organization == nil {
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	return session{host: host, token: token.AccessToken, organization: organization[1]}, nil, nil

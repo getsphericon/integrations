@@ -74,7 +74,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Choose what to import", Body: "Import the accounts of the site. Recurly records no marketing consent, so they receive no marketing email until you record one."},
 			{Title: "Receive events", Body: "In Recurly, open Integrations, Webhooks and add an endpoint with the JSON format and the address shown for this source, since XML webhooks are not signed. Select the subscription events created, updated, canceled, expired, reactivated and trial expiring, the charge invoice event paid (the invoice event closed too, if your site has invoices from before credit invoices) and the payment event failed, then copy the endpoint's secret key here."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey","region"],"properties":{"apiKey":{"type":"string","title":"Private API key","description":"A private API key of the site. Create it in Recurly under API Credentials.","minLength":1,"maxLength":512,"writeOnly":true},"region":{"type":"string","title":"Region","description":"Where the site is kept: us or eu.","enum":["us","eu"]}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey","region"],"properties":{"apiKey":{"type":"string","title":"Private API key","description":"A private API key of the site. Create it in Recurly under API Credentials.","minLength":1,"maxLength":512,"writeOnly":true},"region":{"type":"string","title":"Region","description":"Where the site is kept.","oneOf":[{"const":"us","title":"United States"},{"const":"eu","title":"Europe"}]}}}`,
 	}
 }
 
@@ -98,11 +98,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !ok {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	var sites struct{ Data []struct{ ID string } }
+	var sites struct {
+		Data []struct{ ID string } `exchange:"required"`
+	}
 	for _, read := range []struct {
 		path   string
 		output any
-	}{{"/sites?limit=2", &sites}, {"/accounts?limit=1", &struct{}{}}} {
+	}{{"/sites?limit=2", &sites}, {"/accounts?limit=1", &accountPage{}}} {
 		answer, err := a.get(ctx, s, read.path, read.output)
 		if err != nil {
 			return nil, err

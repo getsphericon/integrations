@@ -510,3 +510,13 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsItemsIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{empty: true, `{"total_count":0}`: false} {
+		each(t, fixed(reply{body: body}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+			if page := read(t, executor, "customers", "", nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+				t.Errorf("%s: page = %v", body, page)
+			}
+		})
+	}
+}

@@ -33,7 +33,7 @@ type field struct {
 }
 
 type definition struct {
-	ID     string
+	ID     string `exchange:"required"`
 	Title  string
 	Fields []field
 }

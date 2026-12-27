@@ -94,7 +94,7 @@ func (a *Adapter) subscriptionTypeID(ctx context.Context, key, name string) (int
 		Results []struct {
 			ID, Name string
 			IsActive bool
-		}
+		} `exchange:"required"`
 	}
 	answer, err := a.call(ctx, key, http.MethodGet, "/communication-preferences/2026-09/definitions", nil, &definitions)
 	if err != nil || answer.Issue != nil {
@@ -121,7 +121,9 @@ func (a *Adapter) subscriptionTypeID(ctx context.Context, key, name string) (int
 }
 
 func (a *Adapter) subscription(ctx context.Context, key, email string, typeID int64) (*v1.EmailSubscription, *v1.Issue, error) {
-	var statuses struct{ Results []subscriptionStatus }
+	var statuses struct {
+		Results []subscriptionStatus `exchange:"required"`
+	}
 	path := "/communication-preferences/2026-09/statuses/" + url.PathEscape(email) + "?channel=EMAIL"
 	answer, err := a.call(ctx, key, http.MethodGet, path, nil, &statuses)
 	if err != nil {

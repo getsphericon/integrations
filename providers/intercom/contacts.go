@@ -88,7 +88,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		body.Pagination["starting_after"] = cursor
 	}
 	var page struct {
-		Data  []contact
+		Data  []contact `exchange:"required"`
 		Pages struct {
 			Next struct {
 				StartingAfter string `json:"starting_after"`

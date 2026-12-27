@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"reflect"
 	"sync/atomic"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -93,7 +94,11 @@ func (s *Service) Request(ctx context.Context) *resty.Request {
 }
 
 // Do sends the request and decodes the JSON of a successful answer into output, unless output is nil. The
-// answer to a GET is JSON in any case: a page of a proxy is not the service's answer.
+// answer to a GET is JSON in any case: a page of a proxy is not the service's answer. Nor is an answer
+// without a field that output tags `exchange:"required"`: a page of records that lacks its list would read
+// as the end of them. Neither is a null where output is a list. An empty list is there; tag none that the
+// service leaves out when it is empty. A tag is not looked for in the records of a list, nor in a struct that
+// the answer leaves out of a pointer without a tag of its own.
 // What went wrong at the service is the Answer's Issue. The error is the caller's own: its context
 // ended, or the request could not be made.
 func (s *Service) Do(request *resty.Request, method, address string, output any) (Answer, error) {
@@ -141,7 +146,7 @@ func (s *Service) Do(request *resty.Request, method, address string, output any)
 func (s *Service) read(answer Answer, large, cut bool, output any) *v1.Issue {
 	issue := s.issue(answer, large, cut, output)
 	if issue != nil && issue.GetRetryAfter() == nil {
-		issue.RetryAfter = retryAfter(answer.Header.Get("Retry-After"))
+		issue.RetryAfter = RetryAfter(answer.Header)
 	}
 	return issue
 }
@@ -163,7 +168,7 @@ func (s *Service) issue(answer Answer, large, cut bool, output any) *v1.Issue {
 	switch status := answer.Status; {
 	case succeeded:
 		nothing := s.noContent && status == http.StatusNoContent
-		if output != nil && !nothing && json.Unmarshal(answer.Body, output) != nil {
+		if output != nil && !nothing && (json.Unmarshal(answer.Body, output) != nil || incomplete(output)) {
 			return refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
 		}
 		return nil
@@ -183,6 +188,29 @@ func (s *Service) issue(answer Answer, large, cut bool, output any) *v1.Issue {
 	default:
 		return refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
 	}
+}
+
+// incomplete says whether the answer decoded into output is without what it must have: the list it was
+// to be, or a field that is tagged as required and is missing, null or empty of content.
+func incomplete(output any) bool {
+	value := reflect.ValueOf(output).Elem()
+	return value.Kind() == reflect.Slice && value.IsNil() || lacks(value)
+}
+
+// lacks looks for a required field in a struct and in those within it, but not in the records of a list.
+func lacks(value reflect.Value) bool {
+	if value.Kind() == reflect.Pointer {
+		return !value.IsNil() && lacks(value.Elem())
+	}
+	if value.Kind() != reflect.Struct {
+		return false
+	}
+	for field, content := range value.Fields() {
+		if field.Tag.Get("exchange") == "required" && content.IsZero() || lacks(content) {
+			return true
+		}
+	}
+	return false
 }
 
 // Trace tells, once a request made with the returned context has failed, whether it never found a

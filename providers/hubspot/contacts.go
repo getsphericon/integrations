@@ -46,7 +46,7 @@ type paging struct {
 }
 
 type contactList struct {
-	Results []contact
+	Results []contact `exchange:"required"`
 	Paging  paging
 }
 
@@ -209,7 +209,9 @@ func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.Im
 // importedFields are the properties imported as custom fields: the account's own and ownFields.
 // HubSpot leaves sensitive properties out unless they are asked for.
 func (a *Adapter) importedFields(ctx context.Context, key string) ([]property, *v1.Issue, error) {
-	var definitions struct{ Results []property }
+	var definitions struct {
+		Results []property `exchange:"required"`
+	}
 	answer, err := a.call(ctx, key, http.MethodGet, "/crm/properties/2026-09/contacts", nil, &definitions)
 	if err != nil || answer.Issue != nil {
 		return nil, answer.Issue, err

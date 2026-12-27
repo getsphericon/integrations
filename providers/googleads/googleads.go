@@ -183,7 +183,7 @@ func (a *Adapter) open(ctx context.Context, held *account) (*session, error) {
 	}
 	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {signed}}
 	var token struct {
-		AccessToken string `json:"access_token"`
+		AccessToken string `json:"access_token" exchange:"required"`
 	}
 	answer, err := a.send(a.service.Request(ctx).SetFormDataFromValues(form), http.MethodPost, tokenURL, &token)
 	switch {
@@ -192,8 +192,6 @@ func (a *Adapter) open(ctx context.Context, held *account) (*session, error) {
 		return nil, invalidCredentials
 	case err != nil:
 		return nil, err
-	case token.AccessToken == "":
-		return nil, errResponse
 	}
 	at, err := http.ParseTime(answer.Header.Get("Date"))
 	if err != nil {

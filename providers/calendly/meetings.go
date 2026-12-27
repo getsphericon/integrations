@@ -200,7 +200,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		query.Set("page_token", at.Page)
 	}
 	var page struct {
-		Collection []meeting
+		Collection []meeting `exchange:"required"`
 		Pagination pagination
 	}
 	got, err := a.call(ctx, token, http.MethodGet, "/scheduled_events?"+query.Encode(), nil, &page)
@@ -234,7 +234,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 				list.Set("page_token", invitees)
 			}
 			var people struct {
-				Collection []invitee
+				Collection []invitee `exchange:"required"`
 				Pagination pagination
 			}
 			got, err := a.call(ctx, token, http.MethodGet, "/scheduled_events/"+id+"/invitees?"+list.Encode(), nil, &people)

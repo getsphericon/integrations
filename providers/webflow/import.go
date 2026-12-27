@@ -94,6 +94,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			Submitted string                     `json:"dateSubmitted"`
 			Response  map[string]json.RawMessage `json:"formResponse"`
 		} `json:"formSubmissions"`
+		// The documentation makes the list optional and the pagination required.
+		Pagination *struct{ Total int } `exchange:"required"`
 	}
 	status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodGet,
 		"/forms/"+current.ID+"/submissions?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(at.Offset), nil, &page)

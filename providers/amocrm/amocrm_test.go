@@ -422,7 +422,7 @@ func TestDealSubscription(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{
-				list: ok(`{"_embedded":{"webhooks":[` + strings.Join(test.hooks, ",") + `]}}`), create: {201, `{}`}, remove: {204, ""},
+				list: ok(`{"_total_items":1,"_embedded":{"webhooks":[` + strings.Join(test.hooks, ",") + `]}}`), create: {201, `{}`}, remove: {204, ""},
 			}, func(t *testing.T, executor integrations.Executor, c *crm) {
 				response := subscribe(t, executor, test.active, secret)
 				sent := slices.DeleteFunc(slices.Clone(c.sent), func(call string) bool { return call == "GET /api/v4/account" })
@@ -683,4 +683,18 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
+}
+
+func TestAPageWithoutItsList(t *testing.T) {
+	each(t, map[string]reply{"GET /api/v4/contacts": ok(`{"_links":{}}`)}, func(t *testing.T, executor integrations.Executor, _ *crm) {
+		page := read(t, executor, "", nil)
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+			t.Errorf("page = %v", page)
+		}
+	})
+	each(t, map[string]reply{"GET /api/v4/contacts": contacts(false)}, func(t *testing.T, executor integrations.Executor, _ *crm) {
+		if page := read(t, executor, "", nil); page.GetIssue() != nil || !page.GetComplete() {
+			t.Errorf("an empty list: %v", page)
+		}
+	})
 }

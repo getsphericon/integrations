@@ -23,7 +23,7 @@ type pagination struct {
 }
 
 type customerPage struct {
-	Data []customer
+	Data []customer `exchange:"required"`
 	Meta struct{ Pagination pagination }
 }
 

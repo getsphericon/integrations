@@ -100,7 +100,7 @@ func keyOf(credentials map[string]string) (string, bool) {
 }
 
 type user struct {
-	ID      int64
+	ID      int64 `exchange:"required"`
 	Name    string
 	Email   string
 	Role    string
@@ -116,7 +116,7 @@ type enrollment struct {
 }
 
 type userPage struct {
-	Users []user
+	Users []user `exchange:"required"`
 	Meta  struct {
 		NumberOfPages int   `json:"number_of_pages"`
 		HasMore       *bool `json:"has_more_results"`

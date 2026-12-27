@@ -36,6 +36,16 @@ type cursorMetadata struct {
 	HasNext bool
 }
 
+// contactsPage and ordersPage are what every page has. The lists are not required: the documentation
+// does not say how an empty one is answered.
+type contactsPage struct {
+	PagingMetadata *cursorMetadata `exchange:"required"`
+}
+
+type ordersPage struct {
+	Metadata *cursorMetadata `exchange:"required"`
+}
+
 // next is the cursor of the following page, empty after the last one.
 func (m cursorMetadata) next(previous string) (string, bool) {
 	if !m.HasNext {
@@ -137,15 +147,12 @@ func (s subscription) emailSubscription() *v1.EmailSubscription {
 
 func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint []byte) (*v1.ReadImportPageResponse, error) {
 	var reply struct {
-		Contacts       []contact
-		PagingMetadata *cursorMetadata
+		Contacts []contact
+		contactsPage
 	}
 	_, issue, err := a.call(ctx, s, http.MethodPost, contactsQueryPath, queryRequest{Query: p.page(checkpoint, contactPageSize)}, &reply)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
-	}
-	if reply.PagingMetadata == nil {
-		return nil, errResponse
 	}
 	next, ok := reply.PagingMetadata.next(string(checkpoint))
 	if !ok {

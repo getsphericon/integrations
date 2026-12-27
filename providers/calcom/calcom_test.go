@@ -550,3 +550,19 @@ func TestFirstConfirmedSeat(t *testing.T) {
 		}
 	}
 }
+
+func TestImportOfAPageWithoutItsList(t *testing.T) {
+	s := newService()
+	for kind, executor := range s.executors(t) {
+		reader := executor.(integrations.ImportStreamReader)
+		s.replies["GET /v2/bookings"] = []reply{{200, `{"status":"success","pagination":{"nextCursor":null,"hasMore":false}}`}}
+		missing, err := reader.ReadImportPage(t.Context(), importRequest(nil, ""))
+		if err != nil || missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
+			t.Errorf("%s: a missing list: %v %v", kind, missing, err)
+		}
+		s.replies["GET /v2/bookings"] = []reply{{200, empty}}
+		if got, err := reader.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
+			t.Errorf("%s: an empty list: %v %v", kind, got, err)
+		}
+	}
+}

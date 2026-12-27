@@ -268,6 +268,13 @@ A Data source declares each Import stream in `import_streams` and implements `Im
 `ReadImportPage` returns one page without changing anything at the service; the caller keeps the
 checkpoint, the schedule and the records.
 
+An answer without the list of records is no end of an import. Tag the list `exchange:"required"`, unless the
+service leaves an empty one out. Save how the first page is asked in `testdata/import/<provider_id>.json`:
+the `accountId` that the check reports for the saved settings, the `parameters` of each stream that needs
+them, and in `before` the answers to what the adapter asks first, such as a token. `catalog/answers_test.go`
+asks every adapter's check and streams with it against a service that throttles, fails, answers with a page
+or with nothing, and lists the services that mean one of these otherwise.
+
 A stream whose service can list what changed in a period sets `reads_changes`. The caller then
 reconciles it: it asks for the records changed from `window.updated_from` (inclusive) to
 `window.updated_until` (exclusive), both RFC 3339, pages them with your checkpoint and overlaps each

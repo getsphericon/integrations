@@ -13,7 +13,7 @@ import (
 )
 
 type customer struct {
-	ID               string
+	ID               string `exchange:"required"`
 	Deleted          bool
 	Email            string
 	Name             string
@@ -22,8 +22,8 @@ type customer struct {
 }
 
 type customerPage struct {
-	Data    []customer
-	HasMore bool `json:"has_more"`
+	Data    []customer `exchange:"required"`
+	HasMore bool       `json:"has_more"`
 }
 
 // customers is the page of the list after the customer cursor names, the first one without it.

@@ -57,6 +57,12 @@ type pagination struct {
 	Cursor string `json:"nextPageCursor"`
 }
 
+// paged is what every page of contacts or orders has. Their lists are not required: the documentation
+// does not say how an empty one is answered.
+type paged struct {
+	Pagination *pagination `exchange:"required"`
+}
+
 // finish sets the page's checkpoint to the next page's cursor, or marks it the last one.
 func (p pagination) finish(out *v1.ReadImportPageResponse, current []byte) error {
 	if !p.Next {
@@ -109,8 +115,8 @@ func (a *Adapter) readContacts(ctx context.Context, key string, req *v1.ReadImpo
 		query.Set("cursor", string(checkpoint))
 	}
 	var reply struct {
-		Contacts   []contactRecord
-		Pagination pagination
+		Contacts []contactRecord
+		paged
 	}
 	issue, err := a.call(ctx, key, "/v1/contacts", query, &reply)
 	if err != nil || issue != nil {

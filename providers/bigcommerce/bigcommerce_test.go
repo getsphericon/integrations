@@ -117,8 +117,16 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 	return page
 }
 
+// emptyStore answers the check of a store that holds nothing.
+func emptyStore(req *http.Request) reply {
+	if strings.HasSuffix(req.URL.Path, "/v3/customers") {
+		return reply{body: `{"data":[],"meta":{}}`}
+	}
+	return reply{body: `[]`}
+}
+
 func TestTheStoreHashIsTheAccount(t *testing.T) {
-	each(t, fixed(reply{body: `[]`}), func(t *testing.T, executor integrations.Executor, _ *api) {
+	each(t, emptyStore, func(t *testing.T, executor integrations.Executor, _ *api) {
 		for _, typed := range []string{"abc123", " https://api.bigcommerce.com/stores/abc123/v3/ "} {
 			report := check(t, executor, map[string]string{"storeHash": typed, "accessToken": "example-token"})
 			if report.GetAccountId() != "abc123" || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
@@ -245,6 +253,28 @@ func TestCustomersChangedInAPeriod(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAPageWithoutItsList(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{"meta":{"pagination":{"total_pages":1}}}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"data":[],"meta":{"pagination":{"total_pages":1}}}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{body: test.body}), func(t *testing.T, executor integrations.Executor, _ *api) {
+				for _, checkpoint := range []string{"", `{"s":true,"p":1}`} {
+					page := read(t, executor, "customers", checkpoint, nil)
+					done := page.GetComplete() || len(page.GetCheckpoint()) != 0
+					if page.GetIssue().GetKind() != test.want || done == (test.want != v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+						t.Errorf("after %q: %v", checkpoint, page)
+					}
+				}
+			})
+		})
+	}
 }
 
 func orderWith(replacements ...string) string {
@@ -650,7 +680,7 @@ func TestASubscriptionNeedsItsSecret(t *testing.T) {
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(bigcommerce.New(&http.Client{Transport: &api{answer: fixed(reply{body: `[]`})}})); err != nil {
+	if err := registry.Register(bigcommerce.New(&http.Client{Transport: &api{answer: emptyStore}})); err != nil {
 		t.Fatal(err)
 	}
 	integrationstest.SettingsVersions(t, registry, bigcommerce.ID,

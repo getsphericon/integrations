@@ -103,7 +103,7 @@ const user = `{"id":"mVGEg3","organizationId":"atL65s","email":"owner@example.co
 
 func TestConnectionIsNamedByTheOrganization(t *testing.T) {
 	each(t, func() *service {
-		return open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[]}`})
+		return open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[],"hasMore":false}`})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		report := check(t, executor)
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "atL65s" ||
@@ -497,7 +497,7 @@ func read(t *testing.T, executor integrations.Executor, before string, checkpoin
 func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{
-			"GET /forms/VwbNEw": form, "GET /forms/plain": `{"name":"Plain"}`, "GET /forms/plain/submissions": submissions(false),
+			"GET /forms/VwbNEw": form, "GET /forms/plain": `{"id":"plain","name":"Plain"}`, "GET /forms/plain/submissions": submissions(false),
 			"GET /forms/VwbNEw/submissions": submissions(true,
 				submission("2wgx4n", "2023-06-28T15:00:21.000Z", true, past),
 				submission("atBound", "2023-07-01T00:00:00.000Z", true, past),
@@ -577,7 +577,7 @@ func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
 		"submissions":[` + submission("two", "2023-06-28T15:00:21.000Z", true, given("e", `"laura@example.com"`)) + `]}`
 	each(t, func() *service {
 		return open(map[string]string{
-			"GET /forms/VwbNEw": form, "GET /forms/plain": `{"name":"Plain"}`, "GET /forms/plain/submissions": two,
+			"GET /forms/VwbNEw": form, "GET /forms/plain": `{"id":"plain","name":"Plain"}`, "GET /forms/plain/submissions": two,
 			"GET /forms/VwbNEw/submissions": submissions(false,
 				submission("nameless", "2023-06-28T15:00:21.000Z", true, given("r", "1")),
 				submission("undated", "", true, past)),
@@ -613,7 +613,7 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(tally.New(&http.Client{Transport: open(map[string]string{"GET /users/me": user, "GET /forms": `{}`})})); err != nil {
+	if err := registry.Register(tally.New(&http.Client{Transport: open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[],"hasMore":false}`})})); err != nil {
 		t.Fatal(err)
 	}
 	integrationstest.SettingsVersions(t, registry, tally.ID,
@@ -625,4 +625,27 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
+}
+
+// The list may be left out when it is empty, so the paging tells a page from another answer.
+func TestAPageWithoutItsPagingIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {submissions(false), v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				return open(map[string]string{"GET /forms/VwbNEw": form, "GET /forms/VwbNEw/submissions": test.body})
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				page := read(t, executor, "", nil)
+				// Another form of the import follows an empty one.
+				if page.GetIssue().GetKind() != test.want || page.GetComplete() || (len(page.GetCheckpoint()) != 0) != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+					t.Errorf("page = %v", page)
+				}
+			})
+		})
+	}
 }

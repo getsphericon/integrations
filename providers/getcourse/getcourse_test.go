@@ -387,3 +387,20 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAnExportWithoutItsRows(t *testing.T) {
+	export := func(info string) map[string]reply {
+		return map[string]reply{"users": {body: started}, "exports/77": {body: `{"success":true,"info":` + info + `}`}}
+	}
+	each(t, export(`{"fields":["id","Email"]}`), func(t *testing.T, executor integrations.Executor, _ *api) {
+		reply, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("users", exported(t)))
+		if err == nil || reply.GetComplete() {
+			t.Errorf("reply = %v, %v", reply, err)
+		}
+	})
+	each(t, export(`{"fields":["id","Email"],"items":[]}`), func(t *testing.T, executor integrations.Executor, _ *api) {
+		if reply := page(t, executor, request("users", exported(t))); reply.GetIssue() != nil || !reply.GetComplete() {
+			t.Errorf("an empty export: %v", reply)
+		}
+	})
+}

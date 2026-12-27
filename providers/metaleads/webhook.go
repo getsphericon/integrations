@@ -48,7 +48,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	appToken, appPath := app+"|"+secret, "/"+app+"/subscriptions"
-	var present struct{ Data []subscription }
+	var present struct {
+		Data []subscription `exchange:"required"`
+	}
 	answer, err := a.call(ctx, appToken, http.MethodGet, appPath, nil, &present)
 	if err != nil || !answer.ok() {
 		return &v1.TopicSubscriptionResponse{Issue: answer.issue()}, err

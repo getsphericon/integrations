@@ -67,6 +67,13 @@ func split(address string) (place, token string) {
 	return host + strings.TrimSuffix(parsed.EscapedPath(), "/"), parsed.Query().Get(tokenParameter)
 }
 
+// webhookList requires its count in place of the list: the documentation does not say how an empty one is
+// answered.
+type webhookList struct {
+	Total    *int                         `json:"_total_items" exchange:"required"`
+	Embedded struct{ Webhooks []webhook } `json:"_embedded"`
+}
+
 // SetTopicSubscription keeps one webhook at the address, with a secret token, or removes every webhook
 // of the address. The token is the one an earlier answer returned, or a new one.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
@@ -81,9 +88,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	var list struct {
-		Embedded struct{ Webhooks []webhook } `json:"_embedded"`
-	}
+	var list webhookList
 	listed, err := a.call(ctx, acc, http.MethodGet, "/api/v4/webhooks", nil, nil, &list)
 	if err != nil {
 		return nil, err

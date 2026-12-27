@@ -130,7 +130,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if token == "" {
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	var list struct{ Sites []struct{ ID string } }
+	var list struct {
+		Sites []struct{ ID string } `exchange:"required"`
+	}
 	_, issue, err := a.call(ctx, token, http.MethodGet, "/sites", nil, &list)
 	if err != nil {
 		return nil, err
@@ -156,7 +158,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		// A token of several sites is not a site token.
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
-	_, issue, err = a.site(ctx, token, site, http.MethodGet, "/forms?limit=1", nil, nil)
+	_, issue, err = a.site(ctx, token, site, http.MethodGet, "/forms?limit=1", nil, new(formsPage))
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

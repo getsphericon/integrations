@@ -18,7 +18,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	issues := make(map[string]*v1.Issue)
 	for _, stream := range []string{ordersStream, customersStream} {
-		reply, err := a.call(ctx, s, http.MethodGet, "/"+stream, url.Values{"per_page": {"1"}, "_fields": {"id"}}, nil, nil)
+		reply, err := a.call(ctx, s, http.MethodGet, "/"+stream, url.Values{"per_page": {"1"}, "_fields": {"id"}}, nil, new([]json.RawMessage))
 		if err != nil {
 			return nil, err
 		}

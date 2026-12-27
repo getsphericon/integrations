@@ -122,7 +122,7 @@ func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]de
 	var found []destination
 	for {
 		var page struct {
-			Data []destination
+			Data []destination `exchange:"required"`
 			Meta struct{ Pagination pagination }
 		}
 		answer, err := a.get(ctx, key, "/notification-settings?"+query.Encode(), &page)

@@ -390,3 +390,17 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsPeopleIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{
+		`{"success":true,"data":[]}`: true, `{"success":true,"data":null}`: true, `{"success":true}`: false,
+	} {
+		each(t, func() *company {
+			return &company{answers: map[string]string{"GET /api/v2/personFields": `{"data":[` + customFields + `]}`, "GET /api/v2/persons": body}}
+		}, func(t *testing.T, executor integrations.Executor, _ *company) {
+			if page := read(t, executor, "", nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+				t.Errorf("%s: page = %v", body, page)
+			}
+		})
+	}
+}

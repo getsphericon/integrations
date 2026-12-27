@@ -723,3 +723,18 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsSubmissionsIsNotTheEnd(t *testing.T) {
+	for body, more := range map[string]bool{`{"responseCode":200,"content":[]}`: true, `{"responseCode":200}`: false, `{"responseCode":200,"content":null}`: false} {
+		each(t, func() *service {
+			s := open(map[string]string{formCall: form, questionsCall: questions})
+			s.raw = map[string]string{pastCall: body}
+			return s
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			// An empty form is done, and the read goes on to the next one.
+			if page := read(t, executor, nil); (len(page.GetCheckpoint()) != 0) != more || (page.GetIssue() == nil) != more {
+				t.Errorf("%s: page = %v", body, page)
+			}
+		})
+	}
+}

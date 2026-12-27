@@ -1,0 +1,17 @@
+{
+  "accountId": "EXAMPLEMERCHANT",
+  "before": {
+    "GET /v2/merchants/me": {
+      "merchant": {
+        "id": "EXAMPLEMERCHANT"
+      }
+    },
+    "GET /v2/locations": {
+      "locations": [
+        {
+          "id": "EXAMPLELOCATION"
+        }
+      ]
+    }
+  }
+}

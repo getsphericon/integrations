@@ -97,7 +97,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	var user struct {
 		Data struct {
-			CompanyID int64 `json:"company_id"`
+			CompanyID int64 `json:"company_id" exchange:"required"`
 		}
 	}
 	answer, err := a.call(ctx, token, http.MethodGet, "/v1/users/me", nil, &user)
@@ -110,9 +110,6 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
-	}
-	if user.Data.CompanyID <= 0 {
-		return nil, errResponse
 	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: strconv.FormatInt(user.Data.CompanyID, 10),

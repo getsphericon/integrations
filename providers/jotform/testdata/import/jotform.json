@@ -1,0 +1,26 @@
+{
+  "accountId": "us:example",
+  "parameters": {
+    "submissions": {
+      "formIds": "240000000000001"
+    }
+  },
+  "before": {
+    "GET /form/240000000000001": {
+      "responseCode": 200,
+      "content": {
+        "username": "example",
+        "title": "Example form"
+      }
+    },
+    "GET /form/240000000000001/questions": {
+      "responseCode": 200,
+      "content": {
+        "1": {
+          "type": "control_email",
+          "text": "Email"
+        }
+      }
+    }
+  }
+}

@@ -167,10 +167,11 @@ func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]
 	for {
 		var page struct {
 			Webhooks []webhook
-			Meta     struct {
+			// Required in place of the list, whose empty form the documentation does not give.
+			Meta *struct {
 				HasMore     bool   `json:"has_more"`
 				AfterCursor string `json:"after_cursor"`
-			}
+			} `exchange:"required"`
 		}
 		answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks", query, nil, &page)
 		if err != nil {

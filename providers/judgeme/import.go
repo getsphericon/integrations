@@ -20,7 +20,7 @@ type position struct {
 }
 
 type reviewPage struct {
-	Reviews []review `json:"reviews"`
+	Reviews []review `json:"reviews" exchange:"required"`
 }
 
 // ReadImportPage reads the reviews of the shop, published or not. The list takes no date, so the

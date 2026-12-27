@@ -393,7 +393,7 @@ func TestAPageThatSaysNoLeadsIsAnError(t *testing.T) {
 		return err
 	}
 	for _, body := range []string{
-		`{}`, `{"items":[{"id":"1","created_at":"yesterday"}]}`, `{"items":[{"created_at":"2026-03-01 12:00:00"}]}`,
+		`{"items":[{"id":"1","created_at":"yesterday"}]}`, `{"items":[{"created_at":"2026-03-01 12:00:00"}]}`,
 		`{"items":[{"id":"2","created_at":"2026-03-01 12:00:01"},{"id":"1","created_at":"2026-03-01 12:00:00"}]}`,
 	} {
 		if err := read(&service{status: 200, body: body}, ""); err == nil {

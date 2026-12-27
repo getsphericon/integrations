@@ -110,7 +110,7 @@ func (r *remarketing) answer(req *http.Request) answer {
 	}
 	switch call := req.Method + " " + numbers.ReplaceAllString(path, "/N"); call {
 	case "GET " + lists:
-		var items []map[string]any
+		items := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(r.lists)) {
 			if !r.lists[id].unlisted {
 				items = append(items, r.describe(id))
@@ -141,7 +141,7 @@ func (r *remarketing) answer(req *http.Request) answer {
 		delete(r.lists, ids[0])
 		return answer{status: http.StatusNoContent}
 	case "GET " + segments:
-		var items []map[string]any
+		items := []map[string]any{}
 		for id, segment := range r.segments {
 			if segment.name == req.URL.Query().Get("_name") {
 				items = append(items, map[string]any{"id": id, "name": segment.name})
@@ -178,7 +178,7 @@ func (r *remarketing) answer(req *http.Request) answer {
 		if fields := req.URL.Query().Get("fields"); fields != "id,object_type,params" {
 			r.t.Errorf("asks for the fields %q", fields)
 		}
-		var items []map[string]any
+		items := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(segment.sources)) {
 			item := map[string]any{"id": id, "object_type": "remarketing_counter", "params": map[string]any{"goal_id": "buy", "type": "positive"}}
 			if list := segment.sources[id]; list != 0 {

@@ -85,6 +85,10 @@ func (a *Adapter) get(ctx context.Context, key, path string, query url.Values, o
 	return a.service.Do(request, http.MethodGet, baseURL+path, output)
 }
 
+type productPage struct {
+	Data []struct{} `exchange:"required"`
+}
+
 // CheckConnection names the account by its id, which stays the same when the key is replaced. Test
 // data is named apart, since a test key answers with the id of the live account it belongs to.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
@@ -92,14 +96,16 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !restricted(key) {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	var account struct{ ID string }
+	var account struct {
+		ID string `exchange:"required"`
+	}
 	// The import and the events need each of these reads, so a key that lacks one is not connected.
 	one := url.Values{"limit": {"1"}}
 	for _, read := range []struct {
 		path   string
 		query  url.Values
 		output any
-	}{{"/v1/account", nil, &account}, {"/v1/customers", one, &struct{}{}}, {"/v1/products", one, &struct{}{}}} {
+	}{{"/v1/account", nil, &account}, {"/v1/customers", one, &customerPage{}}, {"/v1/products", one, &productPage{}}} {
 		answer, err := a.get(ctx, key, read.path, read.query, read.output)
 		if err != nil {
 			return nil, err

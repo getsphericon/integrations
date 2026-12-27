@@ -97,7 +97,7 @@ func (a *Adapter) call(ctx context.Context, key, version, method, path string, i
 }
 
 type profile struct {
-	UUID  string
+	UUID  string `exchange:"required"`
 	Email string
 }
 
@@ -106,9 +106,6 @@ func (a *Adapter) me(ctx context.Context, key string) (profile, *v1.Issue, error
 	got, err := a.call(ctx, key, "", http.MethodGet, "/v2/me", nil, &answer)
 	if err != nil || got.Issue != nil {
 		return profile{}, got.Issue, err
-	}
-	if answer.Data.UUID == "" {
-		return profile{}, nil, errResponse
 	}
 	return answer.Data, nil, nil
 }
@@ -131,7 +128,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(id, version, path string) *v1.ResourceAccess {
-		answer, err := a.call(ctx, key, version, http.MethodGet, path, nil, nil)
+		var page struct {
+			Data []json.RawMessage `exchange:"required"`
+		}
+		answer, err := a.call(ctx, key, version, http.MethodGet, path, nil, &page)
 		issue := answer.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
@@ -176,7 +176,9 @@ func (w webhook) name() string {
 func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhook, *v1.Issue, error) {
 	var found []webhook
 	for skip := 0; ; skip += webhookPageLength {
-		var page struct{ Data []webhook }
+		var page struct {
+			Data []webhook `exchange:"required"`
+		}
 		query := url.Values{"take": {strconv.Itoa(webhookPageLength)}, "skip": {strconv.Itoa(skip)}}
 		answer, err := a.call(ctx, key, "", http.MethodGet, "/v2/webhooks?"+query.Encode(), nil, &page)
 		if err != nil || answer.Issue != nil {

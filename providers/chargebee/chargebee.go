@@ -5,6 +5,7 @@ package chargebee
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -97,7 +98,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// The import reads customers and the events read the catalog.
 	for _, path := range []string{"/customers?limit=1", "/items?limit=1"} {
-		answer, err := a.get(ctx, s, path, &struct{}{})
+		var page struct {
+			List []json.RawMessage `exchange:"required"`
+		}
+		answer, err := a.get(ctx, s, path, &page)
 		if err != nil {
 			return nil, err
 		}

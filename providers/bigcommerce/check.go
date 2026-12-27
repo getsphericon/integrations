@@ -17,8 +17,15 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	issues := make(map[string]*v1.Issue)
-	for _, read := range [...]struct{ stream, path string }{{ordersStream, "/v2/orders"}, {customersStream, "/v3/customers"}} {
-		_, issue, err := a.call(ctx, s, http.MethodGet, read.path, url.Values{"limit": {"1"}}, nil, new(json.RawMessage))
+	// A store with no orders answers 204, which leaves the list as it is.
+	var customers struct {
+		Data []json.RawMessage `exchange:"required"`
+	}
+	for _, read := range [...]struct {
+		stream, path string
+		list         any
+	}{{ordersStream, "/v2/orders", new([]json.RawMessage)}, {customersStream, "/v3/customers", &customers}} {
+		_, issue, err := a.call(ctx, s, http.MethodGet, read.path, url.Values{"limit": {"1"}}, nil, read.list)
 		if err != nil {
 			return nil, err
 		}

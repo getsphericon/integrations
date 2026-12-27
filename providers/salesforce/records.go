@@ -210,7 +210,9 @@ func nextPosition(window *v1.ImportReadWindow, last record) ([]byte, error) {
 }
 
 func (a *Adapter) query(ctx context.Context, s session, statement string) ([]record, *v1.Issue, error) {
-	var page struct{ Records []record }
+	var page struct {
+		Records []record `exchange:"required"`
+	}
 	issue, err := a.read(ctx, s, http.MethodGet, "/query?"+url.Values{"q": {statement}}.Encode(), nil, &page)
 	if err != nil || issue != nil {
 		return nil, issue, err
@@ -226,7 +228,9 @@ func (a *Adapter) query(ctx context.Context, s session, statement string) ([]rec
 // fields are the names to read and, of them, those imported as custom fields. Salesforce describes
 // only what the user may read and refuses a read that names anything else.
 func (a *Adapter) fields(ctx context.Context, s session, object object, consent string) (names, imported []string, issue *v1.Issue, err error) {
-	var description struct{ Fields []field }
+	var description struct {
+		Fields []field `exchange:"required"`
+	}
 	issue, err = a.read(ctx, s, http.MethodGet, "/sobjects/"+object.name+"/describe", nil, &description)
 	if err != nil || issue != nil {
 		return nil, nil, issue, err

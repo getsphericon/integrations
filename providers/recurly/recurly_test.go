@@ -508,3 +508,14 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsAccountsIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{`{"has_more":false,"data":[]}`: true, `{"has_more":false}`: false} {
+		each(t, func() *site { return &site{answers: map[string]string{"/accounts": body}} },
+			func(t *testing.T, executor integrations.Executor, _ *site) {
+				if page := read(t, executor, "", nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+					t.Errorf("%s: page = %v", body, page)
+				}
+			})
+	}
+}

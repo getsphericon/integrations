@@ -78,6 +78,10 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if issue != nil {
 		return failed(status, issue)
 	}
+	// A null is no list, and would read as the end of the form.
+	if page == nil {
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
+	}
 	reply := &v1.ReadImportPageResponse{}
 	read, size := 0, 0
 	for _, item := range page {

@@ -395,7 +395,7 @@ func TestPastOrders(t *testing.T) {
 func TestAnswersThatCannotBeTrustedFailThePage(t *testing.T) {
 	window := &v1.ImportReadWindow{UpdatedFrom: "2026-03-03T00:00:00Z", UpdatedUntil: "2026-03-04T00:00:00Z"}
 	for name, answer := range map[string]func(string, url.Values) reply{
-		"no time zone": fixed(reply{body: `{"success":true,"settings":{},"private":"private-value"}`}),
+		"no zone of the account's": fixed(reply{body: `{"success":true,"settings":{"timezone":{"value":"Local"}},"private":"private-value"}`}),
 		"history out of order": books(func(string, url.Values) reply {
 			return reply{body: `{"success":true,"pagination":{"totalPageCount":1},"history":[{"id":3,"createdAt":"2026-03-03 10:00:00"},{"id":2,"createdAt":"2026-03-03 10:00:00"}]}`}
 		}),
@@ -426,4 +426,24 @@ func TestSavedSettingsVersions(t *testing.T) {
 			t.Fatal(report)
 		}
 	})
+}
+
+func TestAPageWithoutItsPaginationIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{"success":true}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {empty, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, books(func(string, url.Values) reply { return reply{body: test.body} }), func(t *testing.T, executor integrations.Executor, _ *api) {
+				page := read(t, executor, "customers", "", nil)
+				if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) ||
+					len(page.GetOperations()) != 0 || len(page.GetCheckpoint()) != 0 {
+					t.Errorf("page = %v", page)
+				}
+			})
+		})
+	}
 }

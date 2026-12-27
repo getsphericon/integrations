@@ -165,7 +165,9 @@ type listedForm struct {
 }
 
 type formsPage struct {
-	Pages int `json:"page_count"`
+	// The documentation does not say how an empty list is answered, so the total is required instead.
+	Total *int `json:"total_items" exchange:"required"`
+	Pages int  `json:"page_count"`
 	Items []listedForm
 }
 
@@ -201,9 +203,10 @@ func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, *v1
 	for page := 1; ; page++ {
 		var list struct {
 			Pages int `json:"page_count"`
+			// A token sees a workspace at least.
 			Items []struct {
 				Account string `json:"account_id"`
-			}
+			} `exchange:"required"`
 		}
 		query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)}}
 		_, issue, err := a.call(ctx, acc, http.MethodGet, "/workspaces?"+query.Encode(), nil, &list)
@@ -257,7 +260,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	case !slices.Contains(owners, owner):
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
-	_, issue, err = a.call(ctx, acc, http.MethodGet, "/forms?page_size=1", nil, nil)
+	_, issue, err = a.call(ctx, acc, http.MethodGet, "/forms?page_size=1", nil, new(formsPage))
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}

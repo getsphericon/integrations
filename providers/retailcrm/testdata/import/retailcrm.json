@@ -1,0 +1,13 @@
+{
+  "accountId": "example.retailcrm.ru",
+  "before": {
+    "GET /api/v5/settings": {
+      "success": true,
+      "settings": {
+        "timezone": {
+          "value": "Europe/Berlin"
+        }
+      }
+    }
+  }
+}

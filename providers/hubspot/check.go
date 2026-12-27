@@ -14,7 +14,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if key == "" {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	var account struct{ PortalID int64 }
+	var account struct {
+		PortalID int64 `exchange:"required"`
+	}
 	answer, err := a.call(ctx, key, http.MethodGet, "/account-info/2026-09/details", nil, &account)
 	if err != nil {
 		return nil, err

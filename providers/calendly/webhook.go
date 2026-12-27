@@ -51,7 +51,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address
 	var found []webhook
 	for {
 		var page struct {
-			Collection []webhook
+			Collection []webhook `exchange:"required"`
 			Pagination pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/webhook_subscriptions?"+query.Encode(), nil, &page)

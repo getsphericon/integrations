@@ -91,16 +91,19 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	return response, nil
 }
 
+// webhookPage requires its number in place of its list, which Help Scout leaves out when it is empty.
+type webhookPage struct {
+	Embedded struct{ Webhooks []webhook } `json:"_embedded"`
+	Page     *struct {
+		TotalPages int `json:"totalPages"`
+	} `exchange:"required"`
+}
+
 // webhooksAt lists the webhooks whose address is the given one.
 func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webhook, *v1.Issue, error) {
 	var found []webhook
 	for number := 1; ; number++ {
-		var page struct {
-			Embedded struct{ Webhooks []webhook } `json:"_embedded"`
-			Page     struct {
-				TotalPages int `json:"totalPages"`
-			}
-		}
+		var page webhookPage
 		answer, err := a.call(ctx, token, http.MethodGet, "/v2/webhooks", url.Values{"page": {strconv.Itoa(number)}}, nil, &page)
 		if err != nil {
 			return nil, nil, err

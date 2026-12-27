@@ -26,7 +26,7 @@ type customer struct {
 type customerPage struct {
 	List []struct {
 		Customer customer
-	}
+	} `exchange:"required"`
 	NextOffset string `json:"next_offset"`
 }
 

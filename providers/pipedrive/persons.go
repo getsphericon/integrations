@@ -48,6 +48,20 @@ type nextPage struct {
 	NextCursor string `json:"next_cursor"`
 }
 
+// list is a list that Pipedrive may write as null when it is empty, which is not the same as leaving it
+// out of the answer.
+type list[T any] []T
+
+func (l *list[T]) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*[]T)(l)); err != nil {
+		return err
+	}
+	if *l == nil {
+		*l = list[T]{}
+	}
+	return nil
+}
+
 // values are the person's addresses or numbers, the primary one first.
 func values(points []contactPoint) []string {
 	var first, rest []string
@@ -85,10 +99,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if _, ok := names[consentField]; ok {
 		query.Set("include_fields", consentField)
 	}
-	var page struct {
-		Data           []person
-		AdditionalData nextPage `json:"additional_data"`
-	}
+	var page personPage
 	answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons?"+query.Encode(), nil, &page)
 	if err != nil {
 		return nil, err
@@ -114,6 +125,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}}})
 	}
 	return out, nil
+}
+
+type personPage struct {
+	Data           list[person] `json:"data" exchange:"required"`
+	AdditionalData nextPage     `json:"additional_data"`
 }
 
 // changedIn bounds the read by the window's period. Pipedrive takes whole seconds, so the period is
@@ -142,11 +158,12 @@ func (a *Adapter) fieldNames(ctx context.Context, token string) (map[string]stri
 			query.Set("cursor", cursor)
 		}
 		var page struct {
+			// Every company has the fields of Pipedrive's own, so the list is never empty.
 			Data []struct {
 				Name   string `json:"field_name"`
 				Code   string `json:"field_code"`
 				Custom bool   `json:"is_custom_field"`
-			}
+			} `exchange:"required"`
 			AdditionalData nextPage `json:"additional_data"`
 		}
 		answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/personFields?"+query.Encode(), nil, &page)

@@ -130,7 +130,7 @@ func TestAnOrganizationIsNamedWhenTheTokenSeesSeveral(t *testing.T) {
 		{"01HZ000000000000000000000C", "", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		each(t, func() *service {
-			s := open(map[string]string{"GET /forms": `{"items":[]}`})
+			s := open(map[string]string{"GET /forms": `{"total_items":0,"items":[]}`})
 			s.paged = map[string]string{"1": first, "2": second}
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
@@ -153,7 +153,7 @@ func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
 		{"01HZ000000000000000000000C", "", "", v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 	} {
 		each(t, func() *service {
-			return open(map[string]string{"GET /workspaces": two, "GET /forms": `{"items":[]}`})
+			return open(map[string]string{"GET /workspaces": two, "GET /forms": `{"total_items":0,"items":[]}`})
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
 			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: tc.bound,
@@ -168,7 +168,7 @@ func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
 
 func TestConnectionIsNamedByTheOrganization(t *testing.T) {
 	each(t, func() *service {
-		return open(map[string]string{"GET /workspaces": workspaces, "GET /forms": `{"items":[]}`})
+		return open(map[string]string{"GET /workspaces": workspaces, "GET /forms": `{"total_items":0,"items":[]}`})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		report := check(t, executor, credentials)
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "01HZ000000000000000000000A" ||
@@ -429,7 +429,7 @@ func answered(submission *v1.ConsentSubmission) []string {
 
 // updated is the list of forms with the form last updated at the given time.
 func updated(at string) string {
-	return `{"page_count":1,"items":[{"id":"lT4Z3j","last_updated_at":"` + at + `"}]}`
+	return `{"total_items":1,"page_count":1,"items":[{"id":"lT4Z3j","last_updated_at":"` + at + `"}]}`
 }
 
 // readable is an account whose form is as it was before the response landed.
@@ -502,7 +502,7 @@ func TestAFormUpdatedSinceTheResponseRecordsNoConsent(t *testing.T) {
 		"updated since":        updated("2018-01-18T18:10:00+00:00"),
 		"in the same second":   updated("2018-01-18T18:07:02+00:00"),
 		"no time of an update": updated(""),
-		"not listed":           `{"page_count":1,"items":[]}`,
+		"not listed":           `{"total_items":0,"page_count":1,"items":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -540,7 +540,7 @@ func TestAFormUpdatedSinceTheResponseRecordsNoConsent(t *testing.T) {
 }
 
 func TestATickedAnswerOutlastsTheRestInAReference(t *testing.T) {
-	fields, answers, current := emailField, emailAnswer, `{"fields":[`
+	fields, answers, current := emailField, emailAnswer, `{"id":"lT4Z3j","fields":[`
 	for i := range 20 {
 		id := "Question" + strconv.Itoa(i)
 		question := `{"id":"` + id + `","title":"Question ` + strconv.Itoa(i) + `","type":"yes_no"`
@@ -774,7 +774,7 @@ func TestTheLargestChangeFitsOneCall(t *testing.T) {
 		for _, id := range named {
 			s.answers["PUT /forms/"+id+"/webhooks/"+tag] = `{}`
 		}
-		s.answers["GET /forms"] = `{"page_count":1,"items":[` + strings.Join(listed, ",") + `]}`
+		s.answers["GET /forms"] = `{"total_items":10,"page_count":1,"items":[` + strings.Join(listed, ",") + `]}`
 		var last time.Time
 		var mutex sync.Mutex
 		taken := 0
@@ -800,7 +800,7 @@ func TestTheLargestChangeFitsOneCall(t *testing.T) {
 
 func TestEveryPageOfFormsIsRead(t *testing.T) {
 	each(t, func() *service {
-		return open(map[string]string{"GET /forms": `{"page_count":3,"items":[{"id":"bbb"}]}`})
+		return open(map[string]string{"GET /forms": `{"total_items":3,"page_count":3,"items":[{"id":"bbb"}]}`})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		subscribe(t, executor, true, "bbb")
 		// The most recently updated come first, so that a form just edited is among those read in time.
@@ -814,8 +814,8 @@ func TestEveryPageOfFormsIsRead(t *testing.T) {
 func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 	each(t, func() *service {
 		s := open(map[string]string{
-			"GET /forms":        `{"page_count":1,"items":[{"id":"lT4Z3j"},{"id":"plain"},{"id":"gone"}]}`,
-			"GET /forms/lT4Z3j": form, "GET /forms/plain": `{"title":"Plain","fields":[{"id":"a","title":"Email","type":"email"}]}`,
+			"GET /forms":        `{"total_items":3,"page_count":1,"items":[{"id":"lT4Z3j"},{"id":"plain"},{"id":"gone"}]}`,
+			"GET /forms/lT4Z3j": form, "GET /forms/plain": `{"id":"plain","title":"Plain","fields":[{"id":"a","title":"Email","type":"email"}]}`,
 		})
 		s.status["GET /forms/lT4Z3j"] = []int{http.StatusTooManyRequests}
 		return s
@@ -864,8 +864,8 @@ func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 	}
 	each(t, func() *service {
 		return open(map[string]string{
-			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": `{"items":[` + strings.Join(items, ",") + `]}`,
-			"GET /forms/plain": `{"title":"Plain","fields":[` + emailField + `]}`, "GET /forms/plain/responses": `{"items":[]}`,
+			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": `{"total_items":1,"items":[` + strings.Join(items, ",") + `]}`,
+			"GET /forms/plain": `{"id":"plain","title":"Plain","fields":[` + emailField + `]}`, "GET /forms/plain/responses": `{"total_items":1,"items":[]}`,
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		first := read(t, executor, nil)
@@ -882,7 +882,7 @@ func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 			t.Fatalf("query = %v", s.queries)
 		}
 		// The fixture repeats its page, so the cursor stands. The next form follows the last page.
-		s.answers["GET /forms/lT4Z3j/responses"] = `{"items":[]}`
+		s.answers["GET /forms/lT4Z3j/responses"] = `{"total_items":0,"items":[]}`
 		third := read(t, executor, second.GetCheckpoint())
 		last := read(t, executor, third.GetCheckpoint())
 		if third.GetComplete() || !last.GetComplete() || len(last.GetOperations()) != 0 {
@@ -892,7 +892,7 @@ func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 }
 
 func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
-	const friendly = `{"title":"Plain","fields":[` + emailField + `,{"id":"Friend","type":"email"}]}`
+	const friendly = `{"id":"plain","title":"Plain","fields":[` + emailField + `,{"id":"Friend","type":"email"}]}`
 	lone := func(id, submitted, answers string) string {
 		return `{"token":"` + id + `","submitted_at":"` + submitted + `","answers":[` + answers + `]}`
 	}
@@ -904,8 +904,8 @@ func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
 	}
 	each(t, func() *service {
 		return open(map[string]string{
-			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": `{"items":[` + strings.Join(items, ",") + `]}`,
-			"GET /forms/plain": friendly, "GET /forms/plain/responses": `{"items":[` + lone("two", "2018-01-18T18:17:02Z", emailAnswer) + `]}`,
+			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": `{"total_items":1,"items":[` + strings.Join(items, ",") + `]}`,
+			"GET /forms/plain": friendly, "GET /forms/plain/responses": `{"total_items":1,"items":[` + lone("two", "2018-01-18T18:17:02Z", emailAnswer) + `]}`,
 		})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		first := read(t, executor, nil)
@@ -956,4 +956,27 @@ func TestSavedSettingsVersions(t *testing.T) {
 				t.Fatalf("check returned %v, %v", report, err)
 			}
 		})
+}
+
+// The list may be left out when it is empty, so the total tells a page from another answer.
+func TestAPageWithoutItsTotalIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"total_items":0,"page_count":0,"items":[]}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				return open(map[string]string{"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": test.body})
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				page := read(t, executor, nil)
+				// Another form of the import follows an empty one.
+				if page.GetIssue().GetKind() != test.want || page.GetComplete() || (len(page.GetCheckpoint()) != 0) != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+					t.Errorf("page = %v", page)
+				}
+			})
+		})
+	}
 }

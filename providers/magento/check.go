@@ -17,7 +17,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	for _, read := range [...]struct{ stream, resource string }{
 		{ordersStream, ordersPath}, {ordersStream, creditMemosPath}, {customersStream, customersPath},
 	} {
-		var out struct{}
+		var out page[struct{}]
 		issue, err := a.search(ctx, s, read.resource, criteria{size: 1}, &out)
 		if err != nil {
 			return nil, err

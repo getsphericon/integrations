@@ -578,7 +578,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		query.Set("cursor", cursor)
 	}
 	var page struct {
-		Data       []booking
+		Data       []booking `exchange:"required"`
 		Pagination struct {
 			Next string `json:"nextCursor"`
 			More bool   `json:"hasMore"`

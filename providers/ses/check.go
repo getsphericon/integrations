@@ -12,6 +12,7 @@ import (
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
@@ -52,6 +53,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		if err != nil {
 			return checkError(err), nil
+		}
+		// Amazon names the quota of every account.
+		if out.SendQuota == nil && !compatible {
+			return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 		}
 		result.SendQuota = &v1.SendQuota{
 			Enforcement: aws.ToString(out.EnforcementStatus),
@@ -115,11 +120,13 @@ func checkError(err error) *v1.CheckConnectionResponse {
 			return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 		}
 	}
-	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
-		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
-	}
-	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() == http.StatusTooManyRequests {
-		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
+	response, answered := errors.AsType[*smithyhttp.ResponseError](err)
+	if throttles.IsErrorThrottle(err) == aws.TrueTernary || answered && response.HTTPStatusCode() == http.StatusTooManyRequests {
+		issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+		if answered {
+			issue.RetryAfter = exchange.RetryAfter(response.Response.Header)
+		}
+		return checkFailure(issue)
 	}
 	return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }

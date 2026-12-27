@@ -103,6 +103,8 @@ func (a *Adapter) readCustomers(ctx context.Context, s seller, req *v1.ReadImpor
 	if checkpoint := req.GetCheckpoint(); len(checkpoint) != 0 && json.Unmarshal(checkpoint, &at) != nil {
 		return nil, errResponse
 	}
+	// Square leaves an empty list out of its answer, so neither this list nor that of the orders can be
+	// required.
 	var reply struct {
 		Customers []customerRecord
 		Cursor    string

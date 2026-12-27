@@ -399,3 +399,31 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+// The list may be left out when it is empty, so the pagination tells a page from another answer.
+func TestAPageWithoutItsPaginationIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"contacts":[],"result":[],"pagination":{"hasNextPage":false}}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := func(req *http.Request) reply {
+				if req.URL.Path == "/1.0/authorization/website" {
+					return reply{body: `{"id":"` + siteID + `"}`}
+				}
+				return reply{body: test.body}
+			}
+			each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
+				for _, stream := range []string{"contacts", "orders"} {
+					got := read(t, executor, stream, "", window(stream))
+					if got.GetIssue().GetKind() != test.want || got.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) || len(got.GetOperations()) != 0 {
+						t.Errorf("%s = %v", stream, got)
+					}
+				}
+			})
+		})
+	}
+}

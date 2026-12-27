@@ -600,3 +600,23 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"missing": {`{"has_more":false}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"empty":   {`{"has_more":false,"data":[]}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *account { return &account{answers: map[string]string{"/v1/customers": test.body}} },
+				func(t *testing.T, executor integrations.Executor, _ *account) {
+					page := read(t, executor, "", nil)
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
+						t.Errorf("page = %v", page)
+					}
+				})
+		})
+	}
+}

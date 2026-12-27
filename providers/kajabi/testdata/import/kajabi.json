@@ -1,0 +1,14 @@
+{
+  "accountId": "2",
+  "before": {
+    "POST /v1/oauth/token": {
+      "access_token": "example-access-token"
+    },
+    "GET /v1/sites/2": {
+      "data": {
+        "id": "2",
+        "type": "sites"
+      }
+    }
+  }
+}

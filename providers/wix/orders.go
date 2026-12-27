@@ -244,15 +244,12 @@ func (a *Adapter) refunds(ctx context.Context, s site, orders []string) (map[str
 
 func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint []byte) (*v1.ReadImportPageResponse, error) {
 	var reply struct {
-		Orders   []orderRecord
-		Metadata *cursorMetadata
+		Orders []orderRecord
+		ordersPage
 	}
 	_, issue, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: p.page(checkpoint, orderPageSize)}, &reply)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
-	}
-	if reply.Metadata == nil {
-		return nil, errResponse
 	}
 	next, ok := reply.Metadata.next(string(checkpoint))
 	if !ok {

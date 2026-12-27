@@ -69,7 +69,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	var page struct {
 		Users       []user
 		AfterCursor string `json:"after_cursor"`
-		EndOfStream bool   `json:"end_of_stream"`
+		// The documentation does not say how an empty list is answered, so this is required instead.
+		EndOfStream *bool `json:"end_of_stream" exchange:"required"`
 	}
 	answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/incremental/users/cursor", query, nil, &page)
 	if err != nil {
@@ -78,8 +79,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if answer.Issue != nil {
 		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
-	out := &v1.ReadImportPageResponse{Complete: page.EndOfStream}
-	if !page.EndOfStream {
+	out := &v1.ReadImportPageResponse{Complete: *page.EndOfStream}
+	if !*page.EndOfStream {
 		if page.AfterCursor == "" || page.AfterCursor == cursor {
 			return nil, errResponse
 		}

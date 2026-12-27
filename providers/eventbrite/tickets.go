@@ -201,6 +201,11 @@ type position struct {
 	Restarted bool `json:"r,omitempty"`
 }
 
+type attendeePage struct {
+	Attendees  []attendee `exchange:"required"`
+	Pagination pagination
+}
+
 // ReadImportPage reads one page of the organization's attendees: as people, or as what happened to them.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	var at position
@@ -234,10 +239,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if !from.IsZero() {
 		query.Set("changed_since", from.UTC().Format("2006-01-02T15:04:05Z"))
 	}
-	var page struct {
-		Attendees  []attendee
-		Pagination pagination
-	}
+	var page attendeePage
 	// The bound account is one of the token's organizations, so it is safe in a path.
 	got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+req.GetAccountId()+"/attendees/", query, nil, &page)
 	if err == nil && got.Issue != nil && errorName(got) == badContinuation {

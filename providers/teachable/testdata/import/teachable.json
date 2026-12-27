@@ -1,0 +1,11 @@
+{
+  "accountId": "1",
+  "before": {
+    "GET /v1/users/1": {
+      "id": 1,
+      "name": "Example Owner",
+      "email": "owner@example.com",
+      "role": "owner"
+    }
+  }
+}

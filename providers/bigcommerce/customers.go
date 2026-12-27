@@ -53,7 +53,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s store, req *v1.ReadImport
 			Phone     string
 			FirstName string `json:"first_name"`
 			LastName  string `json:"last_name"`
-		}
+		} `exchange:"required"`
 		Meta struct {
 			Cursor struct {
 				End string `json:"end_cursor"`
@@ -106,7 +106,7 @@ func (a *Adapter) readSubscribers(ctx context.Context, s store, query url.Values
 			Source       string
 			Consents     []string
 			DateModified string `json:"date_modified"`
-		}
+		} `exchange:"required"`
 		Meta struct {
 			Pagination *struct {
 				TotalPages int `json:"total_pages"`

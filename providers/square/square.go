@@ -81,7 +81,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			{Title: "Choose what to import", Body: "Customers and past orders of every location are imported. Square records only who unsubscribed from its marketing emails, so nobody is imported as subscribed. A sale with no customer, email or recipient to name is left out."},
 			{Title: "Receive paid orders", Body: "Turn on Orders. The webhook subscription is created in your application for you."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["accessToken"],"properties":{"accessToken":{"type":"string","title":"Access token","description":"The access token of your own application, from its Credentials page.","minLength":1,"maxLength":255,"writeOnly":true},"environment":{"type":"string","title":"Environment","description":"The environment the access token belongs to.","enum":["production","sandbox"],"default":"production"}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["accessToken"],"properties":{"accessToken":{"type":"string","title":"Access token","description":"The access token of your own application, from its Credentials page.","minLength":1,"maxLength":255,"writeOnly":true},"environment":{"type":"string","title":"Environment","description":"The environment the access token belongs to.","oneOf":[{"const":"production","title":"Production"},{"const":"sandbox","title":"Sandbox"}],"default":"production"}}}`,
 	}
 }
 

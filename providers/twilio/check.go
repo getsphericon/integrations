@@ -16,7 +16,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}, nil
 	}
 	var account struct {
-		SID string `json:"sid"`
+		SID string `json:"sid" exchange:"required"`
 	}
 	answer, err := a.call(ctx, credentials, http.MethodGet, a.accountURL(credentials.account)+".json", nil, &account)
 	if err != nil {

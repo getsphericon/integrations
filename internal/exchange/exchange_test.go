@@ -305,3 +305,44 @@ func TestADeleteCarriesItsBody(t *testing.T) {
 		t.Fatalf("answer = %v, %v", answer.Issue, err)
 	}
 }
+
+func TestAnAnswerWithoutItsListIsNoAnswer(t *testing.T) {
+	type record struct {
+		ID string `json:"id" exchange:"required"`
+	}
+	type page struct {
+		Items []record `json:"items" exchange:"required"`
+		Next  string   `json:"next"`
+	}
+	type wrapped struct {
+		Data struct {
+			Page *page `json:"page"`
+		} `json:"data"`
+	}
+	for name, tc := range map[string]struct {
+		body   string
+		output any
+		read   bool
+	}{
+		"the list":                      {`{"items":[{"id":"1"}]}`, &page{}, true},
+		"an empty list":                 {`{"items":[]}`, &page{}, true},
+		"no list":                       {`{}`, &page{}, false},
+		"a null list":                   {`{"items":null,"next":"2"}`, &page{}, false},
+		"no list within":                {`{"data":{"page":{}}}`, &wrapped{}, false},
+		"an untagged field that is not": {`{"data":{}}`, &wrapped{}, true},
+		"a record that lacks a field":   {`{"items":[{}]}`, &page{}, true},
+		"a bare list":                   {`[]`, &[]record{}, true},
+		"null for a bare list":          {`null`, &[]record{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := do(t, serve(t, status(http.StatusOK, tc.body)), tc.output)
+			want := v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+			if tc.read {
+				want = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+			}
+			if kind := answer.Issue.GetKind(); kind != want {
+				t.Errorf("issue = %v, want %v", kind, want)
+			}
+		})
+	}
+}

@@ -443,3 +443,13 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAPageWithoutItsRecordsIsNotTheEnd(t *testing.T) {
+	for body, complete := range map[string]bool{`{"totalSize":0,"done":true,"records":[]}`: true, `{"totalSize":0,"done":true}`: false} {
+		each(t, organization{queryPath: says(200, body)}, func(t *testing.T, executor integrations.Executor) {
+			if page := read(t, executor, nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
+				t.Errorf("%s: page = %v", body, page)
+			}
+		})
+	}
+}

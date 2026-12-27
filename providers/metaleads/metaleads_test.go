@@ -640,3 +640,17 @@ func TestSavedSettingsVersions(t *testing.T) {
 			}
 		})
 }
+
+func TestAnAnswerWithoutTheFormsIsNotAnEmptyList(t *testing.T) {
+	for body, read := range map[string]bool{`{"data":[]}`: true, `{"paging":{}}`: false} {
+		each(t, func() *graph {
+			g := &graph{answers: answers()}
+			g.answers[getForms] = body
+			return g
+		}, func(t *testing.T, executor integrations.Executor, _ *graph) {
+			if reply := listForms(t, executor); (reply.GetIssue() == nil) != read || len(reply.GetForms()) != 0 {
+				t.Errorf("%s: reply = %v", body, reply)
+			}
+		})
+	}
+}

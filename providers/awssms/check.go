@@ -2,6 +2,7 @@ package awssms
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 
@@ -9,7 +10,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2"
 	"github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 var accountID = regexp.MustCompile(`^[0-9]{12}$`)
@@ -66,7 +69,11 @@ func checkError(err error) *v1.CheckConnectionResponse {
 	case accessDenied(err):
 		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	case throttled(err):
-		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
+		issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+		if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
+			issue.RetryAfter = exchange.RetryAfter(response.Response.Header)
+		}
+		return checkFailure(issue)
 	}
 	return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }

@@ -71,7 +71,7 @@ func (a *Adapter) ListConsentForms(ctx context.Context, req *v1.ListConsentForms
 	seen, started := map[string]bool{}, time.Now()
 	for time.Since(started) < formsTime {
 		var list struct {
-			Data   []form
+			Data   []form `exchange:"required"`
 			Paging struct {
 				Next    string
 				Cursors struct{ After string }

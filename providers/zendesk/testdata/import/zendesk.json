@@ -1,0 +1,8 @@
+{
+  "accountId": "example",
+  "before": {
+    "POST /oauth/tokens": {
+      "access_token": "example-token"
+    }
+  }
+}
