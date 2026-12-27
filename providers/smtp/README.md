@@ -11,6 +11,10 @@ relays may enforce a lower limit.
 Mailgun and Postmark take no `host`. Mailgun takes a `region` (`us` or `eu`) and Postmark a
 `messageType` (`broadcast` or `transactional`). `smtp.Host` returns the relay they select.
 
+A spent sending quota is reported as `DIAGNOSTIC_QUOTA_EXCEEDED`, also when the server answers with a permanent
+code, as Gmail (`550 5.4.5`) and Microsoft 365 (`554 5.2.0`, `550 5.7.233`) do. Those replies are known by their
+code together with their text.
+
 SMTP acceptance establishes no delivery, bounce, or complaint reporting.
 SMTP on port 465 uses implicit TLS. Other public relays require STARTTLS.
 The standalone server allows only public addresses and standard SMTP ports

@@ -194,6 +194,37 @@ func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailRespons
 	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
+// quotaReplies are the 5xx replies that report a spent sending quota, which comes back, and not a
+// message the server will never take. Their enhanced codes have other meanings too, so the text decides.
+var quotaReplies = []struct {
+	code           int
+	enhanced, text string
+}{
+	// https://knowledge.workspace.google.com/admin/support/troubleshooting/gmail-smtp-errors-and-codes
+	{550, "5.4.5", "daily user sending limit exceeded"},
+	{550, "5.4.5", "daily smtp relay limit exceeded"},
+	// https://learn.microsoft.com/en-us/troubleshoot/exchange/send-emails/smtp-submission-improvements
+	{554, "5.2.0", "submissionquotaexceededexception"},
+	// https://learn.microsoft.com/en-us/defender-office-365/outbound-spam-sending-limits-troubleshoot
+	{550, "5.7.233", "exceeded its daily limit for sending email to external recipients"},
+}
+
+func spentQuota(reply *textproto.Error) bool {
+	enhanced, _, _ := strings.Cut(reply.Msg, " ")
+	// A reply on several lines repeats the enhanced code on each, also in the middle of a sentence.
+	var words []string
+	for line := range strings.Lines(strings.ToLower(reply.Msg)) {
+		words = append(words, strings.Fields(strings.TrimPrefix(line, enhanced))...)
+	}
+	text := strings.Join(words, " ")
+	for _, quota := range quotaReplies {
+		if reply.Code == quota.code && enhanced == quota.enhanced && strings.Contains(text, quota.text) {
+			return true
+		}
+	}
+	return false
+}
+
 func classify(err error, permanent v1.Diagnostic) *v1.SendEmailResponse {
 	switch {
 	case errors.Is(err, errNonPublic):
@@ -211,6 +242,9 @@ func classify(err error, permanent v1.Diagnostic) *v1.SendEmailResponse {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_CERTIFICATE, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	}
 	if reply, ok := errors.AsType[*textproto.Error](err); ok {
+		if spentQuota(reply) {
+			return refused(v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, v1.FailureKind_FAILURE_KIND_QUOTA)
+		}
 		switch reply.Code {
 		case 530, 534, 535, 538:
 			return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
