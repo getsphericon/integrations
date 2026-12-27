@@ -84,7 +84,7 @@ func sendRequest() *v1.SendWhatsAppRequest {
 
 func send(t *testing.T, executor integrations.Executor, request *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
 	t.Helper()
-	return executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), request)
+	return executor.SendWhatsApp(t.Context(), request)
 }
 
 func TestSendsTemplatesToTheMarketingEndpoint(t *testing.T) {
@@ -241,7 +241,7 @@ func callbackRequest(method, body, signature string) *v1.VerifyCallbackRequest {
 
 func verify(t *testing.T, executor integrations.Executor, request *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), request)
+	response, err := executor.VerifyCallback(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestChecksTheConnection(t *testing.T) {
 				}
 				answer(tc.status, tc.body)(w, r)
 			}, func(t *testing.T, executor integrations.Executor) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials,
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {

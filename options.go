@@ -36,5 +36,5 @@ func (r *remote) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (*
 }
 
 func (s *server) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
-	return listOptions.serve(ctx, s, req)
+	return listOptions.serve(ctx, s.executor, req)
 }

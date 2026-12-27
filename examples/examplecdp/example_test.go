@@ -61,8 +61,7 @@ func TestDeliveryContract(t *testing.T) {
 		"embedded": registry, "grpc": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
-			normalizer := executor.(integrations.EventSourceNormalizer)
-			res, err := normalizer.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+			res, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 				ProviderId: examplecdp.ID, SettingsVersion: 1,
 				Body: []byte(`{"records":[{"id":"first","operation":"track","visitor":"shared","name":"Visited"},{"id":"invalid","operation":"unknown"},{"id":"last","operation":"identify","visitor":"shared","person":"member","email":"member@example.com"}]}`),
 			})

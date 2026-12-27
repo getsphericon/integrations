@@ -16,7 +16,7 @@ func TestSendWhatsAppRefusesAnUnsupportedProvider(t *testing.T) {
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), &integrationv1.SendWhatsAppRequest{
+			response, err := executor.SendWhatsApp(t.Context(), &integrationv1.SendWhatsAppRequest{
 				ProviderId: "vonage", SettingsVersion: 1, To: "+12025550101",
 				Template: &integrationv1.WhatsAppTemplate{
 					Name: "hello", Language: "en",

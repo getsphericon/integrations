@@ -240,7 +240,7 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph { return &graph{refusals: test.refusals} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: metaleads.ID, SettingsVersion: 1, Credentials: credentials,
 				})
 				if err != nil || report.GetAccess() != test.access {
@@ -263,7 +263,7 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: "1001", TopicId: "leads", Url: address, Active: active,
 		Credentials: credentials, VerificationSettings: verification,
 	})
@@ -286,7 +286,7 @@ func TestSubscribingAnswersMetasOwnCheckOfTheAddress(t *testing.T) {
 				"guess":                    v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC,
 			} {
 				query := url.Values{"hub.mode": {"subscribe"}, "hub.challenge": {"1158201444"}, "hub.verify_token": {token}}
-				reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 					ProviderId: metaleads.ID, SettingsVersion: 1, Method: http.MethodGet, Url: address + "?" + query.Encode(), Settings: verification,
 				})
 				if err != nil || reply.GetOutcome() != want {
@@ -360,7 +360,7 @@ func deliver(t *testing.T, executor integrations.Executor, secret, body string) 
 	t.Helper()
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: metaleads.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body), Settings: verification,
 		Headers: []*v1.CallbackHeader{{Name: "X-Hub-Signature-256", Values: [][]byte{[]byte("sha256=" + hex.EncodeToString(mac.Sum(nil)))}}},
 	})
@@ -415,7 +415,7 @@ func TestEachLeadOfANotificationIsNamed(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, account string) (*v1.ResolveNotificationResponse, error) {
 	t.Helper()
 	reference := deliver(t, executor, appSecret, batch(change("4004"))).GetBusinessEvents().GetNotificationReferences()[0]
-	return executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials, Reference: reference,
 	})
 }
@@ -581,7 +581,7 @@ func retriedFor(issue v1.IssueKind) func(*testing.T, *v1.ResolveNotificationResp
 
 func listForms(t *testing.T, executor integrations.Executor) *v1.ListConsentFormsResponse {
 	t.Helper()
-	reply, err := executor.(integrations.ConsentFormLister).ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
+	reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
 		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: "1001", Credentials: credentials,
 	})
 	if err != nil {
@@ -632,7 +632,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, metaleads.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: metaleads.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "1001" {

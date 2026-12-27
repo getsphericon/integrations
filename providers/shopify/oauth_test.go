@@ -51,7 +51,7 @@ func testShopifyExchange(t *testing.T, mode string) {
 	}
 	var executor integrations.OAuthExecutor = registry
 	if mode == "grpc" {
-		executor = integrationstest.Remote(t, registry).(integrations.OAuthExecutor)
+		executor = integrationstest.Remote(t, registry)
 	}
 	query := "code=example-code&shop=sample-store.myshopify.com&state=example-state&timestamp=1800000000"
 	mac := hmac.New(sha256.New, []byte("example-app-secret"))
@@ -113,7 +113,7 @@ func testShopifyVerifyCallback(t *testing.T, mode string) {
 	}
 	var executor integrations.OAuthExecutor = registry
 	if mode == "grpc" {
-		executor = integrationstest.Remote(t, registry).(integrations.OAuthExecutor)
+		executor = integrationstest.Remote(t, registry)
 	}
 	valid := url.Values{"code": {"example-code"}, "shop": {shop}, "state": {state}, "timestamp": {"1800000000"}}
 	signed := func(key, value string) string {
@@ -175,7 +175,7 @@ func TestShopifyRefusedCodeAndRefusedAccess(t *testing.T) {
 					`{"errors":[{"extensions":{"code":"ACCESS_DENIED"}}]}`))}, nil
 			})}
 			executor := executorFor(t, mode, client)
-			refreshed, err := executor.(integrations.OAuthExecutor).OAuth(t.Context(), &v1.OAuthRequest{
+			refreshed, err := executor.OAuth(t.Context(), &v1.OAuthRequest{
 				ProviderId: shopify.ID, SettingsVersion: 1, Account: "sample-store.myshopify.com",
 				ClientId: "example-app-id", ClientSecret: "example-app-secret",
 				Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "example-refresh"}},
@@ -183,7 +183,7 @@ func TestShopifyRefusedCodeAndRefusedAccess(t *testing.T) {
 			if err != nil || refreshed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("refresh = %v, %v", refreshed, err)
 			}
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: shopify.ID, SettingsVersion: 1, Oauth: connection,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE ||

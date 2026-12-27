@@ -23,7 +23,7 @@ func TestTheChangingFeedReadsWhatChangedInAPeriod(t *testing.T) {
 			}
 			var reader integrations.ImportStreamReader = registry
 			if mode == "grpc" {
-				reader = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
+				reader = integrationstest.Remote(t, registry)
 			}
 			read := func(stream string, window *v1.ImportReadWindow) (ids []string) {
 				var checkpoint []byte

@@ -101,7 +101,7 @@ func working() *account {
 
 func check(t *testing.T, executor integrations.Executor, key string) *v1.CheckConnectionResponse {
 	t.Helper()
-	reply, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: paddle.ID, SettingsVersion: paddle.SettingsVersion, Credentials: map[string]string{"apiKey": key},
 	})
 	if err != nil {
@@ -209,7 +209,7 @@ func TestARefusedKeyIsToldFromAMissingPermission(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: paddle.ID, SettingsVersion: paddle.SettingsVersion, AccountId: seller, StreamId: "customers", SyncMode: "all",
 		Credentials: map[string]string{"apiKey": liveKey}, Checkpoint: []byte(checkpoint),
 	})
@@ -275,7 +275,7 @@ func header(key string, at time.Time, body string) string {
 
 func deliver(t *testing.T, executor integrations.Executor, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: paddle.ID, SettingsVersion: paddle.SettingsVersion, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signingSecret": secret},
 		Headers:  []*v1.CallbackHeader{{Name: "Paddle-Signature", Values: [][]byte{[]byte(signature)}}},
@@ -380,7 +380,7 @@ func TestAnUnreadableNotificationIsMalformed(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, body string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reference := deliver(t, executor, header(secret, time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()[0]
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: paddle.ID, SettingsVersion: paddle.SettingsVersion, AccountId: seller,
 		Credentials: map[string]string{"apiKey": liveKey}, Reference: reference,
 	})
@@ -560,7 +560,7 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: paddle.ID, SettingsVersion: paddle.SettingsVersion, AccountId: seller, TopicId: "billing", Url: address,
 		Active: active, Credentials: map[string]string{"apiKey": liveKey},
 	})
@@ -646,7 +646,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, paddle.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: paddle.ID, SettingsVersion: version,
 				Credentials: map[string]string{"apiKey": liveKey},
 			})

@@ -2883,10 +2883,11 @@ func (x *SetupSection) GetBody() string {
 // row or to fill an edit form. It is stateless, has no side effect at the Provider and never changes
 // the identity of an account. The caller validates and stores the result.
 type MigrateSettingsRequest struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	ProviderId  string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	FromVersion uint32                 `protobuf:"varint,2,opt,name=from_version,json=fromVersion,proto3" json:"from_version,omitempty"`
-	ToVersion   uint32                 `protobuf:"varint,3,opt,name=to_version,json=toVersion,proto3" json:"to_version,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// The version that settings are written in, as in any other request.
+	SettingsVersion uint32 `protobuf:"varint,2,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	ToVersion       uint32 `protobuf:"varint,3,opt,name=to_version,json=toVersion,proto3" json:"to_version,omitempty"`
 	// UNSPECIFIED selects account settings. Otherwise translate one use of the named capability.
 	Capability    Capability        `protobuf:"varint,4,opt,name=capability,proto3,enum=integration.v1.Capability" json:"capability,omitempty"`
 	Settings      map[string]string `protobuf:"bytes,5,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -2931,9 +2932,9 @@ func (x *MigrateSettingsRequest) GetProviderId() string {
 	return ""
 }
 
-func (x *MigrateSettingsRequest) GetFromVersion() uint32 {
+func (x *MigrateSettingsRequest) GetSettingsVersion() uint32 {
 	if x != nil {
-		return x.FromVersion
+		return x.SettingsVersion
 	}
 	return 0
 }
@@ -11490,11 +11491,11 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"8\n" +
 	"\fSetupSection\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\tR\x04body\"\xc6\x02\n" +
+	"\x04body\x18\x02 \x01(\tR\x04body\"\xce\x02\n" +
 	"\x16MigrateSettingsRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
-	"providerId\x12!\n" +
-	"\ffrom_version\x18\x02 \x01(\rR\vfromVersion\x12\x1d\n" +
+	"providerId\x12)\n" +
+	"\x10settings_version\x18\x02 \x01(\rR\x0fsettingsVersion\x12\x1d\n" +
 	"\n" +
 	"to_version\x18\x03 \x01(\rR\ttoVersion\x12:\n" +
 	"\n" +

@@ -136,7 +136,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: magento.ID, SettingsVersion: 1, Credentials: credentials,
 	})
 	if err != nil {
@@ -151,7 +151,7 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 	if stream == "customers" {
 		mode = "all"
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: magento.ID, SettingsVersion: 1, AccountId: "example.com/shop", StreamId: stream, SyncMode: mode,
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -474,7 +474,7 @@ func TestRowsOutOfOrderFailThePage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, answer, func(t *testing.T, executor integrations.Executor, _ *shop) {
-				page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+				page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 					ProviderId: magento.ID, SettingsVersion: 1, AccountId: "example.com/shop", StreamId: "orders", SyncMode: "backfill",
 					Credentials: credentials, Window: past,
 				})
@@ -502,7 +502,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, magento.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: magento.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccountId() != "example.com/shop" {

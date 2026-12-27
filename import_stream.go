@@ -42,7 +42,7 @@ func (r *remote) ReadImportPage(ctx context.Context, req *v1.ReadImportPageReque
 }
 
 func (s *server) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	return readImportPage.serve(ctx, s, req)
+	return readImportPage.serve(ctx, s.executor, req)
 }
 
 func validImportResult(result *v1.ReadImportPageResponse) bool {

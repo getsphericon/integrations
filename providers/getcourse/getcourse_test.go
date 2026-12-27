@@ -115,7 +115,7 @@ func request(stream string, checkpoint []byte) *v1.ReadImportPageRequest {
 
 func page(t *testing.T, executor integrations.Executor, req *v1.ReadImportPageRequest) *v1.ReadImportPageResponse {
 	t.Helper()
-	reply, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+	reply, err := executor.ReadImportPage(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestAnExportTooLargeForOnePeriodIsRefused(t *testing.T) {
 func TestAnUnreadableExportIsAnErrorWithoutTheKey(t *testing.T) {
 	for _, body := range []string{`{"success":true,"info":{}}`, `{"success":true,"info":{"fields":["x"],"items":[["1"]]}}`} {
 		each(t, map[string]reply{"exports/77": {body: body}}, func(t *testing.T, executor integrations.Executor, _ *api) {
-			_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("users", exported(t)))
+			_, err := executor.ReadImportPage(t.Context(), request("users", exported(t)))
 			if err == nil || strings.Contains(err.Error(), "example-key") {
 				t.Fatalf("err = %v", err)
 			}
@@ -360,7 +360,7 @@ func TestTheConnectionIsChecked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{"fields": {body: tc.body}}, func(t *testing.T, executor integrations.Executor, _ *api) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: getcourse.ID, SettingsVersion: getcourse.SettingsVersion, Credentials: credentials,
 				})
 				if err != nil || report.GetIssue().GetKind() != tc.issue || (tc.issue == 0) != (report.GetAccountId() == "example-school") {
@@ -379,7 +379,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, getcourse.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: getcourse.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccountId() != "example-school" {
@@ -393,7 +393,7 @@ func TestAnExportWithoutItsRows(t *testing.T) {
 		return map[string]reply{"users": {body: started}, "exports/77": {body: `{"success":true,"info":` + info + `}`}}
 	}
 	each(t, export(`{"fields":["id","Email"]}`), func(t *testing.T, executor integrations.Executor, _ *api) {
-		reply, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("users", exported(t)))
+		reply, err := executor.ReadImportPage(t.Context(), request("users", exported(t)))
 		if err == nil || reply.GetComplete() {
 			t.Errorf("reply = %v, %v", reply, err)
 		}

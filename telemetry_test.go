@@ -99,7 +99,7 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
 				t.Fatalf("expected provider refusal, got %v", err)
 			}
-			_, err = executor.(integrations.OAuthExecutor).OAuth(ctx, &v1.OAuthRequest{
+			_, err = executor.OAuth(ctx, &v1.OAuthRequest{
 				ProviderId: "fixture", SettingsVersion: 1, Account: "fixture-account", ClientSecret: fixtureCredential,
 				Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: callbackPayload}},
 			})

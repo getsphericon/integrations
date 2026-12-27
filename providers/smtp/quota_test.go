@@ -118,7 +118,7 @@ func TestSpentQuotaIsToldFromAPermanentRefusal(t *testing.T) {
 				}
 				for mode, sender := range map[string]integrations.EmailExecutor{
 					"embedded": registry,
-					"remote":   integrationstest.Remote(t, registry).(integrations.EmailExecutor),
+					"remote":   integrationstest.Remote(t, registry),
 				} {
 					report, err := sender.SendEmail(t.Context(), &v1.SendEmailRequest{
 						ProviderId: smtp.ID, SettingsVersion: 1, Credentials: map[string]string{"host": host, "port": port},

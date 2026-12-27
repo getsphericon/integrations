@@ -31,7 +31,7 @@ func (r *remote) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) 
 }
 
 func (s *server) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) (*v1.SendTelegramResponse, error) {
-	return sendTelegram.serve(ctx, s, req)
+	return sendTelegram.serve(ctx, s.executor, req)
 }
 
 var acknowledgeTelegram = operation[TelegramExecutor, *v1.AcknowledgeTelegramRequest, *v1.AcknowledgeTelegramResponse]{
@@ -53,5 +53,5 @@ func (r *remote) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeTel
 }
 
 func (s *server) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeTelegramRequest) (*v1.AcknowledgeTelegramResponse, error) {
-	return acknowledgeTelegram.serve(ctx, s, req)
+	return acknowledgeTelegram.serve(ctx, s.executor, req)
 }

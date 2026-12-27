@@ -32,7 +32,7 @@ func TestSMTPProviderFeedback(t *testing.T) {
 	req.SetBasicAuth("callback", secret)
 	mailgunBody := signedMailgunBody(secret, strconv.FormatInt(time.Now().Unix(), 10))
 	for mode, executor := range map[string]integrations.CallbackExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			for _, scenario := range []struct {
@@ -78,7 +78,7 @@ func TestMailgunCallbackNamesItsSignedToken(t *testing.T) {
 	}
 	failed := signedMailgunBody("key", strconv.FormatInt(time.Now().Unix(), 10))
 	for mode, executor := range map[string]integrations.CallbackExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		for _, test := range []struct{ name, key, body, want string }{
 			{"a report", "key", failed, "token"},
@@ -115,7 +115,7 @@ func TestMailgunCallbackAge(t *testing.T) {
 	verified := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED
 	unauthentic := v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC
 	for mode, executor := range map[string]integrations.CallbackExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		for _, test := range []struct {
 			name, timestamp string

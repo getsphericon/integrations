@@ -430,7 +430,7 @@ func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	integrationstest.SettingsVersions(t, registry, metaads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-		response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 			ProviderId: metaads.ID, SettingsVersion: version, Credentials: example.Account,
 		})
 		if err != nil || response.GetAccountId() != accountID {

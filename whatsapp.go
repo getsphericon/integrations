@@ -35,7 +35,7 @@ func (r *remote) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) 
 }
 
 func (s *server) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
-	return sendWhatsApp.serve(ctx, s, req)
+	return sendWhatsApp.serve(ctx, s.executor, req)
 }
 
 func validWhatsApp(req *v1.SendWhatsAppRequest) bool {

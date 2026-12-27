@@ -243,7 +243,7 @@ func TestCheckConnection(t *testing.T) {
 			_, _ = io.WriteString(w, tc.body)
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: awssms.ID, SettingsVersion: 1, Credentials: account(),
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue || report.GetAccountId() != tc.identifiedBy ||
@@ -349,7 +349,7 @@ func TestDeliveryEvents(t *testing.T) {
 			{"SUCCESSFUL", false, v1.DeliveryStatus_DELIVERY_STATUS_UNSPECIFIED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED},
 		} {
 			t.Run(tc.status+" "+mode, func(t *testing.T) {
-				response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(),
+				response, err := executor.VerifyCallback(t.Context(),
 					callbackRequest(envelope(t, key, map[string]string{"Message": event(tc.status, tc.final)})))
 				if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 					t.Fatalf("unexpected result: %v, %v", response, err)
@@ -378,7 +378,7 @@ func TestRepliesConfirmationsAndRefusedCallbacks(t *testing.T) {
 	for mode, executor := range both(t, awssms.New(nil).WithCertificates(certs)) {
 		verify := func(t *testing.T, request *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 			t.Helper()
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), request)
+			response, err := executor.VerifyCallback(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -437,7 +437,7 @@ func TestAnUnreadableCertificateIsAnError(t *testing.T) {
 	key, _ := signingKey(t)
 	for mode, executor := range both(t, awssms.New(nil).WithCertificates(certificates{err: errors.New("unreachable")})) {
 		t.Run(mode, func(t *testing.T) {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(),
+			response, err := executor.VerifyCallback(t.Context(),
 				callbackRequest(envelope(t, key, map[string]string{"Message": "test"})))
 			if err == nil {
 				t.Fatalf("unexpected response: %v", response)

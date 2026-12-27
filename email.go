@@ -46,5 +46,5 @@ func (r *remote) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.S
 }
 
 func (s *server) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
-	return sendEmail.serve(ctx, s, req)
+	return sendEmail.serve(ctx, s.executor, req)
 }

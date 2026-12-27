@@ -150,7 +150,7 @@ func TestAPIKeyGoesOnlyToInfobip(t *testing.T) {
 				if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": base, "apiKey": apiKey},
 				})
 				if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
@@ -196,7 +196,7 @@ func TestCallbacks(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 			t.Helper()
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != outcome {
 				t.Fatalf("unexpected outcome: %v, %v", response, err)
 			}
@@ -332,7 +332,7 @@ func TestCheckConnection(t *testing.T) {
 			_, _ = io.WriteString(w, tc.body)
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": baseURL, "apiKey": apiKey},
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||

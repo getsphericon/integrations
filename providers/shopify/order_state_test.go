@@ -74,7 +74,7 @@ func (s state) node() map[string]any {
 	}
 }
 
-func executorFor(t *testing.T, mode string, client *http.Client) any {
+func executorFor(t *testing.T, mode string, client *http.Client) integrations.Executor {
 	t.Helper()
 	registry := integrations.NewRegistry()
 	if err := registry.Register(shopify.New(client)); err != nil {
@@ -108,7 +108,7 @@ var connection = &v1.OAuthConnection{Account: "fixture.myshopify.com", AccessTok
 // readStream returns what the import makes of a page of a stream.
 func readStream(t *testing.T, mode, stream, syncMode string, answer func(query string, variables map[string]any) any) []*v1.ImportOperation {
 	t.Helper()
-	executor := executorFor(t, mode, adminAPI(t, answer)).(integrations.ImportStreamReader)
+	executor := executorFor(t, mode, adminAPI(t, answer))
 	result, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", StreamId: stream, SyncMode: syncMode,
 		Oauth: connection, Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
@@ -128,7 +128,7 @@ func readOrders(t *testing.T, mode string, nodes ...any) []*v1.ImportOperation {
 
 func resolve(t *testing.T, mode string, answer func(query string, variables map[string]any) any) *v1.ResolveNotificationResponse {
 	t.Helper()
-	executor := executorFor(t, mode, adminAPI(t, answer)).(integrations.NotificationResolver)
+	executor := executorFor(t, mode, adminAPI(t, answer))
 	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", Oauth: connection,
 		Reference: &v1.NotificationReference{Kind: "order", Id: "gid://shopify/Order/42", DeliveryId: "order:1"},
@@ -261,7 +261,7 @@ func deliver(t *testing.T, mode, topic, body string) *v1.VerifyCallbackResponse 
 	const secret, url = "fixture-callback-secret", "https://app.example.com/hooks/commerce/fixture-key"
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(body))
-	response, err := executorFor(t, mode, nil).(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	response, err := executorFor(t, mode, nil).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body), Url: url,
 		Oauth: &v1.OAuthCallback{Account: "fixture.myshopify.com", ClientSecret: secret, ExpectedUrl: url},
 		Headers: []*v1.CallbackHeader{

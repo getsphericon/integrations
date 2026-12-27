@@ -58,8 +58,10 @@ func safeRPCError(err error) error {
 	}
 }
 
+// server embeds Unsafe rather than Unimplemented, so that an operation of the contract it does not serve is
+// an error of the compiler. The contract and the server are released together.
 type server struct {
-	integrationv1.UnimplementedExecutorV6ServiceServer
+	integrationv1.UnsafeExecutorV6ServiceServer
 	executor Executor
 }
 

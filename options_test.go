@@ -46,25 +46,24 @@ func TestListOptionsUsesAccountDependenciesSearchAndPageAcrossExecutors(t *testi
 		exec integrations.Executor
 	}{{"embedded", registry}, {"grpc", integrationstest.Remote(t, registry)}} {
 		t.Run(executor.mode, func(t *testing.T) {
-			lister := executor.exec.(integrations.OptionLister)
 			req := &integrationv1.ListOptionsRequest{ProviderId: "example", SettingsVersion: 1, Source: "senders",
 				Credentials: map[string]string{"apiKey": "account-a"}, Dependencies: map[string]string{"region": "north"}, Search: "First"}
-			page, err := lister.ListOptions(t.Context(), req)
+			page, err := executor.exec.ListOptions(t.Context(), req)
 			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetLabel() != "First sender" || page.GetNextPageToken() != "next" {
 				t.Fatalf("expected first page, got %v, %v", page, err)
 			}
 			req.PageToken = page.GetNextPageToken()
-			page, err = lister.ListOptions(t.Context(), req)
+			page, err = executor.exec.ListOptions(t.Context(), req)
 			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetValue() != "second" {
 				t.Fatalf("expected second page, got %v, %v", page, err)
 			}
 			req.PageToken, req.Search, req.SelectedValue = "", "", "second"
-			page, err = lister.ListOptions(t.Context(), req)
+			page, err = executor.exec.ListOptions(t.Context(), req)
 			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetValue() != "second" {
 				t.Fatalf("expected exact authorized option, got %v, %v", page, err)
 			}
 			req.Dependencies["region"] = "south"
-			if page, err := lister.ListOptions(t.Context(), req); err != nil || len(page.GetOptions()) != 0 {
+			if page, err := executor.exec.ListOptions(t.Context(), req); err != nil || len(page.GetOptions()) != 0 {
 				t.Fatalf("expected no options for changed dependency, got %v, %v", page, err)
 			}
 		})

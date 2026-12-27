@@ -224,7 +224,7 @@ func TestCallbacks(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 			t.Helper()
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != outcome || response.GetSignedNonce() != "" {
 				t.Fatalf("unexpected outcome: %v, %v", response, err)
 			}
@@ -331,7 +331,7 @@ func TestCheckConnection(t *testing.T) {
 			handler(w, r)
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "sinch", SettingsVersion: 1, Credentials: credentials(),
 				})
 				if err != nil || response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {

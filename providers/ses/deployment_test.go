@@ -44,7 +44,7 @@ func TestSESCheckUsesOnlyConfiguredAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, checker := range map[string]integrations.ConnectionChecker{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{

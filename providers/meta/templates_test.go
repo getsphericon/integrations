@@ -23,7 +23,7 @@ func templatesRequest() *v1.ListWhatsAppTemplatesRequest {
 
 func list(t *testing.T, executor integrations.Executor, request *v1.ListWhatsAppTemplatesRequest) *v1.ListWhatsAppTemplatesResponse {
 	t.Helper()
-	response, err := executor.(integrations.WhatsAppTemplateLister).ListWhatsAppTemplates(t.Context(), request)
+	response, err := executor.ListWhatsAppTemplates(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}

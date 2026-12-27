@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -70,7 +69,7 @@ func TestSendWhatsApp(t *testing.T) {
 				`"status":{"groupId":1,"groupName":"PENDING","id":7,"name":"PENDING_ENROUTE"}}]}`)
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), tc.req)
+				response, err := executor.SendWhatsApp(t.Context(), tc.req)
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
@@ -113,7 +112,7 @@ func TestSendWhatsAppRefusalsAndUnknownAcceptance(t *testing.T) {
 			_, _ = io.WriteString(w, tc.body)
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), whatsAppRequest())
+				response, err := executor.SendWhatsApp(t.Context(), whatsAppRequest())
 				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
 					response.GetDiagnostic() != tc.diagnostic || response.GetErrorCode() != tc.code {
 					t.Fatalf("unexpected result: %v, %v", response, err)
@@ -134,7 +133,7 @@ func TestSendWhatsAppBadSettings(t *testing.T) {
 			t.Run(name+" "+mode, func(t *testing.T) {
 				req := whatsAppRequest()
 				change(req)
-				response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), req)
+				response, err := executor.SendWhatsApp(t.Context(), req)
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
 					response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v, %v", response, err)
@@ -176,7 +175,7 @@ func TestWhatsAppCallbacks(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 			t.Helper()
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != outcome {
 				t.Fatalf("unexpected outcome: %v, %v", response, err)
 			}
@@ -300,7 +299,7 @@ func TestSendWhatsAppRefusesANamedButtonParameterBeforeAnyCall(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			request := whatsAppRequest()
 			request.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "ann", ParameterName: "code"}}
-			response, err := executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), request)
+			response, err := executor.SendWhatsApp(t.Context(), request)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
 				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
 				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {

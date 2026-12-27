@@ -107,7 +107,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: woocommerce.ID, SettingsVersion: 1, Credentials: credentials,
 	})
 	if err != nil {
@@ -203,7 +203,7 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 	if stream == "customers" {
 		mode = "all"
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", StreamId: stream, SyncMode: mode,
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -332,7 +332,7 @@ func TestAStoreThatIgnoresTheOffsetEndsInAnError(t *testing.T) {
 		return customerList(&ids)(ignored)
 	}, func(t *testing.T, executor integrations.Executor, _ *shop) {
 		first := read(t, executor, "customers", "", nil)
-		_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		_, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", StreamId: "customers", SyncMode: "all",
 			Credentials: credentials, Checkpoint: first.GetCheckpoint(),
 		})
@@ -432,7 +432,7 @@ func deliver(t *testing.T, executor integrations.Executor, key, topic, body stri
 	t.Helper()
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write([]byte(body))
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: woocommerce.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"webhookSecret": secret},
 		Headers: []*v1.CallbackHeader{
@@ -646,7 +646,7 @@ func TestUnitPrice(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", TopicId: "orders", Url: address, Active: active,
 		Credentials: credentials, VerificationSettings: map[string]string{"webhookSecret": secret},
 	})
@@ -707,7 +707,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, woocommerce.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: woocommerce.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccountId() != "example.com/shop" {

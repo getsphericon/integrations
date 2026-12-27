@@ -37,7 +37,7 @@ func (r *remote) ResolveNotification(ctx context.Context, req *v1.ResolveNotific
 }
 
 func (s *server) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	return resolveNotification.serve(ctx, s, req)
+	return resolveNotification.serve(ctx, s.executor, req)
 }
 
 // MaxNotificationReferences bounds the occurrences one delivery can name.

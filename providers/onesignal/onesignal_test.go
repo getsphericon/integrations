@@ -69,7 +69,7 @@ func sendRequest() *v1.SendMobilePushRequest {
 
 func send(t *testing.T, executor integrations.Executor, req *v1.SendMobilePushRequest) *v1.SendMobilePushResponse {
 	t.Helper()
-	response, err := executor.(integrations.MobilePushExecutor).SendMobilePush(t.Context(), req)
+	response, err := executor.SendMobilePush(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestCallbacks(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 			t.Helper()
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != outcome {
 				t.Fatalf("unexpected outcome: %v, %v", response, err)
 			}
@@ -311,7 +311,7 @@ func TestCheckConnection(t *testing.T) {
 			_, _ = io.WriteString(w, tc.body)
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "onesignal", SettingsVersion: 1, Credentials: account(),
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {

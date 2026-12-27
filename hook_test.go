@@ -39,25 +39,21 @@ func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			hook, ok := executor.(integrations.HookConfigurer)
-			if !ok {
-				t.Fatal("want the executor to configure hooks")
-			}
 			request := &v1.ConfigureHookRequest{
 				ProviderId: "hooked", SettingsVersion: 1, Credentials: map[string]string{"token": "t"}, Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT,
 				Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc", Secret: "s", DiscardPending: true,
 			}
-			reply, err := hook.ConfigureHook(t.Context(), request)
+			reply, err := executor.ConfigureHook(t.Context(), request)
 			if err != nil || !reply.GetRegistered() || hooked.got.Load().GetSecret() != "s" || !hooked.got.Load().GetDiscardPending() {
 				t.Fatalf("registration answered %v, %v, adapter saw %v", reply, err, hooked.got.Load())
 			}
 			request.Action = v1.HookAction_HOOK_ACTION_RELEASE
-			reply, err = hook.ConfigureHook(t.Context(), request)
+			reply, err = executor.ConfigureHook(t.Context(), request)
 			if err != nil || reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || hooked.got.Load().GetAction() != v1.HookAction_HOOK_ACTION_RELEASE {
 				t.Fatalf("release answered %v, %v", reply, err)
 			}
 			request.Url = "ftp://example.com/hook"
-			if reply, err = hook.ConfigureHook(t.Context(), request); !errors.Is(err, integrations.ErrInvalidRequest) {
+			if reply, err = executor.ConfigureHook(t.Context(), request); !errors.Is(err, integrations.ErrInvalidRequest) {
 				t.Fatalf("want a URL that is not http(s) taken for a bad request, got %v, %v", reply, err)
 			}
 		})

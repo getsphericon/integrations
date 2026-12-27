@@ -19,12 +19,33 @@ const sendTimeout = 15 * time.Second
 
 var errExecutorOperation = errors.New("executor operation failed")
 
-// Executor is the common entry point for discovery and delivery. A SendSMS
-// error leaves acceptance unknown. The caller must not retry that message.
+// Executor carries out every operation of the contract, embedded as a Registry or remote. Which of them a
+// provider offers its manifest says, and any other is answered as unsupported. A caller of a few operations
+// takes the interfaces below that name them. An empty Registry offers nothing, and so stands in for an
+// executor in a test: embed it and write the operations the test needs.
 type Executor interface {
 	ListProviders(context.Context) ([]*integrationv1.ProviderManifest, error)
-	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
+	SMSExecutor
+	EmailExecutor
+	WhatsAppExecutor
+	WhatsAppTemplateLister
+	MobilePushExecutor
+	TelegramExecutor
+	CallbackExecutor
+	HookConfigurer
+	OAuthExecutor
+	OptionLister
+	ConnectionChecker
+	SettingsMigrator
+	ConsentFormLister
+	ImportStreamReader
+	TopicSubscriber
+	NotificationResolver
+	EventSourceNormalizer
+	AdAudienceExecutor
 }
+
+var _ Executor = (*Registry)(nil)
 
 // Provider supplies one provider manifest. Its adapter has the method of each operation the manifest
 // declares, and Register refuses one that lacks any.
@@ -32,7 +53,7 @@ type Provider interface {
 	Manifest() *integrationv1.ProviderManifest
 }
 
-// SMSExecutor sends one SMS.
+// SMSExecutor sends one SMS. An error leaves acceptance unknown. The caller must not retry that message.
 type SMSExecutor interface {
 	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
 }
@@ -134,7 +155,7 @@ func (r *remote) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest)
 }
 
 func (s *server) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
-	return sendSMS.serve(ctx, s, req)
+	return sendSMS.serve(ctx, s.executor, req)
 }
 
 func safeOperationError(err error) error {

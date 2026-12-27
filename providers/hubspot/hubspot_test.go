@@ -87,7 +87,7 @@ func read(t *testing.T, executor integrations.Executor, change func(*v1.ReadImpo
 	if change != nil {
 		change(req)
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+	page, err := executor.ReadImportPage(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestCheckConnection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			hub := account{details: says(test.details, `{"portalId":42}`), contactsPath: says(test.contacts, `{"results":[]}`)}
 			each(t, hub, func(t *testing.T, executor integrations.Executor) {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Credentials: map[string]string{"serviceKey": "example-key"},
 				})
 				if err != nil || report.GetAccess() != test.access || report.GetIssue().GetKind() != test.issue {
@@ -349,7 +349,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, hubspot.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: hubspot.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

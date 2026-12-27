@@ -35,7 +35,7 @@ func (r *remote) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResp
 }
 
 func (s *server) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	return oauth.serve(ctx, s, req)
+	return oauth.serve(ctx, s.executor, req)
 }
 
 // offersOAuth says whether the Provider grants an authorization by the operation of req. A refresh and

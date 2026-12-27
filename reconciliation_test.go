@@ -64,7 +64,7 @@ func TestOnlyAStreamThatReadsChangesIsAskedForThem(t *testing.T) {
 				}
 				var reader integrations.ImportStreamReader = registry
 				if mode == "grpc" {
-					reader = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
+					reader = integrationstest.Remote(t, registry)
 				}
 				page, err := reader.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 					ProviderId: "streams", SettingsVersion: 1, AccountId: "account", StreamId: "customers", SyncMode: "all",

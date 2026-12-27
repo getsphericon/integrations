@@ -45,7 +45,7 @@ func each(t *testing.T, run func(t *testing.T, executor integrations.CallbackExe
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
-		t.Run(mode, func(t *testing.T) { run(t, executor.(integrations.CallbackExecutor)) })
+		t.Run(mode, func(t *testing.T) { run(t, executor) })
 	}
 }
 
@@ -179,7 +179,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			req := request(payload("", columns))
 			req.SettingsVersion, req.Settings = version, example.Account
-			if reply := callback(t, executor.(integrations.CallbackExecutor), req); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
+			if reply := callback(t, executor, req); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 				t.Fatalf("reply = %v", reply)
 			}
 		})

@@ -20,7 +20,7 @@ func adExecutors(t *testing.T, provider integrations.Provider) map[string]integr
 		t.Fatal(err)
 	}
 	return map[string]integrations.AdAudienceExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.AdAudienceExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	}
 }
 

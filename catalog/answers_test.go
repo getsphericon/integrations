@@ -152,7 +152,7 @@ func TestEveryAdapterReadsACommonAnswerAlike(t *testing.T) {
 		check := func(executor integrations.Executor) (*v1.CheckConnectionResponse, error) {
 			request := &v1.CheckConnectionRequest{ProviderId: id, SettingsVersion: manifest.GetSettingsVersion()}
 			request.Credentials, request.Oauth = account.credentials, account.oauth
-			return executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), request)
+			return executor.CheckConnection(t.Context(), request)
 		}
 		t.Run(id+" check", func(t *testing.T) {
 			service.before = nil
@@ -196,7 +196,7 @@ func TestEveryAdapterReadsACommonAnswerAlike(t *testing.T) {
 						AccountId: example.AccountID, Parameters: example.Parameters[stream.GetId()], Window: window,
 					}
 					request.Credentials, request.Oauth = account.credentials, account.oauth
-					page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request)
+					page, err := executor.ReadImportPage(t.Context(), request)
 					return page.GetIssue(), page.GetComplete() || len(page.GetCheckpoint()) != 0, err
 				})
 			}

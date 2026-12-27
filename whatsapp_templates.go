@@ -40,5 +40,5 @@ func (r *remote) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsApp
 }
 
 func (s *server) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
-	return listWhatsAppTemplates.serve(ctx, s, req)
+	return listWhatsAppTemplates.serve(ctx, s.executor, req)
 }

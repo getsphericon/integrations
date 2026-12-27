@@ -121,7 +121,7 @@ func fixture(t *testing.T, name string) string {
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: helpscout.ID, SettingsVersion: helpscout.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -165,7 +165,7 @@ func TestCheckConnection(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: helpscout.ID, SettingsVersion: helpscout.SettingsVersion, AccountId: "77", StreamId: "customers", SyncMode: "all",
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -234,7 +234,7 @@ func deliver(t *testing.T, executor integrations.Executor, key, event, body stri
 	t.Helper()
 	mac := hmac.New(sha1.New, []byte(key))
 	_, _ = io.WriteString(mac, body)
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: helpscout.ID, SettingsVersion: helpscout.SettingsVersion, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signingSecret": secret},
 		Headers: []*v1.CallbackHeader{
@@ -341,7 +341,7 @@ func TestARepeatedCursorIsAnError(t *testing.T) {
 	page := fixture(t, "customers.json")
 	each(t, func() *api { return &api{answers: map[string]string{customers: page}} },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
-			_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+			_, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 				ProviderId: helpscout.ID, SettingsVersion: helpscout.SettingsVersion, AccountId: "77", StreamId: "customers", SyncMode: "all",
 				Credentials: credentials, Checkpoint: []byte("eyJpZCI6MTAzfQ=="),
 			})
@@ -391,7 +391,7 @@ func TestWhichEventsAreReported(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: helpscout.ID, SettingsVersion: helpscout.SettingsVersion, AccountId: "77", TopicId: "conversations",
 		Url: address, Active: active, Credentials: credentials, VerificationSettings: settings,
 	})

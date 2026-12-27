@@ -33,7 +33,7 @@ func TestSegmentExecutorNormalizesTrack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			response, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+			response, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 				ProviderId: "segment", SettingsVersion: 1, Body: body,
 			})
 			if err != nil {
@@ -139,14 +139,13 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 				sections[1].GetTitle() != "Verify delivery" || sections[1].GetBody() == "" {
 				t.Fatalf("missing setup or verification guide: %v", sections)
 			}
-			normalizer := executor.(integrations.EventSourceNormalizer)
 			for _, test := range tests {
 				t.Run(test.file, func(t *testing.T) {
 					body, err := os.ReadFile("testdata/" + test.file + ".json")
 					if err != nil {
 						t.Fatal(err)
 					}
-					res, err := normalizer.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+					res, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 						ProviderId: "segment", SettingsVersion: 1, Body: body,
 					})
 					want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{test.want}}
@@ -155,7 +154,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 					}
 				})
 			}
-			res, err := normalizer.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+			res, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 				ProviderId: "segment", SettingsVersion: 2,
 			})
 			if err != nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
@@ -173,7 +172,7 @@ func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testi
 	request := &v1.NormalizeEventSourceRequest{ProviderId: segment.ID, SettingsVersion: 1, Body: []byte(`{"private-field":`)}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			res, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), request)
+			res, err := executor.NormalizeEventSource(t.Context(), request)
 			if err != nil || len(res.GetResults()) != 1 {
 				t.Fatalf("expected one permanent refusal, got %d results and error %v", len(res.GetResults()), err)
 			}
@@ -192,7 +191,7 @@ func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testi
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	res, err := integrations.NewRemote(conn).(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), request)
+	res, err := integrations.NewRemote(conn).NormalizeEventSource(t.Context(), request)
 	if res != nil || status.Code(err) != codes.Unavailable || status.Convert(err).Message() != "executor RPC failed" {
 		t.Fatal("expected a separate, sanitized transport failure")
 	}

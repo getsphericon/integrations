@@ -31,7 +31,7 @@ func TestShopifyChecksTheAuthorizedAccount(t *testing.T) {
 			}
 			var checker integrations.ConnectionChecker = registry
 			if mode == "grpc" {
-				checker = integrationstest.Remote(t, registry).(integrations.ConnectionChecker)
+				checker = integrationstest.Remote(t, registry)
 			}
 			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: shopify.ID, SettingsVersion: 1,

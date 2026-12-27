@@ -95,7 +95,7 @@ func check(t *testing.T, executor integrations.Executor, account map[string]stri
 
 func checkWithin(ctx context.Context, t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(ctx, &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
 		ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -160,7 +160,7 @@ const export = "GET /api/v2/incremental/users/cursor"
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, AccountId: "example", StreamId: "users", SyncMode: "all",
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -240,7 +240,7 @@ func deliver(t *testing.T, executor integrations.Executor, key string, at time.T
 	timestamp := at.UTC().Format(time.RFC3339)
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = io.WriteString(mac, timestamp+body)
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook", Body: []byte(body),
 		Settings: map[string]string{"signingSecret": secret},
 		Headers: []*v1.CallbackHeader{
@@ -374,7 +374,7 @@ func TestATicketEventIsAboutItsRequester(t *testing.T) {
 			each(t, func() *desk { return &desk{answers: map[string]string{requester: test.user}, status: test.status} },
 				func(t *testing.T, executor integrations.Executor, d *desk) {
 					reference := deliver(t, executor, secret, time.Now(), status("PENDING", "SOLVED")).GetBusinessEvents().GetNotificationReferences()[0]
-					reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+					reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 						ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, AccountId: "example", Credentials: credentials, Reference: reference,
 					})
 					if err != nil || !slices.Contains(d.sent, token) {

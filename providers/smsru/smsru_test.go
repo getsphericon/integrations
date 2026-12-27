@@ -179,7 +179,7 @@ func TestCallbackReadsTheStatusesBack(t *testing.T) {
 			"1-3":{"status":"ERROR","status_code":-1},"1-4":{"status":"OK","status_code":102}}}`)
 	}) {
 		// The callback's own status of 1-2 is not what is reported.
-		response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback(
+		response, err := executor.VerifyCallback(t.Context(), callback(
 			"sms_status\n1-1\n103\n1700000000", "sms_status\n1-2\n103", "sms_status\n1-3\n103", "sms_status\n1-4\n104",
 			"sms_status\n1-5\n102", "other_event\n1-6\n103", "sms_status\n1-1\n103",
 		))
@@ -211,7 +211,7 @@ func TestCallbackIsAcknowledgedOnlyWhenEveryMessageIsSettled(t *testing.T) {
 	} {
 		body := `{"status":"OK","status_code":100,"sms":{"1-1":{"status":"OK","status_code":103},` + tc.second + `}}`
 		for mode, executor := range executors(t, answer(200, body)) {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(),
+			response, err := executor.VerifyCallback(t.Context(),
 				callback("sms_status\n1-1\n103", "sms_status\n1-2\n104"))
 			want := ""
 			if tc.acknowledged {
@@ -256,7 +256,7 @@ func TestCallbackReadsMoreThanOneBatch(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"status":"OK","status_code":100,"sms":{`+strings.Join(ids, ",")+`}}`)
 	}) {
-		response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback(entries...))
+		response, err := executor.VerifyCallback(t.Context(), callback(entries...))
 		if err != nil || len(response.GetSms().GetNotices()) != 250 {
 			t.Fatalf("%s: %d notices, %v", mode, len(response.GetSms().GetNotices()), err)
 		}
@@ -270,7 +270,7 @@ func TestCallbackIsNotAcknowledgedWithoutTheStatuses(t *testing.T) {
 		"malformed":   answer(200, `no`),
 	} {
 		for mode, executor := range executors(t, handler) {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback("sms_status\n1-1\n103"))
+			response, err := executor.VerifyCallback(t.Context(), callback("sms_status\n1-1\n103"))
 			if err == nil || response.GetAcknowledgement() != nil || strings.Contains(err.Error(), apiID) {
 				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
 			}
@@ -294,7 +294,7 @@ func TestCallbackRefusals(t *testing.T) {
 			"get":      {get, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 			"progress": {callback("sms_status\n1-1\n101"), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
 		} {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), tc.req)
+			response, err := executor.VerifyCallback(t.Context(), tc.req)
 			if err != nil || response.GetOutcome() != tc.outcome || response.GetSms() != nil {
 				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
 			}
@@ -322,7 +322,7 @@ func TestCheckConnection(t *testing.T) {
 			}
 			answer(tc.status, tc.body)(w, r)
 		}) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "smsru", SettingsVersion: 1, Credentials: credentials(),
 			})
 			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
@@ -338,7 +338,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	saved := registry(t, answer(200, `{"status":"OK","status_code":100,"balance":1}`))
 	integrationstest.SettingsVersions(t, saved, "smsru",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "smsru", SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

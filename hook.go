@@ -42,7 +42,7 @@ func (r *remote) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest
 }
 
 func (s *server) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
-	return configureHook.serve(ctx, s, req)
+	return configureHook.serve(ctx, s.executor, req)
 }
 
 func (r *Registry) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
@@ -54,7 +54,7 @@ func (r *remote) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*
 }
 
 func (s *server) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
-	return inspectHook.serve(ctx, s, req)
+	return inspectHook.serve(ctx, s.executor, req)
 }
 
 func validHookSetup(req *v1.ConfigureHookRequest) bool {

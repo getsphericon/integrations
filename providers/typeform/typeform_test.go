@@ -103,7 +103,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 
 func check(t *testing.T, executor integrations.Executor, given map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Credentials: given,
 	})
 	if err != nil {
@@ -155,7 +155,7 @@ func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
 		each(t, func() *service {
 			return open(map[string]string{"GET /workspaces": two, "GET /forms": `{"total_items":0,"items":[]}`})
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: tc.bound,
 				Credentials: map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named},
 			})
@@ -285,7 +285,7 @@ func signed(body string) *v1.VerifyCallbackRequest {
 
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	reply, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func reference(t *testing.T, executor integrations.Executor, fields, answers str
 
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A",
 		Credentials: credentials, Reference: ref,
 	})
@@ -482,7 +482,7 @@ func TestTheDescriptionIsPartOfTheWording(t *testing.T) {
 		for _, a := range items[1].GetTrack().GetConsentSubmission().GetAnswers() {
 			reported = append(reported, a.GetWording())
 		}
-		reply, err := executor.(integrations.ConsentFormLister).ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
+		reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
 			ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", Credentials: credentials,
 		})
 		if err != nil {
@@ -627,7 +627,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 	for _, ids := range earlier {
 		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
 	}
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", TopicId: "responses",
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms}, Credentials: credentials,
 		VerificationSettings: map[string]string{"webhookSecret": secret}, PreviousParameters: previous,
@@ -820,7 +820,7 @@ func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 		s.status["GET /forms/lT4Z3j"] = []int{http.StatusTooManyRequests}
 		return s
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
-		reply, err := executor.(integrations.ConsentFormLister).ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
+		reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
 			ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", Credentials: credentials,
 		})
 		if err != nil {
@@ -841,7 +841,7 @@ func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", StreamId: "responses",
 		SyncMode: "backfill", Credentials: credentials, Parameters: map[string]string{"formIds": "lT4Z3j,plain"}, Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2018-01-19T00:00:00Z"},
@@ -949,7 +949,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, typeform.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: typeform.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

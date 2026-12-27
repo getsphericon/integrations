@@ -134,7 +134,7 @@ func noPrivate(t *testing.T, what fmt.Stringer) {
 
 func check(t *testing.T, executor integrations.Executor, values map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Credentials: values,
 	})
 	if err != nil {
@@ -205,7 +205,7 @@ func TestEveryOperationSaysWhyItWasRefused(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: account, Credentials: credentials,
 		StreamId: "reviews", SyncMode: "backfill", Checkpoint: checkpoint, Window: window,
 	})
@@ -284,7 +284,7 @@ func signed(body string) *v1.VerifyCallbackRequest {
 
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	reply, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallba
 
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: account, Credentials: credentials, Reference: ref,
 	})
 	if err != nil {
@@ -411,7 +411,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, earlie
 		settings["signingKey"] = key
 	}
 	t.Helper()
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: account, TopicId: "reviews", Url: address,
 		Active: active, Credentials: credentials, VerificationSettings: settings,
 	})
@@ -487,21 +487,21 @@ func TestTheSigningKeyFollowsTheToken(t *testing.T) {
 
 func TestAnotherShopIsNotReached(t *testing.T) {
 	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, s *service) {
-		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: "other.myshopify.com", Credentials: credentials,
 			StreamId: "reviews", SyncMode: "backfill",
 		})
 		if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("page = %v, %v", page, err)
 		}
-		reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+		reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 			ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: "other.myshopify.com", TopicId: "reviews",
 			Url: address, Active: true, Credentials: credentials,
 		})
 		if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("subscription = %v, %v", reply, err)
 		}
-		resolved, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		resolved, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: "other.myshopify.com", Credentials: credentials,
 			Reference: &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"},
 		})

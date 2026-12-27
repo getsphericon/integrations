@@ -84,7 +84,7 @@ func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executo
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -153,7 +153,7 @@ func TestATransportErrorKeepsTheSecret(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, account, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: account, StreamId: "contacts", SyncMode: "all",
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -224,7 +224,7 @@ func TestAFullPageGoesOnFromItsLastContact(t *testing.T) {
 			t.Errorf("filter = %v", sent.Filter)
 		}
 		// A list that does not move past the checkpoint is not read again.
-		if _, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		if _, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			ProviderId: bitrix24.ID, SettingsVersion: 1, AccountId: host, StreamId: "contacts", SyncMode: "all",
 			Credentials: credentials, Checkpoint: []byte("500"),
 		}); err == nil {
@@ -257,7 +257,7 @@ func event(name, token, id string) string {
 
 func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"applicationToken": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
@@ -302,7 +302,7 @@ func TestADeliveryIsCheckedByItsToken(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, name string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reference := deliver(t, executor, applicationToken, event(name, applicationToken, "12")).GetBusinessEvents().GetNotificationReferences()[0]
-	response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: host, Credentials: credentials, Reference: reference,
 	})
 	if err != nil {
@@ -409,7 +409,7 @@ func resolveAt(t *testing.T, executor integrations.Executor, at time.Time) []*v1
 	t.Helper()
 	body := strings.Replace(event("ONCRMDEALUPDATE", applicationToken, "12"), eventTime, strconv.FormatInt(at.Unix(), 10), 1)
 	reference := deliver(t, executor, applicationToken, body).GetBusinessEvents().GetNotificationReferences()[0]
-	response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: host, Credentials: credentials, Reference: reference,
 	})
 	if err != nil {
@@ -446,7 +446,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, bitrix24.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: bitrix24.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != host {

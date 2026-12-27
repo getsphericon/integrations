@@ -30,7 +30,7 @@ func CallbackGoldens(t *testing.T, provider integrations.Provider, fixtures fs.F
 		t.Run(mode, func(t *testing.T) {
 			var executor integrations.CallbackExecutor = registry
 			if mode == "grpc" {
-				executor = Remote(t, registry).(integrations.CallbackExecutor)
+				executor = Remote(t, registry)
 			}
 			for _, path := range paths {
 				t.Run(path, func(t *testing.T) {

@@ -286,7 +286,7 @@ func eachAudience(t *testing.T, run func(t *testing.T, executor integrations.AdA
 			}
 			var executor integrations.AdAudienceExecutor = registry
 			if remote {
-				executor = integrationstest.Remote(t, registry).(integrations.AdAudienceExecutor)
+				executor = integrationstest.Remote(t, registry)
 			}
 			run(t, executor, vk)
 		})

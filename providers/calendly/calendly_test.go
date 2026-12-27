@@ -121,7 +121,7 @@ func delivery(t *testing.T, name, signedWith string, at time.Time) *v1.VerifyCal
 
 func verify(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	response, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestRefusedAndIgnoredDeliveries(t *testing.T) {
 
 func check(t *testing.T, executor integrations.Executor, held map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{ProviderId: calendly.ID, SettingsVersion: 1, Credentials: held})
+	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{ProviderId: calendly.ID, SettingsVersion: 1, Credentials: held})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestRefusals(t *testing.T) {
 			if got.GetIssue().GetKind() != want.issue || got.GetAccess() != want.access {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
-			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(nil, ""))
+			page, err := executor.ReadImportPage(t.Context(), importRequest(nil, ""))
 			if err != nil || page.GetIssue().GetKind() != want.issue {
 				t.Errorf("%s %s import: %v %v", kind, name, page, err)
 			}
@@ -262,7 +262,7 @@ func TestRefusals(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, account string, active bool, held map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: calendly.ID, SettingsVersion: 1, AccountId: account, TopicId: "meetings", Url: address, Active: active,
 		Credentials: credentials, VerificationSettings: held,
 	})
@@ -393,7 +393,7 @@ func TestImport(t *testing.T) {
 			`{"uri":"https://api.calendly.com/scheduled_events/EVENT1/invitees/E","created_at":"2026-12-20T10:00:00Z"}`,
 		}, ",") + `],"pagination":{"next_page":null}}`}}
 		s.replies["GET /scheduled_events/EVENT2/invitees"] = []reply{{200, `{"collection":[` + person("F", "") + `],"pagination":{"next_page":null}}`}}
-		reader := s.executors(t)[kind].(integrations.ImportStreamReader)
+		reader := s.executors(t)[kind]
 		var ids []string
 		var checkpoint []byte
 		for pages := 0; ; pages++ {
@@ -441,7 +441,7 @@ func TestImportLargeMeeting(t *testing.T) {
 	s.replies["GET /scheduled_events/EVENT1/invitees"] = []reply{
 		people("A", `"https://api.calendly.com/x?page_token=MORE"`), people("B", "null"),
 	}
-	reader := s.executors(t)["remote"].(integrations.ImportStreamReader)
+	reader := s.executors(t)["remote"]
 	first, err := reader.ReadImportPage(t.Context(), importRequest(nil, ""))
 	if err != nil || first.GetComplete() || len(first.GetOperations()) != 200 {
 		t.Fatalf("first: %d %v", len(first.GetOperations()), err)
@@ -473,7 +473,7 @@ func TestAnotherAccount(t *testing.T) {
 			executor := s.executors(t)[kind]
 			req := importRequest(nil, "")
 			req.AccountId = "OTHER"
-			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+			page, err := executor.ReadImportPage(t.Context(), req)
 			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("%s import: %v %v", kind, page, err)
 			}
@@ -498,7 +498,7 @@ func TestRoleChange(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			bound := func(s *service, account string) (*v1.CheckConnectionResponse, *v1.ReadImportPageResponse) {
 				executor := s.executors(t)[kind]
-				checked, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				checked, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: calendly.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials,
 				})
 				if err != nil {
@@ -506,7 +506,7 @@ func TestRoleChange(t *testing.T) {
 				}
 				req := importRequest(nil, "")
 				req.AccountId = account
-				page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+				page, err := executor.ReadImportPage(t.Context(), req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -573,14 +573,13 @@ func TestRoleChange(t *testing.T) {
 func TestImportOfAPageWithoutItsList(t *testing.T) {
 	s := newService(admin)
 	for kind, executor := range s.executors(t) {
-		reader := executor.(integrations.ImportStreamReader)
 		s.replies["GET /scheduled_events"] = []reply{{200, `{"pagination":{"next_page":null}}`}}
-		missing, err := reader.ReadImportPage(t.Context(), importRequest(nil, ""))
+		missing, err := executor.ReadImportPage(t.Context(), importRequest(nil, ""))
 		if err != nil || missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
 			t.Errorf("%s: a missing list: %v %v", kind, missing, err)
 		}
 		s.replies["GET /scheduled_events"] = []reply{{200, empty}}
-		if got, err := reader.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
+		if got, err := executor.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
 			t.Errorf("%s: an empty list: %v %v", kind, got, err)
 		}
 	}

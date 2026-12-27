@@ -142,7 +142,7 @@ func signed(body string) *v1.VerifyCallbackRequest { return signedAt(body, time.
 
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	reply, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallba
 
 func resolve(t *testing.T, executor integrations.Executor, account string, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: account, Credentials: credentials, Reference: ref,
 	})
 	if err != nil {
@@ -302,7 +302,7 @@ func TestAResolveThatCannotReadTheFormSaysWhy(t *testing.T) {
 
 func check(t *testing.T, executor integrations.Executor, account string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Credentials: credentials, AccountId: account,
 	})
 	if err != nil {
@@ -359,7 +359,7 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, TopicId: "submissions",
 		Url: address, Active: active, Credentials: credentials, VerificationSettings: settings,
 	})
@@ -463,7 +463,7 @@ const (
 
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
 		SyncMode: "backfill", Credentials: credentials, Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2023-01-01T00:00:00Z"},
@@ -605,7 +605,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, webflow.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: webflow.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

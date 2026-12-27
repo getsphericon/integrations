@@ -104,7 +104,6 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			verify := executor.(integrations.CallbackExecutor)
 			req := &v1.VerifyCallbackRequest{
 				ProviderId: "plivo", SettingsVersion: 1, Url: plivoCallback, Method: http.MethodPost,
 				Credentials: map[string]string{"authToken": plivoToken},
@@ -114,7 +113,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 				},
 				Body: []byte("MessageUUID=" + plivoMessage + "&Status=delivered&Type=sms&To=12025550101"),
 			}
-			result, err := verify.VerifyCallback(t.Context(), req)
+			result, err := executor.VerifyCallback(t.Context(), req)
 			notices := result.GetSms().GetNotices()
 			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(notices) != 1 ||
 				notices[0].GetMessageId() != plivoMessage || notices[0].GetDestination() != "+12025550101" ||
@@ -123,7 +122,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 			}
 
 			req.Body = []byte("MessageUUID=" + plivoMessage + "&Status=failed&Type=sms&To=12025550101&ErrorCode=200")
-			result, err = verify.VerifyCallback(t.Context(), req)
+			result, err = executor.VerifyCallback(t.Context(), req)
 			notices = result.GetSms().GetNotices()
 			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(notices) != 1 ||
 				notices[0].GetEventId() != plivoMessage+"/failed" ||
@@ -133,7 +132,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 			}
 
 			req.Url = "https://example.com/hooks/another-key"
-			result, err = verify.VerifyCallback(t.Context(), req)
+			result, err = executor.VerifyCallback(t.Context(), req)
 			if err != nil || result.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(result.GetSms().GetNotices()) != 0 {
 				t.Fatalf("expected rejection for a different callback URL: %v, %v", result, err)
 			}
@@ -161,7 +160,7 @@ func TestPlivoChecksAccountWithoutSending(t *testing.T) {
 
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

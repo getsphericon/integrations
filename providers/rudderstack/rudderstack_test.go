@@ -61,14 +61,13 @@ func TestRudderStackExecutorPreservesRecordedOperations(t *testing.T) {
 				sections[1].GetTitle() != "Verify delivery" || sections[1].GetBody() == "" {
 				t.Fatalf("missing setup or verification guide: %v", sections)
 			}
-			normalizer := executor.(integrations.EventSourceNormalizer)
 			for _, test := range tests {
 				t.Run(test.file, func(t *testing.T) {
 					body, err := os.ReadFile("testdata/" + test.file + ".json")
 					if err != nil {
 						t.Fatal(err)
 					}
-					res, err := normalizer.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+					res, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 						ProviderId: "rudderstack", SettingsVersion: 1, Body: body,
 					})
 					want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{test.want}}

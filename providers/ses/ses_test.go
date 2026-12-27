@@ -37,7 +37,7 @@ func TestSESRawEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.EmailExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.EmailExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
@@ -64,7 +64,7 @@ func TestSESReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.CallbackExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.CallbackExecutor),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			request := &v1.VerifyCallbackRequest{
@@ -141,7 +141,7 @@ func TestSESCheckWarnsOfAMissingConfigurationSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.ConnectionChecker{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			for set, want := range map[string][]*v1.CheckWarning{
@@ -193,7 +193,7 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.ConnectionChecker{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			for _, scenario := range []struct {
@@ -260,7 +260,7 @@ func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.ConnectionChecker{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.ConnectionChecker),
+		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(mode, func(t *testing.T) {
 			for _, scenario := range []struct {

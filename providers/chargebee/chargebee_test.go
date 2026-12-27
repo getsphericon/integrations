@@ -83,7 +83,7 @@ func working() *site {
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	reply, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: chargebee.ID, SettingsVersion: chargebee.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -132,7 +132,7 @@ func TestConnections(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: chargebee.ID, SettingsVersion: chargebee.SettingsVersion, AccountId: "example-test", StreamId: "customers",
 		SyncMode: "all", Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -202,7 +202,7 @@ func basic(user, secret string) string {
 
 func deliver(t *testing.T, executor integrations.Executor, authorization, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: chargebee.ID, SettingsVersion: chargebee.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"username": username, "password": password},
 		Headers: []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(authorization)}}},
@@ -318,7 +318,7 @@ func TestAnUnreadableEventIsMalformed(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, body string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reference := deliver(t, executor, basic(username, password), body).GetBusinessEvents().GetNotificationReferences()[0]
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: chargebee.ID, SettingsVersion: chargebee.SettingsVersion, AccountId: "example-test", Credentials: credentials,
 		Reference: reference,
 	})
@@ -406,7 +406,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, chargebee.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: chargebee.ID, SettingsVersion: version,
 				Credentials: map[string]string{"site": example.Account["site"], "apiKey": key},
 			})

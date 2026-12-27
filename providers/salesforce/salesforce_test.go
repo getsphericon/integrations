@@ -79,7 +79,7 @@ func read(t *testing.T, executor integrations.Executor, change func(*v1.ReadImpo
 	if change != nil {
 		change(req)
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+	page, err := executor.ReadImportPage(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestCheckConnection(t *testing.T) {
 				if test.domain != "" {
 					credentials["domain"] = test.domain
 				}
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Credentials: credentials,
 				})
 				if err != nil || report.GetIssue().GetKind() != test.issue {
@@ -435,7 +435,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, salesforce.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: salesforce.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

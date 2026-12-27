@@ -209,7 +209,7 @@ func TestSignedNonce(t *testing.T) {
 			"call":              {call, call.Get("sha1")},
 			"reply":             {reply, ""},
 		} {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback(tc.fields))
+			response, err := executor.VerifyCallback(t.Context(), callback(tc.fields))
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || response.GetSignedNonce() != tc.want {
 				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
 			}
@@ -263,7 +263,7 @@ func TestDeliveryStatuses(t *testing.T) {
 		{"25", "248", undelivered, v1.FailureKind_FAILURE_KIND_DESTINATION},
 	} {
 		for mode, executor := range executors {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback(status(tc.status, tc.err)))
+			response, err := executor.VerifyCallback(t.Context(), callback(status(tc.status, tc.err)))
 			notices := response.GetSms().GetNotices()
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 				t.Fatalf("%s %v: %v, %v", mode, tc, response, err)
@@ -294,7 +294,7 @@ func TestReplies(t *testing.T) {
 	}
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) {}) {
 		for text, want := range map[string]string{"STOP": "STOP", "стоп": "стоп", legacy: "стоп"} {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), callback(signed(text)))
+			response, err := executor.VerifyCallback(t.Context(), callback(signed(text)))
 			updates := response.GetSms().GetUpdates()
 			if err != nil || len(updates) != 1 || updates[0].GetText() != want || updates[0].GetMessageId() != "91" ||
 				updates[0].GetEventId() != "reply/91" || updates[0].GetDestination() != "+12025550101" || updates[0].GetOptedOut() {
@@ -336,7 +336,7 @@ func TestCallbackRefusals(t *testing.T) {
 			"messenger":     {callback(messenger), verified},
 			"call":          {callback(url.Values{"waitcall": {"1"}, "phone": {"12025550101"}, "ts": {"1"}, "sha1": {sha("12025550101", "1")}}), verified},
 		} {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), tc.req)
+			response, err := executor.VerifyCallback(t.Context(), tc.req)
 			if err != nil || response.GetOutcome() != tc.outcome || response.GetSms() != nil {
 				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
 			}
@@ -362,7 +362,7 @@ func TestCheckConnection(t *testing.T) {
 			}
 			answer(tc.status, tc.body)(w, r)
 		}) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "smsc", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
 			})
 			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
@@ -378,7 +378,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	saved := registry(t, answer(200, `{"balance":"1","currency":"RUR"}`))
 	integrationstest.SettingsVersions(t, saved, "smsc",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "smsc", SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

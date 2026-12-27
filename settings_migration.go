@@ -23,12 +23,12 @@ var migrateSettings = operation[SettingsMigrator, *v1.MigrateSettingsRequest, *v
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetSettingsVersionsRead()) > 1 },
 	byMethod: true,
 	accepts: func(manifest *v1.ProviderManifest, req *v1.MigrateSettingsRequest) bool {
-		return req.GetToVersion() == manifest.GetSettingsVersion() && ReadsSettings(manifest, req.GetFromVersion()) &&
+		return req.GetToVersion() == manifest.GetSettingsVersion() &&
 			(req.GetCapability() == v1.Capability_CAPABILITY_UNSPECIFIED || hasCapability(manifest, req.GetCapability()))
 	},
 	refuse: withIssue(func(issue *v1.Issue) *v1.MigrateSettingsResponse { return &v1.MigrateSettingsResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.MigrateSettingsRequest) bool {
-		return req.GetFromVersion() != 0 && req.GetToVersion() != 0 && req.GetFromVersion() != req.GetToVersion()
+		return req.GetToVersion() != 0 && req.GetToVersion() != req.GetSettingsVersion()
 	}),
 	// The settings go back in the requests to come.
 	sound: func(response *v1.MigrateSettingsResponse) bool { return proto.Size(response) <= maxRequestBytes },
@@ -48,5 +48,5 @@ func (r *remote) MigrateSettings(ctx context.Context, req *v1.MigrateSettingsReq
 }
 
 func (s *server) MigrateSettings(ctx context.Context, req *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {
-	return migrateSettings.serve(ctx, s, req)
+	return migrateSettings.serve(ctx, s.executor, req)
 }

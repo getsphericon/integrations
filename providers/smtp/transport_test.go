@@ -127,7 +127,7 @@ func TestRelayTransportAndAcceptance(t *testing.T) {
 				}
 				var sender integrations.EmailExecutor = registry
 				if mode == "remote" {
-					sender = integrationstest.Remote(t, registry).(integrations.EmailExecutor)
+					sender = integrationstest.Remote(t, registry)
 				}
 				host, port, err := net.SplitHostPort(addr.String())
 				if err != nil {

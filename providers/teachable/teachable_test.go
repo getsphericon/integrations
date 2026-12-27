@@ -106,7 +106,7 @@ func answering(path string, r reply) func(map[string]reply) {
 
 func check(t *testing.T, executor integrations.Executor, account string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: teachable.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials,
 	})
 	if err != nil {
@@ -121,7 +121,7 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 	if stream == "users" {
 		mode = "all"
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: teachable.ID, SettingsVersion: 1, AccountId: "7", StreamId: stream, SyncMode: mode,
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -340,7 +340,7 @@ func TestAPlanThatIsGone(t *testing.T) {
 
 func verify(t *testing.T, executor integrations.Executor, url, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: teachable.ID, SettingsVersion: 1, Method: http.MethodPost, Url: url, Body: []byte(body),
 		Settings: map[string]string{"webhookToken": "a-long-webhook-token"},
 	})
@@ -386,7 +386,7 @@ func TestACallbackNamesTheRecordsAlone(t *testing.T) {
 
 func resolve(t *testing.T, executor integrations.Executor, reference *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
-	response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: teachable.ID, SettingsVersion: 1, AccountId: "7", Credentials: credentials, Reference: reference,
 	})
 	if err != nil {
@@ -527,7 +527,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, teachable.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: teachable.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccountId() != "7" {

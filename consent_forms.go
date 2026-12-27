@@ -40,7 +40,7 @@ func (r *remote) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsR
 }
 
 func (s *server) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsRequest) (*v1.ListConsentFormsResponse, error) {
-	return listConsentForms.serve(ctx, s, req)
+	return listConsentForms.serve(ctx, s.executor, req)
 }
 
 // ofOneAccount tells whether a request names its account, and by one kind of credentials alone.

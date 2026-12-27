@@ -32,7 +32,7 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 			}
 			var executor integrations.CallbackExecutor = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.CallbackExecutor)
+				executor = integrationstest.Remote(t, registry)
 			}
 			req := &v1.VerifyCallbackRequest{
 				ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(original),
@@ -143,7 +143,7 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 				}
 				var executor integrations.TopicSubscriber = registry
 				if mode == "grpc" {
-					executor = integrationstest.Remote(t, registry).(integrations.TopicSubscriber)
+					executor = integrationstest.Remote(t, registry)
 				}
 				set := func(active bool) {
 					result, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{

@@ -46,5 +46,5 @@ func (r *remote) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscrip
 }
 
 func (s *server) TopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	return setTopicSubscription.serve(ctx, s, req)
+	return setTopicSubscription.serve(ctx, s.executor, req)
 }

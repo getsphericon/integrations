@@ -101,7 +101,7 @@ func each(t *testing.T, allowPrivate bool, run func(t *testing.T, executor integ
 
 func read(t *testing.T, executor integrations.Executor, req *v1.ReadImportPageRequest) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+	page, err := executor.ReadImportPage(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func ids(operations []*v1.ImportOperation) []string {
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: postgres.ID, SettingsVersion: 1, Credentials: credentials,
 	})
 	if err != nil {

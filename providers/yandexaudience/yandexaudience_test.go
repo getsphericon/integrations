@@ -571,7 +571,7 @@ func TestACheckNamesTheAccount(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, yandexaudience.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 		check := func(account, accountID string) *v1.CheckConnectionResponse {
-			response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: yandexaudience.ID, SettingsVersion: version, AccountId: accountID,
 				Oauth: &v1.OAuthConnection{Account: account, AccessToken: token},
 			})

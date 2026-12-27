@@ -35,7 +35,7 @@ func (r *remote) SendMobilePush(ctx context.Context, req *v1.SendMobilePushReque
 }
 
 func (s *server) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequest) (*v1.SendMobilePushResponse, error) {
-	return sendMobilePush.serve(ctx, s, req)
+	return sendMobilePush.serve(ctx, s.executor, req)
 }
 
 // validPushLink takes an https address or a deep link of the app's own scheme.

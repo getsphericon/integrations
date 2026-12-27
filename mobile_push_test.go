@@ -64,7 +64,7 @@ func TestSendMobilePush(t *testing.T) {
 		for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				service.got = nil
-				response, err := executor.(integrations.MobilePushExecutor).SendMobilePush(t.Context(), tc.req)
+				response, err := executor.SendMobilePush(t.Context(), tc.req)
 				if err != nil || response.GetDiagnostic() != tc.want {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}

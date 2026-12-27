@@ -20,14 +20,14 @@ func TestManagedSupportDeskCoversTheContract(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			credentials := map[string]string{"apiKey": "desk-key"}
-			check, err := executor.(integrations.ConnectionChecker).CheckConnection(ctx, &v1.CheckConnectionRequest{
+			check, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
 				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Credentials: credentials, AccountId: "desk-43",
 			})
 			if err != nil || check.GetAccountId() != "desk-43" {
 				t.Fatalf("bound account: %v, %v", check, err)
 			}
 
-			subscribed, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
+			subscribed, err := executor.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
 				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
 				Credentials: credentials, TopicId: "ticket-closed", Url: "https://example.com/callback", Active: true,
 				Parameters:         map[string]string{"queue": "general"},
@@ -43,12 +43,12 @@ func TestManagedSupportDeskCoversTheContract(t *testing.T) {
 			}
 
 			callback := integrationstest.SupportDeskEscalation(secret, "escalation-1", "42", "person@example.com")
-			verified, err := executor.(integrations.CallbackExecutor).VerifyCallback(ctx, callback)
+			verified, err := executor.VerifyCallback(ctx, callback)
 			references := verified.GetBusinessEvents().GetNotificationReferences()
 			if err != nil || len(references) != 1 || len(references[0].GetFacts()) == 0 || references[0].GetPerson().GetEmail() != "person@example.com" {
 				t.Fatalf("reference: %v, %v", verified, err)
 			}
-			resolved, err := executor.(integrations.NotificationResolver).ResolveNotification(ctx, &v1.ResolveNotificationRequest{
+			resolved, err := executor.ResolveNotification(ctx, &v1.ResolveNotificationRequest{
 				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
 				Credentials: credentials, Reference: references[0],
 			})
@@ -56,7 +56,7 @@ func TestManagedSupportDeskCoversTheContract(t *testing.T) {
 				t.Fatalf("resolved: %v, %v", resolved, err)
 			}
 
-			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(ctx, &v1.ReadImportPageRequest{
+			page, err := executor.ReadImportPage(ctx, &v1.ReadImportPageRequest{
 				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
 				Credentials: credentials, StreamId: "orders", SyncMode: "backfill",
 			})

@@ -119,7 +119,7 @@ func fixture(t *testing.T, name string) []byte {
 
 func verify(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	response, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestRefusedAndIgnoredDeliveries(t *testing.T) {
 
 func resolve(t *testing.T, executor integrations.Executor, reference *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
-	response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: calcom.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials, Reference: reference,
 	})
 	if err != nil {
@@ -248,7 +248,7 @@ func TestNoShow(t *testing.T) {
 
 func check(t *testing.T, executor integrations.Executor, held map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(),
+	response, err := executor.CheckConnection(t.Context(),
 		&v1.CheckConnectionRequest{ProviderId: calcom.ID, SettingsVersion: 1, Credentials: held})
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +271,7 @@ func TestARefusedRequest(t *testing.T) {
 		if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || got.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN {
 			t.Errorf("%s: %v", kind, got)
 		}
-		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(nil, ""))
+		page, err := executor.ReadImportPage(t.Context(), importRequest(nil, ""))
 		if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
 			t.Errorf("%s import: %v %v", kind, page, err)
 		}
@@ -283,7 +283,7 @@ func TestARefusedRequest(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, held map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: calcom.ID, SettingsVersion: 1, AccountId: account, TopicId: "bookings", Url: address, Active: active,
 		Credentials: credentials, VerificationSettings: held,
 	})
@@ -364,7 +364,7 @@ func TestImport(t *testing.T) {
 	for _, kind := range []string{"embedded", "remote"} {
 		s := newService()
 		s.replies["GET /v2/bookings"] = []reply{{200, page}, {200, empty}}
-		reader := s.executors(t)[kind].(integrations.ImportStreamReader)
+		reader := s.executors(t)[kind]
 		first, err := reader.ReadImportPage(t.Context(), importRequest(nil, "2026-12-27T00:00:00Z"))
 		if err != nil || first.GetIssue().GetKind() != 0 || first.GetComplete() || string(first.GetCheckpoint()) != "NEXT" {
 			t.Fatalf("%s: %v %v", kind, first, err)
@@ -554,14 +554,13 @@ func TestFirstConfirmedSeat(t *testing.T) {
 func TestImportOfAPageWithoutItsList(t *testing.T) {
 	s := newService()
 	for kind, executor := range s.executors(t) {
-		reader := executor.(integrations.ImportStreamReader)
 		s.replies["GET /v2/bookings"] = []reply{{200, `{"status":"success","pagination":{"nextCursor":null,"hasMore":false}}`}}
-		missing, err := reader.ReadImportPage(t.Context(), importRequest(nil, ""))
+		missing, err := executor.ReadImportPage(t.Context(), importRequest(nil, ""))
 		if err != nil || missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
 			t.Errorf("%s: a missing list: %v %v", kind, missing, err)
 		}
 		s.replies["GET /v2/bookings"] = []reply{{200, empty}}
-		if got, err := reader.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
+		if got, err := executor.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
 			t.Errorf("%s: an empty list: %v %v", kind, got, err)
 		}
 	}

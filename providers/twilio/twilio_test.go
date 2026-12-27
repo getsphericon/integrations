@@ -78,7 +78,6 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			verify := executor.(integrations.CallbackExecutor)
 			request := &v1.VerifyCallbackRequest{
 				ProviderId: "twilio", SettingsVersion: 1, Url: fixtureURL, Method: http.MethodPost,
 				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
@@ -86,7 +85,7 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 				Body:        []byte(form.Encode()),
 				Headers:     []*v1.CallbackHeader{{Name: "X-Twilio-Signature", Values: [][]byte{[]byte("0G8hXyjRTl4VmNBPw6fa1z/Cubw=")}}},
 			}
-			response, err := verify.VerifyCallback(t.Context(), request)
+			response, err := executor.VerifyCallback(t.Context(), request)
 			updates := response.GetSms().GetUpdates()
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(updates) != 1 ||
 				updates[0].GetDestination() != "+12025550101" || updates[0].GetText() != "STOP" ||
@@ -99,13 +98,13 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 			for keyword, optedOut := range map[string]bool{"STOP": true, "HELP": false, "START": false} {
 				answered := maps.Clone(form)
 				answered.Set("OptOutType", keyword)
-				reply, err := verify.VerifyCallback(t.Context(), twilioCallback(fixtureURL, fixtureURL, "fixture-token", answered))
+				reply, err := executor.VerifyCallback(t.Context(), twilioCallback(fixtureURL, fixtureURL, "fixture-token", answered))
 				if err != nil || len(reply.GetSms().GetUpdates()) != 1 || reply.GetSms().GetUpdates()[0].GetOptedOut() != optedOut {
 					t.Fatalf("%s: unexpected reply: %v, %v", keyword, reply, err)
 				}
 			}
 			request.Url = "https://example.com/hooks/rotated-key"
-			response, err = verify.VerifyCallback(t.Context(), request)
+			response, err = executor.VerifyCallback(t.Context(), request)
 			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetSms().GetUpdates()) != 0 {
 				t.Fatalf("want rejection after changing the URL, got %v, %v", response, err)
 			}
@@ -160,8 +159,7 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			setup := executor.(integrations.HookConfigurer)
-			response, err := setup.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+			response, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 				ProviderId: "twilio", SettingsVersion: 1,
 				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
 				Settings:    map[string]string{"senderKind": "service", "from": twilioService},
@@ -261,7 +259,7 @@ func TestTwilioReadsSMSCallbackInBothModes(t *testing.T) {
 			}
 			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 				t.Run(mode, func(t *testing.T) {
-					response, err := executor.(integrations.HookConfigurer).InspectHook(t.Context(), &v1.InspectHookRequest{
+					response, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
 						ProviderId: "twilio", SettingsVersion: 1,
 						Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
 						Settings:    settings,
@@ -290,14 +288,13 @@ func TestTwilioAnswersUnsupportedForAnAlphanumericSenderInBothModes(t *testing.T
 	settings := map[string]string{"senderKind": "alphanumeric", "from": "Example"}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
-			setup := executor.(integrations.HookConfigurer)
-			written, err := setup.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+			written, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: readHook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 			})
 			if err != nil || written.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED || written.GetRegistered() {
 				t.Fatalf("want unsupported write, got %v, %v", written, err)
 			}
-			read, err := setup.InspectHook(t.Context(), &v1.InspectHookRequest{
+			read, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
 				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 			})
 			if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
@@ -340,7 +337,7 @@ func TestTwilioCarriesItsErrorCodeOfARefusedCallbackCallInBothModes(t *testing.T
 			executor := func(t *testing.T, refuseOn string) integrations.HookConfigurer {
 				registry := serve(t, refuseOn, tc.body)
 				if mode == "remote" {
-					return integrationstest.Remote(t, registry).(integrations.HookConfigurer)
+					return integrationstest.Remote(t, registry)
 				}
 				return registry
 			}
@@ -399,10 +396,9 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 					if mode == "remote" {
 						executor = integrationstest.Remote(t, registry)
 					}
-					hooks := executor.(integrations.HookConfigurer)
 					credentials := map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}
 					settings := map[string]string{"senderKind": "service", "from": twilioService}
-					response, err := hooks.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+					response, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 						ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 						Url: readHook, Action: v1.HookAction_HOOK_ACTION_RELEASE,
 					})
@@ -414,7 +410,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 					if initial == foreignHook {
 						want = foreignHook
 					}
-					observed, err := hooks.InspectHook(t.Context(), &v1.InspectHookRequest{
+					observed, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
 						ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 					})
 					if err != nil || observed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || observed.GetUrl() != want {
@@ -561,7 +557,7 @@ func TestTwilioTakesACallbackSignedForItsURLAlone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			for mode, executor := range twilioInBothModes(t, nil, "") {
-				response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), twilioCallback(tc.signedFor, tc.postedTo, tc.token, form))
+				response, err := executor.VerifyCallback(t.Context(), twilioCallback(tc.signedFor, tc.postedTo, tc.token, form))
 				if err != nil || response.GetOutcome() != tc.want {
 					t.Fatalf("%s: want %v, got %v, %v", mode, tc.want, response, err)
 				}
@@ -595,7 +591,7 @@ func TestTwilioReadsWhatADeliveryReportMeans(t *testing.T) {
 				want = append(want, tc.want)
 			}
 			for mode, executor := range twilioInBothModes(t, nil, "") {
-				response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), twilioCallback(hook, hook, "fixture-token", form))
+				response, err := executor.VerifyCallback(t.Context(), twilioCallback(hook, hook, "fixture-token", form))
 				if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED ||
 					!slices.EqualFunc(response.GetSms().GetNotices(), want, func(a, b *v1.DeliveryNotice) bool { return proto.Equal(a, b) }) {
 					t.Fatalf("%s: want %v, got %v, %v", mode, want, response, err)

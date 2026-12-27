@@ -135,7 +135,7 @@ func plain() *api { return shop(sampleOrder, nil) }
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: square.ID, SettingsVersion: 1, Credentials: credentials,
 	})
 	if err != nil {
@@ -150,7 +150,7 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 	if stream == "customers" {
 		mode = "all"
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, StreamId: stream, SyncMode: mode,
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -523,7 +523,7 @@ func sign(url, body string) string {
 
 func deliver(t *testing.T, executor integrations.Executor, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	result, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	result, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: square.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signatureKey": key},
 		Headers:  []*v1.CallbackHeader{{Name: "x-square-hmacsha256-signature", Values: [][]byte{[]byte(signature)}}},
@@ -589,7 +589,7 @@ func TestCallbacks(t *testing.T) {
 
 func resolve(t *testing.T, executor integrations.Executor, kind, id string) *v1.ResolveNotificationResponse {
 	t.Helper()
-	result, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, Credentials: credentials,
 		Reference: &v1.NotificationReference{Kind: kind, Id: id, DeliveryId: "e1", Facts: []byte(merchantID)},
 	})
@@ -609,7 +609,7 @@ func TestResolving(t *testing.T) {
 		if got := resolve(t, executor, "order", "missing"); got.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
 			t.Errorf("missing = %v", got)
 		}
-		other, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		other, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, Credentials: credentials,
 			Reference: &v1.NotificationReference{Kind: "order", Id: orderID, DeliveryId: "e1", Facts: []byte("OTHER")},
 		})
@@ -633,7 +633,7 @@ func TestResolving(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, TopicId: "orders", Url: address, Active: active,
 		Credentials: credentials,
 	})
@@ -713,7 +713,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, square.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: square.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccountId() != merchantID {

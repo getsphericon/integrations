@@ -26,10 +26,6 @@ type contractProvider struct {
 
 func (p contractProvider) Manifest() *v1.ProviderManifest { return p.manifest }
 
-func (p contractProvider) ListProviders(context.Context) ([]*v1.ProviderManifest, error) {
-	return []*v1.ProviderManifest{p.manifest}, nil
-}
-
 func (contractProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	return nil, nil
 }
@@ -59,6 +55,19 @@ func (p contractProvider) NormalizeEventSource(context.Context, *v1.NormalizeEve
 	return p.forwarded, nil
 }
 
+// uncheckedExecutor answers with what the methods of a provider return, and looks at none of it.
+type uncheckedExecutor struct {
+	contractProvider
+	nothingElse
+}
+
+// nothingElse is a level below, so that the methods of the provider come before those of the Registry.
+type nothingElse struct{ *integrations.Registry }
+
+func (e uncheckedExecutor) ListProviders(context.Context) ([]*v1.ProviderManifest, error) {
+	return []*v1.ProviderManifest{e.manifest}, nil
+}
+
 func contractManifest(mode v1.EventReceptionMode) *v1.ProviderManifest {
 	manifest := &v1.ProviderManifest{
 		ProviderId: "contract", DisplayName: "Contract", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
@@ -84,7 +93,7 @@ func contractExecutors(t *testing.T, provider contractProvider) map[string]integ
 	}
 	listener := bufconn.Listen(1 << 16)
 	server := grpc.NewServer()
-	integrations.RegisterServer(server, provider)
+	integrations.RegisterServer(server, uncheckedExecutor{provider, nothingElse{integrations.NewRegistry()}})
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	conn, err := grpc.NewClient("passthrough:///unchecked", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -152,9 +161,9 @@ func TestOrdersAndSkippedRecordsAreChecked(t *testing.T) {
 			}},
 		}
 		for mode, executor := range contractExecutors(t, direct) {
-			_, callbackErr := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), contractCallback())
-			_, pageErr := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), contractRead())
-			_, resolveErr := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), contractResolve(nil))
+			_, callbackErr := executor.VerifyCallback(t.Context(), contractCallback())
+			_, pageErr := executor.ReadImportPage(t.Context(), contractRead())
+			_, resolveErr := executor.ResolveNotification(t.Context(), contractResolve(nil))
 			for operation, err := range map[string]error{"callback": callbackErr, "import": pageErr, "resolve": resolveErr} {
 				if (err != nil) != refused {
 					t.Errorf("%s, %s %s: %v", name, mode, operation, err)
@@ -166,7 +175,7 @@ func TestOrdersAndSkippedRecordsAreChecked(t *testing.T) {
 			forwarded: &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{result}},
 		}
 		for mode, executor := range contractExecutors(t, forwarded) {
-			_, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(),
+			_, err := executor.NormalizeEventSource(t.Context(),
 				&v1.NormalizeEventSourceRequest{ProviderId: "contract", SettingsVersion: 1})
 			if (err != nil) != refused {
 				t.Errorf("%s, %s normalize: %v", name, mode, err)
@@ -185,7 +194,7 @@ func TestOrdersAndSkippedRecordsAreChecked(t *testing.T) {
 			}},
 		}
 		for mode, executor := range contractExecutors(t, provider) {
-			if _, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), contractRead()); (err != nil) != refused {
+			if _, err := executor.ReadImportPage(t.Context(), contractRead()); (err != nil) != refused {
 				t.Errorf("skipped %v, %s: %v", reason, mode, err)
 			}
 		}
@@ -205,9 +214,9 @@ func TestNotificationFactsAreBounded(t *testing.T) {
 			}},
 		}
 		for mode, executor := range contractExecutors(t, provider) {
-			_, callbackErr := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), contractCallback())
+			_, callbackErr := executor.VerifyCallback(t.Context(), contractCallback())
 			// Settings beside the largest reference still fit the request.
-			_, resolveErr := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), contractResolve(reference))
+			_, resolveErr := executor.ResolveNotification(t.Context(), contractResolve(reference))
 			if (callbackErr != nil) != refused || (resolveErr != nil) != refused {
 				t.Errorf("%d bytes, %s: %v, %v", size, mode, callbackErr, resolveErr)
 			}
@@ -249,7 +258,7 @@ func TestAnAdapterSeesOnlyTheHeadersItDeclares(t *testing.T) {
 		for _, name := range []string{"x-signature", "content-type", "Cookie", "X-Other", "authorization"} {
 			request.Headers = append(request.Headers, &v1.CallbackHeader{Name: name})
 		}
-		if _, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), request); err != nil {
+		if _, err := executor.VerifyCallback(t.Context(), request); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Join(seen, " "); got != "x-signature content-type authorization" || len(request.GetHeaders()) != 5 {

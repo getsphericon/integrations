@@ -400,7 +400,7 @@ func (a *audiences) target(external string) *v1.AdAudienceTarget {
 
 func (a *audiences) replace(external string, members []*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	a.t.Helper()
-	response, err := a.executor.(integrations.AdAudienceExecutor).ReplaceAdAudience(a.t.Context(), a.target(external), list(members))
+	response, err := a.executor.ReplaceAdAudience(a.t.Context(), a.target(external), list(members))
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func (a *audiences) replace(external string, members []*v1.AdAudienceMember) *v1
 
 func (a *audiences) read(external, progress string) *v1.ReadAdAudienceResponse {
 	a.t.Helper()
-	response, err := a.executor.(integrations.AdAudienceExecutor).ReadAdAudience(a.t.Context(), &v1.ReadAdAudienceRequest{
+	response, err := a.executor.ReadAdAudience(a.t.Context(), &v1.ReadAdAudienceRequest{
 		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings,
 		ExternalId: external, Name: audienceName, Progress: progress,
 	})
@@ -421,7 +421,7 @@ func (a *audiences) read(external, progress string) *v1.ReadAdAudienceResponse {
 
 func (a *audiences) remove(external string) v1.IssueKind {
 	a.t.Helper()
-	response, err := a.executor.(integrations.AdAudienceExecutor).DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{
+	response, err := a.executor.DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{
 		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings,
 		ExternalId: external, Name: audienceName,
 	})
@@ -433,7 +433,7 @@ func (a *audiences) remove(external string) v1.IssueKind {
 
 func (a *audiences) check(account string) *v1.CheckConnectionResponse {
 	a.t.Helper()
-	response, err := a.executor.(integrations.ConnectionChecker).CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{
+	response, err := a.executor.CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: account, Credentials: a.settings,
 	})
 	if err != nil {
@@ -926,7 +926,7 @@ func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := a.executor.(integrations.AdAudienceExecutor).ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
+		if _, err := a.executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
 			ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings, ExternalId: "1", Name: audienceName,
 		}); err == nil {
 			t.Error("has an answer")
@@ -971,7 +971,7 @@ func TestAKeyThatIsNoServiceAccountKeyReachesNothing(t *testing.T) {
 func TestAListThatBreaksOffOrIsTooLongChangesNothing(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		broken := errors.New("the list broke off")
-		_, err := a.executor.(integrations.AdAudienceExecutor).ReplaceAdAudience(t.Context(), a.target(""), func(yield func(*v1.AdAudienceMember, error) bool) {
+		_, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), func(yield func(*v1.AdAudienceMember, error) bool) {
 			if yield(&v1.AdAudienceMember{Email: "ann@example.com"}, nil) {
 				yield(nil, broken)
 			}
@@ -1016,7 +1016,7 @@ func TestTheSavedSettingsAreRead(t *testing.T) {
 		key, _ := json.Marshal(file)
 		settings := maps.Clone(example.Account)
 		settings["serviceAccountKey"] = string(key)
-		report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 			ProviderId: googleads.ID, SettingsVersion: version, Credentials: settings,
 		})
 		if err != nil || report.GetAccountId() != customer {

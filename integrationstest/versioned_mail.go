@@ -101,7 +101,7 @@ func (p *VersionedMail) SendEmail(_ context.Context, req *v1.SendEmailRequest) (
 }
 
 func (p *VersionedMail) MigrateSettings(_ context.Context, req *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {
-	from, to := versionedNames[req.GetFromVersion()], versionedNames[req.GetToVersion()]
+	from, to := versionedNames[req.GetSettingsVersion()], versionedNames[req.GetToVersion()]
 	before, after := from.key, to.key
 	if req.GetCapability() != v1.Capability_CAPABILITY_UNSPECIFIED {
 		before, after = from.address, to.address

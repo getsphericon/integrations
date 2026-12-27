@@ -30,6 +30,8 @@ type message interface {
 type request interface {
 	message
 	GetProviderId() string
+	// GetSettingsVersion is the version of the settings the request carries.
+	GetSettingsVersion() uint32
 }
 
 // operation is one operation of the executor: what is its own is declared here, and run, call and
@@ -132,14 +134,10 @@ func (op operation[Adapter, Request, Response]) call(ctx context.Context, r *rem
 	return response, nil
 }
 
-// serve answers an RPC through the executor of s, which checks the request.
-func (op operation[Adapter, Request, Response]) serve(ctx context.Context, s *server, req Request) (Response, error) {
+// serve answers an RPC through executor, which checks the request.
+func (op operation[Adapter, Request, Response]) serve(ctx context.Context, executor Adapter, req Request) (Response, error) {
 	var none Response
-	adapter, ok := s.executor.(Adapter)
-	if !ok {
-		return op.refuse(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER), nil
-	}
-	response, err := op.method(adapter, ctx, req)
+	response, err := op.method(executor, ctx, req)
 	if err == nil && response == none {
 		// gRPC would send it as an answer with nothing set, which reads as a success.
 		err = errExecutorOperation
@@ -178,7 +176,7 @@ func (op operation[Adapter, Request, Response]) defect(req Request) v1.Diagnosti
 	if _, err := proto.Marshal(req); err != nil {
 		return v1.Diagnostic_DIAGNOSTIC_INVALID_UTF8
 	}
-	if versioned, ok := any(req).(settingsRequest); req.GetProviderId() == "" || (ok && versioned.GetSettingsVersion() == 0) {
+	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 {
 		return v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST
 	}
 	if op.check == nil {
@@ -188,19 +186,14 @@ func (op operation[Adapter, Request, Response]) defect(req Request) v1.Diagnosti
 }
 
 func (op operation[Adapter, Request, Response]) offered(manifest *v1.ProviderManifest, req Request) bool {
-	if versioned, ok := any(req).(settingsRequest); ok && !ReadsSettings(manifest, versioned.GetSettingsVersion()) {
-		return false
-	}
-	return (op.byMethod || op.declared(manifest)) && (op.accepts == nil || op.accepts(manifest, req))
+	return ReadsSettings(manifest, req.GetSettingsVersion()) && (op.byMethod || op.declared(manifest)) &&
+		(op.accepts == nil || op.accepts(manifest, req))
 }
 
 func (op operation[Adapter, Request, Response]) passes(response Response) bool {
 	var none Response
 	return response != none && (op.sound == nil || op.sound(response))
 }
-
-// settingsRequest is a request that carries settings of one version. A migration names two instead.
-type settingsRequest interface{ GetSettingsVersion() uint32 }
 
 // invalidUnless is the check of an operation that tells its bad requests apart no further.
 func invalidUnless[Request request](valid func(Request) bool) func(Request) v1.Diagnostic {

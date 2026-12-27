@@ -8,7 +8,7 @@ import (
 )
 
 // ConnectionChecker inspects the account without sending messages or changing
-// external state. Registry and NewRemote both implement this optional operation.
+// external state.
 type ConnectionChecker interface {
 	CheckConnection(context.Context, *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error)
 }
@@ -41,5 +41,5 @@ func (r *remote) CheckConnection(ctx context.Context, req *v1.CheckConnectionReq
 }
 
 func (s *server) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	return checkConnection.serve(ctx, s, req)
+	return checkConnection.serve(ctx, s.executor, req)
 }

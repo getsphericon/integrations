@@ -73,7 +73,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 				t.Fatal(err)
 			}
 			credentials := map[string]string{"host": host, "port": port}
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: smtp.ID, SettingsVersion: 1, Credentials: credentials,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
@@ -82,7 +82,6 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			if len(data) != 0 {
 				t.Fatal("the Connection check sent mail")
 			}
-			sender := executor.(integrations.EmailExecutor)
 			raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nContent-Transfer-Encoding: 8bit\r\n\r\n\xff\xfe\r\n.dot\r\n")
 			request := &v1.SendEmailRequest{
 				ProviderId: smtp.ID, SettingsVersion: 1,
@@ -90,7 +89,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 				Mime: raw,
 			}
-			response, err := sender.SendEmail(t.Context(), request)
+			response, err := executor.SendEmail(t.Context(), request)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send failed: %v, %v", response, err)
 			}
@@ -112,7 +111,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 				t.Fatal("no message received")
 			}
 			request.Mime = []byte(strings.Repeat("x", integrations.MaxEmailMIMEBytes+1))
-			response, err = sender.SendEmail(t.Context(), request)
+			response, err = executor.SendEmail(t.Context(), request)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE {
 				t.Fatalf("oversize message was not refused: %v, %v", response, err)
 			}

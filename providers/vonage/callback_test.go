@@ -36,8 +36,7 @@ func TestVonageCallback(t *testing.T) {
 				Headers: []*integrationv1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte("Bearer " + token)}}},
 				Body:    body,
 			}
-			callbacks := executor.(integrations.CallbackExecutor)
-			response, err := callbacks.VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -48,7 +47,7 @@ func TestVonageCallback(t *testing.T) {
 				t.Fatalf("unexpected callback result: %v", response)
 			}
 			req.Body = append(req.Body, '\n')
-			response, err = callbacks.VerifyCallback(t.Context(), req)
+			response, err = executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != integrationv1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(response.GetSms().GetNotices()) != 0 {
 				t.Fatalf("expected tampered callback refusal, got %v, %v", response, err)
 			}

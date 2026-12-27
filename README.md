@@ -9,8 +9,8 @@ needs, what it does and what it leaves out. `ListProviders` returns the same cat
 
 ## Embedded use
 
-Use the bundled catalog for the same providers as the standalone executor. The executor
-interface serves discovery and sends.
+Use the bundled catalog for the same providers as the standalone executor. `integrations.Executor` has a method
+for every operation, embedded and remote alike. A provider that does not offer one answers it as unsupported.
 
 ```go
 import (
@@ -399,7 +399,9 @@ STOP, a stop request in a button or a marketing preference change to consent. A 
 An operation is declared once, in the root file named after it: its request check, the part of a manifest that
 declares it, its refusal and its adapter's method. `operation.go` carries every operation out by its declaration,
 in the registry, in the remote client and in the server. A new one adds its RPC to the contract, its declaration
-to the list there and a call to the table in `operation_test.go`.
+to the list there and a call to the table in `operation_test.go`. The compiler asks for the rest: the server has to
+serve every RPC, and `Executor` names every operation of the server. A test that needs an executor of its own embeds
+an empty `Registry`, which answers every operation as unsupported, and writes the operations it needs.
 
 ## Setup fields
 

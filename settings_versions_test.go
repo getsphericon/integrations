@@ -28,12 +28,12 @@ func TestEveryOperationAcceptsEachVersionReadAndNoOther(t *testing.T) {
 }
 
 func TestMigrationGoesFromAVersionReadToTheVersionWritten(t *testing.T) {
-	registry := operationExecutors(t, everyOperation{calls: &calls{}})["embedded"].(integrations.SettingsMigrator)
+	registry := operationExecutors(t, everyOperation{calls: &calls{}})["embedded"]
 	for _, move := range []struct {
 		from, to uint32
 		ok       bool
 	}{{1, 2, true}, {3, 2, false}, {2, 1, false}} {
-		result, err := registry.MigrateSettings(t.Context(), &v1.MigrateSettingsRequest{ProviderId: "direct", FromVersion: move.from, ToVersion: move.to})
+		result, err := registry.MigrateSettings(t.Context(), &v1.MigrateSettingsRequest{ProviderId: "direct", SettingsVersion: move.from, ToVersion: move.to})
 		if err != nil || (result.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) != move.ok {
 			t.Errorf("from %d to %d: %v, %v", move.from, move.to, result.GetIssue().GetKind(), err)
 		}

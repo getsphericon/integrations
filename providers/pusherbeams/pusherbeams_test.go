@@ -77,7 +77,7 @@ func sendRequest() *v1.SendMobilePushRequest {
 
 func send(t *testing.T, executor integrations.Executor, req *v1.SendMobilePushRequest) (*v1.SendMobilePushResponse, error) {
 	t.Helper()
-	return executor.(integrations.MobilePushExecutor).SendMobilePush(t.Context(), req)
+	return executor.SendMobilePush(t.Context(), req)
 }
 
 func TestPublishedRequest(t *testing.T) {
@@ -238,7 +238,7 @@ func TestCallbacks(t *testing.T) {
 	for mode, executor := range executors(t, noRequest(t)) {
 		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 			t.Helper()
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || response.GetOutcome() != outcome || response.GetSignedNonce() != "" {
 				t.Fatalf("unexpected outcome: %v, %v", response, err)
 			}
@@ -317,7 +317,7 @@ func TestCallbacks(t *testing.T) {
 func TestNoConnectionCheck(t *testing.T) {
 	for mode, executor := range executors(t, noRequest(t)) {
 		t.Run(mode, func(t *testing.T) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "pusher-beams", SettingsVersion: 1, Credentials: sendRequest().GetCredentials(),
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN ||

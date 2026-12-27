@@ -90,7 +90,7 @@ func eachExecutor(t *testing.T, adapter *smtp.Adapter, check func(t *testing.T, 
 			t.Fatal(err)
 		}
 	}
-	remote := integrationstest.Remote(t, registry).(integrations.CallbackExecutor)
+	remote := integrationstest.Remote(t, registry)
 	for mode, executor := range map[string]integrations.CallbackExecutor{"embedded": registry, "remote": remote, "relay": registry} {
 		t.Run(mode, func(t *testing.T) {
 			check(t, func(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {

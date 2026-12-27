@@ -25,7 +25,7 @@ func checkEventFeed(t *testing.T, executor integrations.Executor) {
 	if err != nil || len(providers) != 1 || providers[0].GetProviderId() != "fixture-event-feed" {
 		t.Fatalf("expected the Event feed manifest: %v, %v", providers, err)
 	}
-	got, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+	got, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 		ProviderId: "fixture-event-feed", SettingsVersion: 1,
 		Body: []byte(`{"type":"track","messageId":"event-1","userId":"visitor-1","event":"Pricing Viewed","timestamp":"2026-01-01T01:02:03Z"}`),
 	})
@@ -57,7 +57,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 	if err != nil || len(manifests) != 1 || manifests[0].GetProviderId() != id {
 		t.Fatalf("expected the email manifest: %v, %v", manifests, err)
 	}
-	check, err := executor.(integrations.ConnectionChecker).CheckConnection(ctx, &v1.CheckConnectionRequest{
+	check, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
 		ProviderId: id, SettingsVersion: 1,
 	})
 	if err != nil || check.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
@@ -77,7 +77,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 			ProviderId: id, SettingsVersion: 1, EnvelopeFrom: "sender@example.com",
 			EnvelopeTo: []string{scenario.destination}, Mime: []byte("Subject: Welcome\r\n\r\nWelcome."),
 		}
-		sent, sendErr := executor.(integrations.EmailExecutor).SendEmail(ctx, request)
+		sent, sendErr := executor.SendEmail(ctx, request)
 		if sendErr != nil || sent.GetOutcome() != scenario.outcome || sent.GetMessageId() != scenario.receipt {
 			t.Fatalf("unexpected send result for %q: %v, %v", scenario.destination, sent, sendErr)
 		}
@@ -91,16 +91,15 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 		}
 	}
 
-	callback := executor.(integrations.CallbackExecutor)
 	report := &v1.VerifyCallbackRequest{
 		ProviderId: id, SettingsVersion: 1, Credentials: map[string]string{"secret": "fixture"},
 	}
-	rejected, err := callback.VerifyCallback(ctx, report)
+	rejected, err := executor.VerifyCallback(ctx, report)
 	if err != nil || rejected.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
 		t.Fatalf("expected rejection of an unsigned report: %v, %v", rejected, err)
 	}
 	report.Headers = []*v1.CallbackHeader{{Name: "X-Fixture-Signature", Values: [][]byte{[]byte("fixture")}}}
-	verified, err := callback.VerifyCallback(ctx, report)
+	verified, err := executor.VerifyCallback(ctx, report)
 	notices := verified.GetNotices().GetNotices()
 	if err != nil || verified.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(notices) != 1 ||
 		notices[0].GetMessageId() != "receipt-123" || !notices[0].GetEmail().GetHardBounce() {

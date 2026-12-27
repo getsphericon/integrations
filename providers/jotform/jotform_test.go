@@ -188,7 +188,7 @@ func sent() *v1.VerifyCallbackRequest {
 
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	reply, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func reference(t *testing.T, executor integrations.Executor) *v1.NotificationRef
 
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: owner, Credentials: credentials, Reference: ref,
 	})
 	if err != nil {
@@ -342,7 +342,7 @@ func TestACallbackIsChecked(t *testing.T) {
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, Credentials: credentials,
 	})
 	if err != nil {
@@ -420,7 +420,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 	for _, ids := range earlier {
 		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
 	}
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: owner, TopicId: "submissions",
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms}, Credentials: credentials,
 		VerificationSettings: settings, PreviousParameters: previous,
@@ -523,7 +523,7 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: owner, StreamId: "submissions",
 		SyncMode: "backfill", Credentials: credentials, Parameters: map[string]string{"formIds": "251,252"}, Checkpoint: checkpoint,
 		// 2023-07-01 00:00 in US Eastern time.
@@ -686,14 +686,14 @@ func TestNoAnswerOfAHIPAAAccountIsAProperty(t *testing.T) {
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		const want = `{"formId":"251","formTitle":"Workshop registration","responseId":"624"}`
 		hipaa := map[string]string{"apiKey": key, "region": "hipaa"}
-		reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: "hipaa:workshop", Credentials: hipaa,
 			Reference: reference(t, executor),
 		})
 		if err != nil || len(reply.GetOperations().GetItems()) != 2 {
 			t.Fatalf("reply = %v, %v", reply, err)
 		}
-		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, AccountId: "hipaa:workshop", StreamId: "submissions",
 			SyncMode: "backfill", Credentials: hipaa, Parameters: map[string]string{"formIds": "251"},
 		})
@@ -715,7 +715,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, jotform.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: jotform.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {

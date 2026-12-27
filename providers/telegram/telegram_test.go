@@ -36,11 +36,10 @@ func TestTelegramIdentifiesBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
-		checker := executor.(integrations.ConnectionChecker)
 		for _, account := range []struct{ token, id, username string }{
 			{firstToken, "123", "fixture_bot"}, {secondToken, "456", "second_bot"},
 		} {
-			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": account.token},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != account.id ||
@@ -85,7 +84,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
 			}
-			released, err := executor.(integrations.HookConfigurer).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+			released, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 				Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Action: v1.HookAction_HOOK_ACTION_RELEASE,
 				Url: "https://example.com/our-hook",
@@ -93,18 +92,17 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 			if err != nil || released.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || released.GetRegistered() {
 				t.Fatalf("release returned %v, %v", released, err)
 			}
-			callbacks := executor.(integrations.CallbackExecutor)
 			req := &v1.VerifyCallbackRequest{
 				ProviderId: telegram.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body),
 				Credentials: map[string]string{"secret": secret},
 				Headers:     []*v1.CallbackHeader{{Name: telegram.SecretHeader, Values: [][]byte{[]byte("other-secret")}}},
 			}
-			denied, err := callbacks.VerifyCallback(t.Context(), req)
+			denied, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || denied.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(denied.GetTelegramUpdates().GetUpdates()) != 0 {
 				t.Fatalf("wrong hook credentials produced outcome %v and %d facts, %v", denied.GetOutcome(), len(denied.GetTelegramUpdates().GetUpdates()), err)
 			}
 			req.Headers[0].Values[0] = []byte(secret)
-			verified, err := callbacks.VerifyCallback(t.Context(), req)
+			verified, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil || verified.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(verified.GetTelegramUpdates().GetUpdates()) != 1 {
 				t.Fatalf("valid hook produced outcome %v and %d facts, %v", verified.GetOutcome(), len(verified.GetTelegramUpdates().GetUpdates()), err)
 			}
@@ -113,7 +111,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 				fact.GetMessageId() != "6" || fact.GetCallbackId() != "pressed-6" || fact.GetPayload() != "unsubscribe" {
 				t.Fatal("verified update did not preserve the button press and message identity")
 			}
-			acknowledged, err := executor.(integrations.TelegramExecutor).AcknowledgeTelegram(t.Context(), &v1.AcknowledgeTelegramRequest{
+			acknowledged, err := executor.AcknowledgeTelegram(t.Context(), &v1.AcknowledgeTelegramRequest{
 				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 				CallbackId: fact.GetCallbackId(),
 			})
@@ -155,7 +153,7 @@ func TestTelegramChecksOnlyTheExpectedWebhook(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
-				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
 					ExpectedHookUrl: expected,
 				})
@@ -205,13 +203,12 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
 			}
-			hook := executor.(integrations.HookConfigurer)
 			request := &v1.ConfigureHookRequest{
 				ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
 				Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 				Url: hookURL, Secret: "hook-secret", DiscardPending: true,
 			}
-			reply, err := hook.ConfigureHook(t.Context(), request)
+			reply, err := executor.ConfigureHook(t.Context(), request)
 			if err != nil || !reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !set {
 				t.Fatalf("registration answered %v, %v (set %v)", reply, err, set)
 			}
@@ -219,7 +216,7 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 				t.Errorf("the webhook call did not carry the URL, the secret and the discard (%s, %q)", secret, dropped)
 			}
 			request.Action = v1.HookAction_HOOK_ACTION_RELEASE
-			reply, err = hook.ConfigureHook(t.Context(), request)
+			reply, err = executor.ConfigureHook(t.Context(), request)
 			if err != nil || reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !deleted {
 				t.Fatalf("release answered %v, %v (deleted %v)", reply, err, deleted)
 			}
@@ -244,7 +241,7 @@ func TestTelegramCannotTakeAForeignHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
-		reply, err := executor.(integrations.HookConfigurer).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+		reply, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 			ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
 			Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
 		})
@@ -281,7 +278,7 @@ func TestTelegramSendChecksProviderAndVersion(t *testing.T) {
 			provider string
 			version  uint32
 		}{{"other", 1}, {telegram.ID, 2}} {
-			out, err := executor.(integrations.TelegramExecutor).SendTelegram(t.Context(), &v1.SendTelegramRequest{
+			out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
 				ProviderId: target.provider, SettingsVersion: target.version, ChatId: "42",
 				Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 			})
@@ -317,7 +314,7 @@ func TestTelegramSendDoesNotReplayWhenTheResponseIsLost(t *testing.T) {
 	}
 	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
 		attempts.Store(0)
-		out, err := executor.(integrations.TelegramExecutor).SendTelegram(t.Context(), &v1.SendTelegramRequest{
+		out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
 			ProviderId: telegram.ID, SettingsVersion: 1, ChatId: "42", Text: "hello",
 			Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 		})
@@ -338,7 +335,7 @@ func TestTelegramAnswerThatSaysNothingLeavesASendUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
-		out, err := executor.(integrations.TelegramExecutor).SendTelegram(t.Context(), &v1.SendTelegramRequest{
+		out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
 			ProviderId: telegram.ID, SettingsVersion: 1, ChatId: "42", Text: "hello",
 			Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 		})

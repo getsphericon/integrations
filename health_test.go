@@ -43,7 +43,7 @@ func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.
 		t.Run(mode, func(t *testing.T) {
 			var executor integrations.ConnectionChecker = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.ConnectionChecker)
+				executor = integrationstest.Remote(t, registry)
 			}
 			result, err := executor.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
 				ProviderId: vonage.ID, SettingsVersion: 1,
@@ -82,7 +82,7 @@ func TestConnectionCheckSeparatesRevokedCredentialsFromDeniedPermission(t *testi
 			if err := registry.Register(vonage.New(&http.Client{Transport: healthTransport{target: fixtureURL}}, "")); err != nil {
 				t.Fatal(err)
 			}
-			checker := integrationstest.Remote(t, registry).(integrations.ConnectionChecker)
+			checker := integrationstest.Remote(t, registry)
 			report, err := checker.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
 				ProviderId: vonage.ID, SettingsVersion: 1,
 				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},

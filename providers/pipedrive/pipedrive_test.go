@@ -84,7 +84,7 @@ var token = map[string]string{"apiToken": "example-api-token"}
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", StreamId: "persons", SyncMode: "all",
 		Credentials: token, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -186,7 +186,7 @@ func TestARefusalOfTheEdgeIsThrottling(t *testing.T) {
 			t.Errorf("issue = %v", issue)
 		}
 		reference := deliver(t, executor, password, deal("create", "open", "7", "null", 1)).GetBusinessEvents().GetNotificationReferences()[0]
-		if reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		if reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
 		}); err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || reply.GetResult() != nil {
 			t.Errorf("reply = %v, %v", reply, err)
@@ -196,7 +196,7 @@ func TestARefusalOfTheEdgeIsThrottling(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
-	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", TopicId: "deals", Url: "https://example.com/hook",
 		Active: active, Credentials: token, VerificationSettings: map[string]string{"webhookPassword": password},
 	})
@@ -242,7 +242,7 @@ func TestDealSubscription(t *testing.T) {
 
 func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook", Body: []byte(body),
 		Settings: map[string]string{"webhookPassword": password},
 		Headers: []*v1.CallbackHeader{
@@ -370,7 +370,7 @@ func TestADealEventIsAboutItsPerson(t *testing.T) {
 				}}
 			}, func(t *testing.T, executor integrations.Executor, _ *company) {
 				reference := deliver(t, executor, password, deal("change", "won", "7", `{"status":"open"}`, 1)).GetBusinessEvents().GetNotificationReferences()[0]
-				reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+				reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 					ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
 				})
 				test.check(t, reply, err)
@@ -387,7 +387,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, pipedrive.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: pipedrive.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "42" {

@@ -94,7 +94,7 @@ func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executo
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -147,7 +147,7 @@ func request(account, checkpoint string, window *v1.ImportReadWindow) *v1.ReadIm
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("42", checkpoint, window))
+	page, err := executor.ReadImportPage(t.Context(), request("42", checkpoint, window))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestAnImportIsRefused(t *testing.T) {
 		}
 	})
 	each(t, map[string]reply{"GET /api/v4/contacts": contacts(false, changedAt(1, 5))}, func(t *testing.T, executor integrations.Executor, _ *crm) {
-		other, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("43", "", nil))
+		other, err := executor.ReadImportPage(t.Context(), request("43", "", nil))
 		if err != nil || other.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(other.GetOperations()) != 0 {
 			t.Errorf("another account: %v, %v", other, err)
 		}
@@ -379,7 +379,7 @@ func TestAnImportIsRefused(t *testing.T) {
 		`{"_embedded":{"contacts":[{"id":2,"account_id":42},{"id":1,"account_id":42}]}}`, `{"_embedded":{"contacts":[{"id":1}]}}`,
 	} {
 		each(t, map[string]reply{"GET /api/v4/contacts": ok(body)}, func(t *testing.T, executor integrations.Executor, _ *crm) {
-			if _, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("42", "", nil)); err == nil {
+			if _, err := executor.ReadImportPage(t.Context(), request("42", "", nil)); err == nil {
 				t.Errorf("%s was accepted", body)
 			}
 		})
@@ -388,7 +388,7 @@ func TestAnImportIsRefused(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, token string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", TopicId: "deals", Url: "https://example.com/hook",
 		Active: active, Credentials: credentials, VerificationSettings: map[string]string{"webhookToken": token},
 	})
@@ -479,7 +479,7 @@ func TestATimedOutSubscriptionKeepsItsNewToken(t *testing.T) {
 
 func deliver(t *testing.T, executor integrations.Executor, token string, form url.Values) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Method: http.MethodPost,
 		Url: "https://example.com/hook?token=" + token, Body: []byte(form.Encode()), Settings: map[string]string{"webhookToken": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
@@ -544,7 +544,7 @@ func TestADeliveryIsCheckedByItsToken(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, form url.Values) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reference := deliver(t, executor, secret, form).GetBusinessEvents().GetNotificationReferences()[0]
-	response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", Credentials: credentials, Reference: reference,
 	})
 	if err != nil {
@@ -676,7 +676,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, amocrm.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: amocrm.ID, SettingsVersion: version, Credentials: example.Account,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "42" {

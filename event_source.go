@@ -39,5 +39,5 @@ func (r *remote) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEven
 }
 
 func (s *server) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
-	return normalizeEventSource.serve(ctx, s, req)
+	return normalizeEventSource.serve(ctx, s.executor, req)
 }

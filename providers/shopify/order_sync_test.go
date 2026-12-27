@@ -38,7 +38,7 @@ func TestShopifyOrderPage(t *testing.T) {
 			}
 			var executor integrations.ImportStreamReader = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
+				executor = integrationstest.Remote(t, registry)
 			}
 			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com",

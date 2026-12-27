@@ -22,19 +22,19 @@ func TestVersionedMail(t *testing.T) {
 			}
 			integrationstest.SettingsVersions(t, registry, integrationstest.VersionedMailProviderID,
 				func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-					checked, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+					checked, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 						ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Credentials: example.Account,
 					})
 					if err != nil || checked.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 						t.Fatalf("check: %v, %v", checked, err)
 					}
-					options, err := executor.(integrations.OptionLister).ListOptions(t.Context(), &v1.ListOptionsRequest{
+					options, err := executor.ListOptions(t.Context(), &v1.ListOptionsRequest{
 						ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Source: "pools", Credentials: example.Account,
 					})
 					if err != nil || len(options.GetOptions()) == 0 {
 						t.Fatalf("options: %v, %v", options, err)
 					}
-					sent, err := executor.(integrations.EmailExecutor).SendEmail(t.Context(), &v1.SendEmailRequest{
+					sent, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
 						ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version,
 						Credentials: example.Account, Settings: example.Sender,
 						Mime: []byte("Subject: hi\r\n\r\nhi"), EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"reader@example.com"},
@@ -51,13 +51,12 @@ func TestVersionedMail(t *testing.T) {
 						return
 					}
 					// The edit form and the rewrite get the fields of the written version, with every value kept.
-					migrator := executor.(integrations.SettingsMigrator)
 					for capability, saved := range map[v1.Capability]map[string]string{
 						v1.Capability_CAPABILITY_UNSPECIFIED: example.Account,
 						v1.Capability_CAPABILITY_EMAIL_SEND:  example.Sender,
 					} {
-						moved, err := migrator.MigrateSettings(t.Context(), &v1.MigrateSettingsRequest{
-							ProviderId: integrationstest.VersionedMailProviderID, FromVersion: version, ToVersion: written,
+						moved, err := executor.MigrateSettings(t.Context(), &v1.MigrateSettingsRequest{
+							ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, ToVersion: written,
 							Capability: capability, Settings: saved,
 						})
 						current := integrationstest.LoadSettingsExample(t, integrationstest.VersionedMailProviderID, written)

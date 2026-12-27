@@ -121,7 +121,7 @@ func signed(body, with string) *v1.VerifyCallbackRequest {
 
 func verify(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+	response, err := executor.VerifyCallback(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func reference(t *testing.T, executor integrations.Executor, action string) *v1.
 
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference, bound string) *v1.ResolveNotificationResponse {
 	t.Helper()
-	response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: acuity.ID, SettingsVersion: 1, AccountId: bound, Credentials: credentials, Reference: ref,
 	})
 	if err != nil {
@@ -263,7 +263,7 @@ func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 
 func read(t *testing.T, executor integrations.Executor, req *v1.ReadImportPageRequest) *v1.ReadImportPageResponse {
 	t.Helper()
-	response, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
+	response, err := executor.ReadImportPage(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func everything(t *testing.T, executor integrations.Executor) (map[string]bool, 
 	booked := map[string]bool{}
 	var checkpoint []byte
 	for range 200 {
-		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(checkpoint, ""))
+		page, err := executor.ReadImportPage(t.Context(), importRequest(checkpoint, ""))
 		if err != nil {
 			return booked, err
 		}
@@ -433,7 +433,7 @@ func TestImport(t *testing.T) {
 
 func check(t *testing.T, executor integrations.Executor, values map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: acuity.ID, SettingsVersion: 1, Credentials: values,
 	})
 	if err != nil {
@@ -466,7 +466,7 @@ func TestARefusedRequest(t *testing.T) {
 func TestSubscription(t *testing.T) {
 	for _, kind := range []string{"embedded", "remote"} {
 		s := newService(t)
-		executor := s.executors(t)[kind].(integrations.TopicSubscriber)
+		executor := s.executors(t)[kind]
 		set := func(active bool) *v1.TopicSubscriptionResponse {
 			response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 				ProviderId: acuity.ID, SettingsVersion: 1, AccountId: account, TopicId: "appointments", Url: address,

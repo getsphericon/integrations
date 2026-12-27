@@ -113,7 +113,7 @@ func each(t *testing.T, answer func(string, url.Values) reply, run func(t *testi
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: retailcrm.ID, SettingsVersion: 1, Credentials: credentials,
 	})
 	if err != nil {
@@ -163,7 +163,7 @@ func request(stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImp
 
 func read(t *testing.T, executor integrations.Executor, stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request(stream, checkpoint, window))
+	page, err := executor.ReadImportPage(t.Context(), request(stream, checkpoint, window))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestAnswersThatCannotBeTrustedFailThePage(t *testing.T) {
 		}),
 	} {
 		each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
-			_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("orders", "", window))
+			_, err := executor.ReadImportPage(t.Context(), request("orders", "", window))
 			if err == nil || strings.Contains(err.Error(), "private-value") {
 				t.Fatal(name, err)
 			}

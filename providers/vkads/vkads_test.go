@@ -114,7 +114,7 @@ func person(email string) map[string]any { return map[string]any{"email": email}
 
 func pageOf(t *testing.T, executor integrations.Executor, window *v1.ImportReadWindow, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
-	reply, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	reply, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"),
 		StreamId: "leads", SyncMode: "backfill", Window: window, Checkpoint: checkpoint,
 	})
@@ -166,7 +166,7 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 					ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Account: "example-client", ClientId: "example-client",
 					ClientSecret: "example-secret", Operation: tc.request.GetOperation(),
 				}
-				reply, err := executor.(integrations.OAuthExecutor).OAuth(t.Context(), request)
+				reply, err := executor.OAuth(t.Context(), request)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -188,7 +188,7 @@ func TestAMalformedTokenAnswerIsNoToken(t *testing.T) {
 	for _, body := range []string{`{}`, `{"access_token":"new-token"}`, `{"access_token":"new-token","expires_in":0}`} {
 		each(t, func() *service { return &service{status: 200, body: body} }, func(t *testing.T, executor integrations.Executor, _ *service) {
 			t.Helper()
-			_, err := executor.(integrations.OAuthExecutor).OAuth(t.Context(), &v1.OAuthRequest{
+			_, err := executor.OAuth(t.Context(), &v1.OAuthRequest{
 				ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Account: "example-client", ClientId: "example-client", ClientSecret: "example-secret",
 				Operation: &v1.OAuthRequest_ClientCredentials{ClientCredentials: &v1.OAuthClientCredentials{}},
 			})
@@ -221,7 +221,7 @@ func TestTheCheckReadsALead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { vk := tc.vk; return &vk }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				t.Helper()
-				reply, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: tc.account, Oauth: oauth(tc.token),
 				})
 				if err != nil {

@@ -100,7 +100,7 @@ func (r *remote) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceReque
 }
 
 func (s *server) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	return readAdAudience.serve(ctx, s, req)
+	return readAdAudience.serve(ctx, s.executor, req)
 }
 
 func (r *Registry) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
@@ -112,7 +112,7 @@ func (r *remote) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceR
 }
 
 func (s *server) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	return deleteAdAudience.serve(ctx, s, req)
+	return deleteAdAudience.serve(ctx, s.executor, req)
 }
 
 // sendable is members as every executor takes them. An identifier that no message of the contract can
@@ -227,7 +227,7 @@ func (s *server) ReplaceAdAudience(stream grpc.ClientStreamingServer[v1.ReplaceA
 	op.method = func(executor AdAudienceExecutor, ctx context.Context, target *v1.AdAudienceTarget) (*v1.ReplaceAdAudienceResponse, error) {
 		return executor.ReplaceAdAudience(ctx, target, receivedAdAudience(stream))
 	}
-	response, err := op.serve(stream.Context(), s, first.GetTarget())
+	response, err := op.serve(stream.Context(), s.executor, first.GetTarget())
 	if err != nil {
 		return err
 	}

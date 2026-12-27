@@ -168,7 +168,7 @@ func hooks(t *testing.T, state metaState, run func(t *testing.T, executor integr
 // inspect reads the number's address with the sender's settings, the app's without them.
 func inspect(t *testing.T, executor integrations.Executor, use map[string]string) *v1.InspectHookResponse {
 	t.Helper()
-	response, err := executor.(integrations.HookConfigurer).InspectHook(t.Context(), &v1.InspectHookRequest{
+	response, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
 		ProviderId: "meta", SettingsVersion: 2, Credentials: credentials, Settings: use,
 	})
 	if err != nil {
@@ -184,7 +184,7 @@ func configure(t *testing.T, executor integrations.Executor, request *v1.Configu
 	if request.Credentials == nil {
 		request.Credentials = credentials
 	}
-	response, err := executor.(integrations.HookConfigurer).ConfigureHook(t.Context(), request)
+	response, err := executor.ConfigureHook(t.Context(), request)
 	if err != nil {
 		t.Fatalf("configure: %v", err)
 	}

@@ -240,7 +240,8 @@ message SetupSection {
 // the identity of an account. The caller validates and stores the result.
 message MigrateSettingsRequest {
   string provider_id = 1;
-  uint32 from_version = 2;
+  // The version that settings are written in, as in any other request.
+  uint32 settings_version = 2;
   uint32 to_version = 3;
   // UNSPECIFIED selects account settings. Otherwise translate one use of the named capability.
   Capability capability = 4;

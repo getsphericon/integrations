@@ -38,7 +38,7 @@ func TestBatchExecutorContract(t *testing.T) {
 			t.Run(name+"/"+provider, func(t *testing.T) {
 				normalize := func(body string) *v1.NormalizeEventSourceResponse {
 					t.Helper()
-					res, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+					res, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 						ProviderId: provider, SettingsVersion: 1, Body: []byte(body),
 					})
 					if err != nil {

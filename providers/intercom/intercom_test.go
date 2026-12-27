@@ -76,7 +76,7 @@ var credentials = map[string]string{"region": "us", "accessToken": "example-acce
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -138,7 +138,7 @@ const search = "POST /contacts/search"
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", StreamId: "contacts", SyncMode: "all",
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -272,7 +272,7 @@ func send(t *testing.T, executor integrations.Executor, method, signature, body 
 	if signature != "" {
 		request.Headers = []*v1.CallbackHeader{{Name: "X-Hub-Signature", Values: [][]byte{[]byte(signature)}}}
 	}
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), request)
+	reply, err := executor.VerifyCallback(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestAnEventIsAboutItsContact(t *testing.T) {
 				return &workspace{answers: map[string]string{person: test.contact}, status: map[string]int{person: test.status}}
 			}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
 				reference := deliver(t, executor, note("conversation.admin.closed", talk)).GetBusinessEvents().GetNotificationReferences()[0]
-				reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+				reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 					ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", Credentials: credentials, Reference: reference,
 				})
 				if err != nil {
@@ -440,7 +440,7 @@ func TestEachObjectHasItsOwnFacts(t *testing.T) {
 			return &workspace{answers: map[string]string{person: `{"id":"5ba682d2","role":"user","email":"ada@example.com"}`}}
 		}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
 			reference := deliver(t, executor, note(topic, want.item)).GetBusinessEvents().GetNotificationReferences()[0]
-			reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+			reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 				ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", Credentials: credentials, Reference: reference,
 			})
 			if err != nil || len(reply.GetOperations().GetItems()) != 2 {

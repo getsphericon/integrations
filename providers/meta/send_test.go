@@ -38,7 +38,7 @@ func sendRequest() *v1.SendWhatsAppRequest {
 
 func send(t *testing.T, executor integrations.Executor, request *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
 	t.Helper()
-	return executor.(integrations.WhatsAppExecutor).SendWhatsApp(t.Context(), request)
+	return executor.SendWhatsApp(t.Context(), request)
 }
 
 // answer writes a fixture's reply.

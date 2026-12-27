@@ -69,7 +69,7 @@ func TestUnisenderGoMessagesAlwaysAskForNoFooterAndNoTracking(t *testing.T) {
 				}
 				var sender integrations.EmailExecutor = registry
 				if mode == "remote" {
-					sender = integrationstest.Remote(t, registry).(integrations.EmailExecutor)
+					sender = integrationstest.Remote(t, registry)
 				}
 				out, err := sender.SendEmail(t.Context(), &v1.SendEmailRequest{
 					ProviderId: tc.provider, SettingsVersion: 1,

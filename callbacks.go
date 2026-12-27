@@ -11,7 +11,7 @@ import (
 )
 
 // CallbackExecutor verifies and normalizes a public callback without storing
-// facts or answering the HTTP request. Registry and NewRemote both implement it.
+// facts or answering the HTTP request.
 type CallbackExecutor interface {
 	VerifyCallback(context.Context, *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error)
 }
@@ -61,7 +61,7 @@ func (r *remote) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReque
 }
 
 func (s *server) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
-	return verifyCallback.serve(ctx, s, req)
+	return verifyCallback.serve(ctx, s.executor, req)
 }
 
 // declaredHeaders is the request with no header but Content-Type and those the manifest declares, so

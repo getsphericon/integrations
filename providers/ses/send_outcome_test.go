@@ -46,7 +46,7 @@ func TestSESSendsReturnTypedOutcomesWithoutRetrying(t *testing.T) {
 				t.Fatal(err)
 			}
 			for mode, executor := range map[string]integrations.EmailExecutor{
-				"embedded": registry, "remote": integrationstest.Remote(t, registry).(integrations.EmailExecutor),
+				"embedded": registry, "remote": integrationstest.Remote(t, registry),
 			} {
 				t.Run(mode, func(t *testing.T) {
 					before := requests.Load()

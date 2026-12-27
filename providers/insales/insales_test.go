@@ -91,7 +91,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: insales.ID, SettingsVersion: 1, Credentials: credentials,
 	})
 	if err != nil {
@@ -106,7 +106,7 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 	if stream == "customers" {
 		mode = "all"
 	}
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, StreamId: stream, SyncMode: mode,
 		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -220,7 +220,7 @@ func TestAPageOutOfOrderOrWithNothingNewFails(t *testing.T) {
 		`{"error":"private-value"}`,
 	} {
 		each(t, fixed(reply{body: body}), func(t *testing.T, executor integrations.Executor, _ *api) {
-			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 				ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, StreamId: "customers", SyncMode: "all", Credentials: credentials,
 				Checkpoint: []byte(`{"u":"2026-03-01T10:00:00Z","i":1}`),
 			})
@@ -313,7 +313,7 @@ func callback(url, body string) *v1.VerifyCallbackRequest {
 func TestCallbacks(t *testing.T) {
 	each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, s *api) {
 		verify := func(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
-			response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), req)
+			response, err := executor.VerifyCallback(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -343,7 +343,7 @@ func TestCallbacks(t *testing.T) {
 func TestResolvingAnOrder(t *testing.T) {
 	resolve := func(t *testing.T, executor integrations.Executor) *v1.ResolveNotificationResponse {
 		t.Helper()
-		response, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, Credentials: credentials,
 			Reference: &v1.NotificationReference{Kind: "order", Id: "71", DeliveryId: "order:1"},
 		})
@@ -378,7 +378,7 @@ func TestResolvingAnOrder(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, TopicId: "orders", Url: hook, Active: active,
 		Credentials: credentials, VerificationSettings: settings,
 	})

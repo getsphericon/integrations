@@ -35,19 +35,18 @@ func TestSettingsMigrationInBothExecutors(t *testing.T) {
 		"embedded": registry, "remote": integrationstest.Remote(t, registry),
 	} {
 		t.Run(name, func(t *testing.T) {
-			migrator := executor.(integrations.SettingsMigrator)
-			request := &v1.MigrateSettingsRequest{ProviderId: "fixture", FromVersion: 1, ToVersion: 2, Settings: map[string]string{"key": "example"}}
-			result, err := migrator.MigrateSettings(t.Context(), request)
+			request := &v1.MigrateSettingsRequest{ProviderId: "fixture", SettingsVersion: 1, ToVersion: 2, Settings: map[string]string{"key": "example"}}
+			result, err := executor.MigrateSettings(t.Context(), request)
 			if err != nil || result.GetIssue().GetKind() != 0 || result.GetSettings()["apiKey"] != "example" {
 				t.Fatal("expected translated settings")
 			}
 			request.Settings = nil
-			result, err = migrator.MigrateSettings(t.Context(), request)
+			result, err = executor.MigrateSettings(t.Context(), request)
 			if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(result.GetSettings()) != 0 {
 				t.Fatal("expected a request for new authorization")
 			}
-			request.FromVersion = 3
-			result, err = migrator.MigrateSettings(t.Context(), request)
+			request.SettingsVersion = 3
+			result, err = executor.MigrateSettings(t.Context(), request)
 			if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatal("expected an unsupported downgrade")
 			}

@@ -104,7 +104,7 @@ func working() *site {
 
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	reply, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+	reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Credentials: account,
 	})
 	if err != nil {
@@ -151,7 +151,7 @@ func TestConnections(t *testing.T) {
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, AccountId: "e28zov4fw0v2", StreamId: "customers",
 		SyncMode: "all", Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
 	})
@@ -193,7 +193,7 @@ func TestTheKeyFollowsNoForeignCursor(t *testing.T) {
 	each(t, func() *site {
 		return &site{answers: map[string]string{"/accounts": `{"has_more":true,"next":"https://example.com/accounts?cursor=a","data":[]}`}}
 	}, func(t *testing.T, executor integrations.Executor, _ *site) {
-		_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		_, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, AccountId: "e", StreamId: "customers", SyncMode: "all",
 			Credentials: credentials,
 		})
@@ -238,7 +238,7 @@ func header(key string, at time.Time, body string) string {
 
 func deliver(t *testing.T, executor integrations.Executor, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	reply, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"signingSecret": secret},
 		Headers: []*v1.CallbackHeader{{Name: "recurly-signature", Values: [][]byte{[]byte(signature)}}},
@@ -376,7 +376,7 @@ func TestAnUnreadableWebhookIsMalformed(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, body string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reference := deliver(t, executor, header(secret, time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()[0]
-	reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, AccountId: "e28zov4fw0v2", Credentials: credentials,
 		Reference: reference,
 	})
@@ -499,7 +499,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, recurly.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: recurly.ID, SettingsVersion: version,
 				Credentials: map[string]string{"apiKey": key, "region": example.Account["region"]},
 			})

@@ -63,7 +63,7 @@ func sign(body []byte) string {
 
 func webhook(t *testing.T, executor integrations.Executor, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.(integrations.CallbackExecutor).VerifyCallback(t.Context(),
+	response, err := executor.VerifyCallback(t.Context(),
 		callbackRequest(http.MethodPost, "https://example.com/hook", []byte(body), sign([]byte(body))))
 	if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 		t.Fatalf("want a verified webhook, got %v, %v", response, err)
@@ -77,7 +77,7 @@ func change(field, value string) string {
 
 func TestAnswersTheWebhookChallenge(t *testing.T) {
 	each(t, http.NotFoundHandler(), func(t *testing.T, executor integrations.Executor) {
-		verifyCallback := executor.(integrations.CallbackExecutor).VerifyCallback
+		verifyCallback := executor.VerifyCallback
 		query := func(values url.Values) *v1.VerifyCallbackRequest {
 			return callbackRequest(http.MethodGet, "https://example.com/hook?"+values.Encode(), nil, "")
 		}
@@ -100,7 +100,7 @@ func TestAnswersTheWebhookChallenge(t *testing.T) {
 func TestChecksWebhookSignatures(t *testing.T) {
 	body := []byte(change("messages", `{"statuses":[]}`))
 	each(t, http.NotFoundHandler(), func(t *testing.T, executor integrations.Executor) {
-		verifyCallback := executor.(integrations.CallbackExecutor).VerifyCallback
+		verifyCallback := executor.VerifyCallback
 		for name, tc := range map[string]struct {
 			request *v1.VerifyCallbackRequest
 			want    v1.CallbackOutcome

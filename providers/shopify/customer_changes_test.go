@@ -39,7 +39,7 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 			}
 			var executor integrations.ImportStreamReader = registry
 			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry).(integrations.ImportStreamReader)
+				executor = integrationstest.Remote(t, registry)
 			}
 			for _, window := range []*v1.ImportReadWindow{
 				{UpdatedFrom: "2026-12-01T00:00:00+01:00", UpdatedUntil: "2026-12-02T00:00:00Z"},

@@ -22,7 +22,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, "segment",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			reply, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+			reply, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 				ProviderId: "segment", SettingsVersion: version, Body: body,
 			})
 			if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(reply.GetResults()) != 1 {
