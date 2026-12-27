@@ -43,6 +43,8 @@ A send has one of three outcomes:
 
 - **Accepted** carries the provider message ID and means the service took the message for delivery.
 - **Refused** carries a diagnostic and a failure kind for a definite rejection.
+  `DIAGNOSTIC_TRANSPORT_FAILURE` says that the request never found a connection: the service has seen
+  nothing of the message, and it may be sent later. `retry_after` is the wait the service asked for.
 - **Unconfirmed** means the executor cannot establish acceptance. A send with an RPC error or
   expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
 
@@ -170,6 +172,26 @@ remote client's `ListProviders`, refuse a malformed or repeated name, `Cookie`, 
 `Proxy-Authorization`, `Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-For`, `X-Real-IP`,
 `True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP` and `X-Amzn-Oidc-*`. `Authorization` is allowed:
 some Providers authenticate their webhooks with it.
+
+### Why an operation was not carried out
+
+An operation that sends no message answers with an `issue` when it was not carried out, and without
+one when it was. `kind` is the reason, `retry_after` the wait the service asked for and `error_code`
+the service's own numeric code, when it gave them.
+
+| `kind`                    | What it means for the caller                                               |
+| ------------------------- | -------------------------------------------------------------------------- |
+| `INVALID_CREDENTIALS`     | The account needs other credentials                                        |
+| `PERMISSION_DENIED`       | The credentials lack a permission                                          |
+| `SETUP_REQUIRED`          | A person has something to set right, here or at the service                |
+| `THROTTLED`               | Repeat after `retry_after`, or after a wait of the caller's own            |
+| `TEMPORARILY_UNAVAILABLE` | The service failed or gave no usable answer: repeat later                  |
+| `REQUEST_REFUSED`         | The service refuses this very request, and repeating it brings the same    |
+| `UNSUPPORTED`             | The adapter or the account has no such operation                           |
+
+An adapter calls its service through `internal/exchange`, which holds the common rules: it follows no
+redirect, repeats no request, reads at most 16 MiB of an answer and names the `issue` or the outcome of a
+send by the status. An adapter adds only what its service says differently, and its README tells that.
 
 ### What a callback and a read return
 

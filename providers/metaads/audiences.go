@@ -81,21 +81,21 @@ func (u audience) state() v1.AdAudienceState {
 func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
 	people, err := peoplefile.Read(members, "", sha256Of, peoplefile.Limits{People: maxListPeople, Bytes: maxListLength})
 	if errors.Is(err, peoplefile.ErrTooLong) {
-		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	held, ok := a.account(target.GetCredentials(), target.GetAccountId())
 	if !ok {
-		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	response, err := held.replace(ctx, target.GetExternalId(), target.GetName(), people)
 	issue, err := issueIn(err)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: issue}, nil
 	}
 	return response, nil
@@ -153,14 +153,14 @@ func (a *account) replace(ctx context.Context, external, name string, people *pe
 func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
 	if !ok {
-		return &v1.ReadAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	read, found, err := held.read(ctx, req.GetExternalId())
 	issue, err := issueIn(err)
 	switch {
 	case err != nil:
 		return nil, err
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		return &v1.ReadAdAudienceResponse{Issue: issue}, nil
 	case !found:
 		return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING}, nil
@@ -171,7 +171,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
 	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
 	if !ok {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	issue, err := issueIn(held.remove(ctx, req.GetExternalId()))
 	if err != nil {
@@ -355,7 +355,7 @@ func (a *account) send(ctx context.Context, id string, params url.Values) error 
 // unavailable. What Meta says of the session itself (code 2650) stays said.
 func passing(err error) bool {
 	if refused, ok := errors.AsType[refusal](err); ok {
-		return refused.issue() == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE && refused.code != 2650
+		return refused.issue().GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE && refused.code != 2650
 	}
 	return errors.Is(err, errResponse)
 }

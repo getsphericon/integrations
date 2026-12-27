@@ -87,5 +87,5 @@ func validTopicSubscription(req *v1.TopicSubscriptionRequest) bool {
 }
 
 func unsupportedTopicSubscription() *v1.TopicSubscriptionResponse {
-	return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

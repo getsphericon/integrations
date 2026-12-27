@@ -80,5 +80,5 @@ func validEventSourceRequest(req *v1.NormalizeEventSourceRequest) bool {
 }
 
 func unsupportedEventSource() *v1.NormalizeEventSourceResponse {
-	return &v1.NormalizeEventSourceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.NormalizeEventSourceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

@@ -19,7 +19,7 @@ var accountID = regexp.MustCompile(`^[0-9]{12}$`)
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	region, provider, ok := options(req.GetCredentials())
 	if !ok || req.GetSettingsVersion() != 1 {
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	identity, err := sts.New(sts.Options{Region: region, Credentials: provider, HTTPClient: a.client, Retryer: aws.NopRetryer{}}).
 		GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
@@ -30,7 +30,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return checkError(err), nil
 	}
 	if !accountID.MatchString(aws.ToString(identity.Account)) {
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE), nil
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 	}
 	report := &v1.CheckConnectionResponse{
 		Access:    v1.CheckState_CHECK_STATE_AVAILABLE,
@@ -62,19 +62,19 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 func checkError(err error) *v1.CheckConnectionResponse {
 	switch {
 	case invalidCredentials(err):
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	case accessDenied(err):
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	case throttled(err):
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
 	}
-	return checkFailure(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+	return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }
 
 // checkFailure says access is unavailable only when asking again would not change the answer.
-func checkFailure(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func checkFailure(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	if issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+	if issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

@@ -11,7 +11,7 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	oauth := req.GetOauth()
 	if oauth.GetAccessToken() == "" {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var response struct {
 		Data struct {
@@ -26,18 +26,18 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 	}
-	if errorsIssue(response.Errors) == v1.CheckIssue_CHECK_ISSUE_THROTTLED {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
+	if errorsIssue(response.Errors).GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}, nil
 	}
 	if response.Data.Installation == nil || len(response.Errors) > 0 {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
 	}
 	scopes := make([]string, 0, len(response.Data.Installation.AccessScopes))
 	for _, scope := range response.Data.Installation.AccessScopes {
@@ -57,7 +57,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 
 func scopeAccess(scopes []string, id, scope string) *v1.ResourceAccess {
 	if !slices.Contains(scopes, scope) {
-		return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}
+		return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}
 	}
 	return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
 }

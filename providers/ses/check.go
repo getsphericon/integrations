@@ -17,7 +17,7 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	client := a.clientFor(req.GetCredentials())
 	if client == nil || req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	// A set endpoint means an SES-compatible service, which may lack calls and records of Amazon SES.
 	compatible := req.GetCredentials()["endpoint"] != ""
@@ -110,20 +110,20 @@ func checkError(err error) *v1.CheckConnectionResponse {
 	if api, ok := errors.AsType[smithy.APIError](err); ok {
 		switch {
 		case invalidCredentials(api.ErrorCode()):
-			return checkFailure(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+			return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 		case api.ErrorCode() == "AccessDeniedException" || api.ErrorCode() == "AccessDenied":
-			return checkFailure(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+			return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 		}
 	}
 	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
 	}
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() == http.StatusTooManyRequests {
-		return checkFailure(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
+		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
 	}
-	return checkFailure(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+	return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }
 
-func checkFailure(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func checkFailure(issue *v1.Issue) *v1.CheckConnectionResponse {
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}
 }

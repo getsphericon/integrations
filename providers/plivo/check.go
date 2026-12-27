@@ -13,7 +13,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	credentials := req.GetCredentials()
 	if !validCredentials(credentials) {
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return report, nil
 	}
 
@@ -27,14 +27,14 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	switch {
 	case status == http.StatusUnauthorized, status == http.StatusNotFound:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case status == http.StatusForbidden:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case status == http.StatusTooManyRequests:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case status != http.StatusOK, err != nil, account.AuthID != credentials["authId"]:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	default:
 		report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
 		report.Features = []*v1.FeatureCheck{{

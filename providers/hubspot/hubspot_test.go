@@ -154,7 +154,7 @@ func TestEmailSubscription(t *testing.T) {
 		status                            int
 		body                              string
 		want                              *v1.EmailSubscription
-		issue                             v1.CheckIssue
+		issue                             v1.IssueKind
 	}{
 		"agreed":                       {subscriptionType: "Newsletter", status: 200, body: record("SUBSCRIBED", "CONSENT_WITH_NOTICE"), want: agreed},
 		"agreed without a basis":       {subscriptionType: "Newsletter", status: 200, body: record("SUBSCRIBED", ""), want: agreed},
@@ -165,11 +165,11 @@ func TestEmailSubscription(t *testing.T) {
 		"opted out of all email":       {subscriptionType: "Newsletter", optOut: "true", history: optedOut, status: 200, body: record("SUBSCRIBED", ""), want: refused},
 		"opted out, no type named":     {optOut: "true", history: optedOut, status: 403, body: `{}`, want: refused},
 		"no type named":                {status: 403, body: `{}`},
-		"the key may not read it":      {subscriptionType: "Newsletter", status: 403, body: `{}`, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":                    {subscriptionType: "Newsletter", status: 429, body: `{}`, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"a type HubSpot does not have": {subscriptionType: "Unknown", issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a type no longer active":      {subscriptionType: "Retired", issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a name of two types":          {subscriptionType: "Twice", issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"the key may not read it":      {subscriptionType: "Newsletter", status: 403, body: `{}`, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":                    {subscriptionType: "Newsletter", status: 429, body: `{}`, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"a type HubSpot does not have": {subscriptionType: "Unknown", issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a type no longer active":      {subscriptionType: "Retired", issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a name of two types":          {subscriptionType: "Twice", issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if test.history == "" {
@@ -183,10 +183,10 @@ func TestEmailSubscription(t *testing.T) {
 						req.Parameters = map[string]string{"subscriptionType": test.subscriptionType}
 					}
 				})
-				if page.GetIssue() != test.issue {
-					t.Fatalf("issue = %v, want %v", page.GetIssue(), test.issue)
+				if page.GetIssue().GetKind() != test.issue {
+					t.Fatalf("issue = %v, want %v", page.GetIssue().GetKind(), test.issue)
 				}
-				if test.issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				if test.issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 					return
 				}
 				if got := page.GetOperations()[0].GetCustomer().GetEmailSubscription(); !proto.Equal(got, test.want) {
@@ -267,8 +267,8 @@ func TestChangesAreReadWithoutGaps(t *testing.T) {
 				req.Checkpoint = checkpoint
 				req.Window = &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339Nano), UpdatedUntil: until.Format(time.RFC3339Nano)}
 			})
-			if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-				t.Fatalf("issue = %v", page.GetIssue())
+			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+				t.Fatalf("issue = %v", page.GetIssue().GetKind())
 			}
 			for _, operation := range page.GetOperations() {
 				seen[operation.GetCustomer().GetExternalId()] = true
@@ -295,12 +295,12 @@ func TestCheckConnection(t *testing.T) {
 	for name, test := range map[string]struct {
 		details, contacts int
 		access, stream    v1.CheckState
-		issue             v1.CheckIssue
+		issue             v1.IssueKind
 	}{
 		"available":             {200, 200, v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
 		"no access to contacts": {200, 403, v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0},
-		"revoked key":           {401, 401, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"HubSpot is down":       {502, 502, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"revoked key":           {401, 401, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"HubSpot is down":       {502, 502, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			hub := account{details: says(test.details, `{"portalId":42}`), contactsPath: says(test.contacts, `{"results":[]}`)}
@@ -308,7 +308,7 @@ func TestCheckConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Credentials: map[string]string{"serviceKey": "example-key"},
 				})
-				if err != nil || report.GetAccess() != test.access || report.GetIssue() != test.issue {
+				if err != nil || report.GetAccess() != test.access || report.GetIssue().GetKind() != test.issue {
 					t.Fatalf("check returned %v, %v", report, err)
 				}
 				if test.stream == 0 {

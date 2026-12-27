@@ -55,7 +55,7 @@ type form struct {
 }
 
 // forms reads every form of the site, in the order of their ids.
-func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, v1.CheckIssue, error) {
+func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, *v1.Issue, error) {
 	var all []form
 	for range maxFormPages {
 		var list struct {
@@ -64,19 +64,19 @@ func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, v1.Che
 		}
 		_, issue, err := a.site(ctx, token, site, http.MethodGet,
 			"/forms?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(len(all)), nil, &list)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, item := range list.Forms {
 			if !objectID.MatchString(item.ID) {
-				return nil, 0, errResponse
+				return nil, nil, errResponse
 			}
 			all = append(all, item)
 		}
 		if len(list.Forms) == 0 || len(all) >= list.Pagination.Total {
 			slices.SortFunc(all, func(a, b form) int { return strings.Compare(a.ID, b.ID) })
-			return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return all, nil, nil
 		}
 	}
-	return nil, 0, errResponse
+	return nil, nil, errResponse
 }

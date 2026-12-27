@@ -111,18 +111,18 @@ func TestCheckConnection(t *testing.T) {
 		answer string
 		status map[string]int
 		token  string
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"an administrator": {answer: `{"user":{"id":1,"role":"admin"}}`},
-		"an agent":         {answer: `{"user":{"id":1,"role":"agent"}}`, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"nobody":           {answer: `{"user":{"id":null,"role":"end-user"}}`, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a wrong secret":   {status: map[string]int{token: 401}, token: `{"error":"invalid_client"}`, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a wrong grant":    {status: map[string]int{token: 400}, token: `{"error":"invalid_grant"}`, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a narrow client":  {status: map[string]int{token: 400}, token: `{"error":"invalid_scope"}`, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no such account":  {status: map[string]int{token: 404}, token: `<html></html>`, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a narrow token":   {status: map[string]int{me: 403}, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":        {status: map[string]int{me: 429}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"down":             {status: map[string]int{token: 503}, token: `{}`, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"an agent":         {answer: `{"user":{"id":1,"role":"agent"}}`, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"nobody":           {answer: `{"user":{"id":null,"role":"end-user"}}`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a wrong secret":   {status: map[string]int{token: 401}, token: `{"error":"invalid_client"}`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a wrong grant":    {status: map[string]int{token: 400}, token: `{"error":"invalid_grant"}`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a narrow client":  {status: map[string]int{token: 400}, token: `{"error":"invalid_scope"}`, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no such account":  {status: map[string]int{token: 404}, token: `<html></html>`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a narrow token":   {status: map[string]int{me: 403}, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":        {status: map[string]int{me: 429}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"down":             {status: map[string]int{token: 503}, token: `{}`, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *desk {
@@ -133,7 +133,7 @@ func TestCheckConnection(t *testing.T) {
 				return &desk{answers: answers, status: test.status}
 			}, func(t *testing.T, executor integrations.Executor, d *desk) {
 				report := check(t, executor, credentials)
-				if report.GetIssue() != test.issue || (test.issue == 0) != (report.GetAccountId() == "example") {
+				if report.GetIssue().GetKind() != test.issue || (test.issue == 0) != (report.GetAccountId() == "example") {
 					t.Errorf("report = %v", report)
 				}
 				if !strings.Contains(d.bodies[0], `"grant_type":"client_credentials"`) || !strings.Contains(d.bodies[0], `"scope":"users:read"`) {
@@ -149,7 +149,7 @@ func TestOnlyALabelUnderZendeskIsCalled(t *testing.T) {
 	for _, subdomain := range []string{"", "evil.example.com", "evil.example.com/", "a@b", "a#", "-a", "a-", "Example", strings.Repeat("a", 64)} {
 		each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, d *desk) {
 			report := check(t, executor, map[string]string{"subdomain": subdomain, "clientId": "id", "clientSecret": "secret"})
-			if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(d.sent) != 0 {
+			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(d.sent) != 0 {
 				t.Errorf("%q: %v after %v", subdomain, report, d.sent)
 			}
 		})
@@ -215,20 +215,20 @@ func TestAWindowBoundsTheExport(t *testing.T) {
 			if d.queries[export] != "per_page=500&start_time=1796119200" {
 				t.Errorf("query = %s", d.queries[export])
 			}
-			if issue := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z"}).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if issue := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z"}).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Errorf("issue = %v", issue)
 			}
 		})
 }
 
 func TestARefusedReadIsAnIssue(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{
-		401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		429: v1.CheckIssue_CHECK_ISSUE_THROTTLED, 500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, want := range map[int]v1.IssueKind{
+		401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *desk { return &desk{status: map[string]int{export: status}} },
 			func(t *testing.T, executor integrations.Executor, _ *desk) {
-				if page := read(t, executor, "", nil); page.GetIssue() != want || page.GetComplete() {
+				if page := read(t, executor, "", nil); page.GetIssue().GetKind() != want || page.GetComplete() {
 					t.Errorf("%d: page = %v", status, page)
 				}
 			})
@@ -331,9 +331,9 @@ func TestATicketEventIsAboutItsRequester(t *testing.T) {
 			t.Errorf("reply = %v", reply)
 		}
 	}
-	issue := func(want v1.CheckIssue) func(*testing.T, *v1.ResolveNotificationResponse) {
+	issue := func(want v1.IssueKind) func(*testing.T, *v1.ResolveNotificationResponse) {
 		return func(t *testing.T, reply *v1.ResolveNotificationResponse) {
-			if reply.GetIssue() != want || reply.GetResult() != nil {
+			if reply.GetIssue().GetKind() != want || reply.GetResult() != nil {
 				t.Errorf("reply = %v", reply)
 			}
 		}
@@ -366,9 +366,9 @@ func TestATicketEventIsAboutItsRequester(t *testing.T) {
 		"no email":         {user: user("end-user", true, false, ""), check: skipped},
 		"a deleted user":   {user: user("end-user", false, false, "a@example.com"), check: notFound},
 		"gone":             {status: map[string]int{requester: 404}, check: notFound},
-		"throttled":        {status: map[string]int{requester: 429}, check: issue(v1.CheckIssue_CHECK_ISSUE_THROTTLED)},
-		"a refused client": {status: map[string]int{token: 401}, check: issue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)},
-		"while down":       {status: map[string]int{requester: 502}, check: issue(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)},
+		"throttled":        {status: map[string]int{requester: 429}, check: issue(v1.IssueKind_ISSUE_KIND_THROTTLED)},
+		"a refused client": {status: map[string]int{token: 401}, check: issue(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
+		"while down":       {status: map[string]int{requester: 502}, check: issue(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *desk { return &desk{answers: map[string]string{requester: test.user}, status: test.status} },

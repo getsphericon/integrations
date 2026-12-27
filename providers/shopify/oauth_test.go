@@ -60,8 +60,8 @@ func testShopifyExchange(t *testing.T, mode string) {
 		ClientId: "example-app-id", ClientSecret: "example-app-secret",
 		Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: query + "&hmac=bad", State: "example-state"}}}
 	response, err := executor.OAuth(t.Context(), request)
-	if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || calls.Load() != 0 {
-		t.Fatalf("unsigned callback reached exchange, issue=%v, calls=%d, err=%v", response.GetIssue(), calls.Load(), err)
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || calls.Load() != 0 {
+		t.Fatalf("unsigned callback reached exchange, issue=%v, calls=%d, err=%v", response.GetIssue().GetKind(), calls.Load(), err)
 	}
 	request.GetExchange().CallbackQuery = query + "&hmac=" + hex.EncodeToString(mac.Sum(nil))
 	response, err = executor.OAuth(t.Context(), request)
@@ -139,8 +139,8 @@ func testShopifyVerifyCallback(t *testing.T, mode string) {
 	}
 
 	response := verify(signed("code", "example-code"))
-	if !response.GetCallbackVerified() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || response.GetTokens() != nil {
-		t.Fatalf("expected a verified callback and no token, issue=%v", response.GetIssue())
+	if !response.GetCallbackVerified() || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || response.GetTokens() != nil {
+		t.Fatalf("expected a verified callback and no token, issue=%v", response.GetIssue().GetKind())
 	}
 	refused := map[string]string{
 		"no signature":      valid.Encode(),
@@ -155,8 +155,8 @@ func testShopifyVerifyCallback(t *testing.T, mode string) {
 	}
 	for name, callbackQuery := range refused {
 		response := verify(callbackQuery)
-		if response.GetCallbackVerified() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || response.GetTokens() != nil {
-			t.Errorf("%s: expected a refusal, issue=%v", name, response.GetIssue())
+		if response.GetCallbackVerified() || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || response.GetTokens() != nil {
+			t.Errorf("%s: expected a refusal, issue=%v", name, response.GetIssue().GetKind())
 		}
 	}
 	if calls.Load() != 0 {

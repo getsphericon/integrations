@@ -34,12 +34,12 @@ const (
 	unavailable = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	unknown     = v1.CheckState_CHECK_STATE_UNKNOWN
 
-	noIssue  = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	badToken = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	denied   = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	setup    = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	later    = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
-	slowDown = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+	noIssue  = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	badToken = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	denied   = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	setup    = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	later    = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	slowDown = v1.IssueKind_ISSUE_KIND_THROTTLED
 )
 
 func TestCheckWithoutASenderAnswersForTheToken(t *testing.T) {
@@ -47,7 +47,7 @@ func TestCheckWithoutASenderAnswersForTheToken(t *testing.T) {
 		status int
 		body   string
 		access v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"good token":       {200, `{"id":"1220000000000001","name":"secret system user"}`, available, noIssue},
 		"expired token":    {401, `{"error":{"code":190,"message":"secret"}}`, unavailable, badToken},
@@ -65,7 +65,7 @@ func TestCheckWithoutASenderAnswersForTheToken(t *testing.T) {
 				answer(t, w, tc.status, tc.body)
 			}), func(t *testing.T, executor integrations.Executor) {
 				report := check(t, executor, nil)
-				if report.GetAccess() != tc.access || report.GetIssue() != tc.issue || report.GetSendQuota() != nil || len(report.GetFeatures()) != 0 {
+				if report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue || report.GetSendQuota() != nil || len(report.GetFeatures()) != 0 {
 					t.Fatalf("want %v/%v alone, got %v", tc.access, tc.issue, report)
 				}
 			})
@@ -90,19 +90,19 @@ func TestCheckReportsTheNumberAndItsLimits(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body         string
 		availability v1.CheckState
-		issue        v1.CheckIssue
+		issue        *v1.Issue
 		perSecond    int64
 		perDay       int64 // 0 for none
 		display      string
 	}{
-		"connected":         {`"status":"CONNECTED","throughput":{"level":"STANDARD"}` + day + `"TIER_250"`, available, noIssue, 80, 250, ""},
-		"upgraded":          {`"status":"CONNECTED","throughput":{"level":"HIGH"}` + day + `"TIER_100K"`, available, noIssue, 1000, 100_000, ""},
-		"no level":          {`"status":"CONNECTED"` + day + `"TIER_2K"`, available, noIssue, 80, 2000, ""},
-		"unknown level":     {`"status":"CONNECTED","throughput":{"level":"NOT_APPLICABLE"}` + day + `"TIER_UNLIMITED"`, available, noIssue, 80, 0, ""},
-		"no limit told":     {`"status":"CONNECTED"`, available, noIssue, 80, 0, ""},
-		"not connected":     {`"status":"PENDING"` + day + `"TIER_1K"`, unavailable, setup, 80, 1000, ""},
-		"flagged by status": {`"status":"FLAGGED"`, unavailable, setup, 80, 0, ""},
-		"named":             {`"status":"CONNECTED","display_phone_number":"+1 555-010-0100"`, available, noIssue, 80, 0, "+1 555-010-0100"},
+		"connected":         {`"status":"CONNECTED","throughput":{"level":"STANDARD"}` + day + `"TIER_250"`, available, nil, 80, 250, ""},
+		"upgraded":          {`"status":"CONNECTED","throughput":{"level":"HIGH"}` + day + `"TIER_100K"`, available, nil, 1000, 100_000, ""},
+		"no level":          {`"status":"CONNECTED"` + day + `"TIER_2K"`, available, nil, 80, 2000, ""},
+		"unknown level":     {`"status":"CONNECTED","throughput":{"level":"NOT_APPLICABLE"}` + day + `"TIER_UNLIMITED"`, available, nil, 80, 0, ""},
+		"no limit told":     {`"status":"CONNECTED"`, available, nil, 80, 0, ""},
+		"not connected":     {`"status":"PENDING"` + day + `"TIER_1K"`, unavailable, &v1.Issue{Kind: setup}, 80, 1000, ""},
+		"flagged by status": {`"status":"FLAGGED"`, unavailable, &v1.Issue{Kind: setup}, 80, 0, ""},
+		"named":             {`"status":"CONNECTED","display_phone_number":"+1 555-010-0100"`, available, nil, 80, 0, "+1 555-010-0100"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, numberFixture(t, http.StatusOK, `{"id":"`+numberID+`",`+tc.body+`}`), func(t *testing.T, executor integrations.Executor) {
@@ -136,9 +136,9 @@ func TestCheckTellsWhatARefusalIsAbout(t *testing.T) {
 		status       int
 		code         string
 		access       v1.CheckState
-		issue        v1.CheckIssue
+		issue        v1.IssueKind
 		availability v1.CheckState // 0 for no feature
-		featureIssue v1.CheckIssue
+		featureIssue v1.IssueKind
 	}{
 		"expired token":     {401, "190", unavailable, badToken, 0, 0},
 		"api exception":     {400, "0", unavailable, badToken, 0, 0},
@@ -156,7 +156,7 @@ func TestCheckTellsWhatARefusalIsAbout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, numberFixture(t, tc.status, `{"error":{"message":"secret","code":`+tc.code+`}}`), func(t *testing.T, executor integrations.Executor) {
 				report := check(t, executor, settings)
-				if report.GetAccess() != tc.access || report.GetIssue() != tc.issue || report.GetSendQuota() != nil {
+				if report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue || report.GetSendQuota() != nil {
 					t.Fatalf("want %v/%v, got %v", tc.access, tc.issue, report)
 				}
 				if tc.availability == 0 {
@@ -166,7 +166,7 @@ func TestCheckTellsWhatARefusalIsAbout(t *testing.T) {
 					return
 				}
 				features := report.GetFeatures()
-				if len(features) != 1 || features[0].GetAvailability() != tc.availability || features[0].GetIssue() != tc.featureIssue {
+				if len(features) != 1 || features[0].GetAvailability() != tc.availability || features[0].GetIssue().GetKind() != tc.featureIssue {
 					t.Fatalf("want %v/%v, got %v", tc.availability, tc.featureIssue, report)
 				}
 			})
@@ -179,12 +179,12 @@ func TestCheckCallsNothingForUnusableSettings(t *testing.T) {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL)
 	}), func(t *testing.T, executor integrations.Executor) {
 		report := check(t, executor, map[string]string{"phoneNumberId": "../me", "messagingAccountId": messagingAccountID})
-		if features := report.GetFeatures(); report.GetAccess() != unknown || len(features) != 1 || features[0].GetIssue() != setup {
+		if features := report.GetFeatures(); report.GetAccess() != unknown || len(features) != 1 || features[0].GetIssue().GetKind() != setup {
 			t.Fatalf("want the sender to need setup, got %v", report)
 		}
 		without, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(),
 			&v1.CheckConnectionRequest{ProviderId: "meta", SettingsVersion: 2})
-		if err != nil || without.GetAccess() != unavailable || without.GetIssue() != badToken {
+		if err != nil || without.GetAccess() != unavailable || without.GetIssue().GetKind() != badToken {
 			t.Fatalf("want invalid credentials, got %v, %v", without, err)
 		}
 	})

@@ -127,7 +127,7 @@ func TestOneStoreTypedTwoWaysIsOneAccount(t *testing.T) {
 		}
 		for _, typed := range []string{"", "http://example.com", "https://user@example.com", "https://example.com:8443", "https://localhost", "https://[::1]"} {
 			values := map[string]string{"storeUrl": typed, "consumerKey": "ck_example", "consumerSecret": "cs_example"}
-			if report := check(t, executor, values); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.GetAccountId() != "" {
+			if report := check(t, executor, values); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.GetAccountId() != "" {
 				t.Errorf("%q: %v", typed, report)
 			}
 		}
@@ -137,28 +137,28 @@ func TestOneStoreTypedTwoWaysIsOneAccount(t *testing.T) {
 func TestWhatACheckMakesOfAnAnswer(t *testing.T) {
 	for name, test := range map[string]struct {
 		reply reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
-		"refused key":      {reply{status: 401, body: `{"code":"woocommerce_rest_cannot_view"}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no permission":    {reply{status: 403, body: `{"code":"woocommerce_rest_cannot_view"}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":        {reply{status: 429, body: `slow down`, media: "text/plain"}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"redirect":         {reply{status: 301}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"no WooCommerce":   {reply{status: 404, body: `{"code":"rest_no_route"}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"server error":     {reply{status: 500, body: `{"code":"internal_server_error"}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"firewall page":    {reply{status: 403, body: `<html>Blocked</html>`, media: "text/html"}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"broken JSON":      {reply{body: `<br />Warning[]`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused key":      {reply{status: 401, body: `{"code":"woocommerce_rest_cannot_view"}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no permission":    {reply{status: 403, body: `{"code":"woocommerce_rest_cannot_view"}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":        {reply{status: 429, body: `slow down`, media: "text/plain"}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"redirect":         {reply{status: 301}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"no WooCommerce":   {reply{status: 404, body: `{"code":"rest_no_route"}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"server error":     {reply{status: 500, body: `{"code":"internal_server_error"}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"firewall page":    {reply{status: 403, body: `<html>Blocked</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"broken JSON":      {reply{body: `<br />Warning[]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *shop) {
 				report := check(t, executor, credentials)
-				if report.GetIssue() != test.want || report.GetAccountId() != "" {
+				if report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" {
 					t.Errorf("report = %v after %v", report, s.calls)
 				}
 				page := read(t, executor, "customers", "", nil)
-				if page.GetIssue() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
+				if page.GetIssue().GetKind() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
 					t.Errorf("page = %v", page)
 				}
 			})
@@ -176,7 +176,7 @@ func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
 		report := check(t, executor, credentials)
 		streams := report.GetImportStreams()
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(streams) != 2 ||
-			streams[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || streams[1].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
+			streams[0].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || streams[1].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
 			t.Errorf("report = %v", report)
 		}
 	})
@@ -192,7 +192,7 @@ func TestTheDefaultClientRefusesAPrivateAddress(t *testing.T) {
 	}
 	for _, store := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254"} {
 		report := check(t, registry, map[string]string{"storeUrl": store, "consumerKey": "ck_example", "consumerSecret": "cs_example"})
-		if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || reached {
+		if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || reached {
 			t.Errorf("%s: %v", store, report)
 		}
 	}
@@ -240,7 +240,7 @@ func TestNoCustomerIsSkippedWhenOthersAreDeletedDuringTheRead(t *testing.T) {
 		var checkpoint string
 		for i := 0; ; i++ {
 			page := read(t, executor, "customers", checkpoint, nil)
-			if page.GetIssue() != 0 || i > 20 {
+			if page.GetIssue().GetKind() != 0 || i > 20 {
 				t.Fatalf("page %d = %v", i, page)
 			}
 			for _, operation := range page.GetOperations() {
@@ -276,7 +276,7 @@ func readAll(t *testing.T, executor integrations.Executor) map[string]int {
 	var checkpoint string
 	for range 20 {
 		page := read(t, executor, "customers", checkpoint, nil)
-		if page.GetIssue() != 0 {
+		if page.GetIssue().GetKind() != 0 {
 			t.Fatalf("page = %v", page)
 		}
 		for _, operation := range page.GetOperations() {
@@ -344,10 +344,10 @@ func TestAStoreThatIgnoresTheOffsetEndsInAnError(t *testing.T) {
 }
 
 func TestTheAddressTheSiteGivesItself(t *testing.T) {
-	const setup = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	const setup = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	for name, test := range map[string]struct {
 		index reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
 		"the same":               {reply{body: `{"url":"https://example.com/shop","home":"https://example.com/shop"}`}, 0},
 		"behind a proxy":         {reply{body: `{"url":"http://example.com:80/shop/","home":"http://Example.com/shop"}`}, 0},
@@ -356,7 +356,7 @@ func TestTheAddressTheSiteGivesItself(t *testing.T) {
 		"with www":               {reply{body: `{"url":"https://www.example.com/shop","home":"https://www.example.com/shop"}`}, setup},
 		"a closed index":         {reply{status: 401, body: `{"code":"rest_login_required"}`}, 0},
 		"an index of its own":    {reply{body: `[]`}, 0},
-		"an index not answering": {reply{status: 503, body: `{}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"an index not answering": {reply{status: 503, body: `{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(req *http.Request) reply {
@@ -366,7 +366,7 @@ func TestTheAddressTheSiteGivesItself(t *testing.T) {
 				return reply{body: `[]`}
 			}, func(t *testing.T, executor integrations.Executor, _ *shop) {
 				report := check(t, executor, credentials)
-				if report.GetIssue() != test.want || (test.want == 0) != (report.GetAccountId() == "example.com/shop") {
+				if report.GetIssue().GetKind() != test.want || (test.want == 0) != (report.GetAccountId() == "example.com/shop") {
 					t.Errorf("report = %v", report)
 				}
 			})
@@ -412,7 +412,7 @@ func TestPastOrders(t *testing.T) {
 				t.Errorf("query %s lacks %s", s.queries[1], part)
 			}
 		}
-		if page := read(t, executor, "orders", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if page := read(t, executor, "orders", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("unbounded read = %v", page)
 		}
 	})
@@ -645,7 +645,7 @@ func TestUnitPrice(t *testing.T) {
 	}
 }
 
-func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.CheckIssue {
+func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
 	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: woocommerce.ID, SettingsVersion: 1, AccountId: "example.com/shop", TopicId: "orders", Url: address, Active: active,
@@ -654,7 +654,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.Che
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func webhooks(list string, write reply) func(*http.Request) reply {
@@ -695,7 +695,7 @@ func TestSubscription(t *testing.T) {
 		})
 	}
 	each(t, webhooks(`[]`, reply{status: 401, body: `{"code":"woocommerce_rest_authentication_error"}`}), func(t *testing.T, executor integrations.Executor, _ *shop) {
-		if issue := subscribe(t, executor, true); issue != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+		if issue := subscribe(t, executor, true); issue != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Errorf("read-only key: %v", issue)
 		}
 	})
@@ -742,7 +742,7 @@ func TestAPageNamesWhatItCannotReadOfARefund(t *testing.T) {
 		check   func(*v1.ReadImportPageResponse) bool
 	}{
 		"throttled": {reply{status: 429, body: `{}`}, func(page *v1.ReadImportPageResponse) bool {
-			return page.GetIssue() == v1.CheckIssue_CHECK_ISSUE_THROTTLED && len(page.GetOperations()) == 0
+			return page.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED && len(page.GetOperations()) == 0
 		}},
 		"undated": {reply{body: `[{"id":730}]`}, func(page *v1.ReadImportPageResponse) bool {
 			return page.GetOperations()[0].GetSkipped().GetReason() == v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID

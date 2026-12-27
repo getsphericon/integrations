@@ -40,11 +40,11 @@ func following(forms []form, id string) (position, form, bool) {
 
 // current is the form a page is read of, with the position in it. It is not found once every form is
 // read.
-func (a *Adapter) current(ctx context.Context, token, site string, at position) (position, form, bool, v1.CheckIssue, error) {
+func (a *Adapter) current(ctx context.Context, token, site string, at position) (position, form, bool, *v1.Issue, error) {
 	if at.Form != "" {
 		var found form
 		status, issue, err := a.call(ctx, token, http.MethodGet, "/forms/"+at.Form, nil, &found)
-		gone := status == http.StatusNotFound || (issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && found.Site != "" && found.Site != site)
+		gone := status == http.StatusNotFound || (issue == nil && found.Site != "" && found.Site != site)
 		if !gone {
 			found.ID = at.Form
 			return at, found, true, issue, err
@@ -52,7 +52,7 @@ func (a *Adapter) current(ctx context.Context, token, site string, at position) 
 	}
 	// The list is of the connected site: a token of another one is refused here.
 	forms, issue, err := a.forms(ctx, token, site)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return at, form{}, false, issue, err
 	}
 	next, found, ok := following(forms, at.Form)
@@ -64,7 +64,7 @@ func (a *Adapter) current(ctx context.Context, token, site string, at position) 
 // named as skipped.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	token, issue := access(req.GetCredentials(), req.GetAccountId())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	var at position
@@ -82,7 +82,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		end = parsed
 	}
 	at, current, found, issue, err := a.current(ctx, token, req.GetAccountId(), at)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if !found {
@@ -98,7 +98,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodGet,
 		"/forms/"+current.ID+"/submissions?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(at.Offset), nil, &page)
 	// The form was just listed: a 404 is its own, deleted meanwhile.
-	if status != http.StatusNotFound && (err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED) {
+	if status != http.StatusNotFound && (err != nil || issue != nil) {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	reply := &v1.ReadImportPageResponse{}
@@ -133,7 +133,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			next = position{Form: at.Queue[0], Queue: at.Queue[1:], More: at.More}
 		case at.More:
 			forms, issue, err := a.forms(ctx, token, req.GetAccountId())
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.ReadImportPageResponse{Issue: issue}, err
 			}
 			var ok bool

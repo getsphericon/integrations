@@ -58,19 +58,19 @@ func elsewhere(form listedForm, host string) bool {
 // SetTopicSubscription keeps a webhook to the address on each form the Member names, and removes it
 // from those an earlier call named and this one does not. An inactive one removes them all.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != responsesTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return answer(issue)
 	}
 	secret, named := req.GetVerificationSettings()[secretSetting], formIDs(req.GetParameters()[formsParameter])
 	if req.GetActive() && (secret == "" || len(named) == 0) {
-		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	until := time.Now().Add(subscribeTime)
 	hook := func(id string) string { return "/forms/" + id + "/webhooks/" + webhookTag(req.GetUrl()) }
@@ -86,35 +86,35 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		remove = append(remove, named...)
 	}
 	// Removals come first, so that no later failure keeps a form the Member dropped sending.
-	var refused v1.CheckIssue
+	var refused *v1.Issue
 	for _, id := range remove {
 		if time.Until(until) <= 0 {
-			refused = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+			refused = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 			break
 		}
 		status, issue, err := a.patient(ctx, until, acc, http.MethodDelete, hook(id), nil, nil)
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound {
+		if issue != nil && status != http.StatusNotFound {
 			refused = issue
 		}
 	}
 	if req.GetActive() {
 		// Only the list of forms says where each keeps its responses.
 		forms, issue, err := a.forms(ctx, acc, until)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 		if slices.ContainsFunc(forms, func(form listedForm) bool { return slices.Contains(named, form.ID) && elsewhere(form, acc.host) }) {
-			return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+			return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 		}
 		for _, id := range named {
 			_, issue, err := a.patient(ctx, until, acc, http.MethodPut, hook(id), map[string]any{
 				"url": req.GetUrl(), "secret": secret, "enabled": true, "verify_ssl": true,
 				"event_types": map[string]bool{"form_response": true},
 			}, nil)
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.TopicSubscriptionResponse{Issue: issue}, err
 			}
 		}
@@ -183,9 +183,9 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 
 // unchanged tells whether the form was last updated before the response landed, so that what it says
 // now is what the person was shown. Only the list of forms says when a form was updated.
-func (a *Adapter) unchanged(ctx context.Context, acc account, kept record) (bool, v1.CheckIssue, error) {
+func (a *Adapter) unchanged(ctx context.Context, acc account, kept record) (bool, *v1.Issue, error) {
 	forms, issue, err := a.forms(ctx, acc, time.Time{})
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return false, issue, err
 	}
 	i := slices.IndexFunc(forms, func(f listedForm) bool { return f.ID == kept.Form })
@@ -205,7 +205,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	form, status, issue, err := a.form(ctx, acc, kept.Form)
@@ -215,9 +215,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	switch {
 	case status == http.StatusNotFound:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
-	case issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	submission := kept.submission(form)
@@ -227,7 +227,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			return &v1.ResolveNotificationResponse{Issue: issue}, nil
 		}
 		if !same {

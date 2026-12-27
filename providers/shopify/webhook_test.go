@@ -150,8 +150,8 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 						ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", TopicId: "orders",
 						Oauth: &v1.OAuthConnection{AccessToken: "fixture-access"}, Url: url, Active: active,
 					})
-					if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-						t.Fatalf("set active=%v failed, issue=%v error=%v", active, result.GetIssue(), err)
+					if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+						t.Fatalf("set active=%v failed, issue=%v error=%v", active, result.GetIssue().GetKind(), err)
 					}
 				}
 				set(true)

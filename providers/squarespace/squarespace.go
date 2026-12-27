@@ -79,8 +79,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 // call reads from the site's API and decodes a successful answer into output. The error is set only
 // when the context ended.
-func (a *Adapter) call(ctx context.Context, key, path string, query url.Values, output any) (v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) call(ctx context.Context, key, path string, query url.Values, output any) (*v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	target := apiURL + path
 	if len(query) != 0 {
 		target += "?" + query.Encode()
@@ -102,16 +102,16 @@ func (a *Adapter) call(ctx context.Context, key, path string, query url.Values, 
 		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
 			return unavailable, ctx.Err()
 		}
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return nil, nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case http.StatusBadRequest, http.StatusNotFound:
 		// The same request would be refused again.
-		return v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil
 	default:
 		return unavailable, nil
 	}
@@ -120,11 +120,11 @@ func (a *Adapter) call(ctx context.Context, key, path string, query url.Values, 
 func keyOf(credentials map[string]string) string { return strings.TrimSpace(credentials[keySetting]) }
 
 // website is the id of the one site the key belongs to.
-func (a *Adapter) website(ctx context.Context, key string) (string, v1.CheckIssue, error) {
+func (a *Adapter) website(ctx context.Context, key string) (string, *v1.Issue, error) {
 	var reply struct{ ID string }
 	issue, err := a.call(ctx, key, "/1.0/authorization/website", nil, &reply)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && reply.ID == "" {
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	if err == nil && issue == nil && reply.ID == "" {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	return reply.ID, issue, err
 }
@@ -132,25 +132,25 @@ func (a *Adapter) website(ctx context.Context, key string) (string, v1.CheckIssu
 // CheckConnection names the site by its id, which stays the same when the key is replaced, and reads
 // what each stream reads.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	unavailable := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	unavailable := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		access := v1.CheckState_CHECK_STATE_UNKNOWN
-		if issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		}
 		return &v1.CheckConnectionResponse{Access: access, Issue: issue}
 	}
 	key := keyOf(req.GetCredentials())
 	if key == "" {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	site, issue, err := a.website(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
-	issues := map[string]v1.CheckIssue{}
+	issues := map[string]*v1.Issue{}
 	for _, read := range [...]struct {
 		stream, path string
 		query        url.Values
@@ -163,21 +163,21 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return nil, err
 		}
-		switch issue {
-		case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
-		case v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
+		case v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 			issues[read.stream] = issue
 		default:
 			return unavailable(issue), nil
 		}
 	}
 	if len(issues) == 2 {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: site}
 	for _, stream := range []string{contactsStream, ordersStream} {
 		access := &v1.ResourceAccess{Id: stream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-		if issue := issues[stream]; issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := issues[stream]; issue != nil {
 			access.Availability, access.Issue = v1.CheckState_CHECK_STATE_UNAVAILABLE, issue
 		}
 		out.ImportStreams = append(out.ImportStreams, access)

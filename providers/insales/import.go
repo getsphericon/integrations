@@ -59,7 +59,7 @@ func readChanged[T record](ctx context.Context, a *Adapter, s shop, path string,
 	}
 	var rows []T
 	_, issue, err := a.call(ctx, s, http.MethodGet, path, query, nil, &rows)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{}
@@ -116,10 +116,10 @@ func period(window *v1.ImportReadWindow) (from, until time.Time, named, ok bool)
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, issue := shopOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	unsupported := &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	unsupported := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 	from, until, named, ok := period(req.GetWindow())
 	if !ok {
 		return unsupported, nil

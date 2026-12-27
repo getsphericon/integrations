@@ -12,15 +12,15 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var account struct{ PortalID int64 }
-	issue, err := a.read(ctx, key, http.MethodGet, "/account-info/2026-09/details", nil, &account)
+	answer, err := a.call(ctx, key, http.MethodGet, "/account-info/2026-09/details", nil, &account)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.CheckConnectionResponse{Access: accessState(issue), Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.CheckConnectionResponse{Access: accessState(answer.Issue), Issue: answer.Issue}, nil
 	}
 	if account.PortalID <= 0 {
 		return nil, errResponse
@@ -35,16 +35,17 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func (a *Adapter) checkContacts(ctx context.Context, key string) (v1.CheckIssue, error) {
+func (a *Adapter) checkContacts(ctx context.Context, key string) (*v1.Issue, error) {
 	var page contactList
-	return a.read(ctx, key, http.MethodGet, contactsPath+"?limit=1", nil, &page)
+	answer, err := a.call(ctx, key, http.MethodGet, contactsPath+"?limit=1", nil, &page)
+	return answer.Issue, err
 }
 
-func accessState(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func accessState(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return v1.CheckState_CHECK_STATE_UNAVAILABLE
 	default:
 		return v1.CheckState_CHECK_STATE_UNKNOWN

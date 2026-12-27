@@ -90,20 +90,20 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 }
 
 // issueOf reads an answer's status and the name of its error. Eventbrite answers 400 for a bad token too.
-func issueOf(status int, name string) v1.CheckIssue {
+func issueOf(status int, name string) *v1.Issue {
 	switch {
 	case status >= 200 && status < 300:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case status == http.StatusUnauthorized, name == "INVALID_AUTH", name == "INVALID_AUTH_HEADER":
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case status == http.StatusBadRequest, status == http.StatusNotFound, status == http.StatusConflict:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case status == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -113,7 +113,7 @@ type answer struct {
 	name   string // The error's.
 }
 
-func (a answer) issue() v1.CheckIssue { return issueOf(a.status, a.name) }
+func (a answer) issue() *v1.Issue { return issueOf(a.status, a.name) }
 
 // call sends one request and decodes a successful answer into output. Only the name of an error is
 // read, as its text can repeat the request.
@@ -184,7 +184,7 @@ func continued(token string) url.Values {
 }
 
 // organizations are those the token's holder is a member of.
-func (a *Adapter) organizations(ctx context.Context, token string) ([]string, v1.CheckIssue, error) {
+func (a *Adapter) organizations(ctx context.Context, token string) ([]string, *v1.Issue, error) {
 	var found []string
 	for at := ""; ; {
 		var page struct {
@@ -192,30 +192,30 @@ func (a *Adapter) organizations(ctx context.Context, token string) ([]string, v1
 			Pagination    pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/users/me/organizations/", continued(at), nil, &page)
-		if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || got.issue() != nil {
 			return nil, got.issue(), err
 		}
 		for _, one := range page.Organizations {
 			if !objectID.MatchString(one.ID) {
-				return nil, 0, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, one.ID)
 		}
 		if at, err = page.Pagination.next(at); err != nil || at == "" {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return found, nil, err
 		}
 	}
 }
 
 // bound holds the credentials to the organization the Connection is bound to.
-func (a *Adapter) bound(ctx context.Context, values map[string]string, accountID string) (string, v1.CheckIssue, error) {
+func (a *Adapter) bound(ctx context.Context, values map[string]string, accountID string) (string, *v1.Issue, error) {
 	token, wanted := values[tokenSetting], values[organizationSetting]
 	if token == "" || (wanted != "" && wanted != accountID) {
-		return "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	all, issue, err := a.organizations(ctx, token)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && !slices.Contains(all, accountID) {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	if err == nil && issue == nil && !slices.Contains(all, accountID) {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return token, issue, err
 }
@@ -223,45 +223,45 @@ func (a *Adapter) bound(ctx context.Context, values map[string]string, accountID
 // CheckConnection names the organization: the one the Member entered, the one the Connection is bound
 // to, or the only one there is.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: access(issue), Issue: issue}
 	}
 	token := req.GetCredentials()[tokenSetting]
 	if token == "" {
-		return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	all, issue, err := a.organizations(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	id, bound := req.GetCredentials()[organizationSetting], req.GetAccountId()
 	switch {
 	case id != "":
 		if !slices.Contains(all, id) {
-			return refused(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+			return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 		}
 	case bound != "":
 		if !slices.Contains(all, bound) {
-			return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+			return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 		}
 		id = bound
 	case len(all) == 1:
 		id = all[0]
 	case len(all) == 0:
-		return refused(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	default:
 		// The Member has to say which one.
-		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(resource, path string) *v1.ResourceAccess {
 		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+id+path, nil, nil, nil)
 		issue := got.issue()
 		if err != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return &v1.ResourceAccess{Id: resource, Availability: access(issue), Issue: issue}
 	}
@@ -274,11 +274,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func access(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func access(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE

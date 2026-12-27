@@ -94,24 +94,24 @@ func check(t *testing.T, executor integrations.Executor, account map[string]stri
 
 func TestConnections(t *testing.T) {
 	unavailable, unknown := v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
-	invalid := v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	invalid := v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	for name, test := range map[string]struct {
 		account map[string]string
 		path    string
 		status  int
 		access  v1.CheckState
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"connected":           {account: credentials, access: v1.CheckState_CHECK_STATE_AVAILABLE},
 		"a site elsewhere":    {account: map[string]string{"site": "evil.example.com/x", "apiKey": key}, access: unavailable, issue: invalid},
 		"no key":              {account: map[string]string{"site": "example-test"}, access: unavailable, issue: invalid},
 		"a refused key":       {account: credentials, path: "/customers", status: 401, access: unavailable, issue: invalid},
 		"no such site":        {account: credentials, path: "/customers", status: 404, access: unavailable, issue: invalid},
-		"no catalog read":     {account: credentials, path: "/items", status: 403, access: unavailable, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"Product Catalog 1.0": {account: credentials, path: "/items", status: 400, access: unavailable, issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":           {account: credentials, path: "/customers", status: 429, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"Chargebee is down":   {account: credentials, path: "/customers", status: 503, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {account: credentials, path: "/customers", status: 302, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"no catalog read":     {account: credentials, path: "/items", status: 403, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"Product Catalog 1.0": {account: credentials, path: "/items", status: 400, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":           {account: credentials, path: "/customers", status: 429, access: unknown, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"Chargebee is down":   {account: credentials, path: "/customers", status: 503, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a redirect is ended": {account: credentials, path: "/customers", status: 302, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *site {
@@ -121,10 +121,10 @@ func TestConnections(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, s *site) {
 				reply := check(t, executor, test.account)
 				wantID := ""
-				if test.issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				if test.issue == v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 					wantID = "example-test"
 				}
-				if reply.GetAccess() != test.access || reply.GetIssue() != test.issue || reply.GetAccountId() != wantID {
+				if reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != wantID {
 					t.Errorf("check = %v", reply)
 				}
 				if test.status == 302 && len(s.sent) != 1 {
@@ -184,10 +184,10 @@ func TestCustomersArePagedWithinAPeriod(t *testing.T) {
 }
 
 func TestTheLastPageAndRefusedReads(t *testing.T) {
-	for status, issue := range map[int]v1.CheckIssue{
-		200: v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, 429: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, issue := range map[int]v1.IssueKind{
+		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *site {
 			s := working()
@@ -197,7 +197,7 @@ func TestTheLastPageAndRefusedReads(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *site) {
 			page := read(t, executor, "", nil)
-			if page.GetIssue() != issue || page.GetComplete() != (status == 200) {
+			if page.GetIssue().GetKind() != issue || page.GetComplete() != (status == 200) {
 				t.Errorf("page = %v", page)
 			}
 		})
@@ -388,13 +388,13 @@ func TestResolvingThePlan(t *testing.T) {
 	body := event("subscription_changed", subscription("active", ""))
 	for name, test := range map[string]struct {
 		status int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		"gone":      {404, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
-		"refused":   {401, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"forbidden": {403, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled": {429, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"down":      {500, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"gone":      {404, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"refused":   {401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"forbidden": {403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled": {429, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"down":      {500, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *site {
@@ -403,7 +403,7 @@ func TestResolvingThePlan(t *testing.T) {
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *site) {
 				reply := resolve(t, executor, body)
-				if reply.GetIssue() != test.issue || (test.status == 404) != (len(reply.GetOperations().GetItems()) == 2) {
+				if reply.GetIssue().GetKind() != test.issue || (test.status == 404) != (len(reply.GetOperations().GetItems()) == 2) {
 					t.Errorf("reply = %v", reply)
 				}
 			})

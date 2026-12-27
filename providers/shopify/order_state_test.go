@@ -113,7 +113,7 @@ func readStream(t *testing.T, mode, stream, syncMode string, answer func(query s
 		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", StreamId: stream, SyncMode: syncMode,
 		Oauth: connection, Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
 	})
-	if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 		t.Fatalf("page = %v, %v", result, err)
 	}
 	return result.GetOperations()
@@ -245,7 +245,7 @@ func TestShopifyOrdersThatAreNotReported(t *testing.T) {
 			throttled := resolve(t, mode, func(string, map[string]any) any {
 				return map[string]any{"errors": []any{map[string]any{"extensions": map[string]any{"code": "THROTTLED"}}}}
 			})
-			if throttled.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || throttled.GetResult() != nil {
+			if throttled.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || throttled.GetResult() != nil {
 				t.Errorf("throttled = %v", throttled)
 			}
 		})

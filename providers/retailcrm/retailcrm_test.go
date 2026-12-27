@@ -130,7 +130,7 @@ func TestEveryDomainOfTheServiceIsAccepted(t *testing.T) {
 	}
 	for _, domain := range []string{"retailcrm.ru", "retailcrm.pro", "retailcrm.es", "retailcrm.io", "simla.com", "simla.io", "rcrm-io.ru"} {
 		report := check(t, registry, map[string]string{"account": "example." + domain, "apiKey": "example-key"})
-		if report.Issue == v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatal(domain, report)
 		}
 	}
@@ -181,7 +181,7 @@ func TestCheckConnection(t *testing.T) {
 		}
 		for _, wrong := range []string{"example.com", "example.retailcrm.ru.example.com", "a@example.retailcrm.ru", "example.retailcrm.ru/x", "localhost"} {
 			report := check(t, executor, map[string]string{"account": wrong, "apiKey": "a"})
-			if report.Issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if report.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Fatal(wrong, report)
 			}
 		}
@@ -197,7 +197,7 @@ func TestCheckConnection(t *testing.T) {
 	})
 	each(t, denied, func(t *testing.T, executor integrations.Executor, _ *api) {
 		report := check(t, executor, credentials)
-		if report.ImportStreams[0].Issue != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || report.ImportStreams[1].Issue != 0 {
+		if report.ImportStreams[0].Issue.GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || report.ImportStreams[1].Issue.GetKind() != 0 {
 			t.Fatal(report)
 		}
 	})
@@ -206,22 +206,22 @@ func TestCheckConnection(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for _, test := range []struct {
 		reply reply
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		{reply{status: 403, body: `{"success":false,"errorMsg":"Wrong \"apiKey\" value."}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{reply{status: 403, body: `{"success":false,"errorMsg":"Access denied."}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{reply{status: 404, body: `{"success":false,"errorMsg":"Account does not exist."}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{reply{status: 302}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{reply{status: 503, body: `<html>`}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{reply{status: 500}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{reply{body: `<html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{reply{failure: errors.New("cut")}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{reply{status: 403, body: `{"success":false,"errorMsg":"Wrong \"apiKey\" value."}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{reply{status: 403, body: `{"success":false,"errorMsg":"Access denied."}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{reply{status: 404, body: `{"success":false,"errorMsg":"Account does not exist."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{reply{status: 302}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{reply{status: 503, body: `<html>`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{reply{body: `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{reply{failure: errors.New("cut")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, _ *api) {
-			if report := check(t, executor, credentials); report.Issue != test.issue {
+			if report := check(t, executor, credentials); report.Issue.GetKind() != test.issue {
 				t.Fatal(test.reply.status, report)
 			}
-			if page := read(t, executor, "customers", "", nil); page.Issue != test.issue {
+			if page := read(t, executor, "customers", "", nil); page.Issue.GetKind() != test.issue {
 				t.Fatal(test.reply.status, page)
 			}
 		})

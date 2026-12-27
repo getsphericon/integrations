@@ -115,23 +115,23 @@ func check(t *testing.T, executor integrations.Executor, account map[string]stri
 
 func TestConnections(t *testing.T) {
 	unavailable, unknown := v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
-	invalid := v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	invalid := v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	for name, test := range map[string]struct {
 		account map[string]string
 		path    string
 		status  int
 		access  v1.CheckState
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"connected":           {account: credentials, access: v1.CheckState_CHECK_STATE_AVAILABLE},
 		"another region":      {account: map[string]string{"apiKey": key, "region": "example.com"}, access: unavailable, issue: invalid},
 		"no key":              {account: map[string]string{"region": "eu"}, access: unavailable, issue: invalid},
 		"a refused key":       {account: credentials, path: "/sites", status: 401, access: unavailable, issue: invalid},
-		"no accounts read":    {account: credentials, path: "/accounts", status: 403, access: unavailable, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no such route":       {account: credentials, path: "/sites", status: 404, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"throttled":           {account: credentials, path: "/sites", status: 429, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"Recurly is down":     {account: credentials, path: "/sites", status: 503, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {account: credentials, path: "/sites", status: 302, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"no accounts read":    {account: credentials, path: "/accounts", status: 403, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no such route":       {account: credentials, path: "/sites", status: 404, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"throttled":           {account: credentials, path: "/sites", status: 429, access: unknown, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"Recurly is down":     {account: credentials, path: "/sites", status: 503, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a redirect is ended": {account: credentials, path: "/sites", status: 302, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *site {
@@ -141,10 +141,10 @@ func TestConnections(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, s *site) {
 				reply := check(t, executor, test.account)
 				wantID := ""
-				if test.issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				if test.issue == v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 					wantID = "e28zov4fw0v2"
 				}
-				if reply.GetAccess() != test.access || reply.GetIssue() != test.issue || reply.GetAccountId() != wantID {
+				if reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != wantID {
 					t.Errorf("check = %v", reply)
 				}
 				if test.status == 302 && len(s.sent) != 1 {
@@ -223,10 +223,10 @@ func TestTheKeyFollowsNoForeignCursor(t *testing.T) {
 }
 
 func TestPagesEndRefuseAndStartOver(t *testing.T) {
-	for status, issue := range map[int]v1.CheckIssue{
-		200: v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, 429: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, issue := range map[int]v1.IssueKind{
+		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *site {
 			s := working()
@@ -235,7 +235,7 @@ func TestPagesEndRefuseAndStartOver(t *testing.T) {
 			}
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *site) {
-			if page := read(t, executor, "", nil); page.GetIssue() != issue || page.GetComplete() != (status == 200) {
+			if page := read(t, executor, "", nil); page.GetIssue().GetKind() != issue || page.GetComplete() != (status == 200) {
 				t.Errorf("page = %v", page)
 			}
 		})
@@ -312,7 +312,7 @@ func TestAKeyOfNotOneSite(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *site) {
 			reply := check(t, executor, credentials)
-			if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || reply.GetAccountId() != "" {
+			if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || reply.GetAccountId() != "" {
 				t.Errorf("check = %v", reply)
 			}
 		})
@@ -492,15 +492,15 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 		body, path string
 		status     int
 		ignored    v1.NotificationIgnoreReason
-		issue      v1.CheckIssue
+		issue      v1.IssueKind
 	}{
 		"gone":            {created, subscriptionPath, 404, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, 0},
-		"a refused key":   {created, subscriptionPath, 401, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a lost read":     {closed, invoicePath, 403, 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":       {failed, transactionPath, 429, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"throttled later": {failed, "/invoices/inv1", 429, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"down":            {created, subscriptionPath, 500, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"a redirect":      {created, subscriptionPath, 302, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"a refused key":   {created, subscriptionPath, 401, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a lost read":     {closed, invoicePath, 403, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":       {failed, transactionPath, 429, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"throttled later": {failed, "/invoices/inv1", 429, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"down":            {created, subscriptionPath, 500, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a redirect":      {created, subscriptionPath, 302, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *site {
@@ -508,7 +508,7 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 				s.status = map[string]int{test.path: test.status}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *site) {
-				if reply := resolve(t, executor, test.body); reply.GetIgnored() != test.ignored || reply.GetIssue() != test.issue {
+				if reply := resolve(t, executor, test.body); reply.GetIgnored() != test.ignored || reply.GetIssue().GetKind() != test.issue {
 					t.Errorf("reply = %v", reply)
 				}
 			})

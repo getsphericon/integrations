@@ -20,60 +20,60 @@ type notification struct {
 	Format     string `json:",omitempty"`
 }
 
-func (a *Adapter) notification(ctx context.Context, s site, kind string) (notification, v1.CheckIssue, error) {
+func (a *Adapter) notification(ctx context.Context, s site, kind string) (notification, *v1.Issue, error) {
 	var out notification
 	reply, status, err := a.call(ctx, s, "/site/notifications/"+kind+"/get", nil)
 	if err != nil {
-		return out, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return out, nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := billing.StatusIssue(status); issue != nil {
 		return out, issue, nil
 	}
 	if !reply.Success {
-		return out, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return out, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 	if json.Unmarshal(reply.Model, &out) != nil {
-		return out, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+		return out, nil, errResponse
 	}
-	return out, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return out, nil, nil
 }
 
-func (a *Adapter) setNotification(ctx context.Context, s site, kind string, wanted notification) (v1.CheckIssue, error) {
+func (a *Adapter) setNotification(ctx context.Context, s site, kind string, wanted notification) (*v1.Issue, error) {
 	reply, status, err := a.call(ctx, s, "/site/notifications/"+kind+"/update", wanted)
 	if err != nil {
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := billing.StatusIssue(status); issue != nil {
 		return issue, nil
 	}
 	if !reply.Success {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil
 }
 
 // SetTopicSubscription points the site's notifications at the address, or turns off those that point
 // there. A site holds one address for each notification, so none is changed while any of them sends
 // to another address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != paymentsTopic {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	s, ok := siteOf(req.GetCredentials())
 	if !ok {
-		return answered(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	present := make([]notification, len(notificationTypes))
 	for i, kind := range notificationTypes {
 		found, issue, err := a.notification(ctx, s, kind)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 		if req.GetActive() && found.IsEnabled && found.Address != req.GetUrl() {
-			return answered(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+			return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 		}
 		present[i] = found
 	}
@@ -97,7 +97,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			response.Issue = issue
 			break
 		}

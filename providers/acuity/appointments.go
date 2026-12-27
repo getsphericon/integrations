@@ -146,7 +146,7 @@ func (i *importer) get(ctx context.Context, path string, output any) (bool, erro
 		return false, err
 	}
 	i.reply.Issue = issueOf(status)
-	return i.reply.Issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return i.reply.Issue == nil, nil
 }
 
 // appointments reads the first ones that match, in the order they start, canceled ones too.
@@ -198,7 +198,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		end = parsed
 	}
 	c, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	i := &importer{a: a, c: c, end: end, reply: &v1.ReadImportPageResponse{}}
@@ -210,7 +210,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if i.reply.Issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if i.reply.Issue != nil {
 		return &v1.ReadImportPageResponse{Issue: i.reply.Issue}, nil
 	}
 	if !i.reply.Complete {

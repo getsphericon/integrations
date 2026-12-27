@@ -87,27 +87,27 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 // statusIssue reads the status of an answer. A 400, a 404 and a 422 repeat until something of the
 // account is set right.
-func statusIssue(status int) v1.CheckIssue {
+func statusIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusOK:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
 // get reads path with the key and decodes a 200 answer into output. status is 0 when Teachable gave
 // none. The error is set only when the context ended.
-func (a *Adapter) get(ctx context.Context, key, path string, query url.Values, output any) (int, v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) get(ctx context.Context, key, path string, query url.Values, output any) (int, *v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	if len(query) != 0 {
 		path += "?" + query.Encode()
 	}
@@ -161,9 +161,9 @@ type userPage struct {
 
 // bound reads the user that names the school: an id is of one school alone. One who is gone leaves
 // the connection to be made again.
-func (a *Adapter) bound(ctx context.Context, key, account string) (*user, v1.CheckIssue, error) {
+func (a *Adapter) bound(ctx context.Context, key, account string) (*user, *v1.Issue, error) {
 	if !recordID.MatchString(account) {
-		return nil, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	found := new(user)
 	status, issue, err := a.get(ctx, key, "/v1/users/"+account, nil, found)
@@ -171,31 +171,31 @@ func (a *Adapter) bound(ctx context.Context, key, account string) (*user, v1.Che
 	case err != nil:
 		return nil, issue, err
 	case status == http.StatusNotFound:
-		return nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
-	case issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && strconv.FormatInt(found.ID, 10) != account:
-		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
+	case issue == nil && strconv.FormatInt(found.ID, 10) != account:
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	return found, issue, nil
 }
 
 // owner picks the user to name the school by: its owner, when one is among the first users, or else
 // the first user. The list may not tell a role, so each of the first users is then read.
-func (a *Adapter) owner(ctx context.Context, key string, users []user) (int64, v1.CheckIssue, error) {
+func (a *Adapter) owner(ctx context.Context, key string, users []user) (int64, *v1.Issue, error) {
 	isOwner := func(u user) bool { return strings.EqualFold(u.Role, "owner") }
 	if at := slices.IndexFunc(users, isOwner); at >= 0 {
-		return users[at].ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return users[at].ID, nil, nil
 	}
 	for _, row := range users[:min(len(users), ownerReads)] {
 		var found user
 		_, issue, err := a.get(ctx, key, "/v1/users/"+strconv.FormatInt(row.ID, 10), nil, &found)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return 0, issue, err
 		}
 		if isOwner(found) {
-			return row.ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return row.ID, nil, nil
 		}
 	}
-	return users[0].ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return users[0].ID, nil, nil
 }
 
 // CheckConnection names the school by a user of it, which stays the same when the key is replaced,
@@ -203,7 +203,7 @@ func (a *Adapter) owner(ctx context.Context, key string, users []user) (int64, v
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	key, ok := keyOf(req.GetCredentials())
 	if !ok {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	account := req.GetAccountId()
 	if account != "" {
@@ -211,7 +211,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			return unavailable(issue), nil
 		}
 	}
@@ -220,18 +220,18 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	if account == "" {
 		if len(users.Users) == 0 || slices.ContainsFunc(users.Users, func(u user) bool { return u.ID <= 0 }) {
-			return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+			return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 		}
 		id, issue, err := a.owner(ctx, key, users.Users)
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			return unavailable(issue), nil
 		}
 		account = strconv.FormatInt(id, 10)
@@ -242,7 +242,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return nil, err
 	}
 	stream := &v1.ResourceAccess{Id: transactionsStream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		stream.Availability, stream.Issue = unavailable(issue).GetAccess(), issue
 	}
 	return &v1.CheckConnectionResponse{
@@ -251,11 +251,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

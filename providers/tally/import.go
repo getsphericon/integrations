@@ -90,16 +90,16 @@ func wholeSecond(t time.Time) time.Time {
 // ReadImportPage reads the completed responses of the named forms, one form after another. A past
 // response carries no consent. One no event can be made of is named as skipped.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	refuse := func(issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	forms := formIDs(req.GetParameters()[formsParameter])
 	if len(forms) == 0 {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	at := position{Form: forms[0], Page: 1}
 	if len(req.GetCheckpoint()) != 0 &&
@@ -120,7 +120,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	var form definition
 	_, issue, err := a.call(ctx, key, http.MethodGet, "/forms/"+at.Form, nil, &form)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	query := url.Values{
@@ -129,7 +129,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	var page submissions
 	_, issue, err = a.call(ctx, key, http.MethodGet, "/forms/"+at.Form+"/submissions?"+query.Encode(), nil, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	options := form.options()

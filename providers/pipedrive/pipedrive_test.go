@@ -177,19 +177,19 @@ func TestARefusalOfTheEdgeIsThrottling(t *testing.T) {
 	each(t, func() *company {
 		return &company{status: map[string]int{"GET /api/v2/personFields": 403, persons: 403, person: 403}, html: true}
 	}, func(t *testing.T, executor integrations.Executor, _ *company) {
-		if issue := read(t, executor, "", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		if issue := read(t, executor, "", nil).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_THROTTLED {
 			t.Errorf("issue = %v", issue)
 		}
 		reference := deliver(t, executor, password, deal("create", "open", "7", "null", 1)).GetBusinessEvents().GetNotificationReferences()[0]
 		if reply, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token, Reference: reference,
-		}); err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || reply.GetResult() != nil {
+		}); err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || reply.GetResult() != nil {
 			t.Errorf("reply = %v, %v", reply, err)
 		}
 	})
 }
 
-func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.CheckIssue {
+func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
 	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", TopicId: "deals", Url: "https://example.com/hook",
@@ -198,7 +198,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.Che
 	if err != nil {
 		t.Fatal(err)
 	}
-	return reply.GetIssue()
+	return reply.GetIssue().GetKind()
 }
 
 func TestDealSubscription(t *testing.T) {
@@ -224,7 +224,7 @@ func TestDealSubscription(t *testing.T) {
 					list: `{"data":[` + strings.Join(test.hooks, ",") + `]}`, create: `{}`, "DELETE /v1/webhooks/1": `{}`, "DELETE /v1/webhooks/2": `{}`,
 				}}
 			}, func(t *testing.T, executor integrations.Executor, c *company) {
-				if issue := subscribe(t, executor, test.active); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || !slices.Equal(c.sent, test.want) {
+				if issue := subscribe(t, executor, test.active); issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !slices.Equal(c.sent, test.want) {
 					t.Errorf("issue %v after %v, want %v", issue, c.sent, test.want)
 				}
 				if slices.Contains(c.sent, create) && !strings.Contains(c.bodies[0], `"http_auth_password":"`+password+`"`) {
@@ -353,7 +353,7 @@ func TestADealEventIsAboutItsPerson(t *testing.T) {
 			}
 		}},
 		"while Pipedrive is down": {`{}`, 502, func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || reply.GetResult() != nil {
+			if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || reply.GetResult() != nil {
 				t.Errorf("reply = %v, %v", reply, err)
 			}
 		}},

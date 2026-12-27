@@ -28,29 +28,29 @@ func TestSupportDeskTopicSubscription(t *testing.T) {
 				VerificationSettings: map[string]string{"secret": "desk-secret"},
 			}
 			res, err := subscriber.SetTopicSubscription(t.Context(), req)
-			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("unknown topic: %v, %v", res, err)
 			}
 			req.TopicId = "ticket-closed"
 			res, err = subscriber.SetTopicSubscription(t.Context(), req)
-			if err != nil || res == nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || res == nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 				t.Fatalf("register topic: %v, %v", res, err)
 			}
 			// The sets asked for since the last success can outgrow what other requests may hold.
 			req.PreviousParameters = sets(100)
 			res, err = subscriber.SetTopicSubscription(t.Context(), req)
-			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 				t.Fatalf("many earlier parameters: %v, %v", res, err)
 			}
 			req.PreviousParameters = sets(300)
 			res, err = subscriber.SetTopicSubscription(t.Context(), req)
-			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("past the bound: %v, %v", res, err)
 			}
 			req.PreviousParameters = nil
 			req.Active = false
 			res, err = subscriber.SetTopicSubscription(t.Context(), req)
-			if err != nil || res == nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || res == nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 				t.Fatalf("remove topic: %v, %v", res, err)
 			}
 		})

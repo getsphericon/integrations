@@ -27,7 +27,7 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	case *v1.OAuthRequest_Refresh:
 		return a.tokens(ctx, req, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {req.GetRefresh().GetRefreshToken()}})
 	default:
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
 }
 
@@ -35,7 +35,7 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
 	begin := req.GetBegin()
 	if req.GetClientId() == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	query := url.Values{
 		"response_type": {"code"}, "client_id": {req.GetClientId()}, "redirect_uri": {begin.GetRedirectUri()},
@@ -55,7 +55,7 @@ func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuth
 	query, err := url.ParseQuery(exchange.GetCallbackQuery())
 	if err != nil || exchange.GetState() == "" || query.Get("state") != exchange.GetState() ||
 		len(query["code"]) != 1 || query.Get("code") == "" {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {query.Get("code")}}
 	if verifier := exchange.GetCodeVerifier(); verifier != "" {
@@ -72,14 +72,14 @@ func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuth
 	case refused.status != 0:
 		return oauthIssue(refused.issue()), nil
 	case owner.Login != req.GetAccount() || owner.ClientID != req.GetClientId():
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	return response, nil
 }
 
 func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Values) (*v1.OAuthResponse, error) {
 	if req.GetClientId() == "" || req.GetClientSecret() == "" {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	form.Set("client_id", req.GetClientId())
 	form.Set("client_secret", req.GetClientSecret())
@@ -101,10 +101,10 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 	}
 	switch refused.kind {
 	case "invalid_grant", "bad_verification_code":
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	case "invalid_client", "unauthorized_client", "invalid_scope":
 		// The app at Yandex is not the one configured, or Yandex has blocked it.
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	if refused.status != 0 {
 		return oauthIssue(refused.issue()), nil
@@ -142,4 +142,4 @@ func (a *Adapter) owner(ctx context.Context, token string) (user, refusal, error
 	return owner, refused, err
 }
 
-func oauthIssue(issue v1.CheckIssue) *v1.OAuthResponse { return &v1.OAuthResponse{Issue: issue} }
+func oauthIssue(issue *v1.Issue) *v1.OAuthResponse { return &v1.OAuthResponse{Issue: issue} }

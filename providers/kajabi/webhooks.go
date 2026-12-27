@@ -103,26 +103,26 @@ type hook struct{ id, event, target string }
 // removes every webhook of the address. The token of the address is the one an earlier answer
 // returned, or a new one. It comes beside an issue too, for a webhook may have been written.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue, err error) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if req.GetTopicId() != activityTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
 	address, err := url.Parse(req.GetUrl())
 	if err != nil {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
 	token, issue, err := a.authorize(ctx, req.GetCredentials())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return answer(issue, err)
 	}
 	site := req.GetAccountId()
-	if issue, err := a.bound(ctx, token, site); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err := a.bound(ctx, token, site); err != nil || issue != nil {
 		return answer(issue, err)
 	}
 	hooks, issue, err := a.webhooksAt(ctx, token, site, address)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return answer(issue, err)
 	}
 	response := &v1.TopicSubscriptionResponse{}
@@ -167,7 +167,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			"relationships": map[string]any{"site": map[string]any{"data": map[string]string{"type": "sites", "id": site}}},
 		}})
 		if err != nil {
-			response.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 			return response, nil
 		}
 		if status != http.StatusCreated {
@@ -179,15 +179,15 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 }
 
 // writeIssue reads a change answered with another status than the documented one.
-func writeIssue(status int) v1.CheckIssue {
-	if issue := statusIssue(status); status != 0 && issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+func writeIssue(status int) *v1.Issue {
+	if issue := statusIssue(status); status != 0 && issue != nil {
 		return issue
 	}
-	return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 }
 
 // webhooksAt lists the webhooks of the site whose address is the given one, whatever token it has.
-func (a *Adapter) webhooksAt(ctx context.Context, token, site string, address *url.URL) ([]hook, v1.CheckIssue, error) {
+func (a *Adapter) webhooksAt(ctx context.Context, token, site string, address *url.URL) ([]hook, *v1.Issue, error) {
 	withoutToken := func(target url.URL) string {
 		query := target.Query()
 		query.Del(tokenParameter)
@@ -199,7 +199,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, site string, address *u
 	for number := 1; number <= maxPages; number++ {
 		var page listing
 		_, issue, err := a.read(ctx, token, "/v1/hooks", pageQuery(number, 50), &page)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, row := range page.Data {
@@ -208,7 +208,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, site string, address *u
 				Target string `json:"target_url"`
 			}
 			if row.attributes(&values) != nil {
-				return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+				return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 			}
 			target, err := url.Parse(values.Target)
 			if err != nil || withoutToken(*target) != wanted {
@@ -218,13 +218,13 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, site string, address *u
 				continue
 			}
 			if !recordID.MatchString(row.ID) {
-				return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+				return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 			}
 			found = append(found, hook{id: row.ID, event: values.Event, target: values.Target})
 		}
 		if page.Links.Next == "" || len(page.Data) == 0 {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 	}
-	return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+	return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 }

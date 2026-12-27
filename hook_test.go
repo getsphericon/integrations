@@ -65,12 +65,12 @@ func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
 			}
 			request.Action = v1.HookAction_HOOK_ACTION_RELEASE
 			reply, err = hook.ConfigureHook(t.Context(), request)
-			if err != nil || reply.GetRegistered() || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || hooked.got.Load().GetAction() != v1.HookAction_HOOK_ACTION_RELEASE {
+			if err != nil || reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || hooked.got.Load().GetAction() != v1.HookAction_HOOK_ACTION_RELEASE {
 				t.Fatalf("release answered %v, %v", reply, err)
 			}
 			request.Url = "ftp://example.com/hook"
 			reply, err = hook.ConfigureHook(t.Context(), request)
-			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("want a URL that is not http(s) refused as unsupported, got %v, %v", reply, err)
 			}
 		})

@@ -95,24 +95,24 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 type shop struct{ host, id, password string }
 
-func shopOf(credentials map[string]string) (shop, v1.CheckIssue) {
+func shopOf(credentials map[string]string) (shop, *v1.Issue) {
 	s := shop{
 		host: strings.ToLower(strings.TrimSpace(credentials[shopSetting])),
 		id:   strings.TrimSpace(credentials[idSetting]), password: strings.TrimSpace(credentials[passwordSetting]),
 	}
 	switch {
 	case !shopHost.MatchString(s.host):
-		return s, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return s, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case s.id == "" || s.password == "":
-		return s, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return s, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return s, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return s, nil
 }
 
 // call sends one request to the shop's API and decodes a successful answer into output. The error is
 // set only when the context ended. A caller that reads one record takes a 404 by its status.
-func (a *Adapter) call(ctx context.Context, s shop, method, path string, query url.Values, input, output any) (int, v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) call(ctx context.Context, s shop, method, path string, query url.Values, input, output any) (int, *v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
@@ -141,22 +141,22 @@ func (a *Adapter) call(ctx context.Context, s shop, method, path string, query u
 	switch status := resp.StatusCode; {
 	case status >= 200 && status < 300:
 		if output == nil {
-			return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return status, nil, nil
 		}
 		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
 			return status, unavailable, ctx.Err()
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized:
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	// No shop answers at the host, or it sends elsewhere.
 	case status == http.StatusNotFound || (status >= 300 && status < 400):
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
 		return status, unavailable, nil
 	}

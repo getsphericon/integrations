@@ -96,31 +96,31 @@ func phonesOnly(members integrations.AdAudienceList) integrations.AdAudienceList
 }
 
 func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
-	refused := func(id string, issue v1.CheckIssue) *v1.ReplaceAdAudienceResponse {
+	refused := func(id string, issue *v1.Issue) *v1.ReplaceAdAudienceResponse {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issue}
 	}
 	people, err := peoplefile.Read(phonesOnly(members), "", sha256Of, peoplefile.Limits{People: maxListPeople, Bytes: maxListLength})
 	if errors.Is(err, peoplefile.ErrTooLong) {
-		return refused(target.GetExternalId(), v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+		return refused(target.GetExternalId(), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	held, ok := a.account(target.GetCredentials())
 	if !ok {
-		return refused(target.GetExternalId(), v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(target.GetExternalId(), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	response, id, err := held.replace(ctx, target.GetExternalId(), titleOf(target.GetName()), people)
 	// An answer that was cut, or a call that ran out of time, still says which audience it left half done. A
 	// caller that cancelled wants no answer.
 	if id != "" && !errors.Is(ctx.Err(), context.Canceled) && (errors.Is(err, errResponse) || errors.Is(err, context.DeadlineExceeded)) {
-		return refused(id, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE), nil
+		return refused(id, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 	}
 	issue, err := issueIn(err)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		// The ID of an audience that was found or made goes back, so that the caller can delete it.
 		return refused(id, issue), nil
 	}
@@ -227,7 +227,7 @@ func (a *account) fill(ctx context.Context, id int64, people *peoplefile.File) (
 func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	held, ok := a.account(req.GetCredentials())
 	if !ok {
-		return &v1.ReadAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	read, found, err := held.read(ctx, idOf(req.GetExternalId()))
 	if err == nil && found && read.Size == nil {
@@ -237,7 +237,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 	switch {
 	case err != nil:
 		return nil, err
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		return &v1.ReadAdAudienceResponse{Issue: issue}, nil
 	case !found:
 		return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING}, nil
@@ -250,11 +250,11 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
 	held, ok := a.account(req.GetCredentials())
 	if !ok {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	err := held.remove(ctx, idOf(req.GetExternalId()))
 	if errors.Is(err, errInUse) {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	issue, err := issueIn(err)
 	if err != nil {
@@ -306,8 +306,8 @@ func aboutTheRequest(err error) bool {
 	if refused.code == "" || refused.status >= http.StatusInternalServerError || refused.code == inProgress {
 		return false
 	}
-	switch refused.issue() {
-	case v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	switch refused.issue().GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSUPPORTED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return true
 	}
 	return false

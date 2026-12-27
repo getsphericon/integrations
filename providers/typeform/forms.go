@@ -117,7 +117,7 @@ func consentQuestions(fields []field) []*v1.ConsentQuestion {
 	return questions
 }
 
-func (a *Adapter) form(ctx context.Context, acc account, id string) (definition, int, v1.CheckIssue, error) {
+func (a *Adapter) form(ctx context.Context, acc account, id string) (definition, int, *v1.Issue, error) {
 	var form definition
 	status, issue, err := a.call(ctx, acc, http.MethodGet, "/forms/"+id, nil, &form)
 	return form, status, issue, err
@@ -126,13 +126,13 @@ func (a *Adapter) form(ctx context.Context, acc account, id string) (definition,
 // ListConsentForms reads the forms of the account that have a question taking a yes or a no.
 func (a *Adapter) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsRequest) (*v1.ListConsentFormsResponse, error) {
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ListConsentFormsResponse{Issue: issue}, nil
 	}
 	started := time.Now()
 	until := started.Add(formsTime)
 	forms, issue, err := a.forms(ctx, acc, until)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ListConsentFormsResponse{Issue: issue}, err
 	}
 	reply := &v1.ListConsentFormsResponse{}
@@ -150,10 +150,10 @@ func (a *Adapter) ListConsentForms(ctx context.Context, req *v1.ListConsentForms
 		// A form deleted since it was listed is left out.
 		case status == http.StatusNotFound:
 		// The time ran out on a throttled read.
-		case issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED && len(reply.Forms) != 0:
+		case issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED && len(reply.Forms) != 0:
 			reply.Incomplete = true
 			return reply, nil
-		case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+		case issue != nil:
 			return &v1.ListConsentFormsResponse{Issue: issue}, nil
 		default:
 			if questions := consentQuestions(form.Fields); len(questions) != 0 {

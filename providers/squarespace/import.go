@@ -30,16 +30,16 @@ var (
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	key := keyOf(req.GetCredentials())
 	if key == "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if req.GetStreamId() != contactsStream && req.GetStreamId() != ordersStream {
 		return unsupported(), nil
 	}
 	site, issue, err := a.website(ctx, key)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && site != req.GetAccountId() {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	if err == nil && issue == nil && site != req.GetAccountId() {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if req.GetStreamId() == contactsStream {
@@ -49,7 +49,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func unsupported() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }
 
 type pagination struct {
@@ -113,7 +113,7 @@ func (a *Adapter) readContacts(ctx context.Context, key string, req *v1.ReadImpo
 		Pagination pagination
 	}
 	issue, err := a.call(ctx, key, "/v1/contacts", query, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{}

@@ -32,7 +32,7 @@ func TestTheChangingFeedReadsWhatChangedInAPeriod(t *testing.T) {
 						ProviderId: integrationstest.ChangingFeedID, SettingsVersion: 1, AccountId: "team-42", StreamId: stream, SyncMode: "all",
 						Credentials: map[string]string{"team": "example-team", "apiKey": "fixture-key"}, Window: window, Checkpoint: checkpoint,
 					})
-					if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || len(page.GetOperations()) > 1 {
+					if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(page.GetOperations()) > 1 {
 						t.Fatalf("unexpected page %v %v", page, err)
 					}
 					for _, operation := range page.GetOperations() {

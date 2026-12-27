@@ -90,18 +90,18 @@ func (t table) find(names []string) (column, bool) {
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	to, ok := a.accountOf(req.GetCredentials())
 	if !ok {
-		return issue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return issue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	if req.GetAccountId() != to.id() {
-		return issue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return issue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	from, until, ok := period(req.GetWindow())
 	if !ok || req.GetStreamId() != customersStream {
-		return issue(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+		return issue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
 	further, ok := furtherColumns(req.GetParameters()[columnsParameter])
 	if !ok {
-		return issue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return issue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	var page *v1.ReadImportPageResponse
 	err := a.read(ctx, to, func(ctx context.Context, tx pgx.Tx) error {
@@ -121,7 +121,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	return page, nil
 }
 
-func issue(issue v1.CheckIssue) *v1.ReadImportPageResponse {
+func issue(issue *v1.Issue) *v1.ReadImportPageResponse {
 	return &v1.ReadImportPageResponse{Issue: issue}
 }
 

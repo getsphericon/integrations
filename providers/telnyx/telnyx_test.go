@@ -288,17 +288,17 @@ func TestCheckConnection(t *testing.T) {
 		body          string
 		balanceStatus int
 		access        v1.CheckState
-		issue         v1.CheckIssue
+		issue         v1.IssueKind
 		amount        float64
 	}{
 		{"available", 200, profiles, 200, v1.CheckState_CHECK_STATE_AVAILABLE, 0, 300},
 		{"no balance permission", 200, profiles, 403, v1.CheckState_CHECK_STATE_AVAILABLE, 0, 0},
-		{"no messaging profile", 200, `{"data":[]}`, 200, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 0},
-		{"refused key", 401, `{}`, 200, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		{"missing permission", 403, `{}`, 200, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, 0},
-		{"throttled", 429, `{}`, 200, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
-		{"server failure", 500, `{}`, 200, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
-		{"malformed", 200, `<html>`, 200, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
+		{"no messaging profile", 200, `{"data":[]}`, 200, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 0},
+		{"refused key", 401, `{}`, 200, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		{"missing permission", 403, `{}`, 200, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 0},
+		{"throttled", 429, `{}`, 200, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
+		{"server failure", 500, `{}`, 200, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
+		{"malformed", 200, `<html>`, 200, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
@@ -316,7 +316,7 @@ func TestCheckConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "telnyx", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
 				})
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue ||
+				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 					report.GetAccountBalance().GetAmount() != tc.amount {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}

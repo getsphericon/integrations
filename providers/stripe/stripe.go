@@ -113,7 +113,7 @@ func (a *Adapter) get(ctx context.Context, key, path string, output any) (status
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if !restricted(key) {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var account struct{ ID string }
 	// The import and the events need each of these reads, so a key that lacks one is not connected.
@@ -125,7 +125,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return nil, err
 		}
-		if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := billing.StatusIssue(status); issue != nil {
 			return billing.Unavailable(issue), nil
 		}
 	}

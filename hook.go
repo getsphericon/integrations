@@ -99,7 +99,7 @@ func validHookURL(value string) bool {
 }
 
 func unsupportedHookSetup() *v1.ConfigureHookResponse {
-	return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }
 
 func (r *Registry) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
@@ -160,5 +160,5 @@ func validHookInspection(req *v1.InspectHookRequest) bool {
 }
 
 func unsupportedHookInspection() *v1.InspectHookResponse {
-	return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

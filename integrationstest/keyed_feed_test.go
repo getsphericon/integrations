@@ -48,19 +48,19 @@ func TestAnAccountAuthorizesByItsOwnKeys(t *testing.T) {
 				return page
 			}
 
-			if issue := byKeys("wrong").GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if issue := byKeys("wrong").GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Fatalf("a wrong secret: %v", issue)
 			}
 			first := byKeys(integrationstest.KeyedFeedClientSecret).GetTokens()
 			if page := read(first.GetAccessToken()); page.GetOperations()[0].GetEvent().GetMessageId() != "lead-1" {
 				t.Fatalf("read by a token of the keys: %v", page)
 			}
-			if issue := byKeys(integrationstest.KeyedFeedClientSecret).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if issue := byKeys(integrationstest.KeyedFeedClientSecret).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Fatalf("a token over the limit: %v", issue)
 			}
 			refresh := &v1.OAuthRequest{Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: first.GetRefreshToken()}}}
 			second := oauth(integrationstest.KeyedFeedClientSecret, refresh).GetTokens()
-			if issue := read(first.GetAccessToken()).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if issue := read(first.GetAccessToken()).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Fatalf("read by a refreshed token: %v", issue)
 			}
 			if page := read(second.GetAccessToken()); !page.GetComplete() {
@@ -69,7 +69,7 @@ func TestAnAccountAuthorizesByItsOwnKeys(t *testing.T) {
 			feed.EndTokens()
 			if issue := oauth(integrationstest.KeyedFeedClientSecret, &v1.OAuthRequest{Operation: &v1.OAuthRequest_Refresh{
 				Refresh: &v1.OAuthRefresh{RefreshToken: second.GetRefreshToken()},
-			}}).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			}}).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Fatalf("a refresh of an ended token: %v", issue)
 			}
 		})

@@ -69,33 +69,33 @@ func (c contact) text(name string) string {
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	out := &v1.ReadImportPageResponse{}
 	var ids []string
-	var issue v1.CheckIssue
+	var issue *v1.Issue
 	var err error
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		ids, issue, err = a.changedContacts(ctx, key, window, req.GetCheckpoint(), out)
 	} else {
 		ids, issue, err = a.allContacts(ctx, key, req.GetCheckpoint(), out)
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if len(ids) == 0 {
 		return out, nil
 	}
 	fields, issue, err := a.importedFields(ctx, key)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	contacts, issue, err := a.readContacts(ctx, key, ids, fields)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	subscriptions, issue, err := a.subscriptions(ctx, key, strings.TrimSpace(req.GetParameters()[subscriptionType]), contacts)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	for i, row := range contacts {
@@ -109,22 +109,22 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 // allContacts lists a page of the account's contacts in the order of their ids.
-func (a *Adapter) allContacts(ctx context.Context, key string, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, v1.CheckIssue, error) {
+func (a *Adapter) allContacts(ctx context.Context, key string, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
 	query := url.Values{"limit": {strconv.Itoa(pageSize)}}
 	if len(checkpoint) != 0 {
 		query.Set("after", string(checkpoint))
 	}
 	var page contactList
-	issue, err := a.read(ctx, key, http.MethodGet, contactsPath+"?"+query.Encode(), nil, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return nil, issue, err
+	answer, err := a.call(ctx, key, http.MethodGet, contactsPath+"?"+query.Encode(), nil, &page)
+	if err != nil || answer.Issue != nil {
+		return nil, answer.Issue, err
 	}
 	next := page.Paging.Next.After
 	if next != "" && next == string(checkpoint) {
-		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	out.Checkpoint, out.Complete = []byte(next), next == ""
-	return page.ids(), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return page.ids(), nil, nil
 }
 
 func (l contactList) ids() []string {
@@ -167,18 +167,18 @@ type searchSort struct {
 }
 
 // changedContacts lists a page of the contacts last changed in the window's period, oldest first.
-func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.ImportReadWindow, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, v1.CheckIssue, error) {
+func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.ImportReadWindow, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
 	from, fromErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 	until, untilErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 	if fromErr != nil || untilErr != nil || !from.Before(until) {
-		return nil, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil
 	}
 	position := changePosition{From: from.UnixMilli()}
 	if len(checkpoint) != 0 && json.Unmarshal(checkpoint, &position) != nil {
-		return nil, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil
 	}
 	var page contactList
-	issue, err := a.read(ctx, key, http.MethodPost, contactsPath+"/search", searchRequest{
+	answer, err := a.call(ctx, key, http.MethodPost, contactsPath+"/search", searchRequest{
 		FilterGroups: []searchFilters{{Filters: []searchFilter{
 			{PropertyName: modifiedProperty, Operator: "GTE", Value: strconv.FormatInt(position.From, 10)},
 			{PropertyName: modifiedProperty, Operator: "LT", Value: strconv.FormatInt(until.UnixMilli(), 10)},
@@ -186,33 +186,33 @@ func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.Im
 		Sorts:      []searchSort{{PropertyName: modifiedProperty, Direction: "ASCENDING"}},
 		Properties: []string{modifiedProperty}, Limit: pageSize, After: position.After,
 	}, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return nil, issue, err
+	if err != nil || answer.Issue != nil {
+		return nil, answer.Issue, err
 	}
 	next := page.Paging.Next.After
 	if next == "" || len(page.Results) == 0 {
 		out.Complete = true
-		return page.ids(), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return page.ids(), nil, nil
 	}
 	last, err := time.Parse(time.RFC3339Nano, page.Results[len(page.Results)-1].text(modifiedProperty))
 	if err != nil || last.UnixMilli() < position.From || !last.Before(until) || next == position.After {
-		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	following := changePosition{From: last.UnixMilli()}
 	if following.From == position.From {
 		following.After = next
 	}
 	out.Checkpoint, err = json.Marshal(following)
-	return page.ids(), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+	return page.ids(), nil, err
 }
 
 // importedFields are the properties imported as custom fields: the account's own and ownFields.
 // HubSpot leaves sensitive properties out unless they are asked for.
-func (a *Adapter) importedFields(ctx context.Context, key string) ([]property, v1.CheckIssue, error) {
+func (a *Adapter) importedFields(ctx context.Context, key string) ([]property, *v1.Issue, error) {
 	var definitions struct{ Results []property }
-	issue, err := a.read(ctx, key, http.MethodGet, "/crm/properties/2026-09/contacts", nil, &definitions)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return nil, issue, err
+	answer, err := a.call(ctx, key, http.MethodGet, "/crm/properties/2026-09/contacts", nil, &definitions)
+	if err != nil || answer.Issue != nil {
+		return nil, answer.Issue, err
 	}
 	fields := ownFields[:len(ownFields):len(ownFields)]
 	for _, definition := range definitions.Results {
@@ -220,10 +220,10 @@ func (a *Adapter) importedFields(ctx context.Context, key string) ([]property, v
 			fields = append(fields, definition)
 		}
 	}
-	return fields, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return fields, nil, nil
 }
 
-func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fields []property) ([]contact, v1.CheckIssue, error) {
+func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fields []property) ([]contact, *v1.Issue, error) {
 	type input struct {
 		ID string `json:"id"`
 	}
@@ -234,7 +234,7 @@ func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fi
 	}{Properties: append([]string(nil), contactProperties...), PropertiesWithHistory: []string{optOutProperty}}
 	for _, id := range ids {
 		if id == "" {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		request.Inputs = append(request.Inputs, input{id})
 	}
@@ -242,8 +242,8 @@ func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fi
 		request.Properties = append(request.Properties, field.Name)
 	}
 	var page contactList
-	issue, err := a.read(ctx, key, http.MethodPost, contactsPath+"/batch/read", request, &page)
-	return page.Results, issue, err
+	answer, err := a.call(ctx, key, http.MethodPost, contactsPath+"/batch/read", request, &page)
+	return page.Results, answer.Issue, err
 }
 
 func (c contact) fields(definitions []property) map[string]*structpb.Value {

@@ -73,8 +73,8 @@ func TestOnlyAStreamThatReadsChangesIsAskedForThem(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if page.GetComplete() != readsChanges || (page.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED) == readsChanges {
-					t.Fatalf("reads changes=%v: complete=%v issue=%v", readsChanges, page.GetComplete(), page.GetIssue())
+				if page.GetComplete() != readsChanges || (page.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSUPPORTED) == readsChanges {
+					t.Fatalf("reads changes=%v: complete=%v issue=%v", readsChanges, page.GetComplete(), page.GetIssue().GetKind())
 				}
 			}
 		})

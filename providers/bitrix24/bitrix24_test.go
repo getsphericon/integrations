@@ -99,23 +99,23 @@ func TestConnectionCheck(t *testing.T) {
 	}
 	for name, test := range map[string]struct {
 		reply reply
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		"connected":       {result(`[]`), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
-		"a wrong code":    {refused(401, "INVALID_CREDENTIALS", "Invalid request credentials"), v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"without crm":     {refused(401, "insufficient_scope", "higher privileges"), v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"without rights":  {refused(400, "", "Access denied."), v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"without the API": {refused(401, "ACCESS_DENIED", "REST is available only by subscription"), v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"overloaded":      {refused(401, "OVERLOAD_LIMIT", "REST API is blocked due to overload"), v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"moved":           {reply{301, ``}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"too fast":        {refused(503, "QUERY_LIMIT_EXCEEDED", "Too many requests"), v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"blocked method":  {refused(429, "OPERATION_TIME_LIMIT", "blocked"), v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"failing":         {reply{500, `<html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"connected":       {result(`[]`), v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"a wrong code":    {refused(401, "INVALID_CREDENTIALS", "Invalid request credentials"), v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"without crm":     {refused(401, "insufficient_scope", "higher privileges"), v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"without rights":  {refused(400, "", "Access denied."), v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"without the API": {refused(401, "ACCESS_DENIED", "REST is available only by subscription"), v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"overloaded":      {refused(401, "OVERLOAD_LIMIT", "REST API is blocked due to overload"), v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"moved":           {reply{301, ``}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"too fast":        {refused(503, "QUERY_LIMIT_EXCEEDED", "Too many requests"), v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"blocked method":  {refused(429, "OPERATION_TIME_LIMIT", "blocked"), v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"failing":         {reply{500, `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{"crm.contact.list": test.reply}, func(t *testing.T, executor integrations.Executor, _ *portal) {
 				report := check(t, executor, credentials)
-				if report.GetIssue() != test.issue || (test.issue == 0 && report.GetAccountId() != host) {
+				if report.GetIssue().GetKind() != test.issue || (test.issue == 0 && report.GetAccountId() != host) {
 					t.Errorf("report = %v", report)
 				}
 			})
@@ -132,7 +132,7 @@ func TestOnlyACloudWebhookIsCalled(t *testing.T) {
 	} {
 		each(t, nil, func(t *testing.T, executor integrations.Executor, p *portal) {
 			report := check(t, executor, map[string]string{"webhookUrl": address})
-			if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(p.sent) != 0 {
+			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(p.sent) != 0 {
 				t.Errorf("%q: %v, sent %v", address, report, p.sent)
 			}
 		})
@@ -147,7 +147,7 @@ func TestATransportErrorKeepsTheSecret(t *testing.T) {
 	report, err := registry.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Credentials: credentials,
 	})
-	if strings.Contains(fmt.Sprint(report, err), code) || report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+	if strings.Contains(fmt.Sprint(report, err), code) || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 		t.Errorf("report = %v, %v", report, err)
 	}
 }
@@ -237,13 +237,13 @@ func TestAFullPageGoesOnFromItsLastContact(t *testing.T) {
 func TestAnImportIsRefused(t *testing.T) {
 	each(t, map[string]reply{"crm.contact.list": {503, `{"error":"QUERY_LIMIT_EXCEEDED","error_description":"Too many requests"}`}},
 		func(t *testing.T, executor integrations.Executor, p *portal) {
-			if issue := read(t, executor, host, "", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+			if issue := read(t, executor, host, "", nil).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_THROTTLED {
 				t.Errorf("issue = %v", issue)
 			}
-			if issue := read(t, executor, "other.bitrix24.com", "", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if issue := read(t, executor, "other.bitrix24.com", "", nil).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("another account: %v", issue)
 			}
-			if issue := read(t, executor, host, "x", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if issue := read(t, executor, host, "x", nil).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Errorf("a wrong checkpoint: %v", issue)
 			}
 		})
@@ -387,7 +387,7 @@ func TestADealThatCannotBeRead(t *testing.T) {
 			return r.GetIgnored() == v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED
 		}},
 		"too fast": {account(reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}), func(r *v1.ResolveNotificationResponse) bool {
-			return r.GetIssue() == v1.CheckIssue_CHECK_ISSUE_THROTTLED && r.GetResult() == nil
+			return r.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED && r.GetResult() == nil
 		}},
 		"no contact": {account(dealRecord("S", justMoved, "0")), func(r *v1.ResolveNotificationResponse) bool {
 			return r.GetOperations().GetItems()[0].GetIgnore() != nil
@@ -399,7 +399,7 @@ func TestADealThatCannotBeRead(t *testing.T) {
 		"names fail": {map[string]reply{"crm.deal.get": dealRecord("S", justMoved, "7"),
 			"crm.contact.get": result(`{"ID":"7","EMAIL":[{"VALUE":"ada@example.com"}]}`), "crm.status.list": {500, ``}},
 			func(r *v1.ResolveNotificationResponse) bool {
-				return r.GetIssue() == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+				return r.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 			}},
 	} {
 		t.Run(name, func(t *testing.T) {

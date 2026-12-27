@@ -46,14 +46,14 @@ func (w webhook) delivers() bool {
 // issue too once it is read, for the webhook it signs for may be in use.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != ticketsTopic {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	s, issue, err := a.authorize(ctx, req.GetCredentials(), webhookScope)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	hooks, issue, err := a.webhooksAt(ctx, s, req.GetUrl())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	var kept, inactive string
@@ -68,7 +68,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if hooks[index].Status != active {
 				inactive = kept
 			}
-		} else if kept, issue, err = a.createWebhook(ctx, s, req.GetUrl()); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		} else if kept, issue, err = a.createWebhook(ctx, s, req.GetUrl()); err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 	}
@@ -77,7 +77,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		// Read on every call, so that an answer that was lost and a secret reset in Zendesk are both made up
 		// for, and before any change that can fail: the secret goes with every answer from here on.
 		secret, issue, err := a.signingSecret(ctx, s, kept)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 		response.VerificationSettings = map[string]string{signingSetting: secret}
@@ -90,11 +90,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 
 // settle activates the webhook named inactive and removes every one of hooks but the kept one. The
 // ones replaced go last, so that no event falls between the two.
-func (a *Adapter) settle(ctx context.Context, s session, hooks []webhook, kept, inactive string) v1.CheckIssue {
+func (a *Adapter) settle(ctx context.Context, s session, hooks []webhook, kept, inactive string) *v1.Issue {
 	if inactive != "" {
 		status, err := a.send(ctx, s, http.MethodPatch, "/api/v2/webhooks/"+inactive, map[string]webhook{"webhook": {Status: active}}, &struct{}{})
 		if err != nil {
-			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		if status != http.StatusNoContent {
 			return webhookIssue(status)
@@ -106,16 +106,16 @@ func (a *Adapter) settle(ctx context.Context, s session, hooks []webhook, kept, 
 		}
 		status, err := a.send(ctx, s, http.MethodDelete, "/api/v2/webhooks/"+hook.ID, nil, &struct{}{})
 		if err != nil {
-			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		if status != http.StatusNoContent && status != http.StatusNotFound {
 			return webhookIssue(status)
 		}
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return nil
 }
 
-func (a *Adapter) createWebhook(ctx context.Context, s session, address string) (string, v1.CheckIssue, error) {
+func (a *Adapter) createWebhook(ctx context.Context, s session, address string) (string, *v1.Issue, error) {
 	var answer struct {
 		Webhook webhook
 		Errors  []struct{ Code string }
@@ -126,39 +126,39 @@ func (a *Adapter) createWebhook(ctx context.Context, s session, address string) 
 	}}, &answer)
 	switch {
 	case err != nil:
-		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return "", nil, err
 	// The account has as many webhooks as it may: one has to be removed, and no permission helps.
 	case status == http.StatusForbidden && len(answer.Errors) > 0 && answer.Errors[0].Code == "WebhookLimitExceeded":
-		return "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	case status != http.StatusCreated:
 		return "", webhookIssue(status), nil
 	case !webhookID.MatchString(answer.Webhook.ID):
-		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+		return "", nil, errResponse
 	}
-	return answer.Webhook.ID, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return answer.Webhook.ID, nil, nil
 }
 
 // signingSecret reads the secret Zendesk signs the webhook with. One it does not show yet, as of a
 // webhook just made, is an issue: asked again, the subscription finds the webhook and reads it.
-func (a *Adapter) signingSecret(ctx context.Context, s session, id string) (string, v1.CheckIssue, error) {
+func (a *Adapter) signingSecret(ctx context.Context, s session, id string) (string, *v1.Issue, error) {
 	var shown struct {
 		Secret struct{ Secret string } `json:"signing_secret"`
 	}
 	status, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks/"+id+"/signing_secret", nil, &shown)
 	switch {
 	case err != nil:
-		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return "", nil, err
 	case status != http.StatusOK:
 		return "", webhookIssue(status), nil
 	case shown.Secret.Secret == "":
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
-	return shown.Secret.Secret, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return shown.Secret.Secret, nil, nil
 }
 
 // webhooksAt lists the webhooks whose endpoint is the address. The API filters by name alone, which
 // anyone may change.
-func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]webhook, v1.CheckIssue, error) {
+func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]webhook, *v1.Issue, error) {
 	query := url.Values{"page[size]": {webhookPages}}
 	var found []webhook
 	for {
@@ -171,7 +171,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]
 		}
 		status, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks?"+query.Encode(), nil, &page)
 		if err != nil {
-			return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return nil, nil, err
 		}
 		if status != http.StatusOK {
 			return nil, webhookIssue(status), nil
@@ -181,15 +181,15 @@ func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]
 				continue
 			}
 			if !webhookID.MatchString(hook.ID) {
-				return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, hook)
 		}
 		if !page.Meta.HasMore {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 		if page.Meta.AfterCursor == "" || page.Meta.AfterCursor == query.Get("page[after]") {
-			return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+			return nil, nil, errResponse
 		}
 		query.Set("page[after]", page.Meta.AfterCursor)
 	}
@@ -197,13 +197,13 @@ func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]
 
 // webhookIssue reads a refusal of the Webhooks API: a request it takes for wrong names something of
 // the account to set right, such as an address it does not accept.
-func webhookIssue(status int) v1.CheckIssue {
+func webhookIssue(status int) *v1.Issue {
 	if status == http.StatusBadRequest {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	// Any other answer of success than the documented one is not understood.
 	if status == http.StatusOK || status == http.StatusCreated {
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	return statusIssue(status)
 }

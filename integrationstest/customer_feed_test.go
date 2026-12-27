@@ -37,7 +37,7 @@ func TestCustomerFeedResume(t *testing.T) {
 			}
 			req.SyncMode = "unsupported"
 			refused, err := reader.ReadImportPage(t.Context(), req)
-			if err != nil || refused.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || refused.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("undeclared mode: %v, %v", refused, err)
 			}
 		})

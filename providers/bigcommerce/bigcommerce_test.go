@@ -128,7 +128,7 @@ func TestTheStoreHashIsTheAccount(t *testing.T) {
 		}
 		for _, typed := range []string{"", "abc/../def", "example.com"} {
 			report := check(t, executor, map[string]string{"storeHash": typed, "accessToken": "example-token"})
-			if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.GetAccountId() != "" {
+			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.GetAccountId() != "" {
 				t.Errorf("%q: %v", typed, report)
 			}
 		}
@@ -138,26 +138,26 @@ func TestTheStoreHashIsTheAccount(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, test := range map[string]struct {
 		reply reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
-		"refused token": {reply{status: 401}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"unknown store": {reply{status: 404}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no scope":      {reply{status: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":     {reply{status: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"redirect":      {reply{status: 301}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 500}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `[` + strings.Repeat(" ", 4<<20) + `]`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused token": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"unknown store": {reply{status: 404}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no scope":      {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"redirect":      {reply{status: 301}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"server error":  {reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"too large":     {reply{body: `[` + strings.Repeat(" ", 4<<20) + `]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *api) {
-				if report := check(t, executor, credentials); report.GetIssue() != test.want || report.GetAccountId() != "" {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" {
 					t.Errorf("report = %v after %v", report, s.calls)
 				}
 				for _, stream := range []string{"customers", "orders"} {
 					page := read(t, executor, stream, "", &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"})
-					if page.GetIssue() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
 						t.Errorf("%s = %v", stream, page)
 					}
 				}
@@ -176,7 +176,7 @@ func TestAStreamWithoutScopeIsNamed(t *testing.T) {
 		report := check(t, executor, credentials)
 		streams := report.GetImportStreams()
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(streams) != 2 ||
-			streams[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || streams[1].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
+			streams[0].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || streams[1].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
 			t.Errorf("report = %v", report)
 		}
 	})
@@ -221,7 +221,7 @@ func TestCustomersThenStorefrontSubscribers(t *testing.T) {
 		var checkpoint string
 		for i := 0; ; i++ {
 			page := read(t, executor, "customers", checkpoint, nil)
-			if page.GetIssue() != 0 || i > 8 {
+			if page.GetIssue().GetKind() != 0 || i > 8 {
 				t.Fatalf("page %d = %v", i, page)
 			}
 			for _, operation := range page.GetOperations() {
@@ -333,7 +333,7 @@ func TestAPastOrder(t *testing.T) {
 				t.Errorf("query %s lacks %s", s.queries[2], part)
 			}
 		}
-		if page := read(t, executor, "orders", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if page := read(t, executor, "orders", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("unbounded read = %v", page)
 		}
 	})
@@ -462,7 +462,7 @@ func TestAnOrderGoneSinceItWasListed(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, _ *api) {
 				page := read(t, executor, "orders", "", past)
 				operations := page.GetOperations()
-				if page.GetIssue() != 0 || !page.GetComplete() || len(operations) != 1 {
+				if page.GetIssue().GetKind() != 0 || !page.GetComplete() || len(operations) != 1 {
 					t.Fatalf("page = %v", page)
 				}
 				if order := operations[0].GetEvent().GetOrder(); order.GetExternalId() != "101" || len(order.GetRefunds()) != 1 {
@@ -566,13 +566,13 @@ func TestResolvingAnOrder(t *testing.T) {
 		}
 	})
 	each(t, fixed(reply{status: 429}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := resolve(t, executor); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || got.GetResult() != nil {
+		if got := resolve(t, executor); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || got.GetResult() != nil {
 			t.Errorf("throttled = %v", got)
 		}
 	})
 }
 
-func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.CheckIssue {
+func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
 	response, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", TopicId: "orders", Url: address, Active: active,
@@ -581,7 +581,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.Che
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func TestSubscription(t *testing.T) {
@@ -616,7 +616,7 @@ func TestSubscription(t *testing.T) {
 		}
 		return reply{status: 422}
 	}, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if issue := subscribe(t, executor, true); issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if issue := subscribe(t, executor, true); issue != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Error(issue)
 		}
 	})
@@ -650,7 +650,7 @@ func TestASubscriptionNeedsItsSecret(t *testing.T) {
 			ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", TopicId: "orders", Url: address, Active: true,
 			Credentials: credentials,
 		})
-		if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || len(s.calls) != 0 {
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(s.calls) != 0 {
 			t.Errorf("%v, %v after %v", response, err, s.calls)
 		}
 	})

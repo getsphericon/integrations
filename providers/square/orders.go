@@ -134,30 +134,30 @@ func (a *Adapter) reading(s seller) *reading {
 }
 
 // one reads a record by its id, and tells whether it is gone.
-func (a *Adapter) one(ctx context.Context, s seller, path, id string, output any) (bool, v1.CheckIssue, error) {
+func (a *Adapter) one(ctx context.Context, s seller, path, id string, output any) (bool, *v1.Issue, error) {
 	status, issue, err := a.call(ctx, s, http.MethodGet, path+url.PathEscape(id), nil, nil, output)
 	if err == nil && status == http.StatusNotFound {
-		return true, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return true, nil, nil
 	}
 	return false, issue, err
 }
 
-func (a *Adapter) order(ctx context.Context, s seller, id string) (orderRecord, bool, v1.CheckIssue, error) {
+func (a *Adapter) order(ctx context.Context, s seller, id string) (orderRecord, bool, *v1.Issue, error) {
 	var reply struct{ Order orderRecord }
 	gone, issue, err := a.one(ctx, s, "/v2/orders/", id, &reply)
-	if !gone && err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && reply.Order.ID != id {
+	if !gone && err == nil && issue == nil && reply.Order.ID != id {
 		return reply.Order, false, issue, errResponse
 	}
 	return reply.Order, gone, issue, err
 }
 
 // orders reads orders together. One that is gone is left out of the answer.
-func (r *reading) orders(ctx context.Context, ids []string) ([]orderRecord, v1.CheckIssue, error) {
+func (r *reading) orders(ctx context.Context, ids []string) ([]orderRecord, *v1.Issue, error) {
 	var all []orderRecord
 	for batch := range slices.Chunk(ids, batchSize) {
 		var reply struct{ Orders []orderRecord }
 		_, issue, err := r.a.call(ctx, r.s, http.MethodPost, "/v2/orders/batch-retrieve", nil, map[string]any{"order_ids": batch}, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, order := range reply.Orders {
@@ -167,17 +167,17 @@ func (r *reading) orders(ctx context.Context, ids []string) ([]orderRecord, v1.C
 		}
 		all = append(all, reply.Orders...)
 	}
-	return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return all, nil, nil
 }
 
 // payment is nil when there is none of the id.
-func (r *reading) payment(ctx context.Context, id string) (*paymentRecord, v1.CheckIssue, error) {
+func (r *reading) payment(ctx context.Context, id string) (*paymentRecord, *v1.Issue, error) {
 	if payment, known := r.payments[id]; known {
-		return payment, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return payment, nil, nil
 	}
 	var reply struct{ Payment *paymentRecord }
 	gone, issue, err := r.a.one(ctx, r.s, "/v2/payments/", id, &reply)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err == nil && issue == nil {
 		if !gone && reply.Payment == nil {
 			return nil, issue, errResponse
 		}
@@ -186,13 +186,13 @@ func (r *reading) payment(ctx context.Context, id string) (*paymentRecord, v1.Ch
 	return reply.Payment, issue, err
 }
 
-func (r *reading) refund(ctx context.Context, id string) (*refundRecord, v1.CheckIssue, error) {
+func (r *reading) refund(ctx context.Context, id string) (*refundRecord, *v1.Issue, error) {
 	if refund, known := r.refunds[id]; known {
-		return refund, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return refund, nil, nil
 	}
 	var reply struct{ Refund *refundRecord }
 	gone, issue, err := r.a.one(ctx, r.s, "/v2/refunds/", id, &reply)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err == nil && issue == nil {
 		if !gone && reply.Refund == nil {
 			return nil, issue, errResponse
 		}
@@ -202,7 +202,7 @@ func (r *reading) refund(ctx context.Context, id string) (*refundRecord, v1.Chec
 }
 
 // emails reads the addresses of the customers not read yet, together. A deleted one has none.
-func (r *reading) emails(ctx context.Context, ids []string) (v1.CheckIssue, error) {
+func (r *reading) emails(ctx context.Context, ids []string) (*v1.Issue, error) {
 	var missing []string
 	for _, id := range ids {
 		if _, known := r.customers[id]; !known && id != "" && !slices.Contains(missing, id) {
@@ -217,7 +217,7 @@ func (r *reading) emails(ctx context.Context, ids []string) (v1.CheckIssue, erro
 			}
 		}
 		_, issue, err := r.a.call(ctx, r.s, http.MethodPost, "/v2/customers/bulk-retrieve", nil, map[string]any{"customer_ids": batch}, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return issue, err
 		}
 		for _, id := range batch {
@@ -228,11 +228,11 @@ func (r *reading) emails(ctx context.Context, ids []string) (v1.CheckIssue, erro
 			case answered && len(answer.Errors) != 0 && answer.Errors[0].Code == "NOT_FOUND":
 				r.customers[id] = ""
 			default:
-				return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+				return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 			}
 		}
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil
 }
 
 // receipt is what an order's payments say of it.
@@ -253,12 +253,11 @@ func (o orderRecord) soldNothing() bool {
 	return len(o.Returns) != 0 && o.Net.Total != nil && o.Net.Total.Amount <= 0
 }
 
-func (r *reading) receipt(ctx context.Context, o orderRecord) (receipt, v1.CheckIssue, error) {
-	const unspecified = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+func (r *reading) receipt(ctx context.Context, o orderRecord) (receipt, *v1.Issue, error) {
 	out := receipt{customers: []string{o.CustomerID}}
 	out.updated, _ = time.Parse(time.RFC3339Nano, o.UpdatedAt)
 	if o.State == "DRAFT" || o.soldNothing() {
-		return out, unspecified, nil
+		return out, nil, nil
 	}
 	changed := func(raw string) {
 		if at, err := time.Parse(time.RFC3339Nano, raw); err == nil && at.After(out.updated) {
@@ -271,7 +270,7 @@ func (r *reading) receipt(ctx context.Context, o orderRecord) (receipt, v1.Check
 			continue
 		}
 		payment, issue, err := r.payment(ctx, cmp.Or(tender.PaymentID, tender.ID))
-		if err != nil || issue != unspecified {
+		if err != nil || issue != nil {
 			return out, issue, err
 		}
 		made := tender.CreatedAt
@@ -301,7 +300,7 @@ func (r *reading) receipt(ctx context.Context, o orderRecord) (receipt, v1.Check
 		out.buyerEmail = cmp.Or(out.buyerEmail, payment.BuyerEmail)
 		for _, id := range payment.RefundIDs {
 			refund, issue, err := r.refund(ctx, id)
-			if err != nil || issue != unspecified {
+			if err != nil || issue != nil {
 				return out, issue, err
 			}
 			if refund != nil && refund.Status == completed {
@@ -311,33 +310,33 @@ func (r *reading) receipt(ctx context.Context, o orderRecord) (receipt, v1.Check
 		}
 	}
 	out.customers = slices.DeleteFunc(append(out.customers, onTender...), func(id string) bool { return id == "" })
-	return out, unspecified, nil
+	return out, nil, nil
 }
 
 // report reads the orders' payments, their refunds and their buyers, and tells what each order says.
 // An order counts once money of it was received, by card, cash or a payment the seller took elsewhere
 // and recorded, whatever happened to it afterwards.
-func (r *reading) report(ctx context.Context, orders []orderRecord) ([]finding, v1.CheckIssue, error) {
+func (r *reading) report(ctx context.Context, orders []orderRecord) ([]finding, *v1.Issue, error) {
 	receipts := make([]receipt, len(orders))
 	var buyers []string
 	for i, o := range orders {
-		var issue v1.CheckIssue
+		var issue *v1.Issue
 		var err error
-		if receipts[i], issue, err = r.receipt(ctx, o); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if receipts[i], issue, err = r.receipt(ctx, o); err != nil || issue != nil {
 			return nil, issue, err
 		}
 		if receipts[i].received {
 			buyers = append(buyers, receipts[i].customers...)
 		}
 	}
-	if issue, err := r.emails(ctx, buyers); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err := r.emails(ctx, buyers); err != nil || issue != nil {
 		return nil, issue, err
 	}
 	found := make([]finding, len(orders))
 	for i, o := range orders {
 		found[i] = r.finding(o, receipts[i])
 	}
-	return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return found, nil, nil
 }
 
 // buyer is the email address of who bought: of the order's customer profile, then of the payment's,

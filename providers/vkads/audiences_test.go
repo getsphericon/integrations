@@ -322,7 +322,7 @@ func replace(t *testing.T, executor integrations.AdAudienceExecutor, id string, 
 func made(t *testing.T, executor integrations.AdAudienceExecutor, count int) string {
 	t.Helper()
 	response := replace(t, executor, "", crowd(count)...)
-	if response.GetState() != processing || response.GetIssue() != unspecified || response.GetExternalId() == "" {
+	if response.GetState() != processing || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" {
 		t.Fatalf("made %v", response)
 	}
 	return response.GetExternalId()
@@ -340,7 +340,7 @@ func read(t *testing.T, executor integrations.AdAudienceExecutor, id string) *v1
 	return response
 }
 
-func remove(t *testing.T, executor integrations.AdAudienceExecutor, id string) v1.CheckIssue {
+func remove(t *testing.T, executor integrations.AdAudienceExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
 		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"),
@@ -349,7 +349,7 @@ func remove(t *testing.T, executor integrations.AdAudienceExecutor, id string) v
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func hashed(value string) string {
@@ -444,7 +444,7 @@ func TestNobodyStaysInAnAudienceTheListIsTooShortFor(t *testing.T) {
 		id := made(t, executor, 100)
 		number, _ := strconv.Atoi(id)
 		vk.segments[number].used = true
-		if kept := replace(t, executor, id, crowd(10)...); kept.GetIssue() != setup || kept.GetExternalId() != id {
+		if kept := replace(t, executor, id, crowd(10)...); kept.GetIssue().GetKind() != setup || kept.GetExternalId() != id {
 			t.Errorf("an audience in use answers %v", kept)
 		}
 		vk.segments[number].used = false
@@ -462,7 +462,7 @@ func TestNobodyStaysInAnAudienceTheListIsTooShortFor(t *testing.T) {
 			t.Errorf("answers %v, %d audiences and %d lists stand", short, len(vk.segments), len(vk.lists))
 		}
 		vk.refusals["POST "+lists] = answer{http.StatusBadRequest, `{"error":{"fields":{"file":[{"code":"invalid_csv_header"}]}}}`}
-		if refused := replace(t, executor, "", crowd(150)...); refused.GetIssue() != down {
+		if refused := replace(t, executor, "", crowd(150)...); refused.GetIssue().GetKind() != down {
 			t.Errorf("a refused file answers %v", refused)
 		}
 	})
@@ -471,7 +471,7 @@ func TestNobodyStaysInAnAudienceTheListIsTooShortFor(t *testing.T) {
 func TestAListNoAudienceTookIsDeleted(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		vk.refusals["POST "+segments] = answer{status: http.StatusTooManyRequests}
-		if refused := replace(t, executor, "", crowd(100)...); refused.GetIssue() != throttled || len(vk.lists) != 0 {
+		if refused := replace(t, executor, "", crowd(100)...); refused.GetIssue().GetKind() != throttled || len(vk.lists) != 0 {
 			t.Errorf("answers %v, %d lists stand", refused, len(vk.lists))
 		}
 		delete(vk.refusals, "POST "+segments)
@@ -480,7 +480,7 @@ func TestAListNoAudienceTookIsDeleted(t *testing.T) {
 
 		attach, discard := "POST "+segments+"/N/relations", "DELETE "+lists+"/N"
 		vk.refusals[attach], vk.refusals[discard] = answer{status: http.StatusInternalServerError}, answer{}
-		if refused := replace(t, executor, id, crowd(100)...); refused.GetIssue() != down || refused.GetExternalId() != id || len(vk.lists) != 2 {
+		if refused := replace(t, executor, id, crowd(100)...); refused.GetIssue().GetKind() != down || refused.GetExternalId() != id || len(vk.lists) != 2 {
 			t.Errorf("answers %v, %d lists stand", refused, len(vk.lists))
 		}
 		// The list left behind goes once another has taken its place.
@@ -500,7 +500,7 @@ func TestAListNoAudienceTookIsDeleted(t *testing.T) {
 func TestAMakingWhoseAnswerWasLostIsTakenUp(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		vk.lost["POST "+segments] = true
-		if lost := replace(t, executor, "", crowd(100)...); lost.GetIssue() != down {
+		if lost := replace(t, executor, "", crowd(100)...); lost.GetIssue().GetKind() != down {
 			t.Fatalf("answers %v", lost)
 		}
 		clear(vk.lost)
@@ -573,12 +573,12 @@ func TestAListThatALookalikeHoldsIsNamed(t *testing.T) {
 		replace(t, executor, id, crowd(100)...)
 		vk.process()
 		vk.lists[first].lookalike = true
-		if reading := read(t, executor, id); reading.GetIssue() != setup || reading.GetState() != ready || slices.Contains(vk.held(id), first) {
+		if reading := read(t, executor, id); reading.GetIssue().GetKind() != setup || reading.GetState() != ready || slices.Contains(vk.held(id), first) {
 			t.Errorf("reads %v and holds %v", reading, vk.held(id))
 		}
 		// It does not hide that the next list is still processed.
 		replace(t, executor, id, crowd(100)...)
-		if reading := read(t, executor, id); reading.GetIssue() != setup || reading.GetState() != processing {
+		if reading := read(t, executor, id); reading.GetIssue().GetKind() != setup || reading.GetState() != processing {
 			t.Errorf("reads %v while the next list is processed", reading)
 		}
 	})
@@ -611,15 +611,15 @@ func TestEveryPageOfListsIsRead(t *testing.T) {
 func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
-		for status, want := range map[int]v1.CheckIssue{
+		for status, want := range map[int]v1.IssueKind{
 			0: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied, http.StatusTooManyRequests: throttled, http.StatusInternalServerError: down,
 		} {
 			vk.refusals = map[string]answer{"POST " + lists: {status: status}}
-			if got := replace(t, executor, id, crowd(100)...); got.GetIssue() != want || got.GetExternalId() != id {
+			if got := replace(t, executor, id, crowd(100)...); got.GetIssue().GetKind() != want || got.GetExternalId() != id {
 				t.Errorf("%d: a replacement answers %v", status, got)
 			}
 			vk.refusals = map[string]answer{"GET " + segments + "/N/relations": {status: status}}
-			if got := read(t, executor, id).GetIssue(); got != want {
+			if got := read(t, executor, id).GetIssue().GetKind(); got != want {
 				t.Errorf("%d: a reading answers %v", status, got)
 			}
 			vk.refusals = map[string]answer{"DELETE " + segments + "/N": {status: status}}
@@ -686,14 +686,14 @@ func TestADeletedAudienceWhoseListsStayIsMadeAgain(t *testing.T) {
 		first := vk.held(id)[0]
 		vk.lists[first].lookalike = true
 		for name, id := range map[string]string{"an audience": id, "no audience": ""} {
-			if short := replace(t, executor, id, crowd(10)...); short.GetState() != small || short.GetIssue() != setup || short.GetExternalId() != "" {
+			if short := replace(t, executor, id, crowd(10)...); short.GetState() != small || short.GetIssue().GetKind() != setup || short.GetExternalId() != "" {
 				t.Errorf("a short list for %s answers %v", name, short)
 			}
 		}
 		id = made(t, executor, 100)
 		vk.lists[first].lookalike = false
 		vk.process()
-		if reading := read(t, executor, id); reading.GetState() != ready || reading.GetIssue() != unspecified || len(vk.lists) != 1 {
+		if reading := read(t, executor, id); reading.GetState() != ready || reading.GetIssue().GetKind() != unspecified || len(vk.lists) != 1 {
 			t.Errorf("reads %v, %d lists stand", reading, len(vk.lists))
 		}
 	})
@@ -744,7 +744,7 @@ func TestWhatIsGoneMeanwhileIsNoFailure(t *testing.T) {
 		vk.process()
 		vk.refusals["DELETE "+segments+"/N/relations/N"] = answer{status: http.StatusNotFound}
 		vk.refusals["DELETE "+lists+"/N"] = answer{status: http.StatusNotFound}
-		if reading := read(t, executor, gone); reading.GetState() != ready || reading.GetIssue() != unspecified {
+		if reading := read(t, executor, gone); reading.GetState() != ready || reading.GetIssue().GetKind() != unspecified {
 			t.Errorf("reads %v when another call was faster", reading)
 		}
 		clear(vk.refusals)
@@ -754,7 +754,7 @@ func TestWhatIsGoneMeanwhileIsNoFailure(t *testing.T) {
 		replace(t, executor, id, crowd(100)...)
 		vk.process()
 		vk.refusals["DELETE "+segments+"/N/relations/N"] = answer{status: http.StatusBadRequest}
-		if reading := read(t, executor, id); reading.GetState() != processing || reading.GetIssue() != setup || len(vk.lists) != 2 {
+		if reading := read(t, executor, id); reading.GetState() != processing || reading.GetIssue().GetKind() != setup || len(vk.lists) != 2 {
 			t.Errorf("a source that cannot be taken out reads %v", reading)
 		}
 	})
@@ -765,7 +765,7 @@ func TestAListWithBadLinesIsTaken(t *testing.T) {
 		vk.lists[900] = &storedList{name: audienceName + " #sync-1766739999", status: "receiving"}
 		for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
 			vk.refusals["POST "+lists] = answer{status, `{"error":[{"line_number":2,"error_code":"duplicated_user_id"}],"id":900}`}
-			if taken := replace(t, executor, "", crowd(100)...); taken.GetIssue() != unspecified || !slices.Equal(vk.held(taken.GetExternalId()), []int{900}) {
+			if taken := replace(t, executor, "", crowd(100)...); taken.GetIssue().GetKind() != unspecified || !slices.Equal(vk.held(taken.GetExternalId()), []int{900}) {
 				t.Errorf("%d answers %v", status, taken)
 			}
 			clear(vk.segments)
@@ -822,11 +822,11 @@ func TestAnAudienceDeletedBeforeALostAnswerIsNotTakenForOneThatStands(t *testing
 		id := made(t, executor, 100)
 		vk.refusals["GET "+lists] = answer{}
 		short := replace(t, executor, id, crowd(10)...)
-		if short.GetState() != small || short.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || short.GetExternalId() != "" || len(vk.segments) != 0 {
+		if short.GetState() != small || short.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || short.GetExternalId() != "" || len(vk.segments) != 0 {
 			t.Errorf("answers %v", short)
 		}
 		clear(vk.refusals)
-		if again := replace(t, executor, "", crowd(10)...); again.GetState() != small || again.GetIssue() != unspecified || len(vk.lists) != 0 {
+		if again := replace(t, executor, "", crowd(10)...); again.GetState() != small || again.GetIssue().GetKind() != unspecified || len(vk.lists) != 0 {
 			t.Errorf("answers %v, %d lists stand", again, len(vk.lists))
 		}
 	})

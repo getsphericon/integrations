@@ -89,21 +89,21 @@ func credentialsOf(values map[string]string) (credentials, bool) {
 	return c, c.user != "" && c.key != ""
 }
 
-func issueOf(status int) v1.CheckIssue {
+func issueOf(status int) *v1.Issue {
 	switch {
 	case status >= 200 && status < 300:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	// Acuity answers 400 when the account holds its 25 webhooks already.
 	case status == http.StatusBadRequest, status == http.StatusNotFound:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case status == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -143,44 +143,44 @@ func (a *Adapter) call(ctx context.Context, c credentials, method, path string, 
 }
 
 // account is the id of the user the credentials read, which stays the same when the key is reset.
-func (a *Adapter) account(ctx context.Context, c credentials) (string, v1.CheckIssue, error) {
+func (a *Adapter) account(ctx context.Context, c credentials) (string, *v1.Issue, error) {
 	var me struct{ ID int64 }
 	status, err := a.call(ctx, c, http.MethodGet, "/me", nil, &me)
-	if err != nil || issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issueOf(status) != nil {
 		return "", issueOf(status), err
 	}
 	if me.ID <= 0 {
-		return "", 0, errResponse
+		return "", nil, errResponse
 	}
-	return strconv.FormatInt(me.ID, 10), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return strconv.FormatInt(me.ID, 10), nil, nil
 }
 
 // bound reads the credentials and holds them to the account the Connection is bound to.
-func (a *Adapter) bound(ctx context.Context, values map[string]string, accountID string) (credentials, v1.CheckIssue, error) {
+func (a *Adapter) bound(ctx context.Context, values map[string]string, accountID string) (credentials, *v1.Issue, error) {
 	c, ok := credentialsOf(values)
 	if !ok {
-		return c, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return c, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	id, issue, err := a.account(ctx, c)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && id != accountID {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	if err == nil && issue == nil && id != accountID {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return c, issue, err
 }
 
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: access(issue), Issue: issue}
 	}
 	c, ok := credentialsOf(req.GetCredentials())
 	if !ok {
-		return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	id, issue, err := a.account(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
@@ -188,7 +188,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		status, err := a.call(ctx, c, http.MethodGet, path, nil, nil)
 		issue := issueOf(status)
 		if err != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return &v1.ResourceAccess{Id: resource, Availability: access(issue), Issue: issue}
 	}
@@ -199,11 +199,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func access(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func access(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE

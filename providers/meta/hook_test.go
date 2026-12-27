@@ -347,8 +347,8 @@ func TestSetsTheAppsAddress(t *testing.T) {
 	}
 }
 
-// A write Meta refuses leaves the caller to show the address and verify token to paste: no issue,
-// not registered and Meta's code.
+// A write Meta refuses leaves the caller to show the address and verify token to paste: the request
+// is refused, with Meta's code.
 func TestARefusedRegistrationIsManual(t *testing.T) {
 	for name, tc := range map[string]struct {
 		refused string
@@ -357,18 +357,18 @@ func TestARefusedRegistrationIsManual(t *testing.T) {
 		want    *v1.ConfigureHookResponse
 		writes  []string
 	}{
-		"app":        {"POST subscriptions", refusal{400, 2200}, app(register, endpointURL, ""), &v1.ConfigureHookResponse{ErrorCode: 2200}, []string{setApp + "messages,user_preferences"}},
-		"app denied": {"POST subscriptions", refusal{403, 200}, app(register, endpointURL, ""), &v1.ConfigureHookResponse{ErrorCode: 200}, []string{setApp + "messages,user_preferences"}},
-		"number":     {"POST number", refusal{400, 100}, number(register, ingestURL, ""), &v1.ConfigureHookResponse{ErrorCode: 100}, []string{subscribe, setNumber}},
+		"app":        {"POST subscriptions", refusal{400, 2200}, app(register, endpointURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 2200}}, []string{setApp + "messages,user_preferences"}},
+		"app denied": {"POST subscriptions", refusal{403, 200}, app(register, endpointURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 200}}, []string{setApp + "messages,user_preferences"}},
+		"number":     {"POST number", refusal{400, 100}, number(register, ingestURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 100}}, []string{subscribe, setNumber}},
 		// The number's address is not set without the subscription.
-		"subscription": {"POST subscribed_apps", refusal{403, 10}, number(register, ingestURL, ""), &v1.ConfigureHookResponse{ErrorCode: 10}, []string{subscribe}},
+		"subscription": {"POST subscribed_apps", refusal{403, 10}, number(register, ingestURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 10}}, []string{subscribe}},
 		"throttled": {
 			"POST subscriptions", refusal{400, 4}, app(register, endpointURL, ""),
-			&v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED, ErrorCode: 4}, []string{setApp + "messages,user_preferences"},
+			&v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: 4}}, []string{setApp + "messages,user_preferences"},
 		},
 		"outage": {
 			"POST number", refusal{500, 1}, number(register, ingestURL, ""),
-			&v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ErrorCode: 1}, []string{subscribe, setNumber},
+			&v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, ErrorCode: 1}}, []string{subscribe, setNumber},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -385,7 +385,7 @@ func TestARefusedReleaseIsAnIssue(t *testing.T) {
 	state := metaState{app: endpointURL, refuse: map[string]refusal{"DELETE subscriptions": {403, 200}}}
 	hooks(t, state, func(t *testing.T, executor integrations.Executor, _ *metaHooks) {
 		wantReply(t, configure(t, executor, app(release, endpointURL, "")),
-			&v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, ErrorCode: 200})
+			&v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 200}})
 	})
 }
 
@@ -394,7 +394,7 @@ func TestAFailedReadWritesNothing(t *testing.T) {
 		refused string
 		answer  refusal
 		use     map[string]string
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"number, revoked token":  {"GET number", refusal{401, 190}, settings, badToken},
 		"number, unknown":        {"GET number", refusal{400, 100}, settings, setup},
@@ -406,13 +406,13 @@ func TestAFailedReadWritesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			hooks(t, metaState{refuse: map[string]refusal{tc.refused: tc.answer}}, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
 				code := int32(tc.answer.code)
-				wantReply(t, inspect(t, executor, tc.use), &v1.InspectHookResponse{Issue: tc.issue, ErrorCode: code})
+				wantReply(t, inspect(t, executor, tc.use), &v1.InspectHookResponse{Issue: &v1.Issue{Kind: tc.issue, ErrorCode: code}})
 				for _, action := range []v1.HookAction{register, release} {
 					request := app(action, endpointURL, "")
 					if tc.use != nil {
 						request = number(action, ingestURL, "")
 					}
-					wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: tc.issue, ErrorCode: code})
+					wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: tc.issue, ErrorCode: code}})
 				}
 				wantWrites(t, fake)
 			})
@@ -424,16 +424,16 @@ func TestHookSetupNeedsItsValues(t *testing.T) {
 	hooks(t, metaState{}, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
 		noSecret := number(register, ingestURL, "")
 		noSecret.Secret = ""
-		wantReply(t, configure(t, executor, noSecret), &v1.ConfigureHookResponse{Issue: setup})
+		wantReply(t, configure(t, executor, noSecret), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: setup}})
 		partial := number(register, ingestURL, "")
 		partial.Settings = map[string]string{"phoneNumberId": numberID}
-		wantReply(t, configure(t, executor, partial), &v1.ConfigureHookResponse{Issue: setup})
+		wantReply(t, configure(t, executor, partial), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: setup}})
 		for field, request := range map[string]*v1.ConfigureHookRequest{
 			"accessToken": number(register, ingestURL, ""), "appId": app(register, endpointURL, ""),
 			"appSecret": app(register, endpointURL, ""), "verifyToken": app(register, endpointURL, ""),
 		} {
 			request.Credentials = without(credentials, field)
-			wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: badToken})
+			wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: badToken}})
 		}
 		wantWrites(t, fake)
 	})

@@ -22,7 +22,7 @@ import (
 // is free or the caller's.
 func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != settingsVersion {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	var reply *v1.ConfigureHookResponse
 	if len(req.GetSettings()) == 0 {
@@ -39,7 +39,7 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 // InspectHook reads one of the two addresses.
 func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != settingsVersion {
-		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	reply := a.inspect(ctx, req.GetCredentials(), req.GetSettings())
 	if ctx.Err() != nil {
@@ -50,39 +50,38 @@ func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (
 
 func (a *Adapter) inspect(ctx context.Context, credentials, settings map[string]string) *v1.InspectHookResponse {
 	if len(settings) == 0 {
-		current, issue, code := a.appSubscription(ctx, credentials)
-		return &v1.InspectHookResponse{Url: current.CallbackURL, Issue: issue, ErrorCode: code}
+		current, issue := a.appSubscription(ctx, credentials)
+		return &v1.InspectHookResponse{Url: current.CallbackURL, Issue: issue}
 	}
-	_, current, issue, code := a.numberWebhook(ctx, credentials, settings)
+	_, current, issue := a.numberWebhook(ctx, credentials, settings)
 	return &v1.InspectHookResponse{
-		Url: current.PhoneNumber, Issue: issue, ErrorCode: code,
+		Url: current.PhoneNumber, Issue: issue,
 		// The number's own address comes before the Messaging account's.
 		HeldElsewhere: current.PhoneNumber == "" && current.BusinessAccount != "",
 	}
 }
 
-func (a *Adapter) numberWebhook(ctx context.Context, credentials, settings map[string]string) (sender, whatsapp.NumberWebhook, v1.CheckIssue, int32) {
+func (a *Adapter) numberWebhook(ctx context.Context, credentials, settings map[string]string) (sender, whatsapp.NumberWebhook, *v1.Issue) {
 	var none whatsapp.NumberWebhook
 	token := credentials["accessToken"]
 	if token == "" {
-		return sender{}, none, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0
+		return sender{}, none, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	from, ok := senderOf(settings)
 	if !ok {
-		return sender{}, none, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 0
+		return sender{}, none, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	current, err := a.client.NumberWebhook(ctx, token, from.phoneNumberID)
 	if err != nil {
-		issue, code := hookIssue(err)
-		return from, none, issue, code
+		return from, none, hookIssue(err)
 	}
-	return from, current, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 0
+	return from, current, nil
 }
 
 func (a *Adapter) configureNumber(ctx context.Context, req *v1.ConfigureHookRequest) *v1.ConfigureHookResponse {
-	from, current, issue, code := a.numberWebhook(ctx, req.GetCredentials(), req.GetSettings())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ConfigureHookResponse{Issue: issue, ErrorCode: code}
+	from, current, issue := a.numberWebhook(ctx, req.GetCredentials(), req.GetSettings())
+	if issue != nil {
+		return &v1.ConfigureHookResponse{Issue: issue}
 	}
 	// Subscribing the app removes the Messaging account's address, so it must be free or the caller's.
 	account := current.BusinessAccount
@@ -95,7 +94,7 @@ func (a *Adapter) configureNumber(ctx context.Context, req *v1.ConfigureHookRequ
 		return released(a.client.SetNumberWebhook(ctx, token, from.phoneNumberID, whatsapp.Callback{}))
 	}
 	if req.GetSecret() == "" {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}
 	}
 	// A number that has its own address already is subscribed: it moves without removing the other.
 	if !accountForeign {
@@ -108,30 +107,29 @@ func (a *Adapter) configureNumber(ctx context.Context, req *v1.ConfigureHookRequ
 }
 
 // appSubscription reads the app's subscription to WhatsApp, the zero value when it has none.
-func (a *Adapter) appSubscription(ctx context.Context, credentials map[string]string) (whatsapp.AppSubscription, v1.CheckIssue, int32) {
+func (a *Adapter) appSubscription(ctx context.Context, credentials map[string]string) (whatsapp.AppSubscription, *v1.Issue) {
 	var none whatsapp.AppSubscription
 	appID, secret := credentials["appId"], credentials["appSecret"]
 	if !objectID.MatchString(appID) || secret == "" {
-		return none, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0
+		return none, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	subscriptions, err := a.client.AppSubscriptions(ctx, whatsapp.AppToken(appID, secret), appID)
 	if err != nil {
-		issue, code := hookIssue(err)
-		return none, issue, code
+		return none, hookIssue(err)
 	}
 	for _, subscription := range subscriptions {
 		if subscription.Object == whatsapp.ObjectBusinessAccount {
-			return subscription, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 0
+			return subscription, nil
 		}
 	}
-	return none, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 0
+	return none, nil
 }
 
 func (a *Adapter) configureApp(ctx context.Context, req *v1.ConfigureHookRequest) *v1.ConfigureHookResponse {
 	credentials := req.GetCredentials()
-	current, issue, code := a.appSubscription(ctx, credentials)
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.ConfigureHookResponse{Issue: issue, ErrorCode: code}
+	current, issue := a.appSubscription(ctx, credentials)
+	if issue != nil {
+		return &v1.ConfigureHookResponse{Issue: issue}
 	}
 	// The subscription is replaced as a whole, so it keeps the fields it has.
 	fields := slices.Clone(current.Fields)
@@ -155,7 +153,7 @@ func (a *Adapter) configureApp(ctx context.Context, req *v1.ConfigureHookRequest
 	}
 	verifyToken := credentials["verifyToken"]
 	if verifyToken == "" {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}
 	}
 	return registration(a.client.SubscribeAppWebhooks(ctx, token, appID,
 		whatsapp.Callback{URL: req.GetUrl(), VerifyToken: verifyToken}, fields...))
@@ -194,16 +192,17 @@ func (a *Adapter) unsubscribeApp(ctx context.Context, appToken, appID string) er
 }
 
 // registration answers a write of an address. A refusal that is neither the credentials' nor passing
-// is no issue: the caller shows the address and verify token to paste instead.
+// is the request's: the caller shows the address and verify token to paste instead.
 func registration(err error) *v1.ConfigureHookResponse {
 	if err == nil {
 		return &v1.ConfigureHookResponse{Registered: true}
 	}
-	issue, code := hookIssue(err)
-	if issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || issue == v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
-		issue = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	issue := hookIssue(err)
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 	}
-	return &v1.ConfigureHookResponse{Issue: issue, ErrorCode: code}
+	return &v1.ConfigureHookResponse{Issue: issue}
 }
 
 // released answers a release. No issue says it is done, so every failure is one.
@@ -211,20 +210,15 @@ func released(err error) *v1.ConfigureHookResponse {
 	if err == nil {
 		return &v1.ConfigureHookResponse{}
 	}
-	issue, code := hookIssue(err)
-	return &v1.ConfigureHookResponse{Issue: issue, ErrorCode: code}
+	return &v1.ConfigureHookResponse{Issue: hookIssue(err)}
 }
 
 // hookIssue names the failure of a call about a callback address as a check of the sender does.
-func hookIssue(err error) (v1.CheckIssue, int32) {
+func hookIssue(err error) *v1.Issue {
 	report := checkFailure(err, true)
 	issue := report.GetIssue()
 	if features := report.GetFeatures(); len(features) > 0 {
 		issue = features[0].GetIssue()
 	}
-	var refused *whatsapp.APIError
-	if errors.As(err, &refused) {
-		return issue, int32(refused.Code)
-	}
-	return issue, 0
+	return issue
 }

@@ -42,27 +42,27 @@ func Action(kind string) (string, bool) {
 }
 
 // StatusIssue reads the status of a billing service's answer.
-func StatusIssue(status int) v1.CheckIssue {
+func StatusIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusOK:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
 // Unavailable is the answer of a connection check that found an issue.
-func Unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func Unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

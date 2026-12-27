@@ -85,7 +85,7 @@ func validConsentFormsRequest(req *v1.ListConsentFormsRequest) bool {
 // are the service's own, so they follow no pattern of the manifest's.
 func validConsentFormsResult(result *v1.ListConsentFormsResponse) bool {
 	if result == nil || len(result.GetForms()) > MaxConsentForms || proto.Size(result) > maxCallbackBodyBytes ||
-		(result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && len(result.GetForms()) != 0) {
+		(result.GetIssue() != nil && len(result.GetForms()) != 0) {
 		return false
 	}
 	forms := make(map[string]struct{})
@@ -115,5 +115,5 @@ func validAccountResource(seen map[string]struct{}, id, name string) bool {
 }
 
 func unsupportedConsentForms() *v1.ListConsentFormsResponse {
-	return &v1.ListConsentFormsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ListConsentFormsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

@@ -311,7 +311,7 @@ func TestImportRefusedContinuation(t *testing.T) {
 		var checkpoint []byte
 		for i := range 3 {
 			got, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil))
-			if err != nil || got.GetIssue() != 0 || got.GetComplete() {
+			if err != nil || got.GetIssue().GetKind() != 0 || got.GetComplete() {
 				t.Fatalf("%s page %d: %v %v", kind, i, got, err)
 			}
 			checkpoint = got.GetCheckpoint()
@@ -330,15 +330,15 @@ func TestResolveRefusals(t *testing.T) {
 		answer  reply
 		bound   string
 		ignored v1.NotificationIgnoreReason
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"deleted":         {answer: reply{404, `{}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
 		"bad request":     {answer: reply{400, `{"error":"INVALID_ARGUMENT"}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"bad token":       {answer: reply{400, `{"error":"INVALID_AUTH"}`}, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"another account": {bound: "200", issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"throttled":       {answer: reply{429, ``}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"not JSON":        {answer: reply{200, `<html>`}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"redirect":        {answer: reply{302, ``}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"bad token":       {answer: reply{400, `{"error":"INVALID_AUTH"}`}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"another account": {bound: "200", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"throttled":       {answer: reply{429, ``}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"not JSON":        {answer: reply{200, `<html>`}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"redirect":        {answer: reply{302, ``}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		s := newService()
 		s.replies["GET /orders/700/"] = []reply{one.answer}
@@ -348,7 +348,7 @@ func TestResolveRefusals(t *testing.T) {
 		}
 		for kind, executor := range s.executors(t) {
 			got := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), bound)
-			if got.GetIssue() != one.issue || got.GetIgnored() != one.ignored {
+			if got.GetIssue().GetKind() != one.issue || got.GetIgnored() != one.ignored {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 		}
@@ -419,7 +419,7 @@ func TestImport(t *testing.T) {
 		}
 		other := importRequest("attendees", "all", nil, nil)
 		other.AccountId = "200"
-		if got := read(t, executor, other); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if got := read(t, executor, other); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("%s: %v", kind, got)
 		}
 	}
@@ -445,18 +445,18 @@ func TestOrganizations(t *testing.T) {
 	for kind, executor := range s.executors(t) {
 		for name, one := range map[string]struct {
 			entered, bound, account string
-			issue                   v1.CheckIssue
+			issue                   v1.IssueKind
 		}{
-			"several":       {issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+			"several":       {issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 			"entered":       {entered: "200", account: "200"},
 			"bound":         {bound: "200", account: "200"},
-			"not a member":  {entered: "300", issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-			"lost the bond": {bound: "300", issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+			"not a member":  {entered: "300", issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+			"lost the bond": {bound: "300", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		} {
 			s.replies["GET /users/me/organizations/"] = slices.Clone(two)
 			s.replies["GET /organizations/200/webhooks/"] = []reply{{200, noHooks}}
 			got := check(t, executor, map[string]string{"privateToken": token, "organizationId": one.entered}, one.bound)
-			if got.GetIssue() != one.issue || got.GetAccountId() != one.account {
+			if got.GetIssue().GetKind() != one.issue || got.GetAccountId() != one.account {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 		}
@@ -464,20 +464,20 @@ func TestOrganizations(t *testing.T) {
 }
 
 func TestStatuses(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{
-		401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		404: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 429: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 302: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
-		200: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, want := range map[int]v1.IssueKind{
+		401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		404: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 302: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		200: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		s := newService()
 		s.replies["GET /users/me/organizations/"] = []reply{{status, `<p>jordan@example.com ` + token}}
 		for kind, executor := range s.executors(t) {
 			got := check(t, executor, credentials, "")
-			if got.GetIssue() != want || strings.Contains(got.String(), token) {
+			if got.GetIssue().GetKind() != want || strings.Contains(got.String(), token) {
 				t.Errorf("%s %d: %v", kind, status, got)
 			}
-			if got := read(t, executor, importRequest("attendees", "all", nil, nil)); got.GetIssue() != want {
+			if got := read(t, executor, importRequest("attendees", "all", nil, nil)); got.GetIssue().GetKind() != want {
 				t.Errorf("%s %d: import %v", kind, status, got)
 			}
 		}
@@ -501,7 +501,7 @@ func TestSubscription(t *testing.T) {
 		}
 		made := set(true, address+"?a=b", nil)
 		kept := made.GetVerificationSettings()["webhookToken"]
-		if made.GetIssue() != 0 || len(kept) < 16 || !strings.Contains(s.bodies[0], `?a=b\u0026token=`+kept) {
+		if made.GetIssue().GetKind() != 0 || len(kept) < 16 || !strings.Contains(s.bodies[0], `?a=b\u0026token=`+kept) {
 			t.Errorf("%s: %v %v", kind, made, s.bodies)
 		}
 		hooks := `{"webhooks":[{"id":"1","endpoint_url":"` + address + `?token=` + secret + `","actions":` + actions + `},` +
@@ -516,7 +516,7 @@ func TestSubscription(t *testing.T) {
 			t.Errorf("%s: %v %v", kind, again, s.sent)
 		}
 		s.sent = nil
-		if got := set(false, address, nil); got.GetIssue() != 0 || !slices.Contains(s.sent, "DELETE /webhooks/1/") ||
+		if got := set(false, address, nil); got.GetIssue().GetKind() != 0 || !slices.Contains(s.sent, "DELETE /webhooks/1/") ||
 			slices.Contains(s.sent, "DELETE /webhooks/3/") || slices.Contains(s.sent, "POST /organizations/100/webhooks/") {
 			t.Errorf("%s: %v %v", kind, got, s.sent)
 		}

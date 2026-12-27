@@ -109,8 +109,8 @@ func storeOf(credentials map[string]string) (store, bool) {
 // call sends one request to the store's API and decodes a successful answer into output, which stays
 // as it was when the store answers that there is nothing. The error is set only when the context ended.
 // A caller that reads one record takes a 404 by its status: the issue is that of a list.
-func (a *Adapter) call(ctx context.Context, s store, method, path string, query url.Values, input, output any) (int, v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) call(ctx context.Context, s store, method, path string, query url.Values, input, output any) (int, *v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
@@ -140,20 +140,20 @@ func (a *Adapter) call(ctx context.Context, s store, method, path string, query 
 	defer func() { _ = resp.Body.Close() }()
 	switch status := resp.StatusCode; {
 	case status == http.StatusNoContent:
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status >= 200 && status < 300:
 		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 		if err != nil || len(content) > maxResponseSize || (output != nil && json.Unmarshal(content, output) != nil) {
 			return status, unavailable, ctx.Err()
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized || status == http.StatusNotFound:
 		// The API has no path for a store hash it does not know.
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	default:
 		return status, unavailable, nil
 	}

@@ -66,12 +66,12 @@ func (p person) email() string { return cmp.Or(values(p.Emails)...) }
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	token := req.GetCredentials()[tokenSetting]
 	if token == "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	query := url.Values{"limit": {strconv.Itoa(pageSize)}, "include_option_labels": {"true"}, "include_labels": {"true"}}
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		if !changedIn(query, window) {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 	}
 	cursor := string(req.GetCheckpoint())
@@ -79,7 +79,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		query.Set("cursor", cursor)
 	}
 	names, issue, err := a.fieldNames(ctx, token)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if _, ok := names[consentField]; ok {
@@ -93,7 +93,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	next := page.AdditionalData.NextCursor
@@ -133,7 +133,7 @@ func changedIn(query url.Values, window *v1.ImportReadWindow) bool {
 // fieldNames is the name each custom field is imported by, by its code, and consentField when the
 // company has it. A code is a hash of 40 characters, which tells a person nothing, and two fields may
 // share a label, so the name is the label with the start of the code.
-func (a *Adapter) fieldNames(ctx context.Context, token string) (map[string]string, v1.CheckIssue, error) {
+func (a *Adapter) fieldNames(ctx context.Context, token string) (map[string]string, *v1.Issue, error) {
 	names := make(map[string]string)
 	var cursor string
 	for {
@@ -151,9 +151,9 @@ func (a *Adapter) fieldNames(ctx context.Context, token string) (map[string]stri
 		}
 		status, err := a.call(ctx, token, http.MethodGet, "/api/v2/personFields?"+query.Encode(), nil, &page)
 		if err != nil {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 		}
-		if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := statusIssue(status); issue != nil {
 			return nil, issue, nil
 		}
 		for _, field := range page.Data {
@@ -163,10 +163,10 @@ func (a *Adapter) fieldNames(ctx context.Context, token string) (map[string]stri
 		}
 		next := page.AdditionalData.NextCursor
 		if next == "" {
-			return names, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return names, nil, nil
 		}
 		if next == cursor {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		cursor = next
 	}

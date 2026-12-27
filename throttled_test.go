@@ -122,7 +122,7 @@ func TestAThrottledRequestIsAnsweredAsThrottled(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if issue := report.GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+				if issue := report.GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_THROTTLED {
 					t.Errorf("issue = %v", issue)
 				}
 			})

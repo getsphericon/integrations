@@ -31,12 +31,12 @@ func (AccountFeed) CheckConnection(_ context.Context, req *v1.CheckConnectionReq
 	account := map[string]string{"example-team": "team-42", "other-team": "team-99"}[req.GetCredentials()["team"]]
 	if account == "" || !accountFeedKey(req.GetCredentials()["apiKey"]) {
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
 	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account,
-		ImportStreams: []*v1.ResourceAccess{{Id: "people", Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}},
+		ImportStreams: []*v1.ResourceAccess{{Id: "people", Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}},
 	}, nil
 }
 
@@ -53,7 +53,7 @@ func (AccountFeed) ListOptions(_ context.Context, req *v1.ListOptionsRequest) (*
 		req.GetDependencies()["team"] == req.GetCredentials()["team"] && (req.GetSelectedValue() == "" || req.GetSelectedValue() == "north") {
 		return &v1.ListOptionsResponse{Options: []*v1.ResourceOption{{Value: "north", Label: "North"}}}, nil
 	}
-	return &v1.ListOptionsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, nil
+	return &v1.ListOptionsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, nil
 }
 
 func accountFeedKey(value string) bool {

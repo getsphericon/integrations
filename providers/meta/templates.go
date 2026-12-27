@@ -14,9 +14,7 @@ func (a *Adapter) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAp
 	token := req.GetCredentials()["accessToken"]
 	from, ok := senderOf(req.GetSettings())
 	if !ok || token == "" || req.GetSettingsVersion() != settingsVersion {
-		return &v1.ListWhatsAppTemplatesResponse{
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, FailureKind: v1.FailureKind_FAILURE_KIND_VALIDATION,
-		}, nil
+		return &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	templates, err := a.client.Templates(ctx, token, from.messagingAccountID)
 	if ctx.Err() != nil {
@@ -35,26 +33,12 @@ func (a *Adapter) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAp
 // invalidParameter is Meta's code for a request it cannot use, such as one of an unknown id.
 const invalidParameter = 100
 
-// listFailure reads the client's error as the send does, except where the send speaks of a message:
-// a list sends none.
 func listFailure(err error) *v1.ListWhatsAppTemplatesResponse {
-	failure := sendFailure(err)
-	out := &v1.ListWhatsAppTemplatesResponse{
-		Diagnostic: failure.GetDiagnostic(), FailureKind: failure.GetFailureKind(), ErrorCode: failure.GetErrorCode(),
+	issue := issueOf(err)
+	if issue.GetErrorCode() == invalidParameter && issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
-	switch out.Diagnostic {
-	case v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN,
-		v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.Diagnostic_DIAGNOSTIC_THROTTLED,
-		v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS, v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE,
-		v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT:
-	default:
-		if out.ErrorCode == invalidParameter {
-			out.Diagnostic, out.FailureKind = v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION
-		} else {
-			out.Diagnostic, out.FailureKind = v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS
-		}
-	}
-	return out
+	return &v1.ListWhatsAppTemplatesResponse{Issue: issue}
 }
 
 var mediaKinds = map[whatsapp.HeaderFormat]v1.WhatsAppMediaKind{

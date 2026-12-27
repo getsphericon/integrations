@@ -59,7 +59,7 @@ func replace(t *testing.T, executor executor, id string, members ...*v1.AdAudien
 func made(t *testing.T, executor executor, count int) string {
 	t.Helper()
 	response := replace(t, executor, "", crowd(count)...)
-	if response.GetState() != ready || response.GetIssue() != unspecified || response.GetExternalId() == "" {
+	if response.GetState() != ready || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" {
 		t.Fatalf("made %v", response)
 	}
 	return response.GetExternalId()
@@ -77,7 +77,7 @@ func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse
 	return response
 }
 
-func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
+func remove(t *testing.T, executor executor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
 		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
@@ -86,7 +86,7 @@ func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func hashed(value string) string {
@@ -147,7 +147,7 @@ func TestAnAudienceOfAnEmptyListIsEmptiedAndKept(t *testing.T) {
 		for _, external := range []string{id, ""} {
 			replace(t, executor, id, crowd(3)...)
 			short := replace(t, executor, external, nobody)
-			if short.GetState() != small || short.GetExternalId() != id || short.GetIssue() != unspecified || len(m.only().phones) != 0 {
+			if short.GetState() != small || short.GetExternalId() != id || short.GetIssue().GetKind() != unspecified || len(m.only().phones) != 0 {
 				t.Errorf("answers %v, holds %v", short, m.only().phones)
 			}
 		}
@@ -155,7 +155,7 @@ func TestAnAudienceOfAnEmptyListIsEmptiedAndKept(t *testing.T) {
 			t.Errorf("reads %v", state)
 		}
 		m.refusals[editCall] = code("ACCESS_DENIED")
-		if kept := replace(t, executor, id); kept.GetIssue() != denied || kept.GetExternalId() != id {
+		if kept := replace(t, executor, id); kept.GetIssue().GetKind() != denied || kept.GetExternalId() != id {
 			t.Errorf("answers %v", kept)
 		}
 	})
@@ -224,7 +224,7 @@ func TestALongNameIsCutToATitleOfItsOwn(t *testing.T) {
 func TestAMakingWhoseAnswerWasLostMakesOneAudience(t *testing.T) {
 	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
 		m.lost[createCall] = true
-		if lost := replace(t, executor, "", crowd(1)...); lost.GetIssue() != down || lost.GetExternalId() != "" {
+		if lost := replace(t, executor, "", crowd(1)...); lost.GetIssue().GetKind() != down || lost.GetExternalId() != "" {
 			t.Fatalf("answers %v", lost)
 		}
 		if len(m.audiences) != 1 || m.count(createCall) != 3 || m.keysSent[0] != m.keysSent[2] {
@@ -246,7 +246,7 @@ func TestAnAudienceIsMadeOfTheFirstBatch(t *testing.T) {
 	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
 		m.refusals[editCall] = code("ACCESS_DENIED")
 		cut := replace(t, executor, "", crowd(10_001)...)
-		if cut.GetIssue() != denied || !slices.Equal(m.created, []int{10_000}) || len(m.only().phones) != 10_000 {
+		if cut.GetIssue().GetKind() != denied || !slices.Equal(m.created, []int{10_000}) || len(m.only().phones) != 10_000 {
 			t.Errorf("answers %v after a creation of %v", cut, m.created)
 		}
 		clear(m.refusals)
@@ -257,7 +257,7 @@ func TestAnAudienceIsMadeOfTheFirstBatch(t *testing.T) {
 		}
 		clear(m.audiences)
 		m.refusals[createCall] = code("ADD_PHONES_REQUIRED")
-		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue() != unsupported || refused.GetExternalId() != "" {
+		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != unsupported || refused.GetExternalId() != "" {
 			t.Errorf("answers %v", refused)
 		}
 	})
@@ -278,7 +278,7 @@ func TestACallThatRunsOutOfTimeNamesTheAudience(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	response, err := registry.ReplaceAdAudience(ctx, target, list(crowd(1)...))
-	if err != nil || response.GetIssue() != down || response.GetExternalId() != id {
+	if err != nil || response.GetIssue().GetKind() != down || response.GetExternalId() != id {
 		t.Errorf("answers %v, %v", response, err)
 	}
 	// A caller that cancels gets an error.
@@ -295,7 +295,7 @@ func TestAListOfAMillionIsTheLongest(t *testing.T) {
 	id := strconv.FormatInt(m.add(audienceName), 10)
 	m.refusals[editCall] = code("ACCESS_DENIED")
 	adapter := telegramads.New(&http.Client{Transport: m})
-	for count, want := range map[int]v1.CheckIssue{1_000_000: denied, 1_000_001: unsupported} {
+	for count, want := range map[int]v1.IssueKind{1_000_000: denied, 1_000_001: unsupported} {
 		response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName},
 			func(yield func(*v1.AdAudienceMember, error) bool) {
 				for i := range count {
@@ -304,7 +304,7 @@ func TestAListOfAMillionIsTheLongest(t *testing.T) {
 					}
 				}
 			})
-		if err != nil || response.GetIssue() != want {
+		if err != nil || response.GetIssue().GetKind() != want {
 			t.Errorf("%d people answer %v, %v", count, response, err)
 		}
 	}
@@ -316,7 +316,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 		lose  bool
 		times int
 		sent  int
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
 		"a lost answer":             {nil, true, 1, 2, unspecified},
 		"two lost answers":          {nil, true, 2, 3, unspecified},
@@ -350,7 +350,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 				if tc.want != unspecified {
 					last = 0
 				}
-				if response.GetIssue() != tc.want || response.GetExternalId() != id || sent[2] != tc.sent || sent[3] != last {
+				if response.GetIssue().GetKind() != tc.want || response.GetExternalId() != id || sent[2] != tc.sent || sent[3] != last {
 					t.Fatalf("answers %v after %v", response, sent)
 				}
 				// A repeat of a lost answer must not count the batch twice against the one that resets.
@@ -372,7 +372,7 @@ func TestAReplacementCutHalfwayLeavesAPartAndIsSentAgain(t *testing.T) {
 		}
 		// A new audience keeps its ID, so that it can be deleted.
 		cut := replace(t, executor, "", crowd(15_000)...)
-		if cut.GetIssue() != throttled || cut.GetExternalId() == "" || cut.GetState() != 0 || len(m.only().phones) != 10_000 {
+		if cut.GetIssue().GetKind() != throttled || cut.GetExternalId() == "" || cut.GetState() != 0 || len(m.only().phones) != 10_000 {
 			t.Fatalf("answers %v", cut)
 		}
 		m.edit = nil
@@ -390,7 +390,7 @@ func TestAWaitThatOutlastsTheCallIsNotWaited(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	response, err := telegramads.New(&http.Client{Transport: m}).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
-	if err != nil || response.GetIssue() != throttled || m.count(editCall) != 1 {
+	if err != nil || response.GetIssue().GetKind() != throttled || m.count(editCall) != 1 {
 		t.Errorf("answers %v, %v after %d requests", response, err, m.count(editCall))
 	}
 }
@@ -421,7 +421,7 @@ func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
 			}
 			return call == editCall && stalled == 1
 		}
-		if response := replace(t, executor, id, crowd(2)...); response.GetIssue() != unspecified || stalled != 2 {
+		if response := replace(t, executor, id, crowd(2)...); response.GetIssue().GetKind() != unspecified || stalled != 2 {
 			t.Errorf("answers %v after %d requests", response, stalled)
 		}
 	})
@@ -447,7 +447,7 @@ func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 func TestAListTooLongForAnAudienceIsNotSent(t *testing.T) {
 	defer telegramads.LimitLists(3)()
 	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
-		if long := replace(t, executor, "7", crowd(4)...); long.GetIssue() != unsupported || long.GetExternalId() != "7" || len(m.calls) != 0 {
+		if long := replace(t, executor, "7", crowd(4)...); long.GetIssue().GetKind() != unsupported || long.GetExternalId() != "7" || len(m.calls) != 0 {
 			t.Errorf("answers %v after %v", long, m.calls)
 		}
 		made(t, executor, 3)
@@ -457,7 +457,7 @@ func TestAListTooLongForAnAudienceIsNotSent(t *testing.T) {
 func TestADeletedAudienceIsMissing(t *testing.T) {
 	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
 		for _, id := range []string{"999", "not-an-id", "-1"} {
-			if reading := read(t, executor, id); reading.GetState() != missing || reading.GetIssue() != unspecified {
+			if reading := read(t, executor, id); reading.GetState() != missing || reading.GetIssue().GetKind() != unspecified {
 				t.Errorf("%s reads %v", id, reading)
 			}
 			if response := replace(t, executor, id, crowd(1)...); response.GetState() != missing || response.GetExternalId() != id {
@@ -466,7 +466,7 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 			if issue := remove(t, executor, id); issue != unspecified {
 				t.Errorf("%s is deleted: %v", id, issue)
 			}
-			if short := replace(t, executor, id); short.GetState() != small || short.GetExternalId() != "" || short.GetIssue() != unspecified {
+			if short := replace(t, executor, id); short.GetState() != small || short.GetExternalId() != "" || short.GetIssue().GetKind() != unspecified {
 				t.Errorf("%s is emptied: %v", id, short)
 			}
 		}
@@ -484,12 +484,12 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 			t.Errorf("a deletion answers %v", issue)
 		}
 		// But never the code alone.
-		if reading := read(t, executor, id); reading.GetState() != 0 || reading.GetIssue() != unsupported {
+		if reading := read(t, executor, id); reading.GetState() != 0 || reading.GetIssue().GetKind() != unsupported {
 			t.Errorf("reads %v", reading)
 		}
 		m.refusals[readCall] = code("SOMETHING_ODD")
 		m.refusals[listCall] = code("FLOOD_WAIT_9")
-		if reading := read(t, executor, "999"); reading.GetState() != 0 || reading.GetIssue() != throttled {
+		if reading := read(t, executor, "999"); reading.GetState() != 0 || reading.GetIssue().GetKind() != throttled {
 			t.Errorf("reads %v", reading)
 		}
 		// A status under 500 says no more than 200 does.
@@ -545,7 +545,7 @@ func TestAnAudienceInUseIsEmptied(t *testing.T) {
 func TestTheSecondReadingSettlesARefusedDeletion(t *testing.T) {
 	for name, tc := range map[string]struct {
 		then    func(m *telegram)
-		want    v1.CheckIssue
+		want    v1.IssueKind
 		numbers int
 	}{
 		"no ad uses it":  {func(*telegram) {}, down, 2},
@@ -577,7 +577,7 @@ func TestARefusedDeletionIsReadAgainByItsCode(t *testing.T) {
 	coded := func(status int, name string) answer { return answer{status, code(name).body} }
 	for name, tc := range map[string]struct {
 		reply answer
-		want  v1.CheckIssue
+		want  v1.IssueKind
 		reads int
 	}{
 		"an unknown code":          {code("SOMETHING_ODD"), setup, 2},
@@ -609,7 +609,7 @@ func TestARefusedDeletionIsReadAgainByItsCode(t *testing.T) {
 func TestADeletionThatWasNotAnsweredChangesNothingElse(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reply answer
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
 		"no answer": {answer{}, down},
 		"down":      {answer{status: 500}, down},
@@ -637,7 +637,7 @@ func TestAnAnswerThatDoesNotSayWhatWasAskedIsNoAnswer(t *testing.T) {
 	for _, reply := range []answer{ok(nil), ok(map[string]any{}), ok(map[string]any{"audience_id": 1, "size": 1}), ok(map[string]any{"audience_id": parsed})} {
 		m.refusals = map[string]answer{editCall: reply}
 		response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
-		if err != nil || response.GetIssue() != down || response.GetExternalId() != id || response.GetState() != 0 {
+		if err != nil || response.GetIssue().GetKind() != down || response.GetExternalId() != id || response.GetState() != 0 {
 			t.Errorf("%s answers %v, %v", reply.body, response, err)
 		}
 	}

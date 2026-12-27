@@ -32,6 +32,7 @@ require (
 	golang.org/x/text v0.45.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
+	resty.dev/v3 v3.0.0-rc.4
 )
 
 require (

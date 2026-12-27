@@ -84,24 +84,24 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 // failure is what Meta answered to a refused request. The zero value is no answer at all.
 type failure struct{ status, code int }
 
-func (f failure) issue() v1.CheckIssue {
+func (f failure) issue() *v1.Issue {
 	switch code := f.code; {
 	case f.status >= 200 && f.status < 300:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case f.status == http.StatusTooManyRequests, code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case code == 190, code == 102, code == 0 && f.status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case code == 10, code >= 200 && code < 300, code == 0 && f.status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case code == 100, code == 803, code == 0 && f.status == http.StatusNotFound:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
-func (f failure) ok() bool { return f.issue() == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED }
+func (f failure) ok() bool { return f.issue() == nil }
 
 // call sends one request and decodes a successful answer into output. An error means no answer to
 // judge; a refusal of Meta's is the failure. Meta's error text can repeat the request, so only its
@@ -175,9 +175,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	switch issue := answer.issue(); issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	switch issue := answer.issue(); issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
@@ -188,9 +188,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		answer = failure{}
 	}
 	access := &v1.ResourceAccess{Id: leadsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: answer.issue()}
-	switch access.Issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	switch access.Issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		access.Availability = v1.CheckState_CHECK_STATE_UNKNOWN
 	default:
 		access.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE

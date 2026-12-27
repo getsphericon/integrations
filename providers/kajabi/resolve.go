@@ -70,7 +70,7 @@ func (r *resolution) read(path string, query url.Values, output any) bool {
 		r.err = err
 	case status == 404:
 		r.stop = &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: notFound}}
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		r.stop = &v1.ResolveNotificationResponse{Issue: issue}
 	default:
 		return true
@@ -177,10 +177,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	token, issue, err := a.authorize(ctx, req.GetCredentials())
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err == nil && issue == nil {
 		issue, err = a.bound(ctx, token, req.GetAccountId())
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	r := &resolution{a: a, ctx: ctx, token: token, site: req.GetAccountId()}
@@ -217,7 +217,7 @@ func (r *resolution) purchase(id string) (fact billing.Fact) {
 	case !dated:
 		r.err = errResponse
 	case p.Status == "initialized" && time.Since(at) < readDelay:
-		r.stop = &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}
+		r.stop = &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 	case p.Status == "failed" || p.Status == "initialized":
 		r.ignore("the purchase was not completed")
 	}

@@ -13,6 +13,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 //go:embed telegram.png
@@ -78,7 +79,7 @@ type result struct {
 	outcome    v1.SendOutcome
 	code       int32
 	diagnostic v1.Diagnostic
-	retryAfter int32
+	retryAfter *durationpb.Duration
 }
 
 func refused(code int32, diagnostic v1.Diagnostic) result {
@@ -122,7 +123,7 @@ func failure(err error) result {
 	}
 	out := refused(int32(api.ErrorCode), diagnostic)
 	if api.Parameters != nil && api.Parameters.RetryAfter > 0 && api.Parameters.RetryAfter <= 1<<31-1 {
-		out.retryAfter = int32(api.Parameters.RetryAfter)
+		out.retryAfter = &durationpb.Duration{Seconds: int64(api.Parameters.RetryAfter)}
 	}
 	return out
 }

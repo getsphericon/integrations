@@ -28,7 +28,7 @@ type reviewPage struct {
 // can move another past the pages already read.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	at := position{Page: 1}
@@ -49,7 +49,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	query := url.Values{"per_page": {strconv.Itoa(reviewsPageSize)}, "page": {strconv.Itoa(at.Page)}}
 	var page reviewPage
 	_, issue, err = a.call(ctx, s, http.MethodGet, "/reviews", query, nil, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	reply := &v1.ReadImportPageResponse{}

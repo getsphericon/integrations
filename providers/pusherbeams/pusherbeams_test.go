@@ -328,7 +328,7 @@ func TestNoConnectionCheck(t *testing.T) {
 				ProviderId: "pusher-beams", SettingsVersion: 1, Credentials: sendRequest().GetCredentials(),
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN ||
-				report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+				report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("unexpected report: %v, %v", report, err)
 			}
 		})

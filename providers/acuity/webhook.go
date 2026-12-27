@@ -98,7 +98,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	c, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	var one appointment
@@ -112,7 +112,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
 	}
-	if issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issueOf(status) != nil {
 		return &v1.ResolveNotificationResponse{Issue: issueOf(status)}, nil
 	}
 	if strconv.FormatInt(one.ID, 10) != ref.GetId() {
@@ -163,19 +163,19 @@ type webhook struct {
 // SetTopicSubscription keeps one active webhook of each appointment event at the address, or removes
 // every one. Acuity signs them with the account's API key, which is returned to verify them with.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != appointmentsTopic {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	c, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	var hooks []webhook
 	status, err := a.call(ctx, c, http.MethodGet, "/webhooks", nil, &hooks)
-	if err != nil || issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issueOf(status) != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issueOf(status)}, err
 	}
 	var missing []string
@@ -195,12 +195,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if status != http.StatusNotFound && issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if status != http.StatusNotFound && issueOf(status) != nil {
 			return answered(issueOf(status))
 		}
 	}
 	if !req.GetActive() {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED)
+		return answered(nil)
 	}
 	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{signingSetting: c.key}}
 	for _, event := range missing {
@@ -208,7 +208,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if response.Issue = issueOf(status); response.Issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if response.Issue = issueOf(status); response.Issue != nil {
 			break
 		}
 	}

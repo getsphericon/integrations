@@ -39,18 +39,18 @@ func (a *Adapter) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (
 	credentials, ok := auth(req.GetCredentials())
 	kind, selected := Sender(req.GetDependencies()["senderKind"]), req.GetSelectedValue()
 	if !ok {
-		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	if req.GetSettingsVersion() != 1 || req.GetSource() != "senders" ||
 		len(req.GetDependencies()) != 1 || (kind != SenderNumber && kind != SenderService) {
-		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
 
 	params := url.Values{"PageSize": {"50"}}
 	if req.GetPageToken() != "" {
 		origin, signature, _ := strings.Cut(req.GetPageToken(), ".")
 		if origin == "" || !hmac.Equal([]byte(signature), []byte(pageSignature(credentials, req, origin))) {
-			return optionsIssue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+			return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 		}
 		params.Set("PageToken", origin)
 	}
@@ -134,19 +134,19 @@ func pageSignature(auth authorization, req *v1.ListOptionsRequest, token string)
 func optionsStatus(status int, err error) *v1.ListOptionsResponse {
 	switch status {
 	case http.StatusUnauthorized:
-		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	case http.StatusForbidden:
-		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	case http.StatusTooManyRequests:
-		return optionsIssue(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
+		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
 	case http.StatusOK:
 		if err == nil {
 			return nil
 		}
 	}
-	return optionsIssue(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+	return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }
 
-func optionsIssue(issue v1.CheckIssue) *v1.ListOptionsResponse {
+func optionsIssue(issue *v1.Issue) *v1.ListOptionsResponse {
 	return &v1.ListOptionsResponse{Issue: issue}
 }

@@ -125,25 +125,25 @@ func (a *Adapter) call(ctx context.Context, acc account, method, path string, in
 	return resp.StatusCode, nil
 }
 
-func statusIssue(status int) v1.CheckIssue {
+func statusIssue(status int) *v1.Issue {
 	// An account that was renamed or moved answers from another address.
 	if status >= http.StatusMultipleChoices && status < http.StatusBadRequest {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	switch status {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	// The subscription of the account ran out.
 	case http.StatusPaymentRequired:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -153,39 +153,39 @@ type accountInfo struct {
 }
 
 // info reads the account the token opens.
-func (a *Adapter) info(ctx context.Context, acc account) (accountInfo, v1.CheckIssue, error) {
+func (a *Adapter) info(ctx context.Context, acc account) (accountInfo, *v1.Issue, error) {
 	var info accountInfo
 	status, err := a.call(ctx, acc, http.MethodGet, "/api/v4/account", nil, &info)
 	if err != nil {
-		return info, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return info, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return info, issue, nil
 	}
 	if status != http.StatusOK || info.ID <= 0 {
-		return info, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return info, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
-	return info, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return info, nil, nil
 }
 
 // bound opens the account of the settings and makes sure it is the connected one.
-func (a *Adapter) bound(ctx context.Context, credentials map[string]string, id string) (account, accountInfo, v1.CheckIssue, error) {
+func (a *Adapter) bound(ctx context.Context, credentials map[string]string, id string) (account, accountInfo, *v1.Issue, error) {
 	acc, ok := accountOf(credentials)
 	if !ok {
-		return acc, accountInfo{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return acc, accountInfo{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	info, issue, err := a.info(ctx, acc)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && strconv.FormatInt(info.ID, 10) != id {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	if err == nil && issue == nil && strconv.FormatInt(info.ID, 10) != id {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return acc, info, issue, err
 }
 
-func accessState(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func accessState(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		return v1.CheckState_CHECK_STATE_UNAVAILABLE
 	default:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
@@ -197,13 +197,13 @@ func accessState(issue v1.CheckIssue) v1.CheckState {
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	acc, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	info, issue, err := a.info(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.CheckConnectionResponse{Access: accessState(issue), Issue: issue}, nil
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: strconv.FormatInt(info.ID, 10)}

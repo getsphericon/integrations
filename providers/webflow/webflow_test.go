@@ -280,20 +280,20 @@ func TestAResolveThatCannotReadTheFormSaysWhy(t *testing.T) {
 		if reply := resolve(t, executor, "another", ref); reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 			t.Fatalf("another site: %v", reply)
 		}
-		for status, issue := range map[int]v1.CheckIssue{
-			http.StatusUnauthorized:    v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-			http.StatusNotFound:        v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-			http.StatusTooManyRequests: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-			http.StatusBadGateway:      v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+		for status, issue := range map[int]v1.IssueKind{
+			http.StatusUnauthorized:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+			http.StatusNotFound:        v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+			http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
+			http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 		} {
 			s.status[formsCall] = status
-			if reply := resolve(t, executor, site, ref); reply.GetIssue() != issue {
+			if reply := resolve(t, executor, site, ref); reply.GetIssue().GetKind() != issue {
 				t.Fatalf("%d: %v", status, reply)
 			}
 		}
 		for status, code := range map[int]string{http.StatusForbidden: "", http.StatusUnauthorized: "missing_scopes"} {
 			s.status[formsCall], s.refusal = status, code
-			if reply := resolve(t, executor, site, ref); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			if reply := resolve(t, executor, site, ref); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 				t.Fatalf("without the scope: %v", reply)
 			}
 		}
@@ -330,12 +330,12 @@ func TestConnectionIsNamedByTheSite(t *testing.T) {
 		if report := check(t, executor, site); report.GetAccountId() != site {
 			t.Fatalf("report = %v", report)
 		}
-		if report := check(t, executor, ""); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, ""); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatalf("report = %v", report)
 		}
 		s.answers[sitesCall] = sites
 		s.status[formsCall], s.refusal = http.StatusForbidden, "missing_scopes"
-		if topic := check(t, executor, "").GetSubscriptionTopics()[0]; topic.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+		if topic := check(t, executor, "").GetSubscriptionTopics()[0]; topic.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Fatalf("topic = %v", topic)
 		}
 	})
@@ -345,22 +345,22 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		code   string
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		{http.StatusUnauthorized, "not_authorized", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{http.StatusUnauthorized, "missing_scopes", v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{http.StatusForbidden, "", v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{http.StatusNotFound, "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{http.StatusTooManyRequests, "", v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{http.StatusBadGateway, "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{http.StatusUnauthorized, "not_authorized", v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{http.StatusUnauthorized, "missing_scopes", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{http.StatusForbidden, "", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{http.StatusNotFound, "", v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{http.StatusTooManyRequests, "", v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{http.StatusBadGateway, "", v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusFound, "", v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, func() *service {
 			s := open(nil)
 			s.status[sitesCall], s.refusal = tc.status, tc.code
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			if report := check(t, executor, ""); report.GetIssue() != tc.issue || len(s.sent) != 1 {
+			if report := check(t, executor, ""); report.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
 				t.Fatalf("%d: report = %v after %v", tc.status, report, s.sent)
 			}
 		})
@@ -419,7 +419,7 @@ func TestASubscriptionMakesOneWebhookAndKeepsItsSecret(t *testing.T) {
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, nil)
-		if reply.GetIssue() != 0 || reply.GetVerificationSettings()["webhookSecret"] != secret || reply.GetVerificationSettings()["webhookId"] != "new" {
+		if reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["webhookSecret"] != secret || reply.GetVerificationSettings()["webhookId"] != "new" {
 			t.Fatalf("reply = %v", reply)
 		}
 		if got := changes(s); !slices.Equal(got, []string{"DELETE /webhooks/old", makeCall}) {
@@ -434,7 +434,7 @@ func TestASubscriptionMakesOneWebhookAndKeepsItsSecret(t *testing.T) {
 			t.Fatalf("again = %v after %v", again, s.sent)
 		}
 		s.sent = nil
-		if reply := subscribe(t, executor, false, again.GetVerificationSettings()); reply.GetIssue() != 0 ||
+		if reply := subscribe(t, executor, false, again.GetVerificationSettings()); reply.GetIssue().GetKind() != 0 ||
 			!slices.Equal(changes(s), []string{"DELETE /webhooks/new", "DELETE /webhooks/copy"}) {
 			t.Fatalf("off = %v after %v", reply, s.sent)
 		}
@@ -445,15 +445,15 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		call   string
 		status int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		"another site":   {hooksCall, http.StatusNotFound, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a wrong token":  {hooksCall, http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"not allowed":    {makeCall, http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"forbidden":      {makeCall, http.StatusForbidden, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"not published":  {makeCall, http.StatusConflict, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":      {makeCall, http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"no secret made": {"", 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		"another site":   {hooksCall, http.StatusNotFound, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a wrong token":  {hooksCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"not allowed":    {makeCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"forbidden":      {makeCall, http.StatusForbidden, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not published":  {makeCall, http.StatusConflict, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":      {makeCall, http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"no secret made": {"", 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -463,7 +463,7 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 				}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := subscribe(t, executor, true, nil); reply.GetIssue() != tc.issue {
+				if reply := subscribe(t, executor, true, nil); reply.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("reply = %v", reply)
 				}
 			})
@@ -550,12 +550,12 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 }
 
 func TestARefusedImportSaysWhy(t *testing.T) {
-	for status, issue := range map[int]v1.CheckIssue{
-		http.StatusUnauthorized:    v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		http.StatusForbidden:       v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		http.StatusTooManyRequests: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		http.StatusBadGateway:      v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
-		http.StatusFound:           v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, issue := range map[int]v1.IssueKind{
+		http.StatusUnauthorized:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		http.StatusForbidden:       v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		http.StatusFound:           v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *service {
 			s := open(map[string]string{formsCall: forms})
@@ -563,7 +563,7 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
 			page := read(t, executor, nil)
-			if page.GetIssue() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
+			if page.GetIssue().GetKind() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
 				t.Fatalf("%d: page = %v after %v", status, page, s.sent)
 			}
 		})
@@ -603,7 +603,7 @@ func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
 	pages := 0
 	for {
 		page, err := adapter.ReadImportPage(t.Context(), request)
-		if err != nil || page.GetIssue() != 0 || len(page.GetCheckpoint()) > 8192 {
+		if err != nil || page.GetIssue().GetKind() != 0 || len(page.GetCheckpoint()) > 8192 {
 			t.Fatalf("page %d = %v, %v", pages, page, err)
 		}
 		pages++

@@ -68,7 +68,7 @@ func (p *VersionedMail) read(version uint32, account map[string]string) (server,
 
 func (p *VersionedMail) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if _, key := p.read(req.GetSettingsVersion(), req.GetCredentials()); key == "" {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return &v1.CheckConnectionResponse{
 		Access:   v1.CheckState_CHECK_STATE_AVAILABLE,
@@ -78,7 +78,7 @@ func (p *VersionedMail) CheckConnection(_ context.Context, req *v1.CheckConnecti
 
 func (p *VersionedMail) ListOptions(_ context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
 	if _, key := p.read(req.GetSettingsVersion(), req.GetCredentials()); key == "" || req.GetSource() != "pools" {
-		return &v1.ListOptionsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ListOptionsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return &v1.ListOptionsResponse{Options: []*v1.ResourceOption{{Value: "shared", Label: "Shared pool"}}}, nil
 }
@@ -109,7 +109,7 @@ func (p *VersionedMail) MigrateSettings(_ context.Context, req *v1.MigrateSettin
 	settings := maps.Clone(req.GetSettings())
 	value, ok := settings[before]
 	if !ok {
-		return &v1.MigrateSettingsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.MigrateSettingsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	delete(settings, before)
 	settings[after] = value

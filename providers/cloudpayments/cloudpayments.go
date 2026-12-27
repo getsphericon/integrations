@@ -133,24 +133,24 @@ func (a *Adapter) call(ctx context.Context, s site, path string, input any) (out
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	s, ok := siteOf(req.GetCredentials())
 	if !ok {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	tested, status, err := a.call(ctx, s, "/test", nil)
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := billing.StatusIssue(status); issue != nil {
 		return billing.Unavailable(issue), nil
 	}
 	if !tested.Success {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 	}
 	topic := &v1.ResourceAccess{Id: paymentsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
 	_, issue, err := a.notification(ctx, s, notificationTypes[0])
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		topic.Availability, topic.Issue = billing.Unavailable(issue).GetAccess(), issue
 	}
 	return &v1.CheckConnectionResponse{

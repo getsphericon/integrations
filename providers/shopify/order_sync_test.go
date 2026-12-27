@@ -46,8 +46,8 @@ func TestShopifyOrderPage(t *testing.T) {
 				StreamId: "orders", SyncMode: "backfill", Checkpoint: []byte("previous-page"),
 				Window: &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z", UpdatedUntil: "2026-12-02T00:00:00Z"},
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
-				t.Fatalf("expected an order and continuation, issue=%v error=%v", page.GetIssue(), err)
+			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
+				t.Fatalf("expected an order and continuation, issue=%v error=%v", page.GetIssue().GetKind(), err)
 			}
 			order := page.GetOperations()[0].GetEvent().GetOrder()
 			if order.GetExternalId() != "gid://shopify/Order/42" || order.GetOccurredAt() != "2026-12-01T15:00:00Z" ||

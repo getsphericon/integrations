@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed jotform.png
@@ -32,6 +32,7 @@ const (
 	secretSetting     = "webhookToken"
 	formsParameter    = "formIds"
 
+	// A page holds up to 100 submissions, each with every answer of its form.
 	maxResponseSize = 32 << 20
 )
 
@@ -50,17 +51,11 @@ const formsSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","
 const topicSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["formIds"],"properties":{"formIds":{"type":"string","title":"Form IDs","description":"The forms to receive, separated by commas, at most 10. A form's ID is the number at the end of its link.","pattern":"^[0-9]{1,32}( *, *[0-9]{1,32}){0,9}$"}}}`
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Limit(maxResponseSize), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -98,153 +93,136 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 // account is what a request to Jotform is made with.
 type account struct{ region, key string }
 
-func accountOf(credentials map[string]string) (account, v1.CheckIssue) {
+func accountOf(credentials map[string]string) (account, *v1.Issue) {
 	acc := account{region: credentials[regionSetting], key: credentials[keySetting]}
 	if acc.region == "" {
 		acc.region = "us"
 	}
 	switch {
 	case hosts[acc.region] == "":
-		return acc, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return acc, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case acc.key == "":
-		return acc, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return acc, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return acc, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return acc, nil
 }
 
-// call sends one request and decodes the content of a successful answer into output. The issue says why
-// Jotform refused it or gave no answer. A refusal's message can repeat the request: it is read only
-// for whether the day's calls are spent.
-func (a *Adapter) call(ctx context.Context, acc account, method, path string, form url.Values, output any) (int, v1.CheckIssue, error) {
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
+// explain reads what Jotform says beside the status. A refusal's message can repeat the request: it is
+// read only for whether the day's calls are spent.
+func explain(answer exchange.Answer) *v1.Issue {
+	var said struct {
+		Code    json.RawMessage `json:"responseCode"`
+		Message string
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+hosts[acc.region]+path, body)
-	if err != nil {
-		return 0, 0, errResponse
-	}
-	req.Header.Set("APIKEY", acc.key)
-	req.Header.Set("Accept", "application/json")
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	status := resp.StatusCode
-	// An account in EU Safe mode is sent on to its own host, by the status or by the answer's code.
-	if status == http.StatusMovedPermanently {
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
-	}
-	if status >= 200 && status < 300 {
-		var envelope struct {
-			Code    json.RawMessage `json:"responseCode"`
-			Content json.RawMessage
-		}
-		decoded := reader.Decode(&envelope)
-		if strings.Trim(string(envelope.Code), `"`) == "301" {
-			return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
-		}
-		if output != nil && (decoded != nil || json.Unmarshal(envelope.Content, output) != nil) {
-			return status, 0, errResponse
-		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
-	}
-	var refusal struct{ Message string }
-	// An answer without a message is judged by its status alone.
-	_ = reader.Decode(&refusal)
+	// An answer without them is judged by its status alone.
+	_ = json.Unmarshal(answer.Body, &said)
+	succeeded := answer.Status >= 200 && answer.Status < 300
 	switch {
-	case status == http.StatusTooManyRequests, strings.Contains(refusal.Message, "API-Limit"):
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
-	case status == http.StatusUnauthorized:
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
-	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
-	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound:
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
-	default:
-		return status, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+	// An account in EU Safe mode is sent on to its own host, by the status or by the answer's code.
+	case answer.Status == http.StatusMovedPermanently, succeeded && strings.Trim(string(said.Code), `"`) == "301":
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	case succeeded:
+		return nil
+	case strings.Contains(said.Message, "API-Limit"):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	case answer.Status == http.StatusBadRequest, answer.Status == http.StatusPaymentRequired, answer.Status == http.StatusNotFound:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
+	return nil
+}
+
+// call sends one request and decodes the content of a successful answer into output.
+func (a *Adapter) call(ctx context.Context, acc account, method, path string, form url.Values, output any) (int, *v1.Issue, error) {
+	request := a.service.Request(ctx).SetHeader("APIKEY", acc.key)
+	if form != nil {
+		request.SetFormDataFromValues(form)
+	}
+	var envelope struct{ Content json.RawMessage }
+	var decoded any
+	if output != nil {
+		decoded = &envelope
+	}
+	answer, err := a.service.Do(request, method, "https://"+hosts[acc.region]+path, decoded)
+	if err == nil && answer.Issue == nil && output != nil && json.Unmarshal(envelope.Content, output) != nil {
+		answer.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	}
+	return answer.Status, answer.Issue, err
 }
 
 // user is the account of the key, by the name Connections know it by.
-func (a *Adapter) user(ctx context.Context, acc account) (string, v1.CheckIssue, error) {
+func (a *Adapter) user(ctx context.Context, acc account) (string, *v1.Issue, error) {
 	var user struct{ Username string }
 	_, issue, err := a.call(ctx, acc, http.MethodGet, "/user", nil, &user)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return "", issue, err
 	}
 	if user.Username == "" {
-		return "", 0, errResponse
+		return "", nil, errResponse
 	}
-	return acc.region + ":" + user.Username, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return acc.region + ":" + user.Username, nil, nil
 }
 
 type formInfo struct{ Username, Title string }
 
 // form reads a form for the connected account. A form of the account's own names it; for any other, as
 // one shared with it, the key is asked whose it is.
-func (a *Adapter) form(ctx context.Context, acc account, connected, id string) (formInfo, int, v1.CheckIssue, error) {
+func (a *Adapter) form(ctx context.Context, acc account, connected, id string) (formInfo, int, *v1.Issue, error) {
 	var found formInfo
 	status, issue, err := a.call(ctx, acc, http.MethodGet, "/form/"+id, nil, &found)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || acc.region+":"+found.Username == connected {
+	if err != nil || issue != nil || acc.region+":"+found.Username == connected {
 		return found, status, issue, err
 	}
 	owner, issue, err := a.user(ctx, acc)
-	if err == nil && issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && owner != connected {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	if err == nil && issue == nil && owner != connected {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return found, status, issue, err
 }
 
 // formIssue reads a refusal of a request for one form. Jotform refuses a form that is not the key's as
 // it refuses a wrong key, so the key is asked whose it is: a good one leaves the form to set right.
-func (a *Adapter) formIssue(ctx context.Context, acc account, connected string, status int, issue v1.CheckIssue) (v1.CheckIssue, error) {
-	if status != http.StatusUnauthorized || issue != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+func (a *Adapter) formIssue(ctx context.Context, acc account, connected string, status int, issue *v1.Issue) (*v1.Issue, error) {
+	if status != http.StatusUnauthorized || issue.GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 		return issue, nil
 	}
 	owner, userIssue, err := a.user(ctx, acc)
 	switch {
-	case err != nil || userIssue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case err != nil || userIssue != nil:
 		return userIssue, err
 	case owner != connected:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+	return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 }
 
 // CheckConnection names the user of the key in its region, which stays the same when the key is
 // replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	owner, issue, err := a.user(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	_, issue, err = a.call(ctx, acc, http.MethodGet, "/user/forms?limit=1", nil, nil)
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	topic := &v1.ResourceAccess{Id: submissionsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: issue}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		topic.Availability = refused(issue).Access
 	}
 	return &v1.CheckConnectionResponse{

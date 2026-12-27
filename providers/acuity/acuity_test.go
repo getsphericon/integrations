@@ -227,16 +227,16 @@ func TestResolveLeavesOut(t *testing.T) {
 		answer  reply
 		bound   string
 		ignored v1.NotificationIgnoreReason
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 		reason  bool
 	}{
 		"deleted":         {answer: reply{404, `{}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
 		"bad request":     {answer: reply{400, `{}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
 		"no email":        {answer: reply{200, `{"id":54321}`}, reason: true},
-		"another account": {bound: "7", issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"throttled":       {answer: reply{429, ``}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"not JSON":        {answer: reply{200, `<html>`}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"redirect":        {answer: reply{302, ``}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"another account": {bound: "7", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"throttled":       {answer: reply{429, ``}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"not JSON":        {answer: reply{200, `<html>`}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"redirect":        {answer: reply{302, ``}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		s := newService(t)
 		s.replies["GET /appointments/54321"] = []reply{one.answer}
@@ -247,7 +247,7 @@ func TestResolveLeavesOut(t *testing.T) {
 		for kind, executor := range s.executors(t) {
 			got := resolve(t, executor, reference(t, executor, "scheduled"), bound)
 			items := got.GetOperations().GetItems()
-			if got.GetIssue() != one.issue || got.GetIgnored() != one.ignored ||
+			if got.GetIssue().GetKind() != one.issue || got.GetIgnored() != one.ignored ||
 				(one.reason && (len(items) != 1 || items[0].GetIgnore() == nil)) {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
@@ -326,8 +326,8 @@ func everything(t *testing.T, executor integrations.Executor) (map[string]bool, 
 		if err != nil {
 			return booked, err
 		}
-		if page.GetIssue() != 0 || len(page.GetOperations()) > 500 || len(page.GetCheckpoint()) > 8192 {
-			t.Fatalf("page %v, %d operations, checkpoint of %d", page.GetIssue(), len(page.GetOperations()), len(page.GetCheckpoint()))
+		if page.GetIssue().GetKind() != 0 || len(page.GetOperations()) > 500 || len(page.GetCheckpoint()) > 8192 {
+			t.Fatalf("page %v, %d operations, checkpoint of %d", page.GetIssue().GetKind(), len(page.GetOperations()), len(page.GetCheckpoint()))
 		}
 		for _, operation := range page.GetOperations() {
 			booked[operation.GetEvent().GetMessageId()] = true
@@ -427,7 +427,7 @@ func TestImport(t *testing.T) {
 		}
 		other := importRequest(nil, "")
 		other.AccountId = "7"
-		if got := read(t, executor, other); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if got := read(t, executor, other); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("%s: %v", kind, got)
 		}
 	}
@@ -445,20 +445,20 @@ func check(t *testing.T, executor integrations.Executor, values map[string]strin
 }
 
 func TestStatuses(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{
-		401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		404: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 429: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 302: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
-		200: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, want := range map[int]v1.IssueKind{
+		401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		404: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 302: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		200: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		s := newService(t)
 		s.replies["GET /me"] = []reply{{status, `<p>jordan@example.com ` + key}}
 		for kind, executor := range s.executors(t) {
 			got := check(t, executor, credentials)
-			if got.GetIssue() != want || strings.Contains(got.String(), key) {
+			if got.GetIssue().GetKind() != want || strings.Contains(got.String(), key) {
 				t.Errorf("%s %d: %v", kind, status, got)
 			}
-			if got := read(t, executor, importRequest(nil, "")); got.GetIssue() != want {
+			if got := read(t, executor, importRequest(nil, "")); got.GetIssue().GetKind() != want {
 				t.Errorf("%s %d: import %v", kind, status, got)
 			}
 		}
@@ -491,7 +491,7 @@ func TestSubscription(t *testing.T) {
 		s.replies["GET /webhooks"] = []reply{{200, hooks}}
 		s.replies["DELETE /webhooks/2"] = []reply{{204, ""}}
 		got := set(true)
-		if got.GetIssue() != 0 || got.GetVerificationSettings()["signingKey"] != key {
+		if got.GetIssue().GetKind() != 0 || got.GetVerificationSettings()["signingKey"] != key {
 			t.Errorf("%s: %v", kind, got)
 		}
 		want := []string{"GET /me", "GET /webhooks", "DELETE /webhooks/2", "POST /webhooks", "POST /webhooks"}
@@ -501,12 +501,12 @@ func TestSubscription(t *testing.T) {
 		}
 		s.sent = nil
 		s.replies["DELETE /webhooks/1"] = []reply{{404, ""}}
-		if got := set(false); got.GetIssue() != 0 || !slices.Equal(s.sent, []string{"GET /me", "GET /webhooks", "DELETE /webhooks/1", "DELETE /webhooks/2"}) {
+		if got := set(false); got.GetIssue().GetKind() != 0 || !slices.Equal(s.sent, []string{"GET /me", "GET /webhooks", "DELETE /webhooks/1", "DELETE /webhooks/2"}) {
 			t.Errorf("%s: %v %v", kind, got, s.sent)
 		}
 		s.replies["GET /webhooks"] = []reply{{200, `[]`}}
 		s.replies["POST /webhooks"] = []reply{{400, `{}`}}
-		if got := set(true); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || got.GetVerificationSettings()["signingKey"] != key {
+		if got := set(true); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || got.GetVerificationSettings()["signingKey"] != key {
 			t.Errorf("%s: %v", kind, got)
 		}
 	}

@@ -87,7 +87,7 @@ func (d ReferenceSupportDesk) ResolveNotification(ctx context.Context, req *v1.R
 		return nil, errors.New("example support desk unavailable")
 	}
 	if ref.GetId() == "throttled" || (d.ReadThrottled != nil && d.ReadThrottled()) {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}, nil
 	}
 	claims, err := json.Marshal(map[string]string{"email": d.PersonEmail})
 	if err != nil {

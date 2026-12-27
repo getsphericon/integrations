@@ -139,12 +139,12 @@ func TestTheFirstUserNamesTheSchool(t *testing.T) {
 		if report := check(t, executor, "7"); report.GetAccountId() != "7" {
 			t.Errorf("bound = %v", report)
 		}
-		if report := check(t, executor, "8"); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, "8"); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("the user is gone = %v", report)
 		}
 	})
 	each(t, answering("/v1/users", reply{body: `{"users":[],"meta":{}}`}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if report := check(t, executor, ""); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, ""); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("empty school = %v", report)
 		}
 	})
@@ -171,21 +171,21 @@ func TestTheOwnerNamesTheSchool(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, want := range map[string]struct {
 		reply reply
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		"unauthorized": {reply{status: 401}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"forbidden":    {reply{status: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"not found":    {reply{status: 404}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":    {reply{status: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"down":         {reply{status: 503}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"redirect":     {reply{status: 302}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"not JSON":     {reply{body: `<html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"unreachable":  {reply{failure: errors.New("example-key leaked")}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"unauthorized": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"forbidden":    {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":    {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":    {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"down":         {reply{status: 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"redirect":     {reply{status: 302}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not JSON":     {reply{body: `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"unreachable":  {reply{failure: errors.New("example-key leaked")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, answering("/v1/users", want.reply), func(t *testing.T, executor integrations.Executor, s *api) {
 				report := check(t, executor, "")
-				if report.GetIssue() != want.issue || strings.Contains(report.String(), "example-") || len(s.calls) != 1 {
+				if report.GetIssue().GetKind() != want.issue || strings.Contains(report.String(), "example-") || len(s.calls) != 1 {
 					t.Errorf("report = %v after %v", report, s.calls)
 				}
 			})
@@ -258,7 +258,7 @@ func TestAPastTransaction(t *testing.T) {
 		if page := read(t, executor, "transactions", "", &v1.ImportReadWindow{OccurredBefore: "2022-05-27T19:04:00Z"}); len(page.GetOperations()) != 0 {
 			t.Errorf("the end is exclusive: %v", page)
 		}
-		if page := read(t, executor, "transactions", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if page := read(t, executor, "transactions", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("unbounded = %v", page)
 		}
 	})
@@ -428,7 +428,7 @@ func TestATransactionNotListedYet(t *testing.T) {
 	empty := answering("/v1/transactions", reply{body: `{"transactions":[],"meta":{"number_of_pages":0}}`})
 	each(t, empty, func(t *testing.T, executor integrations.Executor, _ *api) {
 		fresh := strings.Replace(sampleSale, "2022-05-27T19:04:47+00:00", time.Now().UTC().Format(time.RFC3339), 1)
-		if got := resolve(t, executor, named(t, executor, fresh)); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if got := resolve(t, executor, named(t, executor, fresh)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			t.Errorf("fresh = %v", got)
 		}
 		if got := resolve(t, executor, named(t, executor, sampleSale)); got.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
@@ -438,7 +438,7 @@ func TestATransactionNotListedYet(t *testing.T) {
 	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
 		refunded := strings.NewReplacer("Transaction.created", "Transaction.refunded",
 			"2022-05-27T19:04:47+00:00", time.Now().UTC().Format(time.RFC3339)).Replace(sampleSale)
-		if got := resolve(t, executor, named(t, executor, refunded)); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if got := resolve(t, executor, named(t, executor, refunded)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			t.Errorf("a refund the list lacks = %v", got)
 		}
 	})
@@ -486,17 +486,17 @@ func TestEnrollmentAndCompletion(t *testing.T) {
 			}
 		})
 	each(t, answering("/v1/users/70", reply{status: 429}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := resolve(t, executor, named(t, executor, sampleEnrollment)); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		if got := resolve(t, executor, named(t, executor, sampleEnrollment)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED {
 			t.Errorf("response = %v", got)
 		}
 	})
 	each(t, func(replies map[string]reply) { delete(replies, "/v1/users/7") },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
 			got := resolve(t, executor, named(t, executor, sampleEnrollment))
-			if got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Errorf("another school = %v", got)
 			}
-			if page := read(t, executor, "users", "", &v1.ImportReadWindow{}); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if page := read(t, executor, "users", "", &v1.ImportReadWindow{}); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Errorf("another school = %v", page)
 			}
 		})
@@ -517,7 +517,7 @@ func TestWhatIsNotShownYetIsReadAgain(t *testing.T) {
 					delete(replies, "/v1/users/70")
 				}
 			}, func(t *testing.T, executor integrations.Executor, _ *api) {
-				if got := resolve(t, executor, named(t, executor, completed)); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+				if got := resolve(t, executor, named(t, executor, completed)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 					t.Errorf("response = %v", got)
 				}
 			})

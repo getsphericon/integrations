@@ -13,7 +13,7 @@ import (
 // CheckConnection verifies that the configured token belongs to its bot.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
-		return &v1.CheckConnectionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.CheckConnectionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	token := req.GetCredentials()["token"]
 	bot, ok := a.accountBot(token)
@@ -30,12 +30,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			return invalidCredentials(), nil
 		}
 		if out.code == http.StatusTooManyRequests {
-			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, nil
+			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}, nil
 		}
 	}
 	if err != nil || me == nil || me.ID <= 0 || me.Username == "" {
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+			Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		}, nil
 	}
 	id := strconv.FormatInt(me.ID, 10)
@@ -55,7 +55,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 
 func invalidCredentials() *v1.CheckConnectionResponse {
 	return &v1.CheckConnectionResponse{
-		Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+		Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 	}
 }
 

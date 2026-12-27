@@ -22,7 +22,7 @@ const (
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	switch req.GetStreamId() {
 	case customersStream:
@@ -35,7 +35,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func unsupported() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }
 
 // period is the filters of the window's period of changes, or none when it names none.
@@ -80,7 +80,7 @@ func readRows[T row](ctx context.Context, a *Adapter, s store, resource string, 
 	}
 	var result page[T]
 	issue, err := a.search(ctx, s, resource, criteria{groups: groups, size: size}, &result)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	for _, r := range result.Items {
@@ -182,7 +182,7 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 		}
 	}
 	memos, issue, err := a.creditMemos(ctx, s, refunded)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	for _, r := range paid {
@@ -201,7 +201,7 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 }
 
 // creditMemos reads the refunds of the orders, each with its own time, by the order's id.
-func (a *Adapter) creditMemos(ctx context.Context, s store, orders []int64) (map[int64][]creditMemo, v1.CheckIssue, error) {
+func (a *Adapter) creditMemos(ctx context.Context, s store, orders []int64) (map[int64][]creditMemo, *v1.Issue, error) {
 	all := make(map[int64][]creditMemo)
 	// Ten ids at most: with more, Magento's versions sort the signed parameters differently.
 	for chunk := range slices.Chunk(orders, 10) {
@@ -217,12 +217,12 @@ func (a *Adapter) creditMemos(ctx context.Context, s store, orders []int64) (map
 			}
 			var result page[creditMemo]
 			issue, err := a.search(ctx, s, creditMemosPath, criteria{groups: groups, size: 100}, &result)
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return nil, issue, err
 			}
 			for _, memo := range result.Items {
 				if memo.EntityID <= after {
-					return nil, 0, errResponse
+					return nil, nil, errResponse
 				}
 				after = memo.EntityID
 				all[memo.OrderID] = append(all[memo.OrderID], memo)
@@ -232,5 +232,5 @@ func (a *Adapter) creditMemos(ctx context.Context, s store, orders []int64) (map
 			}
 		}
 	}
-	return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return all, nil, nil
 }

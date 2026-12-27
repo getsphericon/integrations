@@ -315,16 +315,16 @@ func TestCheckConnection(t *testing.T) {
 		status      int
 		body        string
 		access      v1.CheckState
-		issue       v1.CheckIssue
+		issue       v1.IssueKind
 	}{
 		{"available", 200, 200, appWith("SMS"), available, 0},
-		{"no SMS channel", 200, 200, appWith("WHATSAPP"), unavailable, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{"wrong key", 401, 0, "", unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{"no such app", 200, 404, `{}`, unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{"forbidden", 200, 403, `{}`, unavailable, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{"throttled", 429, 0, "", unknown, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{"server failure", 200, 500, `{}`, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{"malformed", 200, 200, `<html>`, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{"no SMS channel", 200, 200, appWith("WHATSAPP"), unavailable, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{"wrong key", 401, 0, "", unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{"no such app", 200, 404, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{"forbidden", 200, 403, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{"throttled", 429, 0, "", unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{"server failure", 200, 500, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{"malformed", 200, 200, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		handler := answering(tc.tokenStatus, tc.status, tc.body)
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +337,7 @@ func TestCheckConnection(t *testing.T) {
 				response, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "sinch", SettingsVersion: 1, Credentials: credentials(),
 				})
-				if err != nil || response.GetAccess() != tc.access || response.GetIssue() != tc.issue {
+				if err != nil || response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("unexpected report: %v, %v", response, err)
 				}
 				if tc.access == available && response.GetAccountId() != app {

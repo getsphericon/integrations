@@ -105,46 +105,46 @@ type answer struct {
 	status      int
 	code        string
 	description string
-	issue       v1.CheckIssue
+	issue       *v1.Issue
 }
 
-func (a answer) ok() bool { return a.issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED }
+func (a answer) ok() bool { return a.issue == nil }
 
 // refusal reads the answer's status and error code.
-func refusal(status int, failed bool, code, description string) v1.CheckIssue {
+func refusal(status int, failed bool, code, description string) *v1.Issue {
 	switch code {
 	case "QUERY_LIMIT_EXCEEDED", "OPERATION_TIME_LIMIT":
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case "INVALID_CREDENTIALS", "NO_AUTH_FOUND", "expired_token":
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case "insufficient_scope", "user_access_error":
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	// The account's plan or settings give no REST API, its use of it is blocked, or the webhook lacks
 	// the crm permission.
 	case "ACCESS_DENIED", "FEATURE_NOT_AVAILABLE_ON_CURRENT_PLAN", "ERROR_METHOD_NOT_FOUND", "OVERLOAD_LIMIT":
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	switch {
 	case status == http.StatusOK && !failed:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case status == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	// An account that was renamed or moved answers from another address.
 	case status >= 300 && status < 400:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	// A method refuses its user's rights with an empty code and this text.
 	case status == http.StatusForbidden, strings.Contains(description, "Access denied"):
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
 // call runs one method of the REST API and decodes the result of a successful one into output.
 func (a *Adapter) call(ctx context.Context, acc account, method string, input, output any) (answer, error) {
-	unavailable := answer{issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}
+	unavailable := answer{issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return unavailable, errResponse
@@ -181,20 +181,20 @@ func (a *Adapter) call(ctx context.Context, acc account, method string, input, o
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	acc, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var found []json.RawMessage
 	said, err := a.call(ctx, acc, "crm.contact.list", map[string]any{"select": []string{"ID"}, "start": -1}, &found)
 	if err != nil {
 		return nil, err
 	}
-	switch said.issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	switch said.issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: acc.host,
 			ImportStreams: []*v1.ResourceAccess{{Id: contactsStream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
 		}, nil
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: said.issue}, nil
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: said.issue}, nil

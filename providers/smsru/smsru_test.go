@@ -309,14 +309,14 @@ func TestCheckConnection(t *testing.T) {
 		status int
 		body   string
 		access v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"available":   {200, `{"status":"OK","status_code":100,"balance":4762.58}`, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		"wrong key":   {200, `{"status":"ERROR","status_code":301}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"unconfirmed": {200, `{"status":"ERROR","status_code":302}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"rate limit":  {429, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"failure":     {200, `{"status":"ERROR","status_code":500}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"malformed":   {200, `no`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"wrong key":   {200, `{"status":"ERROR","status_code":301}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"unconfirmed": {200, `{"status":"ERROR","status_code":302}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"rate limit":  {429, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"failure":     {200, `{"status":"ERROR","status_code":500}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"malformed":   {200, `no`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost || r.URL.Path != "/my/balance" || r.PostFormValue("api_id") != apiID {
@@ -327,7 +327,7 @@ func TestCheckConnection(t *testing.T) {
 			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "smsru", SettingsVersion: 1, Credentials: credentials(),
 			})
-			if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue ||
+			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 				(tc.issue == 0 && report.GetAccountBalance().GetAmount() != 4762.58) {
 				t.Fatalf("%s %s: unexpected report: %v, %v", mode, name, report, err)
 			}

@@ -61,7 +61,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s store, req *v1.ReadImport
 		}
 	}
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/v3/customers", query, nil, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{}
@@ -114,7 +114,7 @@ func (a *Adapter) readSubscribers(ctx context.Context, s store, query url.Values
 		}
 	}
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/v3/customers/subscribers", query, nil, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if reply.Meta.Pagination == nil {

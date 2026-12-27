@@ -29,11 +29,11 @@ const throughputHigh = "HIGH"
 // feature is unavailable.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != settingsVersion {
-		return &v1.CheckConnectionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.CheckConnectionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	token := req.GetCredentials()["accessToken"]
 	if token == "" {
-		return noAccess(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return noAccess(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var report *v1.CheckConnectionResponse
 	if len(req.GetUseSettings()) == 0 {
@@ -50,8 +50,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 func (a *Adapter) checkSender(ctx context.Context, token string, settings map[string]string) *v1.CheckConnectionResponse {
 	from, ok := senderOf(settings)
 	if !ok {
-		report := unknownAccess(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED)
-		report.Features = []*v1.FeatureCheck{sendUnavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)}
+		report := unknownAccess(nil)
+		report.Features = []*v1.FeatureCheck{sendUnavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})}
 		return report
 	}
 	number, err := a.client.PhoneNumber(ctx, token, from.phoneNumberID)
@@ -70,7 +70,7 @@ func (a *Adapter) checkSender(ctx context.Context, token string, settings map[st
 	}
 	if number.Status != whatsapp.NumberConnected {
 		feature.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		feature.Issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, Features: []*v1.FeatureCheck{feature}}
 	// The messaging limit is the business portfolio's, shared by its numbers. An unlimited or
@@ -91,44 +91,64 @@ func (a *Adapter) checkToken(ctx context.Context, token string) *v1.CheckConnect
 
 // checkFailure reads the failure of a check's request. ofSender says the request named a number.
 func checkFailure(err error, ofSender bool) *v1.CheckConnectionResponse {
-	var unusable *whatsapp.ResponseError
-	if errors.As(err, &unusable) && unusable.Status == http.StatusTooManyRequests {
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
+	issue := issueOf(err)
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
+		return noAccess(issue)
+	case v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+		if failure, _ := whatsappcloud.Classify(int(issue.GetErrorCode())); failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_FORBIDDEN {
+			return noAccess(issue)
+		}
+	case v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
+	default:
+		return unknownAccess(issue)
 	}
-	var refused *whatsapp.APIError
-	if !errors.As(err, &refused) || refused.Status < 400 || refused.Status >= 500 {
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
-	}
-	failure, _ := whatsappcloud.Classify(refused.Code)
-	switch {
-	case failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_THROTTLED || refused.Status == http.StatusTooManyRequests:
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
-	case failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED:
-		return noAccess(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
-	case failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_FORBIDDEN:
-		return noAccess(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
-	case !ofSender:
-		return unknownAccess(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+	if !ofSender {
+		return unknownAccess(issue)
 	}
 	// Meta accepted the token and refuses this number. It answers an unknown id with code 100.
-	issue := v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	if failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED {
-		issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+	if issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, Features: []*v1.FeatureCheck{sendUnavailable(issue)},
 	}
 }
 
-func noAccess(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+// issueOf reads the client's error of a call that sends no message.
+func issueOf(err error) *v1.Issue {
+	var unusable *whatsapp.ResponseError
+	if errors.As(err, &unusable) && unusable.Status == http.StatusTooManyRequests {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	}
+	var refused *whatsapp.APIError
+	if !errors.As(err, &refused) {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	}
+	issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: int32(refused.Code)}
+	failure, _ := whatsappcloud.Classify(refused.Code)
+	switch {
+	case refused.Status < 400 || refused.Status >= 500 || refused.Status == http.StatusRequestTimeout:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	case failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_THROTTLED || refused.Status == http.StatusTooManyRequests:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
+	case failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	case failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_FORBIDDEN || failure.Diagnostic == v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	}
+	return issue
+}
+
+func noAccess(issue *v1.Issue) *v1.CheckConnectionResponse {
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}
 }
 
-func unknownAccess(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unknownAccess(issue *v1.Issue) *v1.CheckConnectionResponse {
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}
 }
 
-func sendUnavailable(issue v1.CheckIssue) *v1.FeatureCheck {
+func sendUnavailable(issue *v1.Issue) *v1.FeatureCheck {
 	return &v1.FeatureCheck{
 		Capability: v1.Capability_CAPABILITY_WHATSAPP_SEND, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue,
 	}

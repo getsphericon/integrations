@@ -24,13 +24,13 @@ import (
 )
 
 const (
-	unspecified = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	unsupported = v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED
-	invalid     = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	denied      = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	setup       = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	throttled   = v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	down        = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	unsupported = v1.IssueKind_ISSUE_KIND_UNSUPPORTED
+	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
+	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
@@ -240,7 +240,7 @@ func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse
 	return response
 }
 
-func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
+func remove(t *testing.T, executor executor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
 		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
@@ -248,7 +248,7 @@ func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
@@ -312,7 +312,7 @@ func TestAReplacementTakesThePlaceOfTheList(t *testing.T) {
 		}
 		// The same list again is no error, and the answer says what became of the segment.
 		yandex.segments[1].status = "processed"
-		if same := replace(t, executor, id, listOf(crowd(110)...)); same.GetState() != ready || same.GetIssue() != unspecified || same.GetExternalId() != id {
+		if same := replace(t, executor, id, listOf(crowd(110)...)); same.GetState() != ready || same.GetIssue().GetKind() != unspecified || same.GetExternalId() != id {
 			t.Errorf("the same list answers %v", same)
 		}
 		// Yandex takes a list that has grown short.
@@ -338,7 +338,7 @@ func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
 		modify := "POST /v1/management/segment/" + id + "/modify_data"
 		yandex.refuse(modify, http.StatusBadRequest, "invalid_uploading")
 		// A refusal of a long list says nothing of its length.
-		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue() != down || long.GetExternalId() != id || len(yandex.segments) != 1 {
+		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue().GetKind() != down || long.GetExternalId() != id || len(yandex.segments) != 1 {
 			t.Errorf("a refused list of 100 answers %v", long)
 		}
 		if short := replace(t, executor, id, listOf(crowd(40)...)); short.GetState() != small || short.GetExternalId() != "" || len(yandex.segments) != 0 {
@@ -348,7 +348,7 @@ func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
 		id = replace(t, executor, "", listOf(crowd(120)...)).GetExternalId()
 		drop := "DELETE /v1/management/segment/" + id
 		yandex.refuse(drop, http.StatusBadRequest, "invalid_parameter")
-		if kept := replace(t, executor, id, listOf()); kept.GetIssue() != setup || kept.GetExternalId() != id {
+		if kept := replace(t, executor, id, listOf()); kept.GetIssue().GetKind() != setup || kept.GetExternalId() != id {
 			t.Errorf("an empty list for a segment Yandex keeps answers %v", kept)
 		}
 		delete(yandex.refusals, drop)
@@ -361,7 +361,7 @@ func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
 func TestAnUploadThatIsNotConfirmedIsDeleted(t *testing.T) {
 	each(t, func(t *testing.T, executor executor, yandex *service) {
 		yandex.refuse("POST /v1/management/segment/1/confirm", http.StatusServiceUnavailable, "backend_error")
-		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue() != down || made.GetExternalId() != "" || len(yandex.segments) != 0 {
+		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue().GetKind() != down || made.GetExternalId() != "" || len(yandex.segments) != 0 {
 			t.Errorf("an unconfirmed upload answers %v, %d segments stand", made, len(yandex.segments))
 		}
 	})
@@ -371,7 +371,7 @@ func TestAnUploadThatCannotBeDeletedIsNoSuccess(t *testing.T) {
 	each(t, func(t *testing.T, executor executor, yandex *service) {
 		yandex.refuse("POST /v1/management/segment/1/confirm", http.StatusTooManyRequests, "quota")
 		yandex.refuse("DELETE /v1/management/segment/1", http.StatusTooManyRequests, "quota")
-		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue() != throttled || made.GetExternalId() != "" {
+		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue().GetKind() != throttled || made.GetExternalId() != "" {
 			t.Errorf("answers %v", made)
 		}
 	})
@@ -455,14 +455,14 @@ func TestASegmentDeletedAtYandexIsMissing(t *testing.T) {
 func TestARefusalIsNamed(t *testing.T) {
 	each(t, func(t *testing.T, executor executor, yandex *service) {
 		yandex.segments[1] = &stored{name: "Buyers 7KQ2", status: "processed"}
-		for status, want := range map[int]v1.CheckIssue{
+		for status, want := range map[int]v1.IssueKind{
 			0: down, http.StatusFound: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied,
 			http.StatusTooManyRequests: throttled, http.StatusServiceUnavailable: down,
 		} {
-			for call, issue := range map[string]func() v1.CheckIssue{
-				"GET /v1/management/segments":               func() v1.CheckIssue { return read(t, executor, "1").GetIssue() },
-				"POST /v1/management/segment/1/modify_data": func() v1.CheckIssue { return replace(t, executor, "1", listOf(crowd(100)...)).GetIssue() },
-				"DELETE /v1/management/segment/1":           func() v1.CheckIssue { return remove(t, executor, "1") },
+			for call, issue := range map[string]func() v1.IssueKind{
+				"GET /v1/management/segments":               func() v1.IssueKind { return read(t, executor, "1").GetIssue().GetKind() },
+				"POST /v1/management/segment/1/modify_data": func() v1.IssueKind { return replace(t, executor, "1", listOf(crowd(100)...)).GetIssue().GetKind() },
+				"DELETE /v1/management/segment/1":           func() v1.IssueKind { return remove(t, executor, "1") },
 			} {
 				yandex.refuse(call, status, "")
 				if got := issue(); got != want {
@@ -504,7 +504,7 @@ func TestAnAuthorizationStartsAtYandex(t *testing.T) {
 			t.Errorf("starts at %s, want %s", got, want)
 		}
 		verify := &v1.OAuthRequest{Operation: &v1.OAuthRequest_VerifyCallback{VerifyCallback: &v1.OAuthVerifyCallback{State: "s", CallbackQuery: "state=s&code=c"}}}
-		if response := oauth(t, executor, "example-login", verify); response.GetIssue() != unsupported || response.GetCallbackVerified() {
+		if response := oauth(t, executor, "example-login", verify); response.GetIssue().GetKind() != unsupported || response.GetCallbackVerified() {
 			t.Errorf("an unsigned callback verifies as %v", response)
 		}
 	})
@@ -512,11 +512,11 @@ func TestAnAuthorizationStartsAtYandex(t *testing.T) {
 
 func TestACodeBringsTokensOfTheNamedAccountOnly(t *testing.T) {
 	each(t, func(t *testing.T, executor executor, yandex *service) {
-		for query, want := range map[string]v1.CheckIssue{
+		for query, want := range map[string]v1.IssueKind{
 			"code=c&state=s": unspecified, "code=c&state=other": invalid, "state=s": invalid, "code=c&code=d&state=s": invalid, "error=access_denied&state=s": invalid,
 		} {
 			response := oauth(t, executor, "example-login", exchange("s", query))
-			if response.GetIssue() != want || (response.GetTokens() != nil) != (want == unspecified) {
+			if response.GetIssue().GetKind() != want || (response.GetTokens() != nil) != (want == unspecified) {
 				t.Errorf("%s answers %v", query, response)
 			}
 		}
@@ -524,15 +524,15 @@ func TestACodeBringsTokensOfTheNamedAccountOnly(t *testing.T) {
 			yandex.forms[0].Get("client_secret") != secret || yandex.forms[0].Get("grant_type") != "authorization_code" {
 			t.Errorf("asked for tokens with %v", yandex.forms)
 		}
-		if response := oauth(t, executor, "another-login", exchange("s", "code=c&state=s")); response.GetIssue() != invalid || response.GetTokens() != nil {
+		if response := oauth(t, executor, "another-login", exchange("s", "code=c&state=s")); response.GetIssue().GetKind() != invalid || response.GetTokens() != nil {
 			t.Errorf("another account's code answers %v", response)
 		}
 		yandex.app = "another-app"
-		if response := oauth(t, executor, "example-login", exchange("s", "code=c&state=s")); response.GetIssue() != invalid || response.GetTokens() != nil {
+		if response := oauth(t, executor, "example-login", exchange("s", "code=c&state=s")); response.GetIssue().GetKind() != invalid || response.GetTokens() != nil {
 			t.Errorf("another app's token answers %v", response)
 		}
 		yandex.refuse("GET /info", http.StatusServiceUnavailable, "")
-		if response := oauth(t, executor, "example-login", exchange("s", "code=c&state=s")); response.GetIssue() != down || response.GetTokens() != nil {
+		if response := oauth(t, executor, "example-login", exchange("s", "code=c&state=s")); response.GetIssue().GetKind() != down || response.GetTokens() != nil {
 			t.Errorf("a token of nobody known answers %v", response)
 		}
 	})
@@ -553,9 +553,9 @@ func TestATokenIsRefreshedLongBeforeItEnds(t *testing.T) {
 				t.Errorf("a token of %d seconds is told as %v, want %v", lifetime, got, want)
 			}
 		}
-		for kind, want := range map[string]v1.CheckIssue{"invalid_grant": invalid, "invalid_client": setup, "unauthorized_client": setup, "other": down} {
+		for kind, want := range map[string]v1.IssueKind{"invalid_grant": invalid, "invalid_client": setup, "unauthorized_client": setup, "other": down} {
 			yandex.refuse("POST /token", http.StatusBadRequest, kind)
-			if got := refresh().GetIssue(); got != want {
+			if got := refresh().GetIssue().GetKind(); got != want {
 				t.Errorf("%s is %v, want %v", kind, got, want)
 			}
 		}
@@ -584,12 +584,12 @@ func TestACheckNamesTheAccount(t *testing.T) {
 			t.Errorf("a working account answers %v", got)
 		}
 		for _, account := range [][2]string{{"another", ""}, {login, "another"}, {"", ""}} {
-			if got := check(account[0], account[1]); got.GetIssue() != invalid || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
+			if got := check(account[0], account[1]); got.GetIssue().GetKind() != invalid || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
 				t.Errorf("%v answers %v", account, got)
 			}
 		}
 		yandex.refuse("GET /v1/management/segments", http.StatusForbidden, "access_denied")
-		if got := check(login, ""); got.GetIssue() != denied || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
+		if got := check(login, ""); got.GetIssue().GetKind() != denied || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
 			t.Errorf("a token with no right to the audiences answers %v", got)
 		}
 		clear(yandex.refusals)

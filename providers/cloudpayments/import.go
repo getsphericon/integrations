@@ -85,18 +85,18 @@ func (t transaction) order() (*v1.Order, v1.SkippedRecordReason) {
 }
 
 // transaction reads one operation of the site. found is false when the site has none of that id.
-func (a *Adapter) transaction(ctx context.Context, s site, id string) (out transaction, issue v1.CheckIssue, found bool, err error) {
+func (a *Adapter) transaction(ctx context.Context, s site, id string) (out transaction, issue *v1.Issue, found bool, err error) {
 	reply, status, err := a.call(ctx, s, "/payments/get", map[string]json.Number{"TransactionId": json.Number(id)})
 	if err != nil {
 		return out, issue, false, err
 	}
-	if issue = billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue = billing.StatusIssue(status); issue != nil {
 		return out, issue, false, nil
 	}
 	if !reply.Success {
 		// Only this answer says the site has no such operation.
 		if reply.Message != "Not found" {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return out, issue, false, nil
 	}
@@ -122,11 +122,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	window := req.GetWindow()
 	before, err := time.Parse(time.RFC3339Nano, window.GetOccurredBefore())
 	if req.GetStreamId() != paymentsStream || err != nil || window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	s, ok := siteOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	page, row := position(req.GetCheckpoint())
 	reply, status, err := a.call(ctx, s, "/v2/payments/list", map[string]any{
@@ -137,9 +137,9 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	issue := billing.StatusIssue(status)
 	if status == http.StatusOK && !reply.Success {
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	var rows []transaction
@@ -181,7 +181,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 				reads++
 				found := false
 				original, issue, found, err = a.transaction(ctx, s, current.Original.String())
-				if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				if err != nil || issue != nil {
 					return &v1.ReadImportPageResponse{Issue: issue}, err
 				}
 				if !found {

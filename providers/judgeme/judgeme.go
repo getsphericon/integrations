@@ -87,36 +87,36 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 type shop struct{ domain, token string }
 
 // shopOf reads the account. The domain names it, so it is written one way.
-func shopOf(credentials map[string]string) (shop, v1.CheckIssue) {
+func shopOf(credentials map[string]string) (shop, *v1.Issue) {
 	name := strings.ToLower(strings.TrimSpace(credentials[shopSetting]))
 	name = strings.TrimSuffix(strings.TrimPrefix(name, "https://"), "/")
 	if len(name) > 253 || !domain.MatchString(name) {
-		return shop{}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return shop{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	if credentials[tokenSetting] == "" {
-		return shop{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return shop{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return shop{domain: name, token: credentials[tokenSetting]}, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return shop{domain: name, token: credentials[tokenSetting]}, nil
 }
 
 // boundShop is shopOf for an operation of an account checked earlier, which credentials of another
 // shop do not reach.
-func boundShop(credentials map[string]string, account string) (shop, v1.CheckIssue) {
+func boundShop(credentials map[string]string, account string) (shop, *v1.Issue) {
 	s, issue := shopOf(credentials)
-	if issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && s.domain != account {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	if issue == nil && s.domain != account {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return s, issue
 }
 
 // call sends one request and decodes a successful answer into output. The issue says why Judge.me
 // refused it or gave no readable answer. The body of a refusal is not read: it can repeat the request.
-func (a *Adapter) call(ctx context.Context, s shop, method, path string, query url.Values, input, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) call(ctx context.Context, s shop, method, path string, query url.Values, input, output any) (int, *v1.Issue, error) {
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
 		if err != nil {
-			return 0, 0, errResponse
+			return 0, nil, errResponse
 		}
 		body = bytes.NewReader(payload)
 	}
@@ -126,7 +126,7 @@ func (a *Adapter) call(ctx context.Context, s shop, method, path string, query u
 	query.Set("shop_domain", s.domain)
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path+"?"+query.Encode(), body)
 	if err != nil {
-		return 0, 0, errResponse
+		return 0, nil, errResponse
 	}
 	req.Header.Set("X-Api-Token", s.token)
 	req.Header.Set("Accept", "application/json")
@@ -135,41 +135,41 @@ func (a *Adapter) call(ctx context.Context, s shop, method, path string, query u
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch status := resp.StatusCode; {
 	case status >= 200 && status < 300:
 		if output != nil && json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-			return status, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+			return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized:
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound,
 		status == http.StatusUnprocessableEntity:
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
-		return status, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 }
 
 // CheckConnection reads one review with the token. The account is the shop's domain, which stays the
 // same when the token is replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
 	s, issue := shopOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	var page reviewPage
@@ -177,7 +177,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: s.domain}, nil

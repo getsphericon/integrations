@@ -221,10 +221,10 @@ func (o orderRecord) normalized(refunds []refundRecord) (*v1.Order, v1.SkippedRe
 
 // refunds reads the refunds of at most a page of orders, by the order's ID. Wix leaves out an order
 // the key may not read, so one without an entry was not read.
-func (a *Adapter) refunds(ctx context.Context, s site, orders []string) (map[string][]refundRecord, v1.CheckIssue, error) {
+func (a *Adapter) refunds(ctx context.Context, s site, orders []string) (map[string][]refundRecord, *v1.Issue, error) {
 	all := make(map[string][]refundRecord)
 	if len(orders) == 0 {
-		return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return all, nil, nil
 	}
 	var reply struct {
 		OrderTransactions []struct {
@@ -233,7 +233,7 @@ func (a *Adapter) refunds(ctx context.Context, s site, orders []string) (map[str
 		}
 	}
 	_, issue, err := a.call(ctx, s, http.MethodPost, transactionsPath, map[string][]string{"orderIds": orders}, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, issue, err
 	}
 	for _, row := range reply.OrderTransactions {
@@ -248,7 +248,7 @@ func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint [
 		Metadata *cursorMetadata
 	}
 	_, issue, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: p.page(checkpoint, orderPageSize)}, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if reply.Metadata == nil {
@@ -259,7 +259,7 @@ func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint [
 		return nil, errResponse
 	}
 	if len(next) > maxCheckpoint {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	var paid []orderRecord
 	var refunded []string
@@ -273,7 +273,7 @@ func (a *Adapter) readOrders(ctx context.Context, s site, p period, checkpoint [
 		}
 	}
 	refunds, issue, err := a.refunds(ctx, s, refunded)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{Complete: next == "", Checkpoint: []byte(next)}

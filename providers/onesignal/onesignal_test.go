@@ -140,7 +140,8 @@ func TestSendAnswers(t *testing.T) {
 	destination, unclassified := v1.FailureKind_FAILURE_KIND_DESTINATION, v1.FailureKind_FAILURE_KIND_UNSPECIFIED
 	ambiguous := v1.FailureKind_FAILURE_KIND_AMBIGUOUS
 	unreachable := v1.Diagnostic_DIAGNOSTIC_RECIPIENT_UNREACHABLE
-	other, unknown := v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN
+	other, unexpected := v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS
+	invalid := v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE
 	for _, tc := range []struct {
 		name       string
 		status     int
@@ -148,24 +149,24 @@ func TestSendAnswers(t *testing.T) {
 		outcome    v1.SendOutcome
 		kind       v1.FailureKind
 		diagnostic v1.Diagnostic
-		retry      int32
+		retry      int64
 	}{
 		{"not subscribed", 200, `{"id":"","errors":["All included players are not subscribed"]}`, refused, destination, unreachable, 0},
 		{"invalid alias", 200, `{"id":"","errors":{"invalid_aliases":{"external_id":["customer-1"]}}}`, refused, destination, unreachable, 0},
 		{"another reason", 200, `{"id":"","errors":["Sending disabled"]}`, refused, unclassified, other, 0},
 		{"empty id alone", 200, `{"id":""}`, refused, unclassified, other, 0},
 		{"some aliases invalid", 200, `{"id":"` + message + `","errors":{"invalid_aliases":{"external_id":["customer-1"]}}}`, accepted, 0, 0, 0},
-		{"malformed request", 400, `{"errors":["Message Notifications must have English language content"]}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 0},
-		{"refused key", 401, `{"errors":["Access denied."]}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 0},
-		{"not on the plan", 403, `{"errors":["This API is not available for applications on your plan."]}`, refused, v1.FailureKind_FAILURE_KIND_PERMISSION, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, 0},
-		{"unknown app", 404, `{}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 0},
+		{"malformed request", 400, `{"errors":["Message Notifications must have English language content"]}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 30},
+		{"refused key", 401, `{"errors":["Access denied."]}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 30},
+		{"not on the plan", 403, `{"errors":["This API is not available for applications on your plan."]}`, refused, v1.FailureKind_FAILURE_KIND_PERMISSION, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, 30},
+		{"unknown app", 404, `{}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 30},
 		{"throttled", 429, `{"errors":["API rate limit exceeded"]}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, v1.Diagnostic_DIAGNOSTIC_THROTTLED, 30},
-		{"unknown status", 418, `<html>`, refused, unclassified, other, 0},
-		{"conflict", 409, `{}`, unconfirmed, ambiguous, unknown, 0},
-		{"server failure", 503, `{}`, unconfirmed, ambiguous, unknown, 0},
-		{"no id", 200, `{}`, unconfirmed, ambiguous, unknown, 0},
-		{"malformed acceptance", 200, `{"id":`, unconfirmed, ambiguous, unknown, 0},
-		{"redirect", 307, ``, unconfirmed, ambiguous, unknown, 0},
+		{"unknown status", 418, `<html>`, refused, unclassified, other, 30},
+		{"conflict", 409, `{}`, unconfirmed, ambiguous, unexpected, 0},
+		{"server failure", 503, `{}`, unconfirmed, ambiguous, unexpected, 0},
+		{"no id", 200, `{}`, unconfirmed, ambiguous, invalid, 0},
+		{"malformed acceptance", 200, `{"id":`, unconfirmed, ambiguous, invalid, 0},
+		{"redirect", 307, ``, unconfirmed, ambiguous, unexpected, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "https://example.com/")
@@ -176,7 +177,7 @@ func TestSendAnswers(t *testing.T) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response := send(t, executor, sendRequest())
 				if response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetDiagnostic() != tc.diagnostic || response.GetRetryAfterSeconds() != tc.retry {
+					response.GetDiagnostic() != tc.diagnostic || response.GetRetryAfter().GetSeconds() != tc.retry {
 					t.Fatalf("unexpected result: %v", response)
 				}
 			})
@@ -291,15 +292,15 @@ func TestCheckConnection(t *testing.T) {
 		status int
 		body   string
 		access v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		{"available", 200, app, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		{"refused key", 401, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{"unknown app", 404, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{"missing permission", 403, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{"throttled", 429, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{"server failure", 500, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{"malformed", 200, `<html>`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{"refused key", 401, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{"unknown app", 404, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{"missing permission", 403, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{"throttled", 429, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{"server failure", 500, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{"malformed", 200, `<html>`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.URL.Path != "/apps/"+appID || r.URL.RawQuery != "view=config" ||
@@ -313,7 +314,7 @@ func TestCheckConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "onesignal", SettingsVersion: 1, Credentials: account(),
 				})
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue {
+				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}
 				if tc.access == v1.CheckState_CHECK_STATE_AVAILABLE && report.GetAccountId() != appID {

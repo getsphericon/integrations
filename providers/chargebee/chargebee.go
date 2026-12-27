@@ -117,7 +117,7 @@ func (a *Adapter) get(ctx context.Context, s account, path string, output any) (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	s, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	// The import reads customers and the events read the catalog.
 	for _, path := range []string{"/customers?limit=1", "/items?limit=1"} {
@@ -127,13 +127,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		// There is no site of that name.
 		if status == http.StatusNotFound {
-			return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+			return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 		}
 		// A site with Product Catalog 1.0 has no items to read.
 		if status == http.StatusBadRequest && strings.HasPrefix(path, "/items") {
-			return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+			return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 		}
-		if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := billing.StatusIssue(status); issue != nil {
 			return billing.Unavailable(issue), nil
 		}
 	}

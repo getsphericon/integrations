@@ -345,19 +345,19 @@ func TestChecksTheConnection(t *testing.T) {
 		status  int
 		body    string
 		access  v1.CheckState
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 		feature v1.CheckState
 	}{
 		"available":      {200, health("AVAILABLE", shown), available, 0, available},
 		"limited":        {200, health("LIMITED", shown), available, 0, available},
 		"blocked":        {200, health("BLOCKED", shown), available, 0, unavailable},
 		"no display":     {200, health("AVAILABLE", ""), available, 0, available},
-		"another number": {200, health("AVAILABLE", "+1 202-555-0199"), unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		"bad key":        {401, `{"error":"Invalid api token."}`, unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		"forbidden":      {403, `{"error":"The endpoint is blocked"}`, unavailable, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, 0},
-		"throttled":      {429, ``, unknown, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
-		"outage":         {502, `<html>`, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
-		"no id":          {200, `{}`, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
+		"another number": {200, health("AVAILABLE", "+1 202-555-0199"), unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		"bad key":        {401, `{"error":"Invalid api token."}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		"forbidden":      {403, `{"error":"The endpoint is blocked"}`, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 0},
+		"throttled":      {429, ``, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
+		"outage":         {502, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
+		"no id":          {200, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(w http.ResponseWriter, r *http.Request) {
@@ -369,7 +369,7 @@ func TestChecksTheConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials,
 				})
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue {
+				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("want %v/%v, got %v, %v", tc.access, tc.issue, report, err)
 				}
 				if tc.access == available && (report.GetAccountId() != numberID || len(report.GetFeatures()) != 1 ||

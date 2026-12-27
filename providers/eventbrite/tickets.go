@@ -223,7 +223,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 	}
 	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	query := continued(at.Continuation)
@@ -251,7 +251,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		return &v1.ReadImportPageResponse{Checkpoint: checkpoint}, nil
 	}
-	if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || got.issue() != nil {
 		return &v1.ReadImportPageResponse{Issue: got.issue()}, err
 	}
 	reply := &v1.ReadImportPageResponse{}

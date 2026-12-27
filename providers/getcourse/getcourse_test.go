@@ -155,7 +155,7 @@ func TestUsersAreExportedAndRead(t *testing.T) {
 		}
 		// An export just asked for is not checked, which would spend a request.
 		soon := page(t, executor, request("users", first.GetCheckpoint()))
-		if soon.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || len(service.calls) != 1 {
+		if soon.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || len(service.calls) != 1 {
 			t.Fatalf("soon = %v, calls = %v", soon, service.calls)
 		}
 		rows := page(t, executor, request("users", aged(t, first.GetCheckpoint(), time.Minute)))
@@ -215,7 +215,7 @@ func TestALargeExportIsAskedForInHalves(t *testing.T) {
 func TestAnEmptyPeriodIsPassed(t *testing.T) {
 	each(t, map[string]reply{"users": {body: nothing}, "exports/77": {body: nothing}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 		for _, checkpoint := range [][]byte{nil, exported(t)} {
-			if reply := page(t, executor, request("users", checkpoint)); !reply.GetComplete() || reply.GetIssue() != 0 {
+			if reply := page(t, executor, request("users", checkpoint)); !reply.GetComplete() || reply.GetIssue().GetKind() != 0 {
 				t.Fatalf("reply = %v", reply)
 			}
 		}
@@ -225,23 +225,23 @@ func TestAnEmptyPeriodIsPassed(t *testing.T) {
 func TestRefusalsOfAnExport(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reply reply
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		"not ready":   {reply{body: waiting}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"busy":        {reply{body: busy}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"the limit":   {reply{body: limited}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"a 429":       {reply{status: http.StatusTooManyRequests}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"the key":     {reply{body: denied}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"code 901":    {reply{body: `{"success":false,"error":true,"error_code":901}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a redirect":  {reply{status: http.StatusFound}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"an outage":   {reply{status: http.StatusBadGateway}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no network":  {reply{failure: errors.New("down")}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"another one": {reply{body: `{"success":false}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"not ready":   {reply{body: waiting}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"busy":        {reply{body: busy}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"the limit":   {reply{body: limited}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"a 429":       {reply{status: http.StatusTooManyRequests}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"the key":     {reply{body: denied}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"code 901":    {reply{body: `{"success":false,"error":true,"error_code":901}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a redirect":  {reply{status: http.StatusFound}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"an outage":   {reply{status: http.StatusBadGateway}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no network":  {reply{failure: errors.New("down")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"another one": {reply{body: `{"success":false}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{"exports/77": tc.reply}, func(t *testing.T, executor integrations.Executor, _ *api) {
 				reply := page(t, executor, request("users", exported(t)))
-				if reply.GetIssue() != tc.issue || len(reply.GetCheckpoint()) != 0 || len(reply.GetOperations()) != 0 ||
+				if reply.GetIssue().GetKind() != tc.issue || len(reply.GetCheckpoint()) != 0 || len(reply.GetOperations()) != 0 ||
 					strings.Contains(reply.String(), "example-key") {
 					t.Fatalf("reply = %v", reply)
 				}
@@ -256,7 +256,7 @@ const narrow = `{"w":[["2024-01-01","2024-01-02"]],"e":77,"s":1}`
 func halved(t *testing.T, reply *v1.ReadImportPageResponse) {
 	t.Helper()
 	checkpoint := string(reply.GetCheckpoint())
-	if reply.GetIssue() != 0 || reply.GetComplete() ||
+	if reply.GetIssue().GetKind() != 0 || reply.GetComplete() ||
 		checkpoint != `{"w":[["2024-07-01","2024-12-31"],["2024-01-01","2024-07-01"]]}` {
 		t.Fatalf("reply = %v", reply)
 	}
@@ -267,7 +267,7 @@ func TestAnExportUnreadyForLongIsAskedForInHalves(t *testing.T) {
 	eachSet(t, map[string]reply{"exports/77": {body: waiting}}, always, func(t *testing.T, executor integrations.Executor, _ *api) {
 		halved(t, page(t, executor, request("users", aged(t, exported(t), 3*time.Hour))))
 		reply := page(t, executor, request("users", []byte(narrow)))
-		if reply.GetIssue() != 0 || string(reply.GetCheckpoint()) != `{"w":[["2024-01-01","2024-01-02"]]}` {
+		if reply.GetIssue().GetKind() != 0 || string(reply.GetCheckpoint()) != `{"w":[["2024-01-01","2024-01-02"]]}` {
 			t.Fatalf("a period that cannot be halved = %v", reply)
 		}
 	})
@@ -277,7 +277,7 @@ func TestAnExportGoneForLongIsAskedForAgain(t *testing.T) {
 	eachSet(t, nil, func(a *getcourse.Adapter) { a.SetLook(func() bool { return true }) },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
 			reply := page(t, executor, request("users", []byte(narrow)))
-			if reply.GetIssue() != 0 || string(reply.GetCheckpoint()) != `{"w":[["2024-01-01","2024-01-02"]]}` {
+			if reply.GetIssue().GetKind() != 0 || string(reply.GetCheckpoint()) != `{"w":[["2024-01-01","2024-01-02"]]}` {
 				t.Fatalf("reply = %v", reply)
 			}
 		})
@@ -288,7 +288,7 @@ func TestASlowExportIsAskedAfterLessOften(t *testing.T) {
 	eachSet(t, map[string]reply{"exports/77": {body: waiting}}, never, func(t *testing.T, executor integrations.Executor, service *api) {
 		young := page(t, executor, request("users", exported(t)))
 		old := page(t, executor, request("users", aged(t, exported(t), 10*time.Minute)))
-		if young.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || old.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED ||
+		if young.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || old.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED ||
 			len(service.calls) != 1 {
 			t.Fatalf("young = %v, old = %v, calls = %v", young, old, service.calls)
 		}
@@ -300,7 +300,7 @@ func TestADownloadThatTakesTooLongIsAskedForInHalves(t *testing.T) {
 	eachSet(t, map[string]reply{"exports/77": {stall: true}}, short, func(t *testing.T, executor integrations.Executor, _ *api) {
 		halved(t, page(t, executor, request("users", exported(t))))
 		refused := page(t, executor, request("users", aged(t, []byte(narrow), time.Minute)))
-		if refused.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || len(refused.GetCheckpoint()) != 0 {
+		if refused.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || len(refused.GetCheckpoint()) != 0 {
 			t.Fatalf("a period that cannot be halved = %v", refused)
 		}
 	})
@@ -311,7 +311,7 @@ func TestAnExportTooLargeForOnePeriodIsRefused(t *testing.T) {
 	each(t, map[string]reply{"exports/77": {body: large}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 		halved(t, page(t, executor, request("users", exported(t))))
 		refused := page(t, executor, request("users", aged(t, []byte(narrow), time.Minute)))
-		if refused.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || len(refused.GetCheckpoint()) != 0 {
+		if refused.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(refused.GetCheckpoint()) != 0 {
 			t.Fatalf("a period that cannot be halved = %v", refused)
 		}
 	})
@@ -335,15 +335,15 @@ func TestAPageIsRefusedBeforeAnyRequest(t *testing.T) {
 	changes.Window = &v1.ImportReadWindow{UpdatedFrom: "2024-03-01T00:00:00Z"}
 	for name, tc := range map[string]struct {
 		request *v1.ReadImportPageRequest
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
-		"another account": {other, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a host":          {host, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"changes":         {changes, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED},
+		"another account": {other, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a host":          {host, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"changes":         {changes, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, nil, func(t *testing.T, executor integrations.Executor, service *api) {
-				if reply := page(t, executor, tc.request); reply.GetIssue() != tc.issue || len(service.calls) != 0 {
+				if reply := page(t, executor, tc.request); reply.GetIssue().GetKind() != tc.issue || len(service.calls) != 0 {
 					t.Fatalf("reply = %v, calls = %v", reply, service.calls)
 				}
 			})
@@ -354,17 +354,17 @@ func TestAPageIsRefusedBeforeAnyRequest(t *testing.T) {
 func TestTheConnectionIsChecked(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body  string
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		"right": {`{"success":true,"info":[]}`, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
-		"wrong": {denied, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+		"right": {`{"success":true,"info":[]}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"wrong": {denied, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{"fields": {body: tc.body}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: getcourse.ID, SettingsVersion: getcourse.SettingsVersion, Credentials: credentials,
 				})
-				if err != nil || report.GetIssue() != tc.issue || (tc.issue == 0) != (report.GetAccountId() == "example-school") {
+				if err != nil || report.GetIssue().GetKind() != tc.issue || (tc.issue == 0) != (report.GetAccountId() == "example-school") {
 					t.Fatalf("report = %v, %v", report, err)
 				}
 			})

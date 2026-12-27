@@ -94,28 +94,28 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 // statusIssue reads the status of an answer. A 400, a 404 and a 422 repeat until something of the
 // account is set right.
-func statusIssue(status int) v1.CheckIssue {
+func statusIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
 // authorize exchanges the key for a token by the client credentials grant.
-func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) (string, v1.CheckIssue, error) {
+func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) (string, *v1.Issue, error) {
 	id, secret := strings.TrimSpace(credentials[clientSetting]), strings.TrimSpace(credentials[secretSetting])
 	if id == "" || secret == "" {
-		return "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {id}, "client_secret": {secret}}
 	var answer struct {
@@ -124,18 +124,18 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 	status, err := a.do(ctx, "", http.MethodPost, "/v1/oauth/token", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), &answer)
 	switch {
 	case err != nil:
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 	// A refusal of the grant is one of the key.
 	case status == http.StatusBadRequest:
-		return "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == 0:
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	case status != http.StatusOK:
 		return "", statusIssue(status), nil
 	case answer.Token == "":
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
-	return answer.Token, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return answer.Token, nil, nil
 }
 
 func (a *Adapter) get(ctx context.Context, token, path string, query url.Values, output any) (int, error) {
@@ -183,10 +183,10 @@ func (a *Adapter) do(ctx context.Context, token, method, path, contentType strin
 }
 
 // read gets a JSON:API document. An answer that did not arrive whole is a temporary issue.
-func (a *Adapter) read(ctx context.Context, token, path string, query url.Values, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) read(ctx context.Context, token, path string, query url.Values, output any) (int, *v1.Issue, error) {
 	status, err := a.get(ctx, token, path, query, output)
 	if err != nil {
-		return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 	}
 	return status, statusIssue(status), nil
 }

@@ -116,10 +116,10 @@ func (a *Adapter) read(ctx context.Context, token, path, expand string, into any
 	switch {
 	case err != nil:
 		return nil, err
-	case got.issue() == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case got.issue() == nil:
 		return nil, nil
 	// A record of another account, or a deleted one, is refused each time it is asked for.
-	case got.issue() == v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	case got.issue().GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
@@ -180,7 +180,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	const another = "the event is another organization's"
@@ -273,7 +273,7 @@ func (w webhook) subscribed() bool {
 }
 
 // webhooksAt lists the webhooks of the organization whose address is prefix and a token.
-func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix string) ([]webhook, v1.CheckIssue, error) {
+func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix string) ([]webhook, *v1.Issue, error) {
 	var found []webhook
 	for at := ""; ; {
 		var page struct {
@@ -281,7 +281,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix st
 			Pagination pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+organization+"/webhooks/", continued(at), nil, &page)
-		if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || got.issue() != nil {
 			return nil, got.issue(), err
 		}
 		for _, hook := range page.Webhooks {
@@ -290,12 +290,12 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix st
 				continue
 			}
 			if !objectID.MatchString(hook.ID) {
-				return nil, 0, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, hook)
 		}
 		if at, err = page.Pagination.next(at); err != nil || at == "" {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return found, nil, err
 		}
 	}
 }
@@ -303,14 +303,14 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix st
 // SetTopicSubscription keeps one webhook of the ticket actions at the address with a secret token added,
 // or removes every one of the address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != ticketsTopic {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	separator := "?"
@@ -319,7 +319,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	prefix := req.GetUrl() + separator + tokenParameter + "="
 	hooks, issue, err := a.webhooksAt(ctx, token, req.GetAccountId(), prefix)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	secret := req.GetVerificationSettings()[secretSetting]
@@ -337,12 +337,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if got.status != http.StatusNotFound && got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if got.status != http.StatusNotFound && got.issue() != nil {
 			return answered(got.issue())
 		}
 	}
 	if !req.GetActive() {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED)
+		return answered(nil)
 	}
 	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{secretSetting: secret}}
 	if kept {

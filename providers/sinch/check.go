@@ -20,7 +20,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
 	account, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	token, status := a.token(ctx, account)
 	if ctx.Err() != nil {
@@ -28,7 +28,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// The token endpoint refuses a wrong key with 400 too.
 	if status == http.StatusBadRequest {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var body []byte
 	var err error
@@ -46,18 +46,18 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	switch {
 	// The project has no such app in this region.
 	case status == http.StatusUnauthorized, status == http.StatusNotFound:
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	case status == http.StatusForbidden:
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	case status == http.StatusTooManyRequests:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 		return report, nil
 	case status != http.StatusOK, err != nil, json.Unmarshal(body, &app) != nil, app.ID != account.app:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		return report, nil
 	}
 	if !slices.Contains(app.Channels, appChannel{channel}) {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
 	report.AccountId = app.ID
@@ -68,6 +68,6 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	return report, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}
 }

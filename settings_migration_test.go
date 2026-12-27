@@ -21,7 +21,7 @@ func (settingsV2) Manifest() *v1.ProviderManifest {
 
 func (settingsV2) MigrateSettings(_ context.Context, req *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {
 	if req.GetSettings()["key"] == "" {
-		return &v1.MigrateSettingsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.MigrateSettingsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	return &v1.MigrateSettingsResponse{Settings: map[string]string{"apiKey": req.GetSettings()["key"]}}, nil
 }
@@ -38,17 +38,17 @@ func TestSettingsMigrationInBothExecutors(t *testing.T) {
 			migrator := executor.(integrations.SettingsMigrator)
 			request := &v1.MigrateSettingsRequest{ProviderId: "fixture", FromVersion: 1, ToVersion: 2, Settings: map[string]string{"key": "example"}}
 			result, err := migrator.MigrateSettings(t.Context(), request)
-			if err != nil || result.GetIssue() != 0 || result.GetSettings()["apiKey"] != "example" {
+			if err != nil || result.GetIssue().GetKind() != 0 || result.GetSettings()["apiKey"] != "example" {
 				t.Fatal("expected translated settings")
 			}
 			request.Settings = nil
 			result, err = migrator.MigrateSettings(t.Context(), request)
-			if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || len(result.GetSettings()) != 0 {
+			if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(result.GetSettings()) != 0 {
 				t.Fatal("expected a request for new authorization")
 			}
 			request.FromVersion = 3
 			result, err = migrator.MigrateSettings(t.Context(), request)
-			if err != nil || result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatal("expected an unsupported downgrade")
 			}
 		})

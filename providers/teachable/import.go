@@ -37,10 +37,10 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	key, ok := keyOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	owner, issue, err := a.bound(ctx, key, req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if req.GetStreamId() == usersStream {
@@ -50,7 +50,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func unsupported() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }
 
 // readUsers reads one page of the users. The checkpoint is "p:" and the next page's number, or, past
@@ -79,7 +79,7 @@ func (a *Adapter) readUsers(ctx context.Context, key string, checkpoint []byte) 
 	}
 	var page userPage
 	_, issue, err := a.get(ctx, key, "/v1/users", query, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{}
@@ -136,7 +136,7 @@ func (a *Adapter) readTransactions(ctx context.Context, key string, owner *user,
 	_, issue, err := a.get(ctx, key, "/v1/transactions", url.Values{
 		"end": {before.Format(time.RFC3339)}, "page": {strconv.Itoa(number)}, "per": {strconv.Itoa(transactionsPageSize)},
 	}, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{Complete: len(page.Transactions) == 0 || number >= page.Meta.NumberOfPages}
@@ -157,9 +157,9 @@ func (a *Adapter) readTransactions(ctx context.Context, key string, owner *user,
 		}
 		var buyer *user
 		if row.UserID > 0 {
-			var issue v1.CheckIssue
+			var issue *v1.Issue
 			buyer, issue, err = read.user(ctx, row.UserID)
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.ReadImportPageResponse{Issue: issue}, err
 			}
 		}
@@ -168,7 +168,7 @@ func (a *Adapter) readTransactions(ctx context.Context, key string, owner *user,
 			continue
 		}
 		order, issue, err := read.order(ctx, row, buyer)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{

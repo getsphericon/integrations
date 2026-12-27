@@ -20,12 +20,12 @@ import (
 )
 
 const (
-	unspecified = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	invalid     = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	denied      = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	setup       = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	throttled   = v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	down        = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
+	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 )
 
 // service is VK Ads: it answers the token requests with one reply and lists the leads as documented.
@@ -142,7 +142,7 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 		request *v1.OAuthRequest
 		status  int
 		body    string
-		want    v1.CheckIssue
+		want    v1.IssueKind
 		grant   string
 		refresh string
 	}{
@@ -169,7 +169,7 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if reply.GetIssue() != tc.want || reply.GetTokens().GetRefreshToken() != tc.refresh {
+				if reply.GetIssue().GetKind() != tc.want || reply.GetTokens().GetRefreshToken() != tc.refresh {
 					t.Fatalf("answer = %v", reply)
 				}
 				if tc.want == unspecified && (reply.GetTokens().GetAccessToken() != "new-token" || reply.GetTokens().GetExpiresInSeconds() != 86400) {
@@ -205,7 +205,7 @@ func TestTheCheckReadsALead(t *testing.T) {
 		token   string
 		account string
 		access  v1.CheckState
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"a new account":        {service{}, "example-token", "", available, unspecified},
 		"the saved account":    {service{}, "example-token", "example-client", available, unspecified},
@@ -227,7 +227,7 @@ func TestTheCheckReadsALead(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if reply.GetAccess() != tc.access || reply.GetIssue() != tc.issue {
+				if reply.GetAccess() != tc.access || reply.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("answer = %v", reply)
 				}
 				if tc.access == available && (reply.GetAccountId() != "example-client" || reply.GetImportStreams()[0].GetId() != "leads") {
@@ -375,10 +375,10 @@ func TestAReconciliationReadsTheLeadsOfItsPeriod(t *testing.T) {
 }
 
 func TestARefusedPageNamesItsReason(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{401: invalid, 403: denied, 429: throttled, 500: down, 302: down} {
+	for status, want := range map[int]v1.IssueKind{401: invalid, 403: denied, 429: throttled, 500: down, 302: down} {
 		each(t, func() *service { return &service{status: status} }, func(t *testing.T, executor integrations.Executor, _ *service) {
 			t.Helper()
-			if page := pageOf(t, executor, nil, nil); page.GetIssue() != want || page.GetComplete() {
+			if page := pageOf(t, executor, nil, nil); page.GetIssue().GetKind() != want || page.GetComplete() {
 				t.Fatalf("%d: page = %v", status, page)
 			}
 		})

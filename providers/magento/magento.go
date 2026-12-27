@@ -140,8 +140,8 @@ func storeOf(credentials map[string]string) (store, bool) {
 
 // search reads one page of a list and decodes it into output. The error is set only when the context
 // ended or the request could not be made.
-func (a *Adapter) search(ctx context.Context, s store, resource string, query criteria, output any) (v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) search(ctx context.Context, s store, resource string, query criteria, output any) (*v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	values := query.values()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+s.address+resource+"?"+values.Encode(), nil)
 	if err != nil {
@@ -157,10 +157,10 @@ func (a *Adapter) search(ctx context.Context, s store, resource string, query cr
 	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	// The address is not the one the store answers at.
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
 	content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -176,24 +176,24 @@ func (a *Adapter) search(ctx context.Context, s store, resource string, query cr
 		if json.Unmarshal(content, output) != nil {
 			return unavailable, nil
 		}
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return nil, nil
 	case http.StatusUnauthorized:
 		// Magento answers 401 to a resource the integration was not given, too.
 		if strings.Contains(failure.Message, "%resources") {
-			return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 		}
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	// Magento refuses a token of a wrong length as bad input.
 	case http.StatusBadRequest:
 		if strings.Contains(failure.Message, "token length") {
-			return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 		}
 		// What else it refuses, such as the time of a clock set wrong, stays refused until it is set right.
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	case http.StatusNotFound:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
 		return unavailable, nil
 	}

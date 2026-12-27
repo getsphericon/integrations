@@ -87,18 +87,18 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 // call sends one request and decodes a successful answer into output. The issue says why Webflow
 // refused it or gave no answer. Of a refusal only its code is read: the message can repeat the request.
-func (a *Adapter) call(ctx context.Context, token, method, path string, input, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) call(ctx context.Context, token, method, path string, input, output any) (int, *v1.Issue, error) {
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
 		if err != nil {
-			return 0, 0, errResponse
+			return 0, nil, errResponse
 		}
 		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, body)
 	if err != nil {
-		return 0, 0, errResponse
+		return 0, nil, errResponse
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
@@ -107,72 +107,72 @@ func (a *Adapter) call(ctx context.Context, token, method, path string, input, o
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
 	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
 	switch status := resp.StatusCode; {
 	case status >= 200 && status < 300:
 		if output != nil && reader.Decode(output) != nil {
-			return status, 0, errResponse
+			return status, nil, errResponse
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized:
 		var refusal struct{ Code string }
 		// An answer without a code is judged by its status alone.
 		_ = reader.Decode(&refusal)
 		if slices.Contains([]string{"missing_scopes", "insufficient_permissions"}, refusal.Code) {
-			return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+			return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound, status == http.StatusConflict:
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
-		return status, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 }
 
 // site is call on a path under the connected site. A token of another site does not find it.
-func (a *Adapter) site(ctx context.Context, token, site, method, path string, input, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) site(ctx context.Context, token, site, method, path string, input, output any) (int, *v1.Issue, error) {
 	status, issue, err := a.call(ctx, token, method, "/sites/"+site+path, input, output)
 	if status == http.StatusNotFound {
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return status, issue, err
 }
 
 // access are the token and the site a request is for.
-func access(credentials map[string]string, site string) (string, v1.CheckIssue) {
+func access(credentials map[string]string, site string) (string, *v1.Issue) {
 	token := credentials[tokenSetting]
 	if token == "" || !objectID.MatchString(site) {
-		return "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return token, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return token, nil
 }
 
 // CheckConnection names the site of the token, which stays the same when the token is replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
 	token := req.GetCredentials()[tokenSetting]
 	if token == "" {
-		return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var list struct{ Sites []struct{ ID string } }
 	_, issue, err := a.call(ctx, token, http.MethodGet, "/sites", nil, &list)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	var sites []string
@@ -191,15 +191,15 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		site = req.GetAccountId()
 	default:
 		// A token of several sites is not a site token.
-		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	_, issue, err = a.site(ctx, token, site, http.MethodGet, "/forms?limit=1", nil, nil)
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	topic := &v1.ResourceAccess{Id: submissionsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: issue}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		topic.Availability = refused(issue).Access
 	}
 	return &v1.CheckConnectionResponse{

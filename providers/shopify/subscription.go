@@ -76,17 +76,17 @@ type subscriptionData struct {
 // fields above, or none.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != orderSubscriptionTopic {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	credentials := topicCredentials{req}
 	present, issue, err := a.orderSubscriptions(ctx, credentials)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if req.GetActive() {
 		for _, topic := range orderTopics {
 			issue, err := a.writeSubscription(ctx, credentials, topic.name, present)
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.TopicSubscriptionResponse{Issue: issue}, err
 			}
 		}
@@ -94,7 +94,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	for _, subscription := range present {
 		response, issue, err := graphql[subscriptionData](ctx, a, credentials, deleteSubscription, map[string]any{"id": subscription.ID})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 		if response.Delete == nil {
@@ -102,47 +102,47 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 		result := response.Delete
 		if len(result.UserErrors) != 0 || result.DeletedWebhookSubscriptionID != subscription.ID {
-			return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+			return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 		}
 	}
 	return &v1.TopicSubscriptionResponse{}, nil
 }
 
 // writeSubscription creates the topic's subscription, or gives the one present the fields it lacks.
-func (a *Adapter) writeSubscription(ctx context.Context, req topicCredentials, topic string, present []webhookSubscription) (v1.CheckIssue, error) {
+func (a *Adapter) writeSubscription(ctx context.Context, req topicCredentials, topic string, present []webhookSubscription) (*v1.Issue, error) {
 	input := map[string]any{"uri": req.GetUrl(), "format": "JSON", "includeFields": includeFields}
 	query, variables := createSubscription, map[string]any{"topic": topic, "subscription": input}
 	if i := slices.IndexFunc(present, func(s webhookSubscription) bool { return s.Topic == topic }); i >= 0 {
 		if slices.Equal(slices.Sorted(slices.Values(present[i].IncludeFields)), slices.Sorted(slices.Values(includeFields))) {
-			return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return nil, nil
 		}
 		query, variables = updateSubscription, map[string]any{"id": present[i].ID, "subscription": input}
 	}
 	response, issue, err := graphql[subscriptionData](ctx, a, req, query, variables)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return issue, err
 	}
 	result := cmp.Or(response.Create, response.Update)
 	if result == nil {
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	if len(result.UserErrors) != 0 || result.WebhookSubscription == nil || result.WebhookSubscription.ID == "" {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil
 }
 
-func (a *Adapter) orderSubscriptions(ctx context.Context, req topicCredentials) ([]webhookSubscription, v1.CheckIssue, error) {
+func (a *Adapter) orderSubscriptions(ctx context.Context, req topicCredentials) ([]webhookSubscription, *v1.Issue, error) {
 	var found []webhookSubscription
 	var after string
 	for {
 		response, issue, err := graphql[subscriptionData](ctx, a, req, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		page := response.WebhookSubscriptions
 		if page == nil {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		for _, row := range page.Nodes {
 			if row.URI == req.GetUrl() && row.ID != "" &&
@@ -151,10 +151,10 @@ func (a *Adapter) orderSubscriptions(ctx context.Context, req topicCredentials) 
 			}
 		}
 		if !page.PageInfo.HasNextPage {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		after = page.PageInfo.EndCursor
 	}

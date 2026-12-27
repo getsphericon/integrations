@@ -33,11 +33,11 @@ func (CustomerFeed) ListOptions(ctx context.Context, req *v1.ListOptionsRequest)
 func (CustomerFeed) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	account, err := (CustomerFeed{}).CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: req.GetCredentials()})
 	if err != nil || account.GetAccountId() != "team-42" || req.GetAccountId() != account.GetAccountId() {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, err
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, err
 	}
 	group := req.GetParameters()["group"]
 	if len(req.GetParameters()) != 1 || (group != "members" && group != "guests") {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	out := &v1.ReadImportPageResponse{}
 	record := &v1.Customer{}
@@ -49,7 +49,7 @@ func (CustomerFeed) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRe
 		out.Complete = true
 		record.ExternalId, record.Email, record.FirstName = "person-2", "reader-two@example.com", "Second"
 	default:
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	out.Operations = []*v1.ImportOperation{{Effect: &v1.ImportOperation_Customer{Customer: record}}}
 	return out, nil

@@ -52,7 +52,7 @@ func replace(t *testing.T, executor executor, id string, members ...*v1.AdAudien
 func made(t *testing.T, executor executor, count int) string {
 	t.Helper()
 	response := replace(t, executor, "", crowd(count)...)
-	if response.GetState() != processing || response.GetIssue() != unspecified || response.GetExternalId() == "" {
+	if response.GetState() != processing || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" {
 		t.Fatalf("made %v", response)
 	}
 	return response.GetExternalId()
@@ -70,7 +70,7 @@ func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse
 	return response
 }
 
-func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
+func remove(t *testing.T, executor executor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
 		ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
@@ -79,7 +79,7 @@ func remove(t *testing.T, executor executor, id string) v1.CheckIssue {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func hashed(value string) string {
@@ -142,7 +142,7 @@ func TestNobodyStaysInAnAudienceOfAnEmptyList(t *testing.T) {
 		}
 		id := made(t, executor, 1)
 		m.audiences[id].lookalike = true
-		if kept := replace(t, executor, id); kept.GetIssue() != setup || kept.GetExternalId() != id {
+		if kept := replace(t, executor, id); kept.GetIssue().GetKind() != setup || kept.GetExternalId() != id {
 			t.Errorf("an audience a look-alike is built on answers %v", kept)
 		}
 		if issue := remove(t, executor, id); issue != setup {
@@ -168,7 +168,7 @@ func TestAMakingWhoseAnswerWasLostIsFoundByItsNameOnAnyPage(t *testing.T) {
 			m.add(fmt.Sprintf("%s %d", audienceName, i))
 		}
 		m.lost[createCall] = true
-		if lost := replace(t, executor, "", crowd(1)...); lost.GetIssue() != down || lost.GetExternalId() != "" {
+		if lost := replace(t, executor, "", crowd(1)...); lost.GetIssue().GetKind() != down || lost.GetExternalId() != "" {
 			t.Fatalf("answers %v", lost)
 		}
 		clear(m.lost)
@@ -184,7 +184,7 @@ func TestAReplacementCutHalfwayIsSentAgain(t *testing.T) {
 	eachMeta(t, func(t *testing.T, executor executor, m *meta) {
 		id := made(t, executor, 3)
 		m.refusals[uploadCall], m.refusedFrom = graph(500, 2, 0), 2
-		if cut := replace(t, executor, id, crowd(15_000)...); cut.GetIssue() != down || cut.GetExternalId() != id {
+		if cut := replace(t, executor, id, crowd(15_000)...); cut.GetIssue().GetKind() != down || cut.GetExternalId() != id {
 			t.Fatalf("answers %v", cut)
 		}
 		if state := read(t, executor, id).GetState(); state != processing || len(m.only().rows) != 3 {
@@ -192,7 +192,7 @@ func TestAReplacementCutHalfwayIsSentAgain(t *testing.T) {
 		}
 		clear(m.refusals)
 		m.calls = nil
-		if busy := replace(t, executor, id, crowd(4)...); busy.GetIssue() != down || m.count(uploadCall) != 0 {
+		if busy := replace(t, executor, id, crowd(4)...); busy.GetIssue().GetKind() != down || m.count(uploadCall) != 0 {
 			t.Errorf("answers %v beside an open session after %v", busy, m.calls)
 		}
 		// Meta ends the session with what had arrived.
@@ -200,12 +200,12 @@ func TestAReplacementCutHalfwayIsSentAgain(t *testing.T) {
 		if rows := len(m.only().rows); rows != 10_000 {
 			t.Errorf("holds %d rows", rows)
 		}
-		if again := replace(t, executor, id, crowd(4)...); again.GetIssue() != unspecified || len(m.only().rows) != 4 {
+		if again := replace(t, executor, id, crowd(4)...); again.GetIssue().GetKind() != unspecified || len(m.only().rows) != 4 {
 			t.Errorf("answers %v", again)
 		}
 		// The answer to the last batch is lost: the list is taken, and the caller cannot know it.
 		m.lost[uploadCall] = true
-		if lost := replace(t, executor, id, crowd(5)...); lost.GetIssue() != down || len(m.only().rows) != 5 {
+		if lost := replace(t, executor, id, crowd(5)...); lost.GetIssue().GetKind() != down || len(m.only().rows) != 5 {
 			t.Errorf("answers %v", lost)
 		}
 	})
@@ -215,14 +215,14 @@ func TestAnAudienceThatCouldNotBeFilledIsNotLeft(t *testing.T) {
 	eachMeta(t, func(t *testing.T, executor executor, m *meta) {
 		for _, from := range []int{1, 2} {
 			m.refusals[uploadCall], m.refusedFrom = graph(400, 80003, 2446079), from
-			if refused := replace(t, executor, "", crowd(10_001)...); refused.GetIssue() != throttled || refused.GetExternalId() != "" || len(m.audiences) != 0 {
+			if refused := replace(t, executor, "", crowd(10_001)...); refused.GetIssue().GetKind() != throttled || refused.GetExternalId() != "" || len(m.audiences) != 0 {
 				t.Errorf("answers %v, %d audiences stand", refused, len(m.audiences))
 			}
 		}
 		// When the deletion fails too, the next replacement takes the audience up.
 		m.refusedFrom = 0
 		m.refusals[deleteCall] = answer{}
-		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue() != throttled || len(m.audiences) != 1 {
+		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != throttled || len(m.audiences) != 1 {
 			t.Errorf("answers %v, %d audiences stand", refused, len(m.audiences))
 		}
 		clear(m.refusals)
@@ -235,7 +235,7 @@ func TestAnAudienceFoundByItsNameOutlivesAFailedFill(t *testing.T) {
 	eachMeta(t, func(t *testing.T, executor executor, m *meta) {
 		m.add(audienceName)
 		m.refusals[uploadCall] = graph(500, 1, 0)
-		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue() != down || len(m.audiences) != 1 {
+		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != down || len(m.audiences) != 1 {
 			t.Errorf("answers %v, %d audiences stand", refused, len(m.audiences))
 		}
 	})
@@ -276,7 +276,7 @@ func TestAListTooLongForOneCallIsNotSent(t *testing.T) {
 	defer metaads.LimitLists(3)()
 	eachMeta(t, func(t *testing.T, executor executor, m *meta) {
 		// The remote caller may find the stream closed before it has sent everyone.
-		if long := replace(t, executor, "7", crowd(4)...); long.GetIssue() != unsupported || long.GetExternalId() != "7" || len(m.calls) != 0 {
+		if long := replace(t, executor, "7", crowd(4)...); long.GetIssue().GetKind() != unsupported || long.GetExternalId() != "7" || len(m.calls) != 0 {
 			t.Errorf("answers %v after %v", long, m.calls)
 		}
 		made(t, executor, 3)
@@ -289,16 +289,16 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 			if response := replace(t, executor, id, crowd(1)...); response.GetExternalId() != id {
 				t.Errorf("%s is replaced under another ID: %v", id, response)
 			}
-			if reading := read(t, executor, id); reading.GetState() != missing || reading.GetIssue() != unspecified {
+			if reading := read(t, executor, id); reading.GetState() != missing || reading.GetIssue().GetKind() != unspecified {
 				t.Errorf("%s reads %v", id, reading)
 			}
-			if response := replace(t, executor, id, crowd(1)...); response.GetState() != missing || response.GetIssue() != unspecified {
+			if response := replace(t, executor, id, crowd(1)...); response.GetState() != missing || response.GetIssue().GetKind() != unspecified {
 				t.Errorf("%s is replaced: %v", id, response)
 			}
 			if issue := remove(t, executor, id); issue != unspecified {
 				t.Errorf("%s is deleted: %v", id, issue)
 			}
-			if short := replace(t, executor, id); short.GetState() != small || short.GetIssue() != unspecified {
+			if short := replace(t, executor, id); short.GetState() != small || short.GetIssue().GetKind() != unspecified {
 				t.Errorf("%s is emptied: %v", id, short)
 			}
 		}
@@ -309,7 +309,7 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 		// The same codes for an audience the account lists are a token that may not see it.
 		id := made(t, executor, 1)
 		m.refusals[readCall], m.refusals[deleteCall] = graph(400, 100, 33), graph(400, 100, 33)
-		if reading := read(t, executor, id); reading.GetIssue() != denied || reading.GetState() != 0 {
+		if reading := read(t, executor, id); reading.GetIssue().GetKind() != denied || reading.GetState() != 0 {
 			t.Errorf("reads %v", reading)
 		}
 		if issue := remove(t, executor, id); issue != denied {
@@ -317,7 +317,7 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 		}
 		// And nothing says the audience is gone while the account's audiences cannot be listed.
 		m.refusals[listCall] = graph(400, 17, 0)
-		if reading := read(t, executor, "999"); reading.GetIssue() != throttled || reading.GetState() != 0 {
+		if reading := read(t, executor, "999"); reading.GetIssue().GetKind() != throttled || reading.GetState() != 0 {
 			t.Errorf("reads %v", reading)
 		}
 		m.refusals[deleteCall] = graph(400, 803, 0)
@@ -330,7 +330,7 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answer answer
-		want   v1.CheckIssue
+		want   v1.IssueKind
 	}{
 		"expired":                {graph(400, 190, 463), invalid},
 		"session":                {graph(400, 102, 0), invalid},
@@ -363,11 +363,11 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			eachMeta(t, func(t *testing.T, executor executor, m *meta) {
 				id := made(t, executor, 1)
-				for call, run := range map[string]func() v1.CheckIssue{
-					uploadCall: func() v1.CheckIssue { return replace(t, executor, id, crowd(1)...).GetIssue() },
-					readCall:   func() v1.CheckIssue { return read(t, executor, id).GetIssue() },
-					deleteCall: func() v1.CheckIssue { return remove(t, executor, id) },
-					listCall:   func() v1.CheckIssue { return replace(t, executor, "", crowd(1)...).GetIssue() },
+				for call, run := range map[string]func() v1.IssueKind{
+					uploadCall: func() v1.IssueKind { return replace(t, executor, id, crowd(1)...).GetIssue().GetKind() },
+					readCall:   func() v1.IssueKind { return read(t, executor, id).GetIssue().GetKind() },
+					deleteCall: func() v1.IssueKind { return remove(t, executor, id) },
+					listCall:   func() v1.IssueKind { return replace(t, executor, "", crowd(1)...).GetIssue().GetKind() },
 				} {
 					m.refusals = map[string]answer{call: tc.answer}
 					if got := run(); got != tc.want {
@@ -376,7 +376,7 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 				}
 				clear(m.audiences)
 				m.refusals = map[string]answer{createCall: tc.answer}
-				if got := replace(t, executor, "", crowd(1)...); got.GetIssue() != tc.want || got.GetExternalId() != "" {
+				if got := replace(t, executor, "", crowd(1)...); got.GetIssue().GetKind() != tc.want || got.GetExternalId() != "" {
 					t.Errorf("a making answers %v", got)
 				}
 			})
@@ -398,7 +398,7 @@ func TestTheStateIsWhatMetaSaysOfTheAudience(t *testing.T) {
 			{0, 200, processing}, {299, 200, processing}, {999, 400, processing},
 		} {
 			m.audiences[id].operation, m.audiences[id].delivery = tc.operation, tc.delivery
-			if reading := read(t, executor, id); reading.GetState() != tc.want || reading.GetIssue() != unspecified {
+			if reading := read(t, executor, id); reading.GetState() != tc.want || reading.GetIssue().GetKind() != unspecified {
 				t.Errorf("%d and %d read %v", tc.operation, tc.delivery, reading)
 			}
 		}
@@ -409,7 +409,7 @@ func TestTheStateIsWhatMetaSaysOfTheAudience(t *testing.T) {
 		// A failed replacement is repaired by the next.
 		clear(m.refusals)
 		m.audiences[id].operation = 415
-		if again := replace(t, executor, id, crowd(2)...); again.GetIssue() != unspecified || len(m.only().rows) != 2 {
+		if again := replace(t, executor, id, crowd(2)...); again.GetIssue().GetKind() != unspecified || len(m.only().rows) != 2 {
 			t.Errorf("answers %v", again)
 		}
 	})
@@ -490,7 +490,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 		lose  bool
 		times int
 		sent  int
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
 		"a lost answer":            {nil, true, 1, 2, unspecified},
 		"two lost answers":         {nil, true, 2, 3, unspecified},
@@ -517,7 +517,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 				if tc.want != unspecified {
 					last = 0
 				}
-				if response.GetIssue() != tc.want || sent[1] != 1 || sent[2] != tc.sent || sent[3] != last {
+				if response.GetIssue().GetKind() != tc.want || sent[1] != 1 || sent[2] != tc.sent || sent[3] != last {
 					t.Fatalf("answers %v after %v", response, sent)
 				}
 				if tc.want == unspecified && len(m.only().rows) != 20_001 {
@@ -544,7 +544,7 @@ func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
 		response, err := executor.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{
 			ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(), ExternalId: id, Name: audienceName,
 		}, list(crowd(2)...))
-		if err != nil || response.GetIssue() != unspecified || stalled != 2 {
+		if err != nil || response.GetIssue().GetKind() != unspecified || stalled != 2 {
 			t.Errorf("answers %v, %v after %d requests", response, err, stalled)
 		}
 	})

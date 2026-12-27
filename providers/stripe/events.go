@@ -325,7 +325,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	if !restricted(key) {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	// A signing secret of the other mode than the key must not mix test data into a live account.
 	if found.Live != strings.HasPrefix(key, liveKeyPrefix) {
@@ -355,7 +355,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			return nil, err
 		}
 		if status != http.StatusNotFound {
-			if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if issue := billing.StatusIssue(status); issue != nil {
 				return &v1.ResolveNotificationResponse{Issue: issue}, nil
 			}
 		}

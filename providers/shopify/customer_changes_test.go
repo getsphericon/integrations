@@ -49,8 +49,8 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 					ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
 					Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"}, Window: window,
 				})
-				if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || !page.GetComplete() {
-					t.Fatalf("expected a whole page, issue=%v error=%v", page.GetIssue(), err)
+				if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !page.GetComplete() {
+					t.Fatalf("expected a whole page, issue=%v error=%v", page.GetIssue().GetKind(), err)
 				}
 			}
 			if len(filters) != 2 || filters[0] != "updated_at:>='2026-11-30T23:00:00Z' updated_at:<'2026-12-02T00:00:00Z'" || filters[1] != nil {
@@ -61,8 +61,8 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 				Oauth:  &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"},
 				Window: &v1.ImportReadWindow{UpdatedFrom: "2026-12-02T00:00:00Z", UpdatedUntil: "2026-12-01T00:00:00Z"},
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
-				t.Fatalf("expected a period that ends before it starts to be refused, issue=%v error=%v", page.GetIssue(), err)
+			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
+				t.Fatalf("expected a period that ends before it starts to be refused, issue=%v error=%v", page.GetIssue().GetKind(), err)
 			}
 		})
 	}

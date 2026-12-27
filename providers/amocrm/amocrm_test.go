@@ -104,21 +104,21 @@ func check(t *testing.T, executor integrations.Executor, account map[string]stri
 }
 
 func TestConnectionCheck(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{
-		200: v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 302: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		402: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		429: v1.CheckIssue_CHECK_ISSUE_THROTTLED, 502: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, want := range map[int]v1.IssueKind{
+		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 302: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		402: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 502: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, map[string]reply{
 			"GET /api/v4/account": {status, info}, "GET /api/v4/contacts": {204, ""}, "GET /api/v4/webhooks": {403, `{}`},
 		}, func(t *testing.T, executor integrations.Executor, _ *crm) {
 			report := check(t, executor, credentials)
-			if report.GetIssue() != want {
+			if report.GetIssue().GetKind() != want {
 				t.Fatalf("%d: %v", status, report)
 			}
 			if want == 0 && (report.GetAccountId() != "42" ||
 				report.GetImportStreams()[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE ||
-				report.GetSubscriptionTopics()[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED) {
+				report.GetSubscriptionTopics()[0].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED) {
 				t.Errorf("report = %v", report)
 			}
 		})
@@ -132,7 +132,7 @@ func TestOnlyAnAccountOfTheServiceIsCalled(t *testing.T) {
 	} {
 		each(t, nil, func(t *testing.T, executor integrations.Executor, c *crm) {
 			report := check(t, executor, map[string]string{"domain": domain, "accessToken": "example-access-token"})
-			if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(c.sent) != 0 {
+			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(c.sent) != 0 {
 				t.Errorf("%q: %v", domain, report)
 			}
 		})
@@ -275,8 +275,8 @@ func drain(t *testing.T, executor integrations.Executor, window *v1.ImportReadWi
 	seen, checkpoint := map[string]bool{}, ""
 	for number := 1; number <= 100; number++ {
 		page := read(t, executor, checkpoint, window)
-		if page.GetIssue() != 0 || len(page.GetOperations()) > 100 {
-			t.Fatalf("page %d: %v, %d operations", number, page.GetIssue(), len(page.GetOperations()))
+		if page.GetIssue().GetKind() != 0 || len(page.GetOperations()) > 100 {
+			t.Fatalf("page %d: %v, %d operations", number, page.GetIssue().GetKind(), len(page.GetOperations()))
 		}
 		for _, operation := range page.GetOperations() {
 			seen[operation.GetCustomer().GetExternalId()] = true
@@ -352,18 +352,18 @@ func TestNoContactIsPassedOver(t *testing.T) {
 
 func TestAnImportIsRefused(t *testing.T) {
 	each(t, map[string]reply{"GET /api/v4/contacts": {429, `{}`}}, func(t *testing.T, executor integrations.Executor, _ *crm) {
-		if issue := read(t, executor, "", nil).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		if issue := read(t, executor, "", nil).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_THROTTLED {
 			t.Errorf("issue = %v", issue)
 		}
 	})
 	each(t, map[string]reply{"GET /api/v4/contacts": contacts(false, changedAt(1, 5))}, func(t *testing.T, executor integrations.Executor, _ *crm) {
 		other, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("43", "", nil))
-		if err != nil || other.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(other.GetOperations()) != 0 {
+		if err != nil || other.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(other.GetOperations()) != 0 {
 			t.Errorf("another account: %v, %v", other, err)
 		}
 	})
 	each(t, map[string]reply{"GET /api/v4/contacts": {204, ""}}, func(t *testing.T, executor integrations.Executor, _ *crm) {
-		if page := read(t, executor, "", nil); !page.GetComplete() || page.GetIssue() != 0 {
+		if page := read(t, executor, "", nil); !page.GetComplete() || page.GetIssue().GetKind() != 0 {
 			t.Errorf("an empty account: %v", page)
 		}
 	})
@@ -372,8 +372,8 @@ func TestAnImportIsRefused(t *testing.T) {
 		c.book = contactsOf(250, func(id int) int { return id })
 		c.book.noFilter = true
 		window := &v1.ImportReadWindow{UpdatedFrom: "1970-01-01T00:01:40Z", UpdatedUntil: "1970-01-01T00:33:20Z"}
-		if page := read(t, executor, "", window); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || page.GetComplete() {
-			t.Errorf("page = %v", page.GetIssue())
+		if page := read(t, executor, "", window); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || page.GetComplete() {
+			t.Errorf("page = %v", page.GetIssue().GetKind())
 		}
 	})
 	for _, body := range []string{
@@ -427,8 +427,8 @@ func TestDealSubscription(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, c *crm) {
 				response := subscribe(t, executor, test.active, secret)
 				sent := slices.DeleteFunc(slices.Clone(c.sent), func(call string) bool { return call == "GET /api/v4/account" })
-				if response.GetIssue() != 0 || !slices.Equal(sent, test.want) {
-					t.Errorf("issue %v after %v, want %v", response.GetIssue(), sent, test.want)
+				if response.GetIssue().GetKind() != 0 || !slices.Equal(sent, test.want) {
+					t.Errorf("issue %v after %v, want %v", response.GetIssue().GetKind(), sent, test.want)
 				}
 				if slices.Contains(sent, create) && !slices.ContainsFunc(c.bodies, func(body string) bool {
 					return body == `{"destination":"`+wanted+`","settings":["add_lead","status_lead"]}`
@@ -444,7 +444,7 @@ func TestASubscriptionKeepsItsNewToken(t *testing.T) {
 	each(t, map[string]reply{"GET /api/v4/webhooks": {204, ""}, "POST /api/v4/webhooks": {403, `{}`}},
 		func(t *testing.T, executor integrations.Executor, _ *crm) {
 			response := subscribe(t, executor, true, "")
-			if response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || response.GetVerificationSettings()["webhookToken"] == "" {
+			if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetVerificationSettings()["webhookToken"] == "" {
 				t.Errorf("response = %v", response)
 			}
 		})
@@ -472,7 +472,7 @@ func TestATimedOutSubscriptionKeepsItsNewToken(t *testing.T) {
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", TopicId: "deals",
 		Url: "https://example.com/hook", Active: true, Credentials: credentials,
 	})
-	if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE ||
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE ||
 		response.GetVerificationSettings()["webhookToken"] == "" {
 		t.Errorf("response = %v, %v", response, err)
 	}
@@ -639,8 +639,10 @@ func TestADealThatCannotBeRead(t *testing.T) {
 	skipped := func(r *v1.ResolveNotificationResponse) bool {
 		return len(r.GetOperations().GetItems()) == 1 && r.GetOperations().GetItems()[0].GetIgnore() != nil
 	}
-	waits := func(issue v1.CheckIssue) func(*v1.ResolveNotificationResponse) bool {
-		return func(r *v1.ResolveNotificationResponse) bool { return r.GetIssue() == issue && r.GetResult() == nil }
+	waits := func(issue v1.IssueKind) func(*v1.ResolveNotificationResponse) bool {
+		return func(r *v1.ResolveNotificationResponse) bool {
+			return r.GetIssue().GetKind() == issue && r.GetResult() == nil
+		}
 	}
 	for name, test := range map[string]struct {
 		replies map[string]reply
@@ -649,12 +651,12 @@ func TestADealThatCannotBeRead(t *testing.T) {
 		"gone":         {map[string]reply{leadPath: {204, ""}}, ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)},
 		"out of sight": {map[string]reply{leadPath: {403, `{}`}}, ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED)},
 		"blocked": {map[string]reply{"GET /api/v4/account": {403, `{}`}, leadPath: {403, `{}`}},
-			waits(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)},
-		"too fast":   {map[string]reply{leadPath: {429, `{}`}}, waits(v1.CheckIssue_CHECK_ISSUE_THROTTLED)},
+			waits(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED)},
+		"too fast":   {map[string]reply{leadPath: {429, `{}`}}, waits(v1.IssueKind_ISSUE_KIND_THROTTLED)},
 		"no contact": {map[string]reply{leadPath: leadRecord(5, "")}, skipped},
 		"no email":   {map[string]reply{leadPath: leadRecord(5, people), contactPath: ok(`{"id":7}`)}, skipped},
 		"names fail": {map[string]reply{leadPath: leadRecord(5, people), contactPath: person, pipelinePath: {500, ``}},
-			waits(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)},
+			waits(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, test.replies, func(t *testing.T, executor integrations.Executor, _ *crm) {

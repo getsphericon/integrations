@@ -70,11 +70,11 @@ func updated(window *v1.ImportReadWindow) (url.Values, bool) {
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	filter, ok := updated(req.GetWindow())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	offset := string(req.GetCheckpoint())
 	page, status, err := a.customers(ctx, s, offset, filter)
@@ -86,7 +86,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := billing.StatusIssue(status); issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: page.NextOffset == ""}

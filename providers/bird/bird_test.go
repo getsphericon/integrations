@@ -330,16 +330,16 @@ func TestCheckConnection(t *testing.T) {
 		status          int
 		body            string
 		access, feature v1.CheckState
-		issue           v1.CheckIssue
+		issue           v1.IssueKind
 	}{
 		{"available", 200, found, v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN, 0},
 		{"suspended", 200, suspended, v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0},
-		{"refused key", 401, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{"wrong region", 421, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{"missing scope", 403, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{"throttled", 429, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{"server failure", 500, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{"malformed", 200, `<html>`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{"refused key", 401, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{"wrong region", 421, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{"missing scope", 403, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{"throttled", 429, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{"server failure", 500, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{"malformed", 200, `<html>`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.Host != "us1.platform.bird.com" || r.URL.Path != "/v1/workspace" ||
@@ -357,7 +357,7 @@ func TestCheckConnection(t *testing.T) {
 				if features := report.GetFeatures(); len(features) == 1 {
 					feature = features[0].GetAvailability()
 				}
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue || feature != tc.feature {
+				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue || feature != tc.feature {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}
 				if tc.access == v1.CheckState_CHECK_STATE_AVAILABLE && report.GetAccountId() != workspace {
@@ -371,7 +371,7 @@ func TestCheckConnection(t *testing.T) {
 			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "bird", SettingsVersion: 1, Credentials: account("eu1", apiKey),
 			})
-			if err != nil || report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Fatalf("unexpected report: %v, %v", report, err)
 			}
 		})

@@ -167,7 +167,7 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 				Settings:    map[string]string{"senderKind": "service", "from": twilioService},
 				Url:         hook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 			})
-			if err != nil || !response.GetRegistered() || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || !response.GetRegistered() || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 				t.Fatalf("want registered callback, got %v, %v", response, err)
 			}
 		})
@@ -266,7 +266,7 @@ func TestTwilioReadsSMSCallbackInBothModes(t *testing.T) {
 						Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
 						Settings:    settings,
 					})
-					if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED ||
+					if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED ||
 						response.GetUrl() != tc.url || response.GetHeldElsewhere() != tc.held {
 						t.Fatalf("want url %q held %v, got %v, %v", tc.url, tc.held, response, err)
 					}
@@ -294,13 +294,13 @@ func TestTwilioAnswersUnsupportedForAnAlphanumericSenderInBothModes(t *testing.T
 			written, err := setup.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: readHook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 			})
-			if err != nil || written.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED || written.GetRegistered() {
+			if err != nil || written.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED || written.GetRegistered() {
 				t.Fatalf("want unsupported write, got %v, %v", written, err)
 			}
 			read, err := setup.InspectHook(t.Context(), &v1.InspectHookRequest{
 				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 			})
-			if err != nil || read.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("want unsupported read, got %v, %v", read, err)
 			}
 		})
@@ -348,13 +348,13 @@ func TestTwilioCarriesItsErrorCodeOfARefusedCallbackCallInBothModes(t *testing.T
 				written, err := executor(t, http.MethodPost).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 					ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: hook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 				})
-				if err != nil || written.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || written.GetErrorCode() != tc.want {
+				if err != nil || written.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || written.GetIssue().GetErrorCode() != tc.want {
 					t.Fatalf("want refused write with code %d, got %v, %v", tc.want, written, err)
 				}
 				read, err := executor(t, http.MethodGet).InspectHook(t.Context(), &v1.InspectHookRequest{
 					ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 				})
-				if err != nil || read.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || read.GetErrorCode() != tc.want {
+				if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || read.GetIssue().GetErrorCode() != tc.want {
 					t.Fatalf("want refused read with code %d, got %v, %v", tc.want, read, err)
 				}
 			})
@@ -406,7 +406,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 						ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 						Url: readHook, Action: v1.HookAction_HOOK_ACTION_RELEASE,
 					})
-					if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED ||
+					if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED ||
 						response.GetRegistered() || response.GetHeldElsewhere() != (initial == foreignHook) {
 						t.Fatalf("release returned %v, %v", response, err)
 					}
@@ -417,7 +417,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 					observed, err := hooks.InspectHook(t.Context(), &v1.InspectHookRequest{
 						ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
 					})
-					if err != nil || observed.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || observed.GetUrl() != want {
+					if err != nil || observed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || observed.GetUrl() != want {
 						t.Fatalf("after release want URL %q, got %v, %v", want, observed, err)
 					}
 				})

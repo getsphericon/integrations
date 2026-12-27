@@ -124,7 +124,7 @@ func TestCheckConnection(t *testing.T) {
 		}
 		for _, shop := range []string{"example.com", "example.myinsales.ru.example.com", "a@example.myinsales.ru", "https://example.myinsales.ru", "localhost"} {
 			wrong := map[string]string{"shop": shop, "apiId": "a", "apiPassword": "b"}
-			if report := check(t, executor, wrong); report.Issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if report := check(t, executor, wrong); report.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Fatal(shop, report)
 			}
 		}
@@ -138,19 +138,19 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 	for _, test := range []struct {
 		reply reply
 		state v1.CheckState
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		{reply{status: 401}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{reply{status: 403}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{reply{status: 404}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{reply{status: 302}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{reply{status: 429}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{reply{status: 504}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{reply{body: `<html>`}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{reply{failure: errors.New("cut")}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{reply{status: 401}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{reply{status: 403}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{reply{status: 404}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{reply{status: 302}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{reply{status: 429}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{reply{status: 504}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{reply{body: `<html>`}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{reply{failure: errors.New("cut")}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, _ *api) {
-			if report := check(t, executor, credentials); report.Access != test.state || report.Issue != test.issue {
+			if report := check(t, executor, credentials); report.Access != test.state || report.Issue.GetKind() != test.issue {
 				t.Fatal(test.reply.status, report)
 			}
 		})
@@ -229,7 +229,7 @@ func TestAPageOutOfOrderOrWithNothingNewFails(t *testing.T) {
 				ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, StreamId: "customers", SyncMode: "all", Credentials: credentials,
 				Checkpoint: []byte(`{"u":"2026-03-01T10:00:00Z","i":1}`),
 			})
-			if err == nil && page.Issue == 0 {
+			if err == nil && page.Issue.GetKind() == 0 {
 				t.Fatal(body, page)
 			}
 			if err != nil && strings.Contains(err.Error(), "private-value") {
@@ -302,7 +302,7 @@ func TestPastOrders(t *testing.T) {
 		}
 	})
 	each(t, fixed(reply{status: 429}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-04-01T00:00:00Z"}); page.Issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		if page := read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: "2026-04-01T00:00:00Z"}); page.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED {
 			t.Fatal(page)
 		}
 	})
@@ -375,7 +375,7 @@ func TestResolvingAnOrder(t *testing.T) {
 		}
 	})
 	each(t, fixed(reply{status: 429}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := resolve(t, executor).Issue; got != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		if got := resolve(t, executor).Issue.GetKind(); got != v1.IssueKind_ISSUE_KIND_THROTTLED {
 			t.Fatal(got)
 		}
 	})
@@ -405,7 +405,7 @@ func TestSubscription(t *testing.T) {
 	}
 	each(t, answer, func(t *testing.T, executor integrations.Executor, s *api) {
 		response := subscribe(t, executor, true, map[string]string{"webhookToken": secret})
-		if response.Issue != 0 || response.VerificationSettings["webhookToken"] != secret {
+		if response.Issue.GetKind() != 0 || response.VerificationSettings["webhookToken"] != secret {
 			t.Fatal(response)
 		}
 		want := []string{"GET /admin/webhooks.json", "DELETE /admin/webhooks/2.json", "POST /admin/webhooks.json"}
@@ -430,7 +430,7 @@ func TestSubscription(t *testing.T) {
 	}
 	each(t, refused, func(t *testing.T, executor integrations.Executor, _ *api) {
 		response := subscribe(t, executor, true, nil)
-		if response.Issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || response.VerificationSettings["webhookToken"] == "" {
+		if response.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || response.VerificationSettings["webhookToken"] == "" {
 			t.Fatal(response)
 		}
 	})

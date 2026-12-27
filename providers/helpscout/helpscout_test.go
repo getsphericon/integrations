@@ -128,18 +128,18 @@ func check(t *testing.T, executor integrations.Executor, account map[string]stri
 func TestCheckConnection(t *testing.T) {
 	for name, test := range map[string]struct {
 		status       map[string]int
-		issue, topic v1.CheckIssue
+		issue, topic v1.IssueKind
 	}{
 		"all access":      {},
-		"a wrong secret":  {status: map[string]int{token: 401}, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a wrong grant":   {status: map[string]int{token: 400}, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no directory":    {status: map[string]int{customers: 403}, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"an inactive one": {status: map[string]int{me: 401}, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"throttled":       {status: map[string]int{token: 429}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"not found":       {status: map[string]int{me: 404}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"down":            {status: map[string]int{me: 503}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"a redirect":      {status: map[string]int{token: 302}, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no webhooks":     {status: map[string]int{list: 403}, topic: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		"a wrong secret":  {status: map[string]int{token: 401}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a wrong grant":   {status: map[string]int{token: 400}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no directory":    {status: map[string]int{customers: 403}, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"an inactive one": {status: map[string]int{me: 401}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"throttled":       {status: map[string]int{token: 429}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"not found":       {status: map[string]int{me: 404}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"down":            {status: map[string]int{me: 503}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a redirect":      {status: map[string]int{token: 302}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no webhooks":     {status: map[string]int{list: 403}, topic: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *api {
@@ -147,10 +147,10 @@ func TestCheckConnection(t *testing.T) {
 			},
 				func(t *testing.T, executor integrations.Executor, a *api) {
 					report := check(t, executor, credentials)
-					if report.GetIssue() != test.issue || (test.issue == 0) != (report.GetAccountId() == "77") {
+					if report.GetIssue().GetKind() != test.issue || (test.issue == 0) != (report.GetAccountId() == "77") {
 						t.Fatalf("report = %v", report)
 					}
-					if test.issue == 0 && report.GetSubscriptionTopics()[0].GetIssue() != test.topic {
+					if test.issue == 0 && report.GetSubscriptionTopics()[0].GetIssue().GetKind() != test.topic {
 						t.Errorf("topics = %v", report.GetSubscriptionTopics())
 					}
 					if body := a.bodies[token]; !strings.Contains(body, `"grant_type":"client_credentials"`) || !strings.Contains(body, `"client_id":"example-app-id"`) {
@@ -221,21 +221,21 @@ func TestAWindowBoundsTheRead(t *testing.T) {
 			if len(got.GetOperations()) != 3 || a.queries[1] != "modifiedSince=2026-12-01T09%3A59%3A59Z" {
 				t.Errorf("page = %v after %q", got, a.queries)
 			}
-			if issue := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z"}).GetIssue(); issue != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if issue := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z"}).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Errorf("issue = %v", issue)
 			}
 		})
 }
 
 func TestARefusedReadIsAnIssue(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{
-		302: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, 404: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
-		429: v1.CheckIssue_CHECK_ISSUE_THROTTLED, 500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, want := range map[int]v1.IssueKind{
+		302: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 404: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *api { return &api{status: map[string]int{customers: status}} },
 			func(t *testing.T, executor integrations.Executor, a *api) {
-				if page := read(t, executor, "", nil); page.GetIssue() != want || page.GetComplete() || len(a.sent) != 2 {
+				if page := read(t, executor, "", nil); page.GetIssue().GetKind() != want || page.GetComplete() || len(a.sent) != 2 {
 					t.Errorf("%d: page = %v after %v", status, page, a.sent)
 				}
 			})
@@ -428,7 +428,7 @@ func TestASubscriptionCreatesAWebhookWithASecret(t *testing.T) {
 		func(t *testing.T, executor integrations.Executor, a *api) {
 			response := subscribe(t, executor, true, nil)
 			made := response.GetVerificationSettings()["signingSecret"]
-			if response.GetIssue() != 0 || made == "" || len(made) > 40 || !slices.Equal(a.sent, []string{token, list, "POST /v2/webhooks"}) {
+			if response.GetIssue().GetKind() != 0 || made == "" || len(made) > 40 || !slices.Equal(a.sent, []string{token, list, "POST /v2/webhooks"}) {
 				t.Fatalf("response = %v after %v", response, a.sent)
 			}
 			want := fmt.Sprintf(`{"url":%q,"events":["convo.created","convo.status"],"secret":%q,"payloadVersion":"V3","label":"Sphericon"}`, address, made)
@@ -444,7 +444,7 @@ func TestARepeatKeepsOneWebhookAndItsSecret(t *testing.T) {
 		func(t *testing.T, executor integrations.Executor, a *api) {
 			response := subscribe(t, executor, true, map[string]string{"signingSecret": secret})
 			want := []string{token, list, "DELETE /v2/webhooks/5", "DELETE /v2/webhooks/7", "PUT /v2/webhooks/6"}
-			if response.GetIssue() != 0 || response.GetVerificationSettings()["signingSecret"] != secret || !slices.Equal(a.sent, want) ||
+			if response.GetIssue().GetKind() != 0 || response.GetVerificationSettings()["signingSecret"] != secret || !slices.Equal(a.sent, want) ||
 				!strings.Contains(a.bodies["PUT /v2/webhooks/6"], secret) {
 				t.Errorf("response = %v after %v", response, a.sent)
 			}
@@ -457,7 +457,7 @@ func TestTurningASubscriptionOffRemovesTheWebhooksOfItsAddress(t *testing.T) {
 		return &api{answers: map[string]string{list: webhooks(2, webhook(5, address, "enabled"))}, status: map[string]int{"DELETE /v2/webhooks/5": 404}}
 	}, func(t *testing.T, executor integrations.Executor, a *api) {
 		response := subscribe(t, executor, false, nil)
-		if response.GetIssue() != 0 || len(response.GetVerificationSettings()) != 0 || a.queries[1] != "page=1" || a.queries[2] != "page=2" {
+		if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 || a.queries[1] != "page=1" || a.queries[2] != "page=2" {
 			t.Errorf("response = %v after %v %v", response, a.sent, a.queries)
 		}
 	})
@@ -467,21 +467,21 @@ func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 	for name, test := range map[string]struct {
 		call   string
 		status int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		secret bool
 	}{
-		"a wrong secret":  {token, 401, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, false},
-		"no right":        {list, 403, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, false},
-		"a bad address":   {"POST /v2/webhooks", 400, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, true},
-		"a throttled one": {"POST /v2/webhooks", 429, v1.CheckIssue_CHECK_ISSUE_THROTTLED, true},
-		"a redirect":      {"POST /v2/webhooks", 302, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, true},
+		"a wrong secret":  {token, 401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, false},
+		"no right":        {list, 403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, false},
+		"a bad address":   {"POST /v2/webhooks", 400, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, true},
+		"a throttled one": {"POST /v2/webhooks", 429, v1.IssueKind_ISSUE_KIND_THROTTLED, true},
+		"a redirect":      {"POST /v2/webhooks", 302, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *api {
 				return &api{answers: map[string]string{list: webhooks(0)}, status: map[string]int{test.call: test.status}}
 			}, func(t *testing.T, executor integrations.Executor, _ *api) {
 				response := subscribe(t, executor, true, nil)
-				if response.GetIssue() != test.issue || test.secret != (response.GetVerificationSettings()["signingSecret"] != "") {
+				if response.GetIssue().GetKind() != test.issue || test.secret != (response.GetVerificationSettings()["signingSecret"] != "") {
 					t.Errorf("response = %v", response)
 				}
 			})

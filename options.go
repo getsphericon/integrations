@@ -84,5 +84,5 @@ func validOptionsRequest(req *integrationv1.ListOptionsRequest) bool {
 }
 
 func unavailableOptions() *integrationv1.ListOptionsResponse {
-	return &integrationv1.ListOptionsResponse{Issue: integrationv1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &integrationv1.ListOptionsResponse{Issue: &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

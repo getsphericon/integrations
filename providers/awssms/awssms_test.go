@@ -201,7 +201,7 @@ func TestCheckConnection(t *testing.T) {
 		status       int
 		body         string
 		access       v1.CheckState
-		issue        v1.CheckIssue
+		issue        v1.IssueKind
 		quota        bool
 		sandbox      bool
 		identifiedBy string
@@ -209,9 +209,9 @@ func TestCheckConnection(t *testing.T) {
 		{name: "sandbox", stsStatus: 200, stsBody: identity, status: 200, body: `{"AccountAttributes":[{"Name":"ACCOUNT_TIER","Value":"SANDBOX"}]}`, access: available, quota: true, sandbox: true, identifiedBy: "123456789012"},
 		{name: "production", stsStatus: 200, stsBody: identity, status: 200, body: `{"AccountAttributes":[{"Name":"ACCOUNT_TIER","Value":"PRODUCTION"}]}`, access: available, quota: true, identifiedBy: "123456789012"},
 		{name: "no permission", stsStatus: 200, stsBody: identity, status: 400, body: `{"__type":"AccessDeniedException"}`, access: available, identifiedBy: "123456789012"},
-		{name: "throttled", stsStatus: 200, stsBody: identity, status: 400, body: `{"__type":"ThrottlingException"}`, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{name: "server failure", stsStatus: 200, stsBody: identity, status: 500, body: `{}`, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{name: "bad key", stsStatus: 403, stsBody: `<ErrorResponse><Error><Code>InvalidClientTokenId</Code><Message>no</Message></Error></ErrorResponse>`, access: unavailable, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+		{name: "throttled", stsStatus: 200, stsBody: identity, status: 400, body: `{"__type":"ThrottlingException"}`, access: unknown, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{name: "server failure", stsStatus: 200, stsBody: identity, status: 500, body: `{}`, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{name: "bad key", stsStatus: 403, stsBody: `<ErrorResponse><Error><Code>InvalidClientTokenId</Code><Message>no</Message></Error></ErrorResponse>`, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Host == "sts.eu-west-1.amazonaws.com" {
@@ -229,7 +229,7 @@ func TestCheckConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: awssms.ID, SettingsVersion: 1, Credentials: account(),
 				})
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue || report.GetAccountId() != tc.identifiedBy ||
+				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue || report.GetAccountId() != tc.identifiedBy ||
 					(report.GetSendQuota() != nil) != tc.quota || report.GetSendQuota().GetSandbox() != tc.sandbox {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}

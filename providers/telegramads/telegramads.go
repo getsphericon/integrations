@@ -103,13 +103,13 @@ type refusal struct {
 
 const inProgress = "IDEMPOTENT_REQUEST_IN_PROGRESS"
 
-func (r refusal) Error() string { return "Telegram Ads refused: " + r.issue().String() }
+func (r refusal) Error() string { return "Telegram Ads refused: " + r.issue().GetKind().String() }
 
 func (r refusal) throttled() bool {
 	return r.status == http.StatusTooManyRequests || strings.HasPrefix(r.code, "FLOOD_WAIT_")
 }
 
-func (r refusal) issue() v1.CheckIssue {
+func (r refusal) issue() *v1.Issue {
 	ends := func(suffixes ...string) bool {
 		for _, suffix := range suffixes {
 			if strings.HasSuffix(r.code, suffix) {
@@ -120,27 +120,27 @@ func (r refusal) issue() v1.CheckIssue {
 	}
 	switch {
 	case r.throttled():
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case strings.HasPrefix(r.code, "ACCESS_TOKEN_"), r.code == "" && r.status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	// Audiences, or something else, is not enabled for the account.
 	case ends("_DISABLED"):
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case r.code == "MAIN_ACCOUNT_REQUIRED", ends("_DENIED", "_FORBIDDEN"), r.code == "" && r.status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case ends("_REQUIRED", "_INVALID", "_TOO_LONG", "_TOO_SHORT", "_TOO_MANY", "_EMPTY"):
-		return v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
 // issueIn takes a refusal out of err.
-func issueIn(err error) (v1.CheckIssue, error) {
+func issueIn(err error) (*v1.Issue, error) {
 	if refused, ok := errors.AsType[refusal](err); ok {
 		return refused.issue(), nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+	return nil, err
 }
 
 // call sends one request and decodes the result of a success into output. What Telegram did not carry out is
@@ -209,7 +209,7 @@ func wait(value string) int {
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	held, ok := a.account(req.GetCredentials())
 	if !ok {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var read struct {
 		ID string `json:"account_id"`
@@ -220,7 +220,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// The token of another account than the saved one says nothing of the saved one.
 	if err == nil && req.GetAccountId() != "" && req.GetAccountId() != read.ID {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	if err == nil {
 		_, err = held.page(ctx, map[string]any{"limit": 1})
@@ -231,17 +231,17 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		issue, rest := issueIn(err)
 		if rest != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return unavailable(issue), nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: read.ID}, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNAVAILABLE
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		access = v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

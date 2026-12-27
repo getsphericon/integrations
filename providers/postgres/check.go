@@ -11,14 +11,14 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	to, ok := a.accountOf(req.GetCredentials())
 	if !ok {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	if err := a.read(ctx, to, func(context.Context, pgx.Tx) error { return nil }); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		access, issue := v1.CheckState_CHECK_STATE_UNAVAILABLE, issueOf(err)
-		if issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			access = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: access, Issue: issue}, nil

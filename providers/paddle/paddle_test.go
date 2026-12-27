@@ -128,15 +128,15 @@ func TestARefusedConnection(t *testing.T) {
 		key, call string
 		status    int
 		access    v1.CheckState
-		issue     v1.CheckIssue
+		issue     v1.IssueKind
 	}{
-		"a legacy key":        {"0123456789abcdef", "", 0, unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a refused key":       {liveKey, "GET /account", 401, unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no customers read":   {liveKey, "GET /customers", 403, unavailable, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no such route":       {liveKey, "GET /account", 404, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"throttled":           {liveKey, "GET /account", 429, unknown, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"Paddle is down":      {liveKey, "GET /account", 503, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {liveKey, "GET /account", 302, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"a legacy key":        {"0123456789abcdef", "", 0, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a refused key":       {liveKey, "GET /account", 401, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no customers read":   {liveKey, "GET /customers", 403, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no such route":       {liveKey, "GET /account", 404, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"throttled":           {liveKey, "GET /account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"Paddle is down":      {liveKey, "GET /account", 503, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a redirect is ended": {liveKey, "GET /account", 302, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -144,7 +144,7 @@ func TestARefusedConnection(t *testing.T) {
 				a.status = map[string]int{test.call: test.status}
 				return a
 			}, func(t *testing.T, executor integrations.Executor, a *account) {
-				if reply := check(t, executor, test.key); reply.GetAccess() != test.access || reply.GetIssue() != test.issue || reply.GetAccountId() != "" {
+				if reply := check(t, executor, test.key); reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != "" {
 					t.Errorf("check = %v", reply)
 				}
 				if len(a.sent) > 2 {
@@ -162,7 +162,7 @@ func TestAKeyWithoutNotificationsStillConnects(t *testing.T) {
 		return a
 	}, func(t *testing.T, executor integrations.Executor, _ *account) {
 		reply := check(t, executor, liveKey)
-		if reply.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || reply.GetSubscriptionTopics()[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+		if reply.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || reply.GetSubscriptionTopics()[0].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Errorf("check = %v", reply)
 		}
 	})
@@ -176,7 +176,7 @@ func TestAKeyThatCannotTurnTheTopicOnStillImports(t *testing.T) {
 			return a
 		}, func(t *testing.T, executor integrations.Executor, _ *account) {
 			reply := check(t, executor, liveKey)
-			if reply.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || reply.GetSubscriptionTopics()[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			if reply.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || reply.GetSubscriptionTopics()[0].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 				t.Errorf("check = %v", reply)
 			}
 		})
@@ -185,8 +185,8 @@ func TestAKeyThatCannotTurnTheTopicOnStillImports(t *testing.T) {
 
 // Paddle answers 403 for a key it does not know too.
 func TestARefusedKeyIsToldFromAMissingPermission(t *testing.T) {
-	invalid, denied := v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	for code, issue := range map[string]v1.CheckIssue{
+	invalid, denied := v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	for code, issue := range map[string]v1.IssueKind{
 		"invalid_token": invalid, "authentication_malformed": invalid, "authentication_missing": invalid, "forbidden": denied,
 	} {
 		each(t, func() *account {
@@ -198,9 +198,9 @@ func TestARefusedKeyIsToldFromAMissingPermission(t *testing.T) {
 			return a
 		}, func(t *testing.T, executor integrations.Executor, _ *account) {
 			created := event("subscription.created", subscription("active", ""))
-			for call, got := range map[string]v1.CheckIssue{
-				"check": check(t, executor, liveKey).GetIssue(), "import": read(t, executor, "").GetIssue(),
-				"resolve": resolve(t, executor, created).GetIssue(), "topic": subscribe(t, executor, true).GetIssue(),
+			for call, got := range map[string]v1.IssueKind{
+				"check": check(t, executor, liveKey).GetIssue().GetKind(), "import": read(t, executor, "").GetIssue().GetKind(),
+				"resolve": resolve(t, executor, created).GetIssue().GetKind(), "topic": subscribe(t, executor, true).GetIssue().GetKind(),
 			} {
 				if got != issue {
 					t.Errorf("%s of %s = %v", call, code, got)
@@ -257,10 +257,10 @@ func TestCustomersAreImportedByPagesWithTheirAnswer(t *testing.T) {
 }
 
 func TestPagesEndRefuseAndStartOver(t *testing.T) {
-	for status, issue := range map[int]v1.CheckIssue{
-		200: v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, 401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, 429: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, issue := range map[int]v1.IssueKind{
+		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *account {
 			a := working()
@@ -269,7 +269,7 @@ func TestPagesEndRefuseAndStartOver(t *testing.T) {
 			}
 			return a
 		}, func(t *testing.T, executor integrations.Executor, _ *account) {
-			if page := read(t, executor, ""); page.GetIssue() != issue || page.GetComplete() != (status == 200) {
+			if page := read(t, executor, ""); page.GetIssue().GetKind() != issue || page.GetComplete() != (status == 200) {
 				t.Errorf("page = %v", page)
 			}
 		})
@@ -517,11 +517,11 @@ func TestAnUpdateIsToldByTheHistory(t *testing.T) {
 // The history may trail the notification: an update is read again while no entry is dated near it, and
 // only for as long as a caller retries.
 func TestAHistoryNotYetWritten(t *testing.T) {
-	again := v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	again := v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	for name, test := range map[string]struct {
 		age    time.Duration
 		before time.Duration
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"nothing yet":                      {0, -1, again},
 		"only an earlier entry":            {0, 40 * time.Second, again},
@@ -541,7 +541,7 @@ func TestAHistoryNotYetWritten(t *testing.T) {
 				}
 				return a
 			}, func(t *testing.T, executor integrations.Executor, _ *account) {
-				if reply := resolve(t, executor, body); reply.GetIssue() != test.issue {
+				if reply := resolve(t, executor, body); reply.GetIssue().GetKind() != test.issue {
 					t.Errorf("reply = %v", reply)
 				}
 			})
@@ -555,14 +555,14 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 		body, call string
 		status     int
 		ignored    v1.NotificationIgnoreReason
-		issue      v1.CheckIssue
+		issue      v1.IssueKind
 	}{
 		"no customer":     {created, customerPath, 404, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, 0},
-		"a refused key":   {created, customerPath, 401, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a lost read":     {created, customerPath, 403, 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":       {created, customerPath, 429, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"down":            {created, customerPath, 500, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no history read": {updated, historyPath, 403, 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		"a refused key":   {created, customerPath, 401, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a lost read":     {created, customerPath, 403, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":       {created, customerPath, 429, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"down":            {created, customerPath, 500, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no history read": {updated, historyPath, 403, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -570,7 +570,7 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 				a.status = map[string]int{test.call: test.status}
 				return a
 			}, func(t *testing.T, executor integrations.Executor, _ *account) {
-				if reply := resolve(t, executor, test.body); reply.GetIgnored() != test.ignored || reply.GetIssue() != test.issue {
+				if reply := resolve(t, executor, test.body); reply.GetIgnored() != test.ignored || reply.GetIssue().GetKind() != test.issue {
 					t.Errorf("reply = %v", reply)
 				}
 			})
@@ -634,7 +634,7 @@ func TestTheDestinationIsKeptAtTheAddress(t *testing.T) {
 				if test.active {
 					wantSecret = secret
 				}
-				if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || reply.GetVerificationSettings()["signingSecret"] != wantSecret ||
+				if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || reply.GetVerificationSettings()["signingSecret"] != wantSecret ||
 					!slices.Equal(a.sent[1:], test.sent) {
 					t.Errorf("reply = %v after %v", reply, a.sent)
 				}
@@ -644,16 +644,16 @@ func TestTheDestinationIsKeptAtTheAddress(t *testing.T) {
 }
 
 func TestARefusedSubscription(t *testing.T) {
-	for status, issue := range map[int]v1.CheckIssue{
-		400: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		429: v1.CheckIssue_CHECK_ISSUE_THROTTLED, 500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, issue := range map[int]v1.IssueKind{
+		400: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *account {
 			a := working()
 			a.status = map[string]int{"POST /notification-settings": status}
 			return a
 		}, func(t *testing.T, executor integrations.Executor, _ *account) {
-			if reply := subscribe(t, executor, true); reply.GetIssue() != issue || reply.GetVerificationSettings() != nil {
+			if reply := subscribe(t, executor, true); reply.GetIssue().GetKind() != issue || reply.GetVerificationSettings() != nil {
 				t.Errorf("reply = %v", reply)
 			}
 		})

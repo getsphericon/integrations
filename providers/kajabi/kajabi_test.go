@@ -166,10 +166,10 @@ func TestTheSiteIsTheAccount(t *testing.T) {
 		if report.GetAccountId() != "2" || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 			t.Errorf("report = %v", report)
 		}
-		if report := check(t, executor, "", with("siteId", "9")); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, "", with("siteId", "9")); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("unknown site = %v", report)
 		}
-		if report := check(t, executor, "9", credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if report := check(t, executor, "9", credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("another account = %v", report)
 		}
 	})
@@ -177,7 +177,7 @@ func TestTheSiteIsTheAccount(t *testing.T) {
 		replies["GET /v1/sites"] = reply{body: `{"data":[{"id":"2"},{"id":"3"}],"links":{}}`}
 	}
 	each(t, two, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if report := check(t, executor, "", credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, "", credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("unchosen site = %v", report)
 		}
 		if report := check(t, executor, "", with("siteId", "3")); report.GetAccountId() != "3" {
@@ -194,7 +194,7 @@ func TestAKeyThatCannotMakeWebhooks(t *testing.T) {
 	each(t, forbidden, func(t *testing.T, executor integrations.Executor, _ *api) {
 		report := check(t, executor, "", credentials)
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE ||
-			report.GetSubscriptionTopics()[0].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			report.GetSubscriptionTopics()[0].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Errorf("report = %v", report)
 		}
 	})
@@ -203,22 +203,22 @@ func TestAKeyThatCannotMakeWebhooks(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, want := range map[string]struct {
 		reply reply
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		"unauthorized": {reply{status: 401}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"forbidden":    {reply{status: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"not found":    {reply{status: 404}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":    {reply{status: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"down":         {reply{status: 503}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"redirect":     {reply{status: 302}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"not JSON":     {reply{body: `<html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"unreachable":  {reply{failure: errors.New("example-secret leaked")}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"unauthorized": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"forbidden":    {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":    {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":    {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"down":         {reply{status: 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"redirect":     {reply{status: 302}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not JSON":     {reply{body: `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"unreachable":  {reply{failure: errors.New("example-secret leaked")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(replies map[string]reply) { replies["GET /v1/sites"] = want.reply },
 				func(t *testing.T, executor integrations.Executor, s *api) {
 					report := check(t, executor, "", credentials)
-					if report.GetIssue() != want.issue || strings.Contains(report.String(), "example-") {
+					if report.GetIssue().GetKind() != want.issue || strings.Contains(report.String(), "example-") {
 						t.Errorf("report = %v after %v", report, s.calls)
 					}
 					if len(s.calls) != 2 {
@@ -229,7 +229,7 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 	}
 	refused := func(replies map[string]reply) { replies["POST /v1/oauth/token"] = reply{status: http.StatusBadRequest} }
 	each(t, refused, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if report := check(t, executor, "", credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if report := check(t, executor, "", credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("refused grant = %v", report)
 		}
 	})
@@ -259,13 +259,13 @@ func TestContacts(t *testing.T) {
 			}
 		})
 	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if page := read(t, executor, "2:1:1"); !page.GetComplete() || page.GetIssue() != 0 {
+		if page := read(t, executor, "2:1:1"); !page.GetComplete() || page.GetIssue().GetKind() != 0 {
 			t.Errorf("last page = %v", page)
 		}
 	})
 	gone := func(replies map[string]reply) { delete(replies, "GET /v1/sites/2") }
 	each(t, gone, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if page := read(t, executor, ""); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if page := read(t, executor, ""); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("another account = %v", page)
 		}
 	})
@@ -442,7 +442,7 @@ func TestAPurchaseStillInitializedIsReadAgain(t *testing.T) {
 		"2025-07-31T16:59:27.580Z", time.Now().UTC().Format(time.RFC3339)).Replace(samplePurchase)
 	each(t, func(replies map[string]reply) { replies["GET /v1/purchases/501"] = reply{body: body} },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
-			if got := resolve(t, executor, "purchase", "501"); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+			if got := resolve(t, executor, "purchase", "501"); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 				t.Errorf("response = %v", got)
 			}
 		})
@@ -562,7 +562,7 @@ func TestWhatIsNotReported(t *testing.T) {
 	}
 	each(t, func(replies map[string]reply) { replies["GET /v1/purchases/501"] = reply{status: 429} },
 		func(t *testing.T, executor integrations.Executor, _ *api) {
-			if got := resolve(t, executor, "purchase", "501"); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+			if got := resolve(t, executor, "purchase", "501"); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED {
 				t.Errorf("throttled = %v", got)
 			}
 		})
@@ -593,7 +593,7 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 	each(t, created, func(t *testing.T, executor integrations.Executor, s *api) {
 		response := subscribe(t, executor, true, nil)
 		token := response.GetVerificationSettings()["webhookToken"]
-		if response.GetIssue() != 0 || token == "" || len(s.bodies) != 4 {
+		if response.GetIssue().GetKind() != 0 || token == "" || len(s.bodies) != 4 {
 			t.Fatalf("response = %v, %v", response, s.calls)
 		}
 		var sent struct {
@@ -633,13 +633,13 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 				deleted = append(deleted, id)
 			}
 		}
-		if response.GetIssue() != 0 || response.GetVerificationSettings()["webhookToken"] != "kept" ||
+		if response.GetIssue().GetKind() != 0 || response.GetVerificationSettings()["webhookToken"] != "kept" ||
 			!slices.Equal(deleted, []string{"2", "3", "4"}) || len(s.bodies) != 3 {
 			t.Errorf("deleted %v, made %d, %v", deleted, len(s.bodies), response)
 		}
 	})
 	each(t, present, func(t *testing.T, executor integrations.Executor, s *api) {
-		if response := subscribe(t, executor, false, nil); response.GetIssue() != 0 || len(s.bodies) != 0 ||
+		if response := subscribe(t, executor, false, nil); response.GetIssue().GetKind() != 0 || len(s.bodies) != 0 ||
 			slices.Contains(s.calls, "DELETE /v1/hooks/5") || !slices.Contains(s.calls, "DELETE /v1/hooks/1") {
 			t.Errorf("removal = %v, %v", response, s.calls)
 		}
@@ -647,7 +647,7 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 	refused := func(replies map[string]reply) { replies["POST /v1/hooks"] = reply{status: http.StatusForbidden} }
 	each(t, refused, func(t *testing.T, executor integrations.Executor, _ *api) {
 		response := subscribe(t, executor, true, nil)
-		if response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || response.GetVerificationSettings()["webhookToken"] == "" {
+		if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetVerificationSettings()["webhookToken"] == "" {
 			t.Errorf("response = %v", response)
 		}
 	})

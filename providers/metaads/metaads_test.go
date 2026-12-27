@@ -23,13 +23,13 @@ import (
 )
 
 const (
-	unspecified = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	unsupported = v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED
-	invalid     = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	denied      = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	setup       = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	throttled   = v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	down        = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	unsupported = v1.IssueKind_ISSUE_KIND_UNSUPPORTED
+	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
+	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
@@ -367,7 +367,7 @@ func TestTheCheckReadsTheAdAccount(t *testing.T) {
 		refusal *answer
 		saved   string
 		access  v1.CheckState
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"a new connection":         {workingBody, nil, "", available, unspecified},
 		"the saved account":        {workingBody, nil, accountID, available, unspecified},
@@ -397,7 +397,7 @@ func TestTheCheckReadsTheAdAccount(t *testing.T) {
 					m.refusals[checkCall] = *tc.refusal
 				}
 				response := check(t, executor, credentials(), tc.saved)
-				if response.GetAccess() != tc.access || response.GetIssue() != tc.issue {
+				if response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("answer = %v", response)
 				}
 				if tc.access == available && response.GetAccountId() != accountID {
@@ -414,7 +414,7 @@ func TestSettingsThatNameNoAccountAskNothing(t *testing.T) {
 			nil, {"adAccountId": accountID}, {"accessToken": token},
 			{"adAccountId": "act_1/../me", "accessToken": token}, {"adAccountId": "me", "accessToken": token},
 		} {
-			if response := check(t, executor, settings, ""); response.GetIssue() != invalid {
+			if response := check(t, executor, settings, ""); response.GetIssue().GetKind() != invalid {
 				t.Errorf("%v answers %v", settings, response)
 			}
 		}

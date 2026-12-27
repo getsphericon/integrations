@@ -128,30 +128,30 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 	window := req.GetWindow()
 	cursor := string(req.GetCheckpoint())
 	if window == nil {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	// Every status of an order that money was received for, a cancelled one included.
 	filter := "(financial_status:paid OR financial_status:partially_paid OR financial_status:partially_refunded OR financial_status:refunded)"
 	if window.GetOccurredBefore() != "" {
 		before, err := time.Parse(time.RFC3339Nano, window.GetOccurredBefore())
 		if err != nil {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 		filter += " processed_at:<'" + before.UTC().Format(time.RFC3339Nano) + "'"
 	}
 	reconcile := window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != ""
 	if !reconcile && window.GetOccurredBefore() == "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if reconcile {
 		updated, ok := updatedFilter(window)
 		if !ok {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 		filter += " " + updated
 	}
 	page, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), ordersQuery, map[string]any{"after": cursorValue(cursor), "filter": filter})
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if page.Orders == nil {
@@ -171,7 +171,7 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 			continue
 		}
 		issue, err := a.readRest(ctx, req.GetOauth(), &row)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
 		if !row.wasPaid() {
@@ -201,7 +201,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	data, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), orderQuery, map[string]any{"id": reference.GetId()})
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	row := data.Order
@@ -213,7 +213,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if row.ID != reference.GetId() {
 		return nil, errResponse
 	}
-	if issue, err = a.readRest(ctx, req.GetOauth(), row); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err = a.readRest(ctx, req.GetOauth(), row); err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	if !row.wasPaid() {
@@ -238,19 +238,19 @@ func operations(item *v1.EventSourceResult) *v1.ResolveNotificationResponse {
 }
 
 // readRest reads the further pages of an order's lines and of its refunds' transactions and lines.
-func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *historicalOrder) (v1.CheckIssue, error) {
+func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *historicalOrder) (*v1.Issue, error) {
 	issue, err := readPages(ctx, a, req, row.LineItems, orderLinesQuery, row.ID, func(data orderGraphQLData) *connection[orderLine] {
 		if data.Order == nil {
 			return nil
 		}
 		return data.Order.LineItems
 	})
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return issue, err
 	}
 	for _, refund := range row.Refunds {
 		if refund.Transactions == nil || refund.RefundLineItems == nil {
-			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		issue, err := readPages(ctx, a, req, refund.Transactions, refundTransactionsQuery, refund.ID, func(data orderGraphQLData) *connection[refundTransaction] {
 			if data.Node == nil {
@@ -258,7 +258,7 @@ func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *hi
 			}
 			return data.Node.Transactions
 		})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return issue, err
 		}
 		issue, err = readPages(ctx, a, req, refund.RefundLineItems, refundLinesQuery, refund.ID, func(data orderGraphQLData) *connection[refundLine] {
@@ -267,38 +267,38 @@ func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *hi
 			}
 			return data.Node.RefundLineItems
 		})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return issue, err
 		}
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil
 }
 
 // readPages appends to a connection's first page the rows of the following ones. An absent connection
 // has none.
 func readPages[T any](ctx context.Context, a *Adapter, req *v1.OAuthConnection, rows *connection[T], query, id string,
-	of func(orderGraphQLData) *connection[T]) (v1.CheckIssue, error) {
+	of func(orderGraphQLData) *connection[T]) (*v1.Issue, error) {
 	if rows == nil {
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return nil, nil
 	}
 	seen := make(map[string]bool)
 	for rows.PageInfo.HasNextPage {
 		cursor := rows.PageInfo.EndCursor
 		if cursor == "" || seen[cursor] {
-			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		seen[cursor] = true
 		data, issue, err := graphql[orderGraphQLData](ctx, a, req, query, map[string]any{"id": id, "after": cursor})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return issue, err
 		}
 		next := of(data)
 		if next == nil {
-			return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		rows.Nodes, rows.PageInfo = append(rows.Nodes, next.Nodes...), next.PageInfo
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil
 }
 
 // updatedFilter is the search query of the records that changed in the window's period, when it

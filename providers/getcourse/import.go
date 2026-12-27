@@ -109,7 +109,7 @@ func next(p position, out *v1.ReadImportPageResponse) (*v1.ReadImportPageRespons
 
 func (p position) done() position { return position{Spans: p.Spans[:len(p.Spans)-1]} }
 
-func refused(issue v1.CheckIssue) *v1.ReadImportPageResponse {
+func refused(issue *v1.Issue) *v1.ReadImportPageResponse {
 	return &v1.ReadImportPageResponse{Issue: issue}
 }
 
@@ -119,14 +119,14 @@ func refused(issue v1.CheckIssue) *v1.ReadImportPageResponse {
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	what, ok := readOf(req)
 	if !ok {
-		return refused(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
 	to, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	if req.GetAccountId() != to.name {
-		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	at := position{Spans: []span{{what.first, what.last}}}
 	if len(req.GetCheckpoint()) != 0 {
@@ -149,7 +149,7 @@ func (a *Adapter) start(ctx context.Context, to account, what read, at position)
 	switch {
 	case err != nil:
 		return nil, err
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		return refused(issue), nil
 	case reply.empty():
 		return next(at.done(), &v1.ReadImportPageResponse{})
@@ -173,14 +173,14 @@ func (a *Adapter) collect(ctx context.Context, to account, what read, at positio
 	age := time.Since(time.Unix(at.Started, 0))
 	// The export of a page already returned is ready, so only its first is waited for.
 	if at.Offset == 0 && (age < buildTime || age > slowAfter && !a.look()) {
-		return refused(v1.CheckIssue_CHECK_ISSUE_THROTTLED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}), nil
 	}
 	restart := func() (*v1.ReadImportPageResponse, error) {
 		at.Export, at.Started, at.Offset = 0, 0, 0
 		return next(at, &v1.ReadImportPageResponse{})
 	}
 	// halve asks for the period again in two, and refuses one that cannot be halved.
-	halve := func(refusal v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+	halve := func(refusal *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		if halves, ok := at.split(); ok {
 			return next(halves, &v1.ReadImportPageResponse{})
 		}
@@ -191,18 +191,18 @@ func (a *Adapter) collect(ctx context.Context, to account, what read, at positio
 	reply, issue, err := a.call(download, to, http.MethodGet, "exports/"+strconv.FormatInt(at.Export, 10), nil)
 	switch {
 	case errors.Is(err, errTooLarge):
-		return halve(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return halve(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	// The download's own time ran out, not the caller's.
 	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
-		return halve(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+		return halve(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 	case err != nil:
 		return nil, err
-	case issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && reply.empty():
+	case issue == nil && reply.empty():
 		return next(at.done(), &v1.ReadImportPageResponse{})
-	case issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue == nil:
 		issue = reply.issue()
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		// A refusal of the key or of the limit says nothing of the export.
 		switch {
 		case age <= exportLifetime:
@@ -213,7 +213,7 @@ func (a *Adapter) collect(ctx context.Context, to account, what read, at positio
 			}
 			return restart()
 		// It can be gone by now.
-		case issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || issue == v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+		case issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || issue.GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 			return restart()
 		}
 		return refused(issue), nil

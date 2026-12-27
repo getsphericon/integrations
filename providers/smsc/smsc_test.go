@@ -351,13 +351,13 @@ func TestCheckConnection(t *testing.T) {
 		status int
 		body   string
 		access v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"available":  {200, `{"balance":"250.80","currency":"RUR"}`, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		"wrong key":  {200, `{"error":"no","error_code":2}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"rate limit": {200, `{"error":"no","error_code":9}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"failure":    {502, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"malformed":  {200, `250.80`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"wrong key":  {200, `{"error":"no","error_code":2}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"rate limit": {200, `{"error":"no","error_code":9}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"failure":    {502, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"malformed":  {200, `250.80`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost || r.URL.Path != "/sys/balance.php" || r.PostFormValue("apikey") != apiKey || r.PostFormValue("cur") != "1" {
@@ -368,7 +368,7 @@ func TestCheckConnection(t *testing.T) {
 			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				ProviderId: "smsc", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
 			})
-			if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue ||
+			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 				(tc.issue == 0 && (report.GetAccountBalance().GetAmount() != 250.8 || report.GetAccountBalance().GetCurrency() != "RUB")) {
 				t.Fatalf("%s %s: unexpected report: %v, %v", mode, name, report, err)
 			}

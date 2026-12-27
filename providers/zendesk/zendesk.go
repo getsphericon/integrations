@@ -98,10 +98,10 @@ type session struct{ origin, token string }
 
 // authorize exchanges the client's secret for a short-lived token of the scope by the client
 // credentials grant.
-func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, scope string) (session, v1.CheckIssue, error) {
+func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, scope string) (session, *v1.Issue, error) {
 	subdomain, id, secret := credentials[subdomainSetting], credentials[clientIDSetting], credentials[clientSecretSetting]
 	if !subdomainLabel.MatchString(subdomain) || id == "" || secret == "" {
-		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	s := session{origin: "https://" + subdomain + ".zendesk.com"}
 	var answer struct {
@@ -112,23 +112,23 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, 
 		"grant_type": "client_credentials", "client_id": id, "client_secret": secret, "scope": scope, "expires_in": tokenSeconds,
 	}, &answer)
 	if err != nil {
-		return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 	}
 	switch status {
 	case http.StatusOK, http.StatusCreated:
 		if answer.Token == "" {
-			return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		s.token = answer.Token
-		return s, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return s, nil, nil
 	case http.StatusBadRequest:
 		if answer.Error == "invalid_scope" {
-			return session{}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+			return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 		}
-		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case http.StatusNotFound:
 		// No account has the subdomain.
-		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	default:
 		return session{}, statusIssue(status), nil
 	}
@@ -168,18 +168,18 @@ func (a *Adapter) send(ctx context.Context, s session, method, path string, inpu
 	return resp.StatusCode, nil
 }
 
-func statusIssue(status int) v1.CheckIssue {
+func statusIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusOK:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -190,7 +190,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	var me struct {
@@ -204,14 +204,14 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return nil, err
 	}
 	switch issue := statusIssue(status); {
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		return unavailable(issue), nil
 	// Zendesk answers a request it takes for nobody's with a user without an id.
 	case me.User.ID <= 0:
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	// Only an administrator may export the users.
 	case !strings.EqualFold(me.User.Role, "admin"):
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
 	// A client limited to reading users still imports them.
 	topic := &v1.ResourceAccess{Id: ticketsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
@@ -219,7 +219,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	part, cancel := partOf(ctx)
 	defer cancel()
 	_, issue, _ = a.authorize(part, req.GetCredentials(), webhookScope)
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		refused := unavailable(issue)
 		topic.Availability, topic.Issue = refused.GetAccess(), issue
 	}
@@ -239,9 +239,9 @@ func partOf(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, time.Until(deadline)/2)
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	if issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+	if issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

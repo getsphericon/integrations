@@ -72,7 +72,7 @@ type segmentAnswer struct {
 func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
 	list, err := peoplefile.Read(members, header, sha256Of, peoplefile.Limits{People: math.MaxInt64, Bytes: maxFileLength})
 	if errors.Is(err, peoplefile.ErrTooLong) {
-		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -185,7 +185,7 @@ func (a *Adapter) drop(ctx context.Context, token, id string) (*v1.ReplaceAdAudi
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issue}, nil
 	}
 	return tooSmall(), nil
@@ -243,15 +243,15 @@ func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudience
 	return &v1.DeleteAdAudienceResponse{Issue: issue}, nil
 }
 
-func (a *Adapter) remove(ctx context.Context, token, id string) (v1.CheckIssue, error) {
+func (a *Adapter) remove(ctx context.Context, token, id string) (*v1.Issue, error) {
 	var answer struct{}
 	refused, err := a.manage(ctx, token, http.MethodDelete, "segment/"+id, nil, nil, &answer)
 	switch refused.status {
 	case http.StatusNotFound:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return nil, nil
 	case http.StatusBadRequest, http.StatusConflict:
 		// Yandex keeps a segment that a look-alike segment was built from.
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
 	return refused.issue(), err
 }

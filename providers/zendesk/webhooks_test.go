@@ -155,7 +155,7 @@ func subscribeWithin(ctx context.Context, t *testing.T, executor integrations.Ex
 
 func signedWith(t *testing.T, response *v1.TopicSubscriptionResponse, want string) {
 	t.Helper()
-	if response.GetIssue() != 0 || response.GetVerificationSettings()["signingSecret"] != want {
+	if response.GetIssue().GetKind() != 0 || response.GetVerificationSettings()["signingSecret"] != want {
 		t.Fatalf("response = %v", response)
 	}
 }
@@ -192,7 +192,7 @@ func TestASubscriptionKeepsOneWebhook(t *testing.T) {
 			changed(t, h, "create new1", "active new1", "create new2")
 
 			for range 2 {
-				if response := subscribe(t, executor, false); response.GetIssue() != 0 || len(response.GetVerificationSettings()) != 0 {
+				if response := subscribe(t, executor, false); response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 {
 					t.Errorf("response = %v", response)
 				}
 			}
@@ -223,19 +223,19 @@ func TestOtherWebhooksOfTheAddressAreRemoved(t *testing.T) {
 func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 	for name, test := range map[string]struct {
 		refused map[string]int
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
-		"a narrow client":   {map[string]int{"webhooks:read webhooks:write": 400}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"not allowed":       {map[string]int{"POST /api/v2/webhooks": 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"a refused address": {map[string]int{"POST /api/v2/webhooks": 400}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":         {map[string]int{"GET /api/v2/webhooks": 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"no secret shown":   {map[string]int{"GET /api/v2/webhooks/new1/signing_secret": 503}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"a narrow client":   {map[string]int{"webhooks:read webhooks:write": 400}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not allowed":       {map[string]int{"POST /api/v2/webhooks": 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"a refused address": {map[string]int{"POST /api/v2/webhooks": 400}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":         {map[string]int{"GET /api/v2/webhooks": 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"no secret shown":   {map[string]int{"GET /api/v2/webhooks/new1/signing_secret": 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			against(t, func() *hooks { return &hooks{refused: test.refused} },
 				func(t *testing.T, executor integrations.Executor, _ *hooks) {
 					response := subscribe(t, executor, true)
-					if response.GetIssue() != test.issue || len(response.GetVerificationSettings()) != 0 {
+					if response.GetIssue().GetKind() != test.issue || len(response.GetVerificationSettings()) != 0 {
 						t.Errorf("response = %v", response)
 					}
 				})
@@ -251,10 +251,10 @@ func TestTheSecretComesBesideAnIssue(t *testing.T) {
 	for name, test := range map[string]struct {
 		refused map[string]int
 		hangs   string
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
-		"refused":    {refused: map[string]int{removal: 403}, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"unanswered": {hangs: removal, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused":    {refused: map[string]int{removal: 403}, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"unanswered": {hangs: removal, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			against(t, func() *hooks { return &hooks{list: []hook{partial}, refused: test.refused, hangs: test.hangs} },
@@ -262,7 +262,7 @@ func TestTheSecretComesBesideAnIssue(t *testing.T) {
 					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 					defer cancel()
 					response := subscribeWithin(ctx, t, executor, true)
-					if response.GetIssue() != test.issue || response.GetVerificationSettings()["signingSecret"] != "secret-new1" {
+					if response.GetIssue().GetKind() != test.issue || response.GetVerificationSettings()["signingSecret"] != "secret-new1" {
 						t.Errorf("response = %v", response)
 					}
 				})
@@ -276,7 +276,7 @@ func TestASecretNotThereYetIsAskedForAgain(t *testing.T) {
 	against(t, func() *hooks { return &hooks{refused: map[string]int{shown: 404}} },
 		func(t *testing.T, executor integrations.Executor, h *hooks) {
 			response := subscribe(t, executor, true)
-			if response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || len(response.GetVerificationSettings()) != 0 {
+			if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || len(response.GetVerificationSettings()) != 0 {
 				t.Fatalf("response = %v", response)
 			}
 			delete(h.refused, shown)
@@ -290,7 +290,7 @@ func TestTheLimitOfWebhooksIsNoRefusedPermission(t *testing.T) {
 	against(t, func() *hooks {
 		return &hooks{refused: map[string]int{"POST /api/v2/webhooks": 403}, refusal: limit}
 	}, func(t *testing.T, executor integrations.Executor, _ *hooks) {
-		if response := subscribe(t, executor, true); response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if response := subscribe(t, executor, true); response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("response = %v", response)
 		}
 	})
@@ -302,10 +302,10 @@ func TestAFailedWebhookTokenLeavesTheAccountConnected(t *testing.T) {
 	for name, test := range map[string]struct {
 		refused map[string]int
 		hangs   string
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
-		"unanswered": {hangs: scopes, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"throttled":  {refused: map[string]int{scopes: 429}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"unanswered": {hangs: scopes, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"throttled":  {refused: map[string]int{scopes: 429}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			against(t, func() *hooks { return &hooks{refused: test.refused, hangs: test.hangs} },
@@ -315,7 +315,7 @@ func TestAFailedWebhookTokenLeavesTheAccountConnected(t *testing.T) {
 					report := checkWithin(ctx, t, executor, credentials)
 					topics := report.GetSubscriptionTopics()
 					if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(topics) != 1 ||
-						topics[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNKNOWN || topics[0].GetIssue() != test.issue {
+						topics[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNKNOWN || topics[0].GetIssue().GetKind() != test.issue {
 						t.Errorf("report = %v", report)
 					}
 				})
@@ -333,7 +333,7 @@ func TestTheCheckTellsWhetherWebhooksCanBeManaged(t *testing.T) {
 			func(t *testing.T, executor integrations.Executor, _ *hooks) {
 				report := check(t, executor, credentials)
 				topics := report.GetSubscriptionTopics()
-				if report.GetIssue() != 0 || len(topics) != 1 || topics[0].GetId() != "tickets" || topics[0].GetAvailability() != want {
+				if report.GetIssue().GetKind() != 0 || len(topics) != 1 || topics[0].GetId() != "tickets" || topics[0].GetAvailability() != want {
 					t.Errorf("report = %v", report)
 				}
 			})

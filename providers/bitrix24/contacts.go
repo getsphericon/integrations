@@ -55,7 +55,7 @@ func (c contact) values(name string) []string {
 // ReadImportPage reads the contacts in the order of their ids, going on from the last one read, so a
 // contact that changes during the read hides no other. The checkpoint is that id.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	unsupported := &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	unsupported := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 	if req.GetStreamId() != contactsStream {
 		return unsupported, nil
 	}
@@ -79,7 +79,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	acc, ok := accountOf(req.GetCredentials())
 	if !ok || acc.host != req.GetAccountId() {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var rows []contact
 	// start -1 spares Bitrix24 the count of all matching contacts.

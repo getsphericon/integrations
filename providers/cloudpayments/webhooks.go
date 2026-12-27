@@ -281,7 +281,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	s, ok := siteOf(req.GetCredentials())
 	if !ok {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var back transaction
 	unfound := false
@@ -342,7 +342,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 func (a *Adapter) settled(ctx context.Context, s site, id string) (transaction, *v1.ResolveNotificationResponse, error) {
 	out, issue, found, err := a.transaction(ctx, s, id)
 	switch {
-	case err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case err != nil || issue != nil:
 		return out, &v1.ResolveNotificationResponse{Issue: issue}, err
 	case !found:
 		return out, &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
@@ -361,5 +361,5 @@ func (a *Adapter) settled(ctx context.Context, s site, id string) (transaction, 
 
 // unfinished asks for the reference to be resolved again.
 func unfinished() *v1.ResolveNotificationResponse {
-	return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}
+	return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 }

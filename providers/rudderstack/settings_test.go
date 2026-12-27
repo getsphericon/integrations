@@ -25,7 +25,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 			reply, err := executor.(integrations.EventSourceNormalizer).NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 				ProviderId: "rudderstack", SettingsVersion: version, Body: body,
 			})
-			if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || len(reply.GetResults()) != 1 {
+			if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(reply.GetResults()) != 1 {
 				t.Fatalf("normalization returned %v, %v", reply, err)
 			}
 		})

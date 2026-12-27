@@ -35,10 +35,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	key, ok := keyOf(req.GetCredentials())
 	if !ok {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	owner, issue, err := a.bound(ctx, key, req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	if reference.GetKind() == transactionKind {
@@ -59,13 +59,13 @@ func notFound() *v1.ResolveNotificationResponse {
 }
 
 // find looks for the transaction among its user's, as none is read alone.
-func (a *Adapter) find(ctx context.Context, key, id string, person int64) (*transaction, v1.CheckIssue, error) {
+func (a *Adapter) find(ctx context.Context, key, id string, person int64) (*transaction, *v1.Issue, error) {
 	for number := 1; number <= 25; number++ {
 		var page transactionPage
 		_, issue, err := a.get(ctx, key, "/v1/transactions", url.Values{
 			"user_id": {strconv.FormatInt(person, 10)}, "page": {strconv.Itoa(number)}, "per": {"20"},
 		}, &page)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, row := range page.Transactions {
@@ -77,12 +77,12 @@ func (a *Adapter) find(ctx context.Context, key, id string, person int64) (*tran
 			break
 		}
 	}
-	return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil, nil
 }
 
 func (a *Adapter) resolveTransaction(ctx context.Context, key string, owner *user, id string, said facts) (*v1.ResolveNotificationResponse, error) {
 	row, issue, err := a.find(ctx, key, id, said.User)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	// The list is behind the webhook for a while.
@@ -101,7 +101,7 @@ func (a *Adapter) resolveTransaction(ctx context.Context, key string, owner *use
 	read := a.catalog(key, owner)
 	buyer, issue, err := read.user(ctx, row.UserID)
 	switch {
-	case err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case err != nil || issue != nil:
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	case buyer == nil:
 		return notFound(), nil
@@ -109,7 +109,7 @@ func (a *Adapter) resolveTransaction(ctx context.Context, key string, owner *use
 		return billing.Ignore("the user has no email address"), nil
 	}
 	order, issue, err := read.order(ctx, *row, buyer)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{
@@ -121,7 +121,7 @@ func (a *Adapter) resolveTransaction(ctx context.Context, key string, owner *use
 func (f facts) recent() bool { return !f.At.IsZero() && time.Since(f.At) < readDelay }
 
 func later() *v1.ResolveNotificationResponse {
-	return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}
+	return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 }
 
 func (a *Adapter) resolveEnrollment(ctx context.Context, key string, owner *user, kind string, course, person int64, said facts) (*v1.ResolveNotificationResponse, error) {
@@ -133,7 +133,7 @@ func (a *Adapter) resolveEnrollment(ctx context.Context, key string, owner *user
 		return notFound()
 	}
 	switch {
-	case err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case err != nil || issue != nil:
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	case found == nil:
 		return absent(), nil

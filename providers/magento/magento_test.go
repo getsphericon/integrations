@@ -177,7 +177,7 @@ func TestOneStoreTypedTwoWaysIsOneAccount(t *testing.T) {
 			}
 		}
 		for _, typed := range []string{"", "http://example.com", "https://user@example.com", "https://example.com:8443", "https://localhost", "https://[::1]"} {
-			if report := check(t, executor, with(typed)); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.GetAccountId() != "" {
+			if report := check(t, executor, with(typed)); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.GetAccountId() != "" {
 				t.Errorf("%q: %v", typed, report)
 			}
 		}
@@ -187,30 +187,30 @@ func TestOneStoreTypedTwoWaysIsOneAccount(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, test := range map[string]struct {
 		reply reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
-		"refused keys":     {reply{status: 401, body: `{"message":"The signature is invalid."}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"not given":        {reply{status: 401, body: `{"message":"The consumer isn't authorized to access %resources."}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"forbidden":        {reply{status: 403, body: `{}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no API there":     {reply{status: 404, body: `{}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"redirect":         {reply{status: 301}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":        {reply{status: 429, body: `slow down`, media: "text/plain"}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"token cut short":  {reply{status: 400, body: `{"message":"The token length is invalid. Check the length and try again."}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"clock set wrong":  {reply{status: 400, body: `{"message":"Incorrect timestamp value in the oauth_timestamp parameter"}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"server error":     {reply{status: 500, body: `{}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"broken JSON":      {reply{body: `<br />{}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused keys":     {reply{status: 401, body: `{"message":"The signature is invalid."}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"not given":        {reply{status: 401, body: `{"message":"The consumer isn't authorized to access %resources."}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"forbidden":        {reply{status: 403, body: `{}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no API there":     {reply{status: 404, body: `{}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"redirect":         {reply{status: 301}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":        {reply{status: 429, body: `slow down`, media: "text/plain"}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"token cut short":  {reply{status: 400, body: `{"message":"The token length is invalid. Check the length and try again."}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"clock set wrong":  {reply{status: 400, body: `{"message":"Incorrect timestamp value in the oauth_timestamp parameter"}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"server error":     {reply{status: 500, body: `{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"broken JSON":      {reply{body: `<br />{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *shop) {
-				if report := check(t, executor, credentials); report.GetIssue() != test.want || report.GetAccountId() != "" {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" {
 					t.Errorf("report = %v after %v", report, s.calls)
 				}
 				for _, stream := range []string{"customers", "orders"} {
 					page := read(t, executor, stream, "", &v1.ImportReadWindow{UpdatedFrom: "2026-01-01T00:00:00Z", UpdatedUntil: "2026-02-01T00:00:00Z"})
-					if page.GetIssue() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
 						t.Errorf("%s = %v", stream, page)
 					}
 				}
@@ -229,7 +229,7 @@ func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
 		report := check(t, executor, credentials)
 		streams := report.GetImportStreams()
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(streams) != 2 ||
-			streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE || streams[1].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE || streams[1].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Errorf("report = %v", report)
 		}
 	})
@@ -250,7 +250,7 @@ func TestTheDefaultClientRefusesAPrivateAddress(t *testing.T) {
 		}
 		values["storeUrl"] = host
 		report := check(t, registry, values)
-		if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || reached {
+		if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || reached {
 			t.Errorf("%s: %v", host, report)
 		}
 	}
@@ -287,7 +287,7 @@ func TestCustomersArePagedByID(t *testing.T) {
 		var checkpoint string
 		for i := 0; ; i++ {
 			page := read(t, executor, "customers", checkpoint, nil)
-			if page.GetIssue() != 0 || i > 5 {
+			if page.GetIssue().GetKind() != 0 || i > 5 {
 				t.Fatalf("page %d = %v", i, page)
 			}
 			for _, operation := range page.GetOperations() {
@@ -359,7 +359,7 @@ func TestPastAndChangedOrders(t *testing.T) {
 				t.Errorf("filter %d = %s", group, got)
 			}
 		}
-		if page := read(t, executor, "orders", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if page := read(t, executor, "orders", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("unbounded read = %v", page)
 		}
 	})

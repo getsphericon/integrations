@@ -86,6 +86,6 @@ func validConnectionCheck(req *integrationv1.CheckConnectionRequest) bool {
 func unsupportedConnectionCheck() *integrationv1.CheckConnectionResponse {
 	return &integrationv1.CheckConnectionResponse{
 		Access: integrationv1.CheckState_CHECK_STATE_UNKNOWN,
-		Issue:  integrationv1.CheckIssue_CHECK_ISSUE_UNSUPPORTED,
+		Issue:  &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_UNSUPPORTED},
 	}
 }

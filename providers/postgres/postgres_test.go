@@ -113,8 +113,8 @@ func readAll(t *testing.T, executor integrations.Executor, req *v1.ReadImportPag
 	t.Helper()
 	for {
 		page := read(t, executor, req)
-		if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			t.Fatalf("page %d: %s", pages, page.GetIssue())
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+			t.Fatalf("page %d: %s", pages, page.GetIssue().GetKind())
 		}
 		operations = append(operations, page.GetOperations()...)
 		if pages++; page.GetComplete() {
@@ -299,21 +299,21 @@ func TestSaysWhatIsWrongWithTheTable(t *testing.T) {
 	db.exec(t, `CREATE VIEW SCHEMA.broken AS SELECT 1 / 0 AS id, 'a@example.com' AS email, now() AS updated_at`)
 	each(t, true, func(t *testing.T, executor integrations.Executor) {
 		for _, table := range []string{"missing", "no_time", "no_address", "number_email", "float_id", "repeated", "same_number", "refreshed", "loose_id", "broken", `fine"; DROP TABLE fine; --`, ""} {
-			if page := read(t, executor, db.request(table)); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
-				t.Errorf("table %q: %s", table, page.GetIssue())
+			if page := read(t, executor, db.request(table)); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
+				t.Errorf("table %q: %s", table, page.GetIssue().GetKind())
 			}
 		}
 		for _, columns := range []string{"missing", "document", `email", (SELECT 1)`} {
 			req := db.request("fine")
 			req.Parameters["columns"] = columns
-			if page := read(t, executor, req); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
-				t.Errorf("columns %q: %s", columns, page.GetIssue())
+			if page := read(t, executor, req); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
+				t.Errorf("columns %q: %s", columns, page.GetIssue().GetKind())
 			}
 		}
 		req := db.request("fine")
 		req.AccountId = "elsewhere.example.com:5432/shop"
-		if page := read(t, executor, req); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
-			t.Errorf("another account: %s", page.GetIssue())
+		if page := read(t, executor, req); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
+			t.Errorf("another account: %s", page.GetIssue().GetKind())
 		}
 	})
 }
@@ -324,7 +324,7 @@ func TestNeverWrites(t *testing.T) {
 	db.exec(t, `CREATE FUNCTION SCHEMA.write() RETURNS int LANGUAGE sql VOLATILE AS 'INSERT INTO `+db.schema+`.log VALUES (now()) RETURNING 1'`)
 	db.exec(t, `CREATE VIEW SCHEMA.writing AS SELECT SCHEMA.write() AS id, 'a@example.com' AS email, now() AS updated_at`)
 	each(t, true, func(t *testing.T, executor integrations.Executor) {
-		if page := read(t, executor, db.request("writing")); page.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if page := read(t, executor, db.request("writing")); page.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 			t.Error("a view that writes was read")
 		}
 	})
@@ -343,14 +343,14 @@ func TestChecksTheConnection(t *testing.T) {
 		}
 		wrong := maps.Clone(db.credentials)
 		wrong["database"] = "no_such_database"
-		if report := check(t, executor, wrong); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, wrong); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatalf("a missing database = %v", report)
 		}
 	})
 	each(t, false, func(t *testing.T, executor integrations.Executor) {
 		guarded := maps.Clone(db.credentials)
 		guarded["tls"] = "unverified"
-		if report := check(t, executor, guarded); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report := check(t, executor, guarded); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatalf("a private address = %v", report)
 		}
 	})

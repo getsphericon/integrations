@@ -82,10 +82,10 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 }
 
 // authorize exchanges the app's secret for a token by the client credentials grant.
-func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) (string, v1.CheckIssue, error) {
+func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) (string, *v1.Issue, error) {
 	id, secret := credentials[appIDSetting], credentials[appSecretSetting]
 	if id == "" || secret == "" {
-		return "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	var answer struct {
 		Token string `json:"access_token"`
@@ -95,16 +95,16 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 	}, &answer)
 	switch {
 	case err != nil:
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 	// A refusal of the grant is one of the app's id or secret.
 	case status == http.StatusBadRequest:
-		return "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status != http.StatusOK:
 		return "", statusIssue(status), nil
 	case answer.Token == "":
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
-	return answer.Token, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return answer.Token, nil, nil
 }
 
 // send sends one request and decodes a 200 answer into output. status is 0 when Help Scout gave none.
@@ -141,18 +141,18 @@ func (a *Adapter) send(ctx context.Context, token, method, path string, input, o
 }
 
 // statusIssue reads the status of a request that was not answered as expected, or 200.
-func statusIssue(status int) v1.CheckIssue {
+func statusIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusOK:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -163,7 +163,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	var me struct {
@@ -173,7 +173,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return unavailable(issue), nil
 	}
 	if me.CompanyID <= 0 {
@@ -183,7 +183,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return unavailable(issue), nil
 	}
 	// Access is proven by now, so a failure of this request is the topic's alone: issue says which.
@@ -193,9 +193,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	status, err = a.send(part, token, http.MethodGet, "/v2/webhooks", nil, nil)
 	issue = statusIssue(status)
 	if err != nil {
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		topic.Availability, topic.Issue = unavailable(issue).GetAccess(), issue
 	}
 	return &v1.CheckConnectionResponse{
@@ -214,9 +214,9 @@ func partOf(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, time.Until(deadline)/2)
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	if issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+	if issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

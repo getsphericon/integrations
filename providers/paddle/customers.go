@@ -43,7 +43,7 @@ func (a *Adapter) customers(ctx context.Context, key, cursor string) (page custo
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	cursor := string(req.GetCheckpoint())
 	page, status, err := a.customers(ctx, key, cursor)
@@ -54,7 +54,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := billing.StatusIssue(status); issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	more := page.Meta.Pagination.HasMore

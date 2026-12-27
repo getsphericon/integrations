@@ -120,7 +120,7 @@ func (a *Adapter) get(ctx context.Context, s account, path string, output any) (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	s, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var sites struct{ Data []struct{ ID string } }
 	for _, read := range []struct {
@@ -131,13 +131,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return nil, err
 		}
-		if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := billing.StatusIssue(status); issue != nil {
 			return billing.Unavailable(issue), nil
 		}
 	}
 	// A private key is one site's. With more, or none, there is no telling which the account is.
 	if len(sites.Data) != 1 {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	if !identifier.MatchString(sites.Data[0].ID) {
 		return nil, errResponse

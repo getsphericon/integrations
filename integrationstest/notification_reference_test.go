@@ -54,7 +54,7 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 						t.Fatalf("inaccessible occurrence: %v, %v", resolution, err)
 					}
 				case "throttled":
-					if err != nil || resolution.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || resolution.GetResult() != nil {
+					if err != nil || resolution.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || resolution.GetResult() != nil {
 						t.Fatalf("throttled read: %v, %v", resolution, err)
 					}
 				case "outage":

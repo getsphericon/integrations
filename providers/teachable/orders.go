@@ -88,28 +88,28 @@ func (a *Adapter) catalog(key string, owner *user) *catalog {
 }
 
 // record reads one record and tells whether it is there.
-func (c *catalog) record(ctx context.Context, path string, output any) (bool, v1.CheckIssue, error) {
+func (c *catalog) record(ctx context.Context, path string, output any) (bool, *v1.Issue, error) {
 	status, issue, err := c.a.get(ctx, c.key, path, nil, output)
 	if err == nil && status == http.StatusNotFound {
-		return false, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return false, nil, nil
 	}
-	return issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, issue, err
+	return issue == nil, issue, err
 }
 
 // user is nil when there is none of that id.
-func (c *catalog) user(ctx context.Context, id int64) (*user, v1.CheckIssue, error) {
+func (c *catalog) user(ctx context.Context, id int64) (*user, *v1.Issue, error) {
 	if found, ok := c.users[id]; ok {
-		return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return found, nil, nil
 	}
 	found := new(user)
 	present, issue, err := c.record(ctx, "/v1/users/"+strconv.FormatInt(id, 10), found)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, issue, err
 	}
 	if !present {
 		found = nil
 	} else if found.ID != id {
-		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	c.users[id] = found
 	return found, issue, nil
@@ -117,10 +117,10 @@ func (c *catalog) user(ctx context.Context, id int64) (*user, v1.CheckIssue, err
 
 // line is what was bought: the course of the pricing plan. Teachable tells a plan of a course alone,
 // so another is named by the plan's id.
-func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price string) (*v1.OrderLine, v1.CheckIssue, error) {
+func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price string) (*v1.OrderLine, *v1.Issue, error) {
 	line := &v1.OrderLine{Quantity: "1", UnitPrice: price}
 	if t.PricingPlanID <= 0 {
-		return line, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return line, nil, nil
 	}
 	line.VariantId = strconv.FormatInt(t.PricingPlanID, 10)
 	found, ok := c.plans[t.PricingPlanID]
@@ -129,7 +129,7 @@ func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price st
 			Plan plan `json:"pricing_plan"`
 		}
 		present, issue, err := c.record(ctx, "/v1/pricing_plans/"+line.VariantId, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		if present {
@@ -138,11 +138,11 @@ func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price st
 		c.plans[t.PricingPlanID] = found
 	}
 	if found == nil {
-		return line, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return line, nil, nil
 	}
 	line.Name = found.Name
 	if found.CourseID <= 0 {
-		return line, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return line, nil, nil
 	}
 	line.ProductId = strconv.FormatInt(found.CourseID, 10)
 	name, ok := c.courses[found.CourseID]
@@ -153,7 +153,7 @@ func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price st
 	if !ok {
 		var reply struct{ Course struct{ Name string } }
 		_, issue, err := c.record(ctx, "/v1/courses/"+line.ProductId, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		name = reply.Course.Name
@@ -162,7 +162,7 @@ func (c *catalog) line(ctx context.Context, t transaction, buyer *user, price st
 	if name != "" {
 		line.Name = name
 	}
-	return line, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return line, nil, nil
 }
 
 // unfit is why the contract cannot have the transaction, or unspecified.
@@ -178,12 +178,12 @@ func (t transaction) unfit() v1.SkippedRecordReason {
 }
 
 // order is a paid transaction that fits, as it stands now.
-func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Order, v1.CheckIssue, error) {
+func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Order, *v1.Issue, error) {
 	paidAt, _ := t.purchased()
 	currency := strings.ToUpper(t.Currency)
 	decimals := digits(currency)
 	line, issue, err := c.line(ctx, t, buyer, string(billing.Decimal(t.FinalPrice, decimals)))
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, issue, err
 	}
 	updated := paidAt
@@ -208,5 +208,5 @@ func (c *catalog) order(ctx context.Context, t transaction, buyer *user) (*v1.Or
 			ExternalId: id, OccurredAt: refunded.Format(time.RFC3339Nano), Total: string(billing.Decimal(t.Refunded, decimals)),
 		}}
 	}
-	return order, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return order, nil, nil
 }

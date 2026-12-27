@@ -439,7 +439,7 @@ func (b booking) invitees() []seat {
 
 // eventTypeNames reads the titles of the event types, which no booking holds. One the key cannot read,
 // such as a deleted one, has no name.
-func (a *Adapter) eventTypeNames(ctx context.Context, key string, ids []int64) (map[int64]string, v1.CheckIssue, error) {
+func (a *Adapter) eventTypeNames(ctx context.Context, key string, ids []int64) (map[int64]string, *v1.Issue, error) {
 	names := map[int64]string{}
 	for _, id := range ids {
 		if _, known := names[id]; known || id <= 0 {
@@ -448,7 +448,7 @@ func (a *Adapter) eventTypeNames(ctx context.Context, key string, ids []int64) (
 		var answer struct{ Data struct{ Title string } }
 		status, err := a.call(ctx, key, eventTypeVersion, http.MethodGet, "/v2/event-types/"+strconv.FormatInt(id, 10), nil, &answer)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		switch status {
 		case http.StatusOK, http.StatusForbidden, http.StatusNotFound:
@@ -457,7 +457,7 @@ func (a *Adapter) eventTypeNames(ctx context.Context, key string, ids []int64) (
 			return nil, issueOf(status), nil
 		}
 	}
-	return names, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return names, nil, nil
 }
 
 // ResolveNotification reads the booking of an occurrence and keeps it only for an invitee of it: a
@@ -472,7 +472,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var answer struct{ Data booking }
 	status, err := a.call(ctx, key, bookingVersion, http.MethodGet, "/v2/bookings/"+ref.GetId(), nil, &answer)
@@ -526,7 +526,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	m := found.meeting(names)
@@ -557,12 +557,12 @@ func gone(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
 // ReadImportPage reads one page of every booking the key lists, and keeps those the account's user
 // hosts: the list also holds the meetings they attend. A booking never accepted is left out.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	refuse := func(issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	var end time.Time
 	if bound := req.GetWindow().GetOccurredBefore(); bound != "" {
@@ -573,7 +573,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		end = parsed
 	}
 	user, issue, err := a.me(ctx, key)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	query := url.Values{"limit": {strconv.Itoa(pageSize)}}
@@ -588,7 +588,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 	}
 	status, err := a.call(ctx, key, listVersion, http.MethodGet, "/v2/bookings?"+query.Encode(), nil, &page)
-	if err != nil || issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issueOf(status) != nil {
 		return &v1.ReadImportPageResponse{Issue: issueOf(status)}, err
 	}
 	var hosted []booking
@@ -602,7 +602,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 	}
 	names, issue, err := a.eventTypeNames(ctx, key, ids)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	reply := &v1.ReadImportPageResponse{}

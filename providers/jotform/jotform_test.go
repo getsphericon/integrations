@@ -280,12 +280,12 @@ func TestASubmissionTheAccountDoesNotHaveIsIgnored(t *testing.T) {
 				t.Fatalf("%d: %v", status, reply)
 			}
 		}
-		for status, issue := range map[int]v1.CheckIssue{
-			http.StatusTooManyRequests: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-			http.StatusBadGateway:      v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+		for status, issue := range map[int]v1.IssueKind{
+			http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
+			http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 		} {
 			s.status[oneCall] = status
-			if reply := resolve(t, executor, ref); reply.GetIssue() != issue {
+			if reply := resolve(t, executor, ref); reply.GetIssue().GetKind() != issue {
 				t.Fatalf("%d: %v", status, reply)
 			}
 		}
@@ -296,11 +296,11 @@ func TestASubmissionTheAccountDoesNotHaveIsIgnored(t *testing.T) {
 		}
 		// A key of another account is not read with.
 		s.answers[userCall], s.answers[formCall] = `{"username":"another"}`, `{"username":"another"}`
-		if reply := resolve(t, executor, ref); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if reply := resolve(t, executor, ref); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("another account: %v", reply)
 		}
 		s.status[formCall], s.status[userCall] = http.StatusUnauthorized, http.StatusUnauthorized
-		if reply := resolve(t, executor, ref); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if reply := resolve(t, executor, ref); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("wrong key: %v", reply)
 		}
 	})
@@ -367,7 +367,7 @@ func TestConnectionIsNamedByTheRegionAndTheUser(t *testing.T) {
 	}
 	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, s *service) {
 		report := check(t, executor, map[string]string{"apiKey": key, "region": "example.com"})
-		if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || len(s.sent) != 0 {
+		if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(s.sent) != 0 {
 			t.Fatalf("report = %v", report)
 		}
 	})
@@ -377,39 +377,41 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
 		message string
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
-		{http.StatusUnauthorized, "", v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{http.StatusForbidden, "", v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{http.StatusForbidden, "API-Limit exceeded", v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{http.StatusNotFound, "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{http.StatusTooManyRequests, "", v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{http.StatusBadGateway, "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{http.StatusUnauthorized, "", v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{http.StatusForbidden, "", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{http.StatusForbidden, "API-Limit exceeded", v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{http.StatusNotFound, "", v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{http.StatusTooManyRequests, "", v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{http.StatusBadGateway, "", v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusFound, "", v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 	} {
 		each(t, func() *service {
 			s := open(nil)
 			s.status[userCall], s.message = tc.status, tc.message
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			if report := check(t, executor, credentials); report.GetIssue() != tc.issue || len(s.sent) != 1 {
+			if report := check(t, executor, credentials); report.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
 				t.Fatalf("%d: report = %v after %v", tc.status, report, s.sent)
 			}
 		})
 	}
 }
 
-func TestAnAnswerThatIsNotJSONIsAnErrorThatSaysNothingOfIt(t *testing.T) {
-	each(t, func() *service {
-		return open(map[string]string{userCall: "private-value"})
-	}, func(t *testing.T, executor integrations.Executor, _ *service) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, Credentials: credentials,
+func TestAnAnswerWithoutItsContentIsAnOutage(t *testing.T) {
+	for _, body := range []string{"private-value", `{"responseCode":200}`} {
+		each(t, func() *service {
+			s := open(nil)
+			s.raw = map[string]string{userCall: body}
+			return s
+		}, func(t *testing.T, executor integrations.Executor, _ *service) {
+			report := check(t, executor, credentials)
+			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || strings.Contains(report.String(), "private-value") {
+				t.Fatalf("report = %v", report)
+			}
 		})
-		if err == nil || strings.Contains(err.Error(), "private-value") || strings.Contains(err.Error(), key) {
-			t.Fatalf("error = %v", err)
-		}
-	})
+	}
 }
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string, settings map[string]string, earlier ...string) *v1.TopicSubscriptionResponse {
@@ -445,7 +447,7 @@ func TestASubscriptionAddsATokenToTheAddress(t *testing.T) {
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, "251", nil)
 		token := reply.GetVerificationSettings()["webhookToken"]
-		if reply.GetIssue() != 0 || len(token) < 16 || len(s.bodies) != 1 {
+		if reply.GetIssue().GetKind() != 0 || len(token) < 16 || len(s.bodies) != 1 {
 			t.Fatalf("reply = %v", reply)
 		}
 		body, err := url.ParseQuery(s.bodies[0])
@@ -466,7 +468,7 @@ func TestARepeatKeepsTheTokenAndOneWebhook(t *testing.T) {
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, "251", map[string]string{"webhookToken": secret}, "251")
-		if reply.GetIssue() != 0 || reply.GetVerificationSettings()["webhookToken"] != secret {
+		if reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["webhookToken"] != secret {
 			t.Fatalf("reply = %v", reply)
 		}
 		got := changes(s)
@@ -476,11 +478,11 @@ func TestARepeatKeepsTheTokenAndOneWebhook(t *testing.T) {
 		}
 		s.sent = nil
 		want := []string{"DELETE /form/251/webhooks/3", "DELETE /form/251/webhooks/2", "DELETE /form/251/webhooks/1"}
-		if reply := subscribe(t, executor, false, "251", nil); reply.GetIssue() != 0 || !slices.Equal(changes(s), want) {
+		if reply := subscribe(t, executor, false, "251", nil); reply.GetIssue().GetKind() != 0 || !slices.Equal(changes(s), want) {
 			t.Fatalf("off = %v after %v", reply, s.sent)
 		}
 		// A dropped form that is gone is no failure.
-		if reply := subscribe(t, executor, false, "", nil, "999"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, false, "", nil, "999"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("gone = %v", reply)
 		}
 	})
@@ -490,13 +492,13 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		forms, call string
 		status      int
-		issue       v1.CheckIssue
+		issue       v1.IssueKind
 	}{
-		"no forms named": {"", "", 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a form gone":    {"251", hooksCall, http.StatusNotFound, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a wrong key":    {"251", userCall, http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a read key":     {"251", makeCall, http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":      {"251", makeCall, http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"no forms named": {"", "", 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a form gone":    {"251", hooksCall, http.StatusNotFound, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a wrong key":    {"251", userCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a read key":     {"251", makeCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":      {"251", makeCall, http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -506,14 +508,14 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 				}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := subscribe(t, executor, true, tc.forms, nil); reply.GetIssue() != tc.issue {
+				if reply := subscribe(t, executor, true, tc.forms, nil); reply.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("reply = %v", reply)
 				}
 			})
 		})
 	}
 	each(t, func() *service { return open(map[string]string{userCall: `{"username":"another"}`}) }, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(s.sent) != 1 {
+		if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(s.sent) != 1 {
 			t.Fatalf("another account: %v after %v", reply, s.sent)
 		}
 	})
@@ -585,13 +587,13 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 }
 
 func TestARefusedImportSaysWhy(t *testing.T) {
-	for status, issue := range map[int]v1.CheckIssue{
-		http.StatusUnauthorized:    v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
-		http.StatusForbidden:       v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		http.StatusNotFound:        v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
-		http.StatusTooManyRequests: v1.CheckIssue_CHECK_ISSUE_THROTTLED,
-		http.StatusBadGateway:      v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
-		http.StatusFound:           v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, issue := range map[int]v1.IssueKind{
+		http.StatusUnauthorized:    v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
+		http.StatusForbidden:       v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		http.StatusNotFound:        v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
+		http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
+		http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		http.StatusFound:           v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED,
 	} {
 		each(t, func() *service {
 			s := open(map[string]string{formCall: form, questionsCall: questions})
@@ -604,7 +606,7 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 				calls = 4
 			}
 			page := read(t, executor, nil)
-			if page.GetIssue() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != calls {
+			if page.GetIssue().GetKind() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != calls {
 				t.Fatalf("%d: page = %v after %v", status, page, s.sent)
 			}
 		})
@@ -623,10 +625,10 @@ func TestAnAccountOfAnotherHostIsToSetUp(t *testing.T) {
 				change(s)
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if report := check(t, executor, credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 					t.Fatalf("report = %v", report)
 				}
-				if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+				if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 					t.Fatalf("reply = %v", reply)
 				}
 			})
@@ -643,18 +645,18 @@ func TestAFormTheKeyMayNotReadIsToSetUpAndKeepsNoOtherWaiting(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, "251,999,252", nil)
-		if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || reply.GetVerificationSettings()["webhookToken"] == "" ||
+		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || reply.GetVerificationSettings()["webhookToken"] == "" ||
 			!slices.Equal(changes(s), []string{makeCall, "POST /form/252/webhooks"}) {
 			t.Fatalf("on = %v after %v", reply, s.sent)
 		}
 		// A dropped one counts as gone.
-		if reply := subscribe(t, executor, true, "251", nil, "251,999"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, true, "251", nil, "251,999"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("dropped = %v", reply)
 		}
-		if reply := subscribe(t, executor, false, "251,999,252", nil); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, false, "251,999,252", nil); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("off = %v", reply)
 		}
-		if page := read(t, executor, nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatalf("page = %v", page)
 		}
 	})
@@ -668,7 +670,7 @@ func TestASubmissionWithNoAnswersDoesNotFailItsPage(t *testing.T) {
 		})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		page := read(t, executor, nil)
-		if page.GetIssue() != 0 || len(page.GetOperations()) != 1 ||
+		if page.GetIssue().GetKind() != 0 || len(page.GetOperations()) != 1 ||
 			page.GetOperations()[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID {
 			t.Fatalf("page = %v", page)
 		}

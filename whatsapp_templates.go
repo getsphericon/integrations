@@ -33,16 +33,16 @@ func whatsAppTemplatesPaired(provider Provider, manifest *v1.ProviderManifest) e
 	return nil
 }
 
-func refuseTemplates(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.ListWhatsAppTemplatesResponse {
-	return &v1.ListWhatsAppTemplatesResponse{Diagnostic: diagnostic, FailureKind: kind}
+func refuseTemplates(kind v1.IssueKind) *v1.ListWhatsAppTemplatesResponse {
+	return &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: kind}}
 }
 
 func checkTemplatesRequest(req *v1.ListWhatsAppTemplatesRequest) *v1.ListWhatsAppTemplatesResponse {
 	if _, err := proto.Marshal(req); err != nil {
-		return refuseTemplates(v1.Diagnostic_DIAGNOSTIC_INVALID_UTF8, v1.FailureKind_FAILURE_KIND_VALIDATION)
+		return refuseTemplates(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)
 	}
 	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 {
-		return refuseTemplates(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
+		return refuseTemplates(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)
 	}
 	return nil
 }
@@ -61,7 +61,7 @@ func (r *Registry) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsA
 	r.mu.RUnlock()
 	lister, ok := entry.provider.(WhatsAppTemplateLister)
 	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
-		return refuseTemplates(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
+		return refuseTemplates(v1.IssueKind_ISSUE_KIND_UNSUPPORTED), nil
 	}
 	result, err := observeProviderCall(ctx, r, entry, "ListWhatsAppTemplates", req, lister.ListWhatsAppTemplates)
 	if err != nil {
@@ -92,7 +92,7 @@ func (r *remote) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsApp
 func (s *server) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
 	lister, ok := s.executor.(WhatsAppTemplateLister)
 	if !ok {
-		return refuseTemplates(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, v1.FailureKind_FAILURE_KIND_UNSUPPORTED), nil
+		return refuseTemplates(v1.IssueKind_ISSUE_KIND_UNSUPPORTED), nil
 	}
 	result, err := lister.ListWhatsAppTemplates(ctx, req)
 	if err != nil {

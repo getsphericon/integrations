@@ -147,12 +147,12 @@ func TestTheSiteIsTheAccount(t *testing.T) {
 		}
 		for _, typed := range []string{"", "example.com", siteID + "/../x"} {
 			report := check(t, executor, map[string]string{"apiKey": "example-key", "siteId": typed})
-			if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.GetAccountId() != "" {
+			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.GetAccountId() != "" {
 				t.Errorf("%q: %v", typed, report)
 			}
 		}
 		other := "99999999-2222-3333-4444-555555555555"
-		if page := readAs(t, executor, other, "contacts", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if page := readAs(t, executor, other, "contacts", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("another account: %v", page)
 		}
 	})
@@ -161,29 +161,29 @@ func TestTheSiteIsTheAccount(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, test := range map[string]struct {
 		reply reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
-		"refused key":   {reply{status: 401, body: `{"message":"example-key jane@example.com"}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no permission": {reply{status: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"unknown site":  {reply{status: 404}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"bad request":   {reply{status: 400}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":     {reply{status: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"redirect":      {reply{status: 301}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 503}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `{` + strings.Repeat(" ", 16<<20) + `}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused key":   {reply{status: 401, body: `{"message":"example-key jane@example.com"}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no permission": {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"unknown site":  {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"bad request":   {reply{status: 400}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"redirect":      {reply{status: 301}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"server error":  {reply{status: 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"too large":     {reply{body: `{` + strings.Repeat(" ", 16<<20) + `}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *api) {
 				report := check(t, executor, credentials)
-				if report.GetIssue() != test.want || report.GetAccountId() != "" ||
+				if report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" ||
 					strings.Contains(report.String(), "example-key") || strings.Contains(report.String(), "jane@") {
 					t.Errorf("report = %v after %v", report, s.calls)
 				}
 				for _, stream := range []string{"contacts", "orders"} {
 					page := read(t, executor, stream, "", past)
-					if page.GetIssue() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
 						t.Errorf("%s = %v", stream, page)
 					}
 				}
@@ -202,7 +202,7 @@ func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
 		report := check(t, executor, credentials)
 		streams := report.GetImportStreams()
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(streams) != 2 ||
-			streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE || streams[1].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE || streams[1].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Errorf("report = %v", report)
 		}
 	})
@@ -394,7 +394,7 @@ func TestACursorLongerThanACheckpoint(t *testing.T) {
 	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
 		for _, stream := range []string{"contacts", "orders"} {
 			page := read(t, executor, stream, "", past)
-			if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED || page.GetComplete() || len(page.GetCheckpoint()) != 0 {
+			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED || page.GetComplete() || len(page.GetCheckpoint()) != 0 {
 				t.Errorf("%s = %v", stream, page)
 			}
 		}
@@ -419,7 +419,7 @@ func TestOrdersPageToTheEnd(t *testing.T) {
 		if !strings.Contains(s.bodies[0], `"createdDate":{"$lt":"2026-12-01T00:00:01Z"}`) || !strings.Contains(s.bodies[0], `"limit":10}`) || len(s.calls) != 2 {
 			t.Errorf("calls = %v %v", s.calls, s.bodies)
 		}
-		if page := read(t, executor, "orders", "", nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if page := read(t, executor, "orders", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("without bounds: %v", page)
 		}
 	})
@@ -536,7 +536,7 @@ func TestALiveOrderIsReadFromTheSite(t *testing.T) {
 		if len(s.calls) != 1 || s.calls[0] != "GET /ecom/v1/orders/"+orderID {
 			t.Errorf("calls = %v", s.calls)
 		}
-		if got := resolve(t, executor, "99999999-2222-3333-4444-555555555555", orderID); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if got := resolve(t, executor, "99999999-2222-3333-4444-555555555555", orderID); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("another account = %v", got)
 		}
 	})
@@ -546,7 +546,7 @@ func TestALiveOrderIsReadFromTheSite(t *testing.T) {
 		}
 	})
 	each(t, fixed(reply{status: 429}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := resolve(t, executor, siteID, orderID); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED {
+		if got := resolve(t, executor, siteID, orderID); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED {
 			t.Errorf("throttled = %v", got)
 		}
 	})

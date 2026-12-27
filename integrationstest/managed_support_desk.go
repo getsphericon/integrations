@@ -47,7 +47,7 @@ func (*ManagedSupportDesk) Manifest() *v1.ProviderManifest {
 
 func (*ManagedSupportDesk) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if req.GetCredentials()["apiKey"] != "desk-key" {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	account := "desk-42"
 	if reachesDesk(req.GetAccountId()) {
@@ -55,13 +55,13 @@ func (*ManagedSupportDesk) CheckConnection(_ context.Context, req *v1.CheckConne
 	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account,
-		SubscriptionTopics: []*v1.ResourceAccess{{Id: "ticket-private", Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}},
+		SubscriptionTopics: []*v1.ResourceAccess{{Id: "ticket-private", Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}},
 	}, nil
 }
 
 func (m *ManagedSupportDesk) SetTopicSubscription(_ context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if !reachesDesk(req.GetAccountId()) || req.GetCredentials()["apiKey"] != "desk-key" || req.GetTopicId() == "ticket-private" {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -175,7 +175,7 @@ func (m *ManagedSupportDesk) ResolveNotification(_ context.Context, req *v1.Reso
 // paid in points, which the contract cannot hold.
 func (m *ManagedSupportDesk) ReadImportPage(_ context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	if !reachesDesk(req.GetAccountId()) || req.GetCredentials()["apiKey"] != "desk-key" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, nil
 	}
 	order := &v1.Order{
 		ExternalId: "desk-order-1", OccurredAt: "2026-01-01T10:00:00Z", UpdatedAt: "2026-01-03T10:00:00Z",

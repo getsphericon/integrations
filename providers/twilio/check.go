@@ -12,7 +12,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	credentials, ok := auth(req.GetCredentials())
 	if !ok {
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
 	}
 	var account struct {
@@ -22,13 +22,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
 	if issue := optionsStatus(status, err); issue != nil {
 		report.Issue = issue.GetIssue()
-		if report.Issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || report.Issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+		if report.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		}
 		return report, nil
 	}
 	if account.SID != credentials.account {
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		return report, nil
 	}

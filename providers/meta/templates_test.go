@@ -185,18 +185,12 @@ func TestAFailedLaterPageReturnsNoList(t *testing.T) {
 		body   string
 		want   *v1.ListWhatsAppTemplatesResponse
 	}{
-		"server error": {503, `{"error":{"code":2}}`, &v1.ListWhatsAppTemplatesResponse{
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}},
-		"garbled": {200, `{`, &v1.ListWhatsAppTemplatesResponse{
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}},
-		"a cursor that stands still": {200, `{"data":[],"paging":{"cursors":{"after":"page1"},"next":"x"}}`, &v1.ListWhatsAppTemplatesResponse{
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}},
-		"throttled": {400, `{"error":{"code":80008}}`, &v1.ListWhatsAppTemplatesResponse{
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_THROTTLED, FailureKind: v1.FailureKind_FAILURE_KIND_THROTTLED, ErrorCode: 80008,
-		}},
+		"server error": {503, `{"error":{"code":2}}`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, ErrorCode: 2}}},
+		"garbled":      {200, `{`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}},
+		"a cursor that stands still": {
+			200, `{"data":[],"paging":{"cursors":{"after":"page1"},"next":"x"}}`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}},
+		},
+		"throttled": {400, `{"error":{"code":80008}}`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: 80008}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			first := pages(t, `{"name":"a"}`, "")
@@ -215,25 +209,24 @@ func TestAFailedLaterPageReturnsNoList(t *testing.T) {
 	}
 }
 
-func TestListClassifiesMetasRefusalsAsTheSendDoes(t *testing.T) {
-	for code, want := range map[int32]verdict{
-		190:    {v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
-		200:    {v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, v1.FailureKind_FAILURE_KIND_PERMISSION},
-		131031: {v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION},
-		4:      {v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED},
+func TestListNamesMetasRefusals(t *testing.T) {
+	for code, want := range map[int32]v1.IssueKind{
+		190:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		200:    v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		131031: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		4:      v1.IssueKind_ISSUE_KIND_THROTTLED,
 		// An unknown Messaging account id.
-		100:    {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION},
-		999999: {v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		100:    v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
+		999999: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED,
 	} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			each(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				answer(t, w, http.StatusBadRequest, fmt.Sprintf(`{"error":{"message":"leaks %s","code":%d}}`, token, code))
 			}), func(t *testing.T, executor integrations.Executor) {
 				response := list(t, executor, templatesRequest())
-				got := verdict{response.GetDiagnostic(), response.GetFailureKind()}
-				if got != want || response.GetErrorCode() != code || len(response.GetTemplates()) != 0 ||
+				if response.GetIssue().GetKind() != want || response.GetIssue().GetErrorCode() != code || len(response.GetTemplates()) != 0 ||
 					strings.Contains(response.String(), "leaks") {
-					t.Fatalf("want %+v with code %d, got %v", want, code, response)
+					t.Fatalf("want %v with code %d, got %v", want, code, response)
 				}
 			})
 		})
@@ -245,25 +238,25 @@ func TestListRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
 		t.Error("a refused request reached the provider")
 	}), func(t *testing.T, executor integrations.Executor) {
 		for name, tc := range map[string]struct {
-			diagnostic v1.Diagnostic
-			mutate     func(*v1.ListWhatsAppTemplatesRequest)
+			issue  v1.IssueKind
+			mutate func(*v1.ListWhatsAppTemplatesRequest)
 		}{
-			"no provider":      {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.ListWhatsAppTemplatesRequest) { r.ProviderId = "" }},
-			"no version":       {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 0 }},
-			"other provider":   {v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, func(r *v1.ListWhatsAppTemplatesRequest) { r.ProviderId = "other" }},
-			"version not read": {v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 1 }},
-			"no token":         {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.ListWhatsAppTemplatesRequest) { r.Credentials = nil }},
-			"no account": {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.ListWhatsAppTemplatesRequest) {
+			"no provider":      {v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, func(r *v1.ListWhatsAppTemplatesRequest) { r.ProviderId = "" }},
+			"no version":       {v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 0 }},
+			"other provider":   {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.ProviderId = "other" }},
+			"version not read": {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 1 }},
+			"no token":         {v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, func(r *v1.ListWhatsAppTemplatesRequest) { r.Credentials = nil }},
+			"no account": {v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, func(r *v1.ListWhatsAppTemplatesRequest) {
 				r.Settings = map[string]string{"phoneNumberId": numberID}
 			}},
-			"not UTF-8": {v1.Diagnostic_DIAGNOSTIC_INVALID_UTF8, func(r *v1.ListWhatsAppTemplatesRequest) {
+			"not UTF-8": {v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, func(r *v1.ListWhatsAppTemplatesRequest) {
 				r.Credentials = map[string]string{"accessToken": "\xff"}
 			}},
 		} {
 			request := templatesRequest()
 			tc.mutate(request)
-			if got := list(t, executor, request); got.GetDiagnostic() != tc.diagnostic {
-				t.Errorf("%s: want %v, got %v", name, tc.diagnostic, got)
+			if got := list(t, executor, request); got.GetIssue().GetKind() != tc.issue {
+				t.Errorf("%s: want %v, got %v", name, tc.issue, got)
 			}
 		}
 	})

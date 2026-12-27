@@ -79,7 +79,7 @@ func readFull[T record](ctx context.Context, r reader, path string, size int, qu
 	query.Set("page", strconv.Itoa(page))
 	var reply listReply[T]
 	issue, err := r.a.call(ctx, r.acc, path, query, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if reply.Pagination == nil {
@@ -120,7 +120,7 @@ func readChanged[T record](ctx context.Context, r reader, path string, size int,
 		History    []historyEntry
 	}
 	issue, err := r.a.call(ctx, r.acc, path+"/history", query, &history)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if history.Pagination == nil || (len(history.History) == 0 && history.Pagination.TotalPageCount > 1) {
@@ -180,7 +180,7 @@ func readChanged[T record](ctx context.Context, r reader, path string, size int,
 	}
 	var reply listReply[T]
 	issue, err = r.a.call(ctx, r.acc, path, list, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, nil, &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	rows := reply.rows()
@@ -193,10 +193,10 @@ func readChanged[T record](ctx context.Context, r reader, path string, size int,
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	unsupported := &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	unsupported := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 	stream := req.GetStreamId()
 	if stream != customersStream && stream != ordersStream {
 		return unsupported, nil
@@ -229,7 +229,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		Settings struct{ Timezone struct{ Value string } }
 	}
 	issue, err := a.call(ctx, acc, "/settings", nil, &settings)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	name := settings.Settings.Timezone.Value
@@ -318,7 +318,7 @@ func (r reader) readOrders(ctx context.Context, changes bool, from, until, befor
 		return out, nil
 	}
 	books, issue, err := r.books(ctx, rows)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	paid := slices.DeleteFunc(rows, func(row orderRecord) bool { return row.FullPaidAt == "" && books.groups[row.Status] != cancelled })

@@ -109,19 +109,19 @@ func refusal(code string) []pgproto3.BackendMessage {
 }
 
 func TestSaysWhyTheServerRefuses(t *testing.T) {
-	for code, want := range map[string]v1.CheckIssue{
-		"28P01": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		"28000": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		"3D000": v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
-		"42501": v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		"53300": v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
-		"57P03": v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for code, want := range map[string]v1.IssueKind{
+		"28P01": v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		"28000": v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		"3D000": v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
+		"42501": v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		"53300": v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		"57P03": v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		t.Run(code, func(t *testing.T) {
 			credentials := server{answer: refusal(code)}.listen(t)
 			credentials["tls"] = "disable"
 			each(t, true, func(t *testing.T, executor integrations.Executor) {
-				if report := check(t, executor, credentials); report.GetIssue() != want || strings.Contains(report.String(), "example-password") {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != want || strings.Contains(report.String(), "example-password") {
 					t.Fatalf("report = %v", report)
 				}
 			})
@@ -131,14 +131,14 @@ func TestSaysWhyTheServerRefuses(t *testing.T) {
 
 func TestSecuresTheConnection(t *testing.T) {
 	certificate, pemText := selfSigned(t)
-	reached := v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS // The server's answer to the login.
-	setup := v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	reached := v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS // The server's answer to the login.
+	setup := v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	secured := server{certificate: &certificate, answer: refusal("28P01")}
 	plain := server{answer: refusal("28P01")}
 	for name, c := range map[string]struct {
 		server server
 		change map[string]string
-		want   v1.CheckIssue
+		want   v1.IssueKind
 	}{
 		"unknown authority":      {secured, nil, setup},
 		"known authority":        {secured, map[string]string{"caCertificate": pemText}, reached},
@@ -153,7 +153,7 @@ func TestSecuresTheConnection(t *testing.T) {
 			credentials := c.server.listen(t)
 			maps.Copy(credentials, c.change)
 			each(t, true, func(t *testing.T, executor integrations.Executor) {
-				if report := check(t, executor, credentials); report.GetIssue() != c.want {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != c.want {
 					t.Fatalf("report = %v", report)
 				}
 			})
@@ -192,7 +192,7 @@ func TestRefusesSettingsThatNameNoDatabase(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			credentials := maps.Clone(good)
 			maps.Copy(credentials, change)
-			if report := check(t, registry(t, false), credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if report := check(t, registry(t, false), credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Fatalf("report = %v", report)
 			}
 		})
@@ -231,7 +231,7 @@ func TestCutsOffAServerThatSendsTooMuch(t *testing.T) {
 	report := check(t, registry(t, true), map[string]string{
 		"host": "127.0.0.1", "port": port, "database": "shop", "username": "sync", "password": "example-password", "tls": "disable",
 	})
-	if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+	if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 		t.Errorf("report = %v", report)
 	}
 	// The network holds some more than was read.
@@ -252,26 +252,26 @@ func TestTheProcessSettingsHaveNoEffect(t *testing.T) {
 	} {
 		t.Setenv(name, value)
 	}
-	if report := check(t, registry(t, true), credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+	if report := check(t, registry(t, true), credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 		t.Fatalf("report = %v", report)
 	}
 }
 
 func TestTakesTheNamesOfAPrivateNetwork(t *testing.T) {
 	executor := registry(t, true)
-	for host, want := range map[string]v1.CheckIssue{
+	for host, want := range map[string]v1.IssueKind{
 		// Another account is refused once the settings are read, before anything is connected to.
-		"shop_db_1": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, "ab--c.example.com": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		"db.example.com.": v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
-		"db example":      v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED,
+		"shop_db_1": v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, "ab--c.example.com": v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		"db.example.com.": v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
+		"db example":      v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
 	} {
 		page := read(t, executor, &v1.ReadImportPageRequest{
 			ProviderId: "postgres", SettingsVersion: 1, StreamId: "customers", SyncMode: "all", AccountId: "elsewhere:1/shop",
 			Credentials: map[string]string{"host": host, "port": "1", "database": "shop", "username": "sync", "password": "example-password", "tls": "verify"},
 			Parameters:  map[string]string{"table": "people"},
 		})
-		if page.GetIssue() != want {
-			t.Errorf("%q: %s", host, page.GetIssue())
+		if page.GetIssue().GetKind() != want {
+			t.Errorf("%q: %s", host, page.GetIssue().GetKind())
 		}
 	}
 }
@@ -293,7 +293,7 @@ func TestSettingsVersions(t *testing.T) {
 		// Nothing listens there, and the guard refuses it before a packet is sent.
 		credentials["host"] = "127.0.0.1"
 		report := check(t, executor, credentials)
-		if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatalf("version %d: %v", version, report)
 		}
 	})

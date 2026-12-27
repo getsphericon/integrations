@@ -168,34 +168,34 @@ func (a account) tlsConfig() (*tls.Config, error) {
 
 // issueOf says what an error means for the member. Its text may hold values of the database, so it
 // goes no further.
-func issueOf(err error) v1.CheckIssue {
+func issueOf(err error) *v1.Issue {
 	if server, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch {
 		// Class 28: the login was refused, by its password or by the server's list of clients.
 		case strings.HasPrefix(server.Code, "28"):
-			return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		case server.Code == "42501":
-			return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 		// The database does not exist, or a class 42 or 22 error of the table, the view or its data.
 		case server.Code == "3D000", strings.HasPrefix(server.Code, "42"), strings.HasPrefix(server.Code, "22"):
-			return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		}
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	if name, ok := errors.AsType[*net.DNSError](err); ok && name.IsNotFound {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	for _, setup := range []error{errAddress, errCertificate, errTable, ssrf.ErrProhibitedIP, ssrf.ErrProhibitedNetwork} {
 		if errors.Is(err, setup) {
-			return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		}
 	}
 	// The library has no values for these two.
 	if text := err.Error(); strings.Contains(text, "server refused TLS connection") || strings.Contains(text, "authentication method requirement") {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
-	return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 }

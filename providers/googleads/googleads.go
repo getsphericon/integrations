@@ -94,27 +94,27 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 }
 
 // refusal is an operation Google did not carry out.
-type refusal v1.CheckIssue
+type refusal struct{ issue *v1.Issue }
 
-func (r refusal) Error() string { return "google Ads refused: " + v1.CheckIssue(r).String() }
+func (r *refusal) Error() string { return "google Ads refused: " + r.issue.GetKind().String() }
 
-const (
-	invalidCredentials = refusal(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
-	permissionDenied   = refusal(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
-	setupRequired      = refusal(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
-	throttled          = refusal(v1.CheckIssue_CHECK_ISSUE_THROTTLED)
-	unavailable        = refusal(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+var (
+	invalidCredentials = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}
+	permissionDenied   = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}
+	setupRequired      = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}
+	throttled          = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}
+	unavailable        = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 )
 
 // issueIn takes a refusal out of err. What is missing where it was not expected is an account out of reach.
-func issueIn(err error) (v1.CheckIssue, error) {
+func issueIn(err error) (*v1.Issue, error) {
 	if errors.Is(err, errMissing) {
 		err = permissionDenied
 	}
-	if refused, ok := errors.AsType[refusal](err); ok {
-		return v1.CheckIssue(refused), nil
+	if refused, ok := errors.AsType[*refusal](err); ok {
+		return refused.issue, nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+	return nil, err
 }
 
 // account is the settings of one Google Ads account.
@@ -322,7 +322,7 @@ func accountName(id string) string { return "accountTypes/GOOGLE_ADS/accounts/" 
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
 	if !ok {
-		return report(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return report(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	open, err := a.open(ctx, held)
 	if err == nil {
@@ -334,19 +334,19 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	issue, err := issueIn(err)
 	if err != nil {
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return report(issue), nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: held.customer}, nil
 }
 
 // report is the answer of a check that failed.
-func report(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func report(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

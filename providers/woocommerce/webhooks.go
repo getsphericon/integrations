@@ -12,6 +12,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
@@ -101,18 +102,18 @@ type webhook struct {
 // off, so a present one is written again each time.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != ordersTopic {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	secret := req.GetVerificationSettings()[webhookSecret]
 	if req.GetActive() && secret == "" {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	hooks, issue, err := a.webhooks(ctx, s)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	present := make(map[string]int64)
@@ -140,7 +141,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if err != nil {
 				return nil, err
 			}
-			if issue := writeIssue(reply); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if issue := writeIssue(reply); issue != nil {
 				return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 			}
 		}
@@ -150,7 +151,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if issue := writeIssue(reply); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && (!reply.api || reply.status != http.StatusNotFound) {
+		if issue := writeIssue(reply); issue != nil && (!answered(reply) || reply.Status != http.StatusNotFound) {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 		}
 	}
@@ -159,34 +160,34 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 
 // writeIssue reads the answer to a change made with a key that has just listed the webhooks: a 401
 // then says the key may only read.
-func writeIssue(reply answer) v1.CheckIssue {
-	switch issue := reply.issue(); {
-	case issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	case reply.api && reply.status == http.StatusBadRequest:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+func writeIssue(reply exchange.Answer) *v1.Issue {
+	switch issue := reply.Issue; {
+	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+	case answered(reply) && reply.Status == http.StatusBadRequest:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	default:
 		return issue
 	}
 }
 
-func (a *Adapter) webhooks(ctx context.Context, s store) ([]webhook, v1.CheckIssue, error) {
+func (a *Adapter) webhooks(ctx context.Context, s store) ([]webhook, *v1.Issue, error) {
 	var all []webhook
 	var last int64
 	for page := 1; ; page++ {
 		var hooks []webhook
 		reply, err := a.call(ctx, s, http.MethodGet, "/webhooks",
 			url.Values{"per_page": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}, "orderby": {"id"}, "order": {"asc"}}, nil, &hooks)
-		if issue := reply.issue(); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := reply.Issue; err != nil || issue != nil {
 			return nil, issue, err
 		}
 		all = append(all, hooks...)
 		if len(hooks) < webhooksPerPage {
-			return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return all, nil, nil
 		}
 		// A store that ignores the page would be read for ever.
 		if hooks[len(hooks)-1].ID <= last {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		last = hooks[len(hooks)-1].ID
 	}

@@ -22,7 +22,7 @@ func WithoutWrite(req *v1.ConfigureHookRequest, current string, heldElsewhere bo
 			return &v1.ConfigureHookResponse{HeldElsewhere: current != ""}
 		}
 	default:
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 	}
 	return nil
 }

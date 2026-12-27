@@ -238,14 +238,14 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	external := target.GetExternalId()
 	people, err := readCrowd(members)
 	if errors.Is(err, errTooLong) {
-		return &v1.ReplaceAdAudienceResponse{ExternalId: external, Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: external, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	held, ok := accountOf(target.GetCredentials(), target.GetAccountId())
 	if !ok {
-		return &v1.ReplaceAdAudienceResponse{ExternalId: external, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: external, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	open, err := a.open(ctx, held)
 	response := &v1.ReplaceAdAudienceResponse{ExternalId: external}
@@ -463,7 +463,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 	response := &v1.ReadAdAudienceResponse{Progress: req.GetProgress()}
 	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
 	if !ok {
-		response.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return response, nil
 	}
 	id := req.GetExternalId()
@@ -508,7 +508,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
 	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
 	if !ok {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if !listID.MatchString(req.GetExternalId()) {
 		return &v1.DeleteAdAudienceResponse{}, nil

@@ -70,15 +70,15 @@ func split(address string) (place, token string) {
 // SetTopicSubscription keeps one webhook at the address, with a secret token, or removes every webhook
 // of the address. The token is the one an earlier answer returned, or a new one.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	address, err := url.Parse(req.GetUrl())
 	if req.GetTopicId() != dealsTopic || err != nil {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	acc, _, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	var list struct {
@@ -88,7 +88,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return answer(issue)
 	}
 	response := &v1.TopicSubscriptionResponse{}
@@ -126,20 +126,20 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 		stale = append(stale, hook.Destination)
 	}
-	remove := func(destination string) (v1.CheckIssue, error) {
+	remove := func(destination string) (*v1.Issue, error) {
 		status, err := a.call(ctx, acc, http.MethodDelete, "/api/v4/webhooks", map[string]string{"destination": destination}, nil)
 		if err != nil || status == http.StatusNotFound {
-			return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return nil, err
 		}
 		return statusIssue(status), nil
 	}
 	// A failed write is answered with an issue, as the token beside it must be kept.
-	failed := func(issue v1.CheckIssue, err error) bool {
+	failed := func(issue *v1.Issue, err error) bool {
 		if err != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		response.Issue = issue
-		return issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return issue != nil
 	}
 	// A webhook with the token that was turned off is removed first, so that it starts anew.
 	if at := slices.Index(stale, off); off != "" && at >= 0 {
@@ -151,15 +151,15 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && !present {
 		status, err := a.call(ctx, acc, http.MethodPost, "/api/v4/webhooks", map[string]any{"destination": wanted, "settings": webhookEvents}, nil)
 		if err != nil {
-			response.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 			return response, nil
 		}
 		if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-			response.Issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 			return response, nil
 		}
 		if status != http.StatusCreated && status != http.StatusOK {
-			response.Issue = cmp.Or(statusIssue(status), v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)
+			response.Issue = cmp.Or(statusIssue(status), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 			return response, nil
 		}
 	}
@@ -302,7 +302,7 @@ func (a *Adapter) read(ctx context.Context, acc account, path string, output any
 	case status == http.StatusForbidden:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	default:
-		return &v1.ResolveNotificationResponse{Issue: cmp.Or(statusIssue(status), v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)}, nil
+		return &v1.ResolveNotificationResponse{Issue: cmp.Or(statusIssue(status), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})}, nil
 	}
 }
 
@@ -318,7 +318,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	acc, info, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	var deal lead
@@ -376,7 +376,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, err
 	}
 	// A pipeline that is gone or out of sight leaves the deal without its names; a failure waits.
-	if stop.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if stop.GetIssue() != nil {
 		return stop, nil
 	}
 	if pipeline.Name != "" {

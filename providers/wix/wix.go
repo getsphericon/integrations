@@ -109,8 +109,8 @@ func siteOf(credentials map[string]string) (site, bool) {
 
 // call sends one request about the site and decodes a successful answer into output. The error is set
 // only when the context ended.
-func (a *Adapter) call(ctx context.Context, s site, method, path string, input, output any) (int, v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) call(ctx context.Context, s site, method, path string, input, output any) (int, *v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
@@ -140,16 +140,16 @@ func (a *Adapter) call(ctx context.Context, s site, method, path string, input, 
 		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
 			return status, unavailable, ctx.Err()
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized:
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case status == http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusPreconditionRequired:
 		// The same request gets the same answer: the site ID is wrong, or the site lacks what is read.
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
 		return status, unavailable, nil
 	}

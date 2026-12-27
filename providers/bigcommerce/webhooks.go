@@ -91,12 +91,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if reference.GetKind() != orderReference || !orderID.MatchString(reference.GetId()) {
 		return nil, errResponse
 	}
-	failed := func(issue v1.CheckIssue, err error) (*v1.ResolveNotificationResponse, error) {
+	failed := func(issue *v1.Issue, err error) (*v1.ResolveNotificationResponse, error) {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return failed(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil)
+		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	notFound := &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 		Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
@@ -106,7 +106,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err == nil && status == http.StatusNotFound {
 		return notFound, nil
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	if strconv.FormatInt(row.ID, 10) != reference.GetId() {
@@ -123,14 +123,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if gone {
 		return notFound, nil
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	lines, gone, issue, err := a.lines(ctx, s, row.ID)
 	if gone {
 		return notFound, nil
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	order, _ := row.normalized(lines, refunds[row.ID])
@@ -161,19 +161,19 @@ type webhook struct {
 // present secret, or none. The store lists only the webhooks of this API account. A present one is
 // written again each time, which also turns back on one the store turned off.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue, err error) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if req.GetTopicId() != ordersTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return answer(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	secret := req.GetVerificationSettings()[webhookSecret]
 	if req.GetActive() && secret == "" {
-		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil)
 	}
 	present := make(map[string]int64)
 	var stale []int64
@@ -188,7 +188,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 		query := url.Values{"limit": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}}
 		_, issue, err := a.call(ctx, s, http.MethodGet, "/v3/hooks", query, nil, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return answer(issue, err)
 		}
 		totalPages = min(reply.Meta.Pagination.TotalPages, 20)
@@ -218,25 +218,25 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if method == http.MethodPut && status == http.StatusNotFound {
 				status, issue, err = a.call(ctx, s, http.MethodPost, "/v3/hooks", nil, values, nil)
 			}
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return answer(writeIssue(status, issue), err)
 			}
 		}
 	}
 	for _, id := range stale {
 		status, issue, err := a.call(ctx, s, http.MethodDelete, "/v3/hooks/"+strconv.FormatInt(id, 10), nil, nil, nil)
-		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
+		if err != nil || (issue != nil && status != http.StatusNotFound) {
 			return answer(writeIssue(status, issue), err)
 		}
 	}
-	return answer(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil)
+	return answer(nil, nil)
 }
 
 // writeIssue reads the answer to a change made with a token that has just listed the webhooks: the
 // store refuses an address it will not post to.
-func writeIssue(status int, issue v1.CheckIssue) v1.CheckIssue {
+func writeIssue(status int, issue *v1.Issue) *v1.Issue {
 	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return issue
 }

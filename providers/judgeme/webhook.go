@@ -23,14 +23,14 @@ var signature = webhookhmac.Scheme{SignatureHeader: "JUDGEME-HMAC-SHA256"}
 // later is the same review, so no other event is asked for. A callback comes without the account, so
 // the token Judge.me signs with is returned as its signing key.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != reviewsTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return answer(issue)
 	}
 	var list struct {
@@ -41,7 +41,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		} `json:"webhooks"`
 	}
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/webhooks", nil, nil, &list)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	found, failing := 0, false
@@ -60,16 +60,16 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	// One that failed is replaced, since Judge.me does not say when it stops sending to one.
 	if found > 0 {
 		status, issue, err := a.call(ctx, s, http.MethodDelete, "/webhooks", nil, map[string]string{"key": createdEvent, "url": req.GetUrl()}, nil)
-		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
+		if err != nil || (issue != nil && status != http.StatusNotFound) {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 	}
 	if !req.GetActive() {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED)
+		return answer(nil)
 	}
 	hook := map[string]any{"webhook": map[string]string{"key": createdEvent, "url": req.GetUrl()}}
 	_, issue, err = a.call(ctx, s, http.MethodPost, "/webhooks", nil, hook, nil)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	return subscribed, nil
@@ -124,7 +124,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	var found struct {
@@ -136,9 +136,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, err
 	case status == http.StatusNotFound:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
-	case issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
-	case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+	case issue != nil:
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	case found.Review.ID != id:
 		return nil, errResponse

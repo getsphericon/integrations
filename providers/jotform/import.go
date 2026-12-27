@@ -27,16 +27,16 @@ type position struct {
 // ReadImportPage reads the submissions of the named forms, one form after another. One no event can be
 // made of is named as skipped.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	refuse := func(issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refuse(issue)
 	}
 	forms := formIDs(req.GetParameters()[formsParameter])
 	if len(forms) == 0 {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	at := position{Form: forms[0]}
 	if len(req.GetCheckpoint()) != 0 &&
@@ -51,7 +51,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		end = parsed
 	}
-	failed := func(status int, issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+	failed := func(status int, issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		issue, err := a.formIssue(ctx, acc, req.GetAccountId(), status, issue)
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -59,14 +59,14 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return failed(status, issue)
 	}
 	questions, status, issue, err := a.questions(ctx, acc, at.Form)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return failed(status, issue)
 	}
 	var page []submission
@@ -75,7 +75,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return failed(status, issue)
 	}
 	reply := &v1.ReadImportPageResponse{}

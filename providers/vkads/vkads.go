@@ -80,18 +80,18 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 }
 
 // issueOf is what the status of an answer says of the account or of the service.
-func issueOf(status int) v1.CheckIssue {
+func issueOf(status int) *v1.Issue {
 	switch status {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -133,10 +133,10 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 		form.Set("grant_type", "refresh_token")
 		form.Set("refresh_token", refresh)
 	default:
-		return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if req.GetClientId() == "" || req.GetClientSecret() == "" || req.GetAccount() != req.GetClientId() {
-		return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+tokenPath, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -157,11 +157,11 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	switch {
 	case status == http.StatusForbidden && refresh == "":
 		// The account has all the tokens VK Ads allows it.
-		issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case status == http.StatusBadRequest:
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.OAuthResponse{Issue: issue}, nil
 	}
 	expires, err := tokens.ExpiresIn.Int64()
@@ -176,21 +176,21 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	}}, nil
 }
 
-func (a *Adapter) leads(ctx context.Context, token string, query url.Values) ([]lead, v1.CheckIssue, error) {
+func (a *Adapter) leads(ctx context.Context, token string, query url.Values) ([]lead, *v1.Issue, error) {
 	call, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+leadsPath+"?"+query.Encode(), nil)
 	if err != nil {
-		return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+		return nil, nil, errResponse
 	}
 	call.Header.Set("Authorization", "Bearer "+token)
 	var list struct{ Items *[]lead }
 	status, err := a.send(call, &list)
-	if issue := issueOf(status); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := issueOf(status); err != nil || issue != nil {
 		return nil, issue, err
 	}
 	if list.Items == nil {
-		return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+		return nil, nil, errResponse
 	}
-	return *list.Items, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return *list.Items, nil, nil
 }
 
 // CheckConnection reads one lead: an account may have a token and no right to its leads. The account is
@@ -198,16 +198,16 @@ func (a *Adapter) leads(ctx context.Context, token string, query url.Values) ([]
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	account := req.GetOauth().GetAccount()
 	if account == "" || req.GetOauth().GetAccessToken() == "" || (req.GetAccountId() != "" && req.GetAccountId() != account) {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	_, issue, err := a.leads(ctx, req.GetOauth().GetAccessToken(), url.Values{"limit": {"1"}})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	return &v1.CheckConnectionResponse{
@@ -216,10 +216,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

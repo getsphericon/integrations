@@ -154,7 +154,7 @@ func TestTheSiteIsTheAccount(t *testing.T) {
 		return reply{status: 500}
 	}, func(t *testing.T, executor integrations.Executor, s *api) {
 		for _, stream := range []string{"contacts", "orders"} {
-			if got := read(t, executor, stream, "", window(stream)); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if got := read(t, executor, stream, "", window(stream)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("%s = %v", stream, got)
 			}
 		}
@@ -175,7 +175,7 @@ func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
 		report := check(t, executor)
 		streams := report.GetImportStreams()
 		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE ||
-			streams[1].GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			streams[1].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			t.Errorf("report = %v", report)
 		}
 	})
@@ -184,27 +184,27 @@ func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, test := range map[string]struct {
 		reply reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
-		"refused key":   {reply{status: 401}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no permission": {reply{status: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"not found":     {reply{status: 404}, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED},
-		"bad request":   {reply{status: 400}, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED},
-		"throttled":     {reply{status: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"redirect":      {reply{status: 302}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 500}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `{` + strings.Repeat(" ", 8<<20) + `}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused key":   {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no permission": {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":     {reply{status: 404}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
+		"bad request":   {reply{status: 400}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
+		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"redirect":      {reply{status: 302}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"server error":  {reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"too large":     {reply{body: `{` + strings.Repeat(" ", 8<<20) + `}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(*http.Request) reply { return test.reply }, func(t *testing.T, executor integrations.Executor, s *api) {
-				if report := check(t, executor); report.GetIssue() != test.want || report.GetAccountId() != "" {
+				if report := check(t, executor); report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" {
 					t.Errorf("report = %v", report)
 				}
 				for _, stream := range []string{"contacts", "orders"} {
 					got := read(t, executor, stream, "", window(stream))
-					if got.GetIssue() != test.want || got.GetComplete() || len(got.GetOperations()) != 0 {
+					if got.GetIssue().GetKind() != test.want || got.GetComplete() || len(got.GetOperations()) != 0 {
 						t.Errorf("%s = %v", stream, got)
 					}
 				}
@@ -289,7 +289,7 @@ func TestPagesToTheEnd(t *testing.T) {
 
 func orderOf(t *testing.T, got *v1.ReadImportPageResponse) *v1.Order {
 	t.Helper()
-	if got.GetIssue() != 0 || len(got.GetOperations()) != 1 {
+	if got.GetIssue().GetKind() != 0 || len(got.GetOperations()) != 1 {
 		t.Fatalf("page = %v", got)
 	}
 	return got.GetOperations()[0].GetEvent().GetOrder()
@@ -372,7 +372,7 @@ func TestWhichOrdersAreReported(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, site(test.order, sampleTransactions), func(t *testing.T, executor integrations.Executor, _ *api) {
 				got := read(t, executor, "orders", "", past)
-				if !got.GetComplete() || got.GetIssue() != 0 || (len(got.GetOperations()) == 1) != test.reported {
+				if !got.GetComplete() || got.GetIssue().GetKind() != 0 || (len(got.GetOperations()) == 1) != test.reported {
 					t.Fatalf("page = %v", got)
 				}
 				if test.reported && (orderOf(t, got).GetCancelledAt() != "") != test.canceled {

@@ -163,7 +163,7 @@ func (a *Adapter) get(ctx context.Context, key, path string, output any) (int, e
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	key := req.GetCredentials()[keySetting]
 	if _, ok := host(key); !ok {
-		return billing.Unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var account struct{ Data struct{ ID string } }
 	for _, read := range []struct {
@@ -174,7 +174,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return nil, err
 		}
-		if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := billing.StatusIssue(status); issue != nil {
 			return billing.Unavailable(issue), nil
 		}
 	}
@@ -191,7 +191,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := billing.StatusIssue(status); issue != nil {
 		topic.Availability, topic.Issue = billing.Unavailable(issue).GetAccess(), issue
 	} else {
 		// Turning the topic on writes destinations, and updates are told by the subscription's history.
@@ -207,12 +207,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			return nil, err
 		}
 		issue := billing.StatusIssue(status)
-		if issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && slices.ContainsFunc([]string{historyPermission, destinationPermission}, func(needed string) bool {
+		if issue == nil && slices.ContainsFunc([]string{historyPermission, destinationPermission}, func(needed string) bool {
 			return !slices.Contains(root.Data.Caller.Permissions, needed)
 		}) {
-			issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			topic.Availability, topic.Issue = billing.Unavailable(issue).GetAccess(), issue
 		}
 	}

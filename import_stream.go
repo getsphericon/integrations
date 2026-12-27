@@ -104,5 +104,5 @@ func asksForChanges(window *v1.ImportReadWindow) bool {
 }
 
 func unsupportedImport() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

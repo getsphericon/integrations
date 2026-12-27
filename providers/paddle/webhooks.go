@@ -50,11 +50,11 @@ func (d destination) delivers() bool {
 // returns the secret Paddle signs it with, or removes every destination of the address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != billingTopic {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	key := req.GetCredentials()[keySetting]
 	found, issue, err := a.destinationsAt(ctx, key, req.GetUrl())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	response := &v1.TopicSubscriptionResponse{}
@@ -88,7 +88,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if !kept.Active {
 			status, err := a.call(ctx, key, http.MethodPatch, "/notification-settings/"+kept.ID, map[string]bool{"active": true}, nil)
 			if err != nil {
-				response.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+				response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 				return response, nil
 			}
 			if status != http.StatusOK {
@@ -105,11 +105,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		status, err := a.call(ctx, key, http.MethodDelete, "/notification-settings/"+old.ID, nil, nil)
 		switch {
 		case err != nil:
-			response.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		case status != http.StatusNoContent && status != http.StatusNotFound:
 			response.Issue = destinationIssue(status)
 		}
-		if response.Issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if response.Issue != nil {
 			break
 		}
 	}
@@ -117,7 +117,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 }
 
 // destinationsAt lists the webhook destinations of the address. The API filters by neither.
-func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]destination, v1.CheckIssue, error) {
+func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]destination, *v1.Issue, error) {
 	query := url.Values{"per_page": {"200"}, "order_by": {"id[ASC]"}}
 	var found []destination
 	for {
@@ -127,7 +127,7 @@ func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]de
 		}
 		status, err := a.get(ctx, key, "/notification-settings?"+query.Encode(), &page)
 		if err != nil {
-			return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return nil, nil, err
 		}
 		if status != http.StatusOK {
 			return nil, destinationIssue(status), nil
@@ -137,15 +137,15 @@ func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]de
 				continue
 			}
 			if !destinationID.MatchString(entry.ID) {
-				return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, entry)
 		}
 		if !page.Meta.Pagination.HasMore {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 		if len(page.Data) == 0 || page.Data[len(page.Data)-1].ID == query.Get("after") {
-			return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+			return nil, nil, errResponse
 		}
 		query.Set("after", page.Data[len(page.Data)-1].ID)
 	}
@@ -153,13 +153,13 @@ func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]de
 
 // destinationIssue reads a refusal of the notification settings: a request Paddle takes for wrong
 // names something of the account to set right, such as too many active destinations.
-func destinationIssue(status int) v1.CheckIssue {
+func destinationIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusBadRequest:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	// Any other answer of success than the documented one is not understood.
 	case http.StatusOK, http.StatusCreated:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	return billing.StatusIssue(status)
 }

@@ -62,7 +62,7 @@ func (p position) checkpoint() []byte {
 
 // contactsPage reads a page of the site's contacts in the order they were created, so that a new one
 // moves nobody between pages.
-func (a *Adapter) contactsPage(ctx context.Context, token, site, filter string, number int) (listing, v1.CheckIssue, error) {
+func (a *Adapter) contactsPage(ctx context.Context, token, site, filter string, number int) (listing, *v1.Issue, error) {
 	query := pageQuery(number, contactsPageSize)
 	query.Set("filter[site_id]", site)
 	query.Set("sort", "created_at")
@@ -87,11 +87,11 @@ func createdAt(row resource) (time.Time, bool) {
 
 // optedOut adds to ids the contacts of a filter's list created up to until. The list is in the order
 // of all contacts, so it is walked beside them. It returns the page to go on from.
-func (a *Adapter) optedOut(ctx context.Context, token, site, filter string, from int, until time.Time, ids map[string]bool) (int, v1.CheckIssue, error) {
+func (a *Adapter) optedOut(ctx context.Context, token, site, filter string, from int, until time.Time, ids map[string]bool) (int, *v1.Issue, error) {
 	next := 0
 	for number := from; number < from+maxPages; number++ {
 		page, issue, err := a.contactsPage(ctx, token, site, filter, number)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return 0, issue, err
 		}
 		for _, row := range page.Data {
@@ -112,7 +112,7 @@ func (a *Adapter) optedOut(ctx context.Context, token, site, filter string, from
 			return next, issue, nil
 		}
 	}
-	return 0, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+	return 0, nil, errResponse
 }
 
 // ReadImportPage reads one page of the site's contacts, each once. Those who opted out are told apart
@@ -121,22 +121,22 @@ func (a *Adapter) optedOut(ctx context.Context, token, site, filter string, from
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	window := req.GetWindow()
 	if req.GetStreamId() != contactsStream || window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	at, ok := readPosition(req.GetCheckpoint())
 	if !ok {
 		return nil, errResponse
 	}
 	token, issue, err := a.authorize(ctx, req.GetCredentials())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	site := req.GetAccountId()
-	if issue, err := a.bound(ctx, token, site); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err := a.bound(ctx, token, site); err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	page, issue, err := a.contactsPage(ctx, token, site, "", at[0])
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	refused := map[string]bool{}
@@ -147,7 +147,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		for i, filter := range optOutFilters {
 			at[i+1], issue, err = a.optedOut(ctx, token, site, filter, at[i+1], until, refused)
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.ReadImportPageResponse{Issue: issue}, err
 			}
 		}

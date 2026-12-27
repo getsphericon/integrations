@@ -260,7 +260,7 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 	}
 	var rows []orderRecord
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/v2/orders", query, nil, &rows)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{Complete: len(rows) < orderPageSize}
@@ -290,14 +290,14 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 		refunds = map[int64][]refundRecord{}
 		for _, id := range refunded {
 			one, missing, issue, err := a.refunds(ctx, s, []string{id})
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.ReadImportPageResponse{Issue: issue}, err
 			}
 			gone[id] = missing
 			maps.Copy(refunds, one)
 		}
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	for _, row := range paid {
@@ -309,7 +309,7 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 		if missing {
 			continue
 		}
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
 		order, reason := row.normalized(lines, refunds[row.ID])
@@ -330,35 +330,35 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 }
 
 // lines reads the order's products, and tells whether the order is gone.
-func (a *Adapter) lines(ctx context.Context, s store, order int64) ([]lineRecord, bool, v1.CheckIssue, error) {
+func (a *Adapter) lines(ctx context.Context, s store, order int64) ([]lineRecord, bool, *v1.Issue, error) {
 	var all []lineRecord
 	for page := 1; ; page++ {
 		var rows []lineRecord
 		query := url.Values{"limit": {strconv.Itoa(linePageSize)}, "page": {strconv.Itoa(page)}}
 		status, issue, err := a.call(ctx, s, http.MethodGet, "/v2/orders/"+strconv.FormatInt(order, 10)+"/products", query, nil, &rows)
 		if status == http.StatusNotFound {
-			return nil, true, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return nil, true, nil, nil
 		}
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, false, issue, err
 		}
 		all = append(all, rows...)
 		if len(rows) < linePageSize {
-			return all, false, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return all, false, nil, nil
 		}
 		// A store that ignores the page would be read until the time runs out.
 		if page == 20 {
-			return nil, false, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+			return nil, false, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 		}
 	}
 }
 
 // refunds reads the refunds of the orders, each with its own time, by the order's id, and tells
 // whether they are gone.
-func (a *Adapter) refunds(ctx context.Context, s store, orders []string) (map[int64][]refundRecord, bool, v1.CheckIssue, error) {
+func (a *Adapter) refunds(ctx context.Context, s store, orders []string) (map[int64][]refundRecord, bool, *v1.Issue, error) {
 	all := make(map[int64][]refundRecord)
 	if len(orders) == 0 {
-		return all, false, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return all, false, nil, nil
 	}
 	seen := make(map[int64]bool)
 	// The list does not say where it ends, so it is read until a page brings nothing new.
@@ -367,9 +367,9 @@ func (a *Adapter) refunds(ctx context.Context, s store, orders []string) (map[in
 		query := url.Values{"order_id:in": {strings.Join(orders, ",")}, "page": {strconv.Itoa(page)}, "limit": {"50"}}
 		status, issue, err := a.call(ctx, s, http.MethodGet, "/v3/orders/payment_actions/refunds", query, nil, &reply)
 		if status == http.StatusNotFound {
-			return nil, true, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return nil, true, nil, nil
 		}
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, false, issue, err
 		}
 		fresh := false
@@ -380,7 +380,7 @@ func (a *Adapter) refunds(ctx context.Context, s store, orders []string) (map[in
 			}
 		}
 		if !fresh {
-			return all, false, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return all, false, nil, nil
 		}
 	}
 }
@@ -388,7 +388,7 @@ func (a *Adapter) refunds(ctx context.Context, s store, orders []string) (map[in
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	switch req.GetStreamId() {
 	case customersStream:
@@ -401,5 +401,5 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func unsupported() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

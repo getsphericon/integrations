@@ -2,17 +2,15 @@
 package hubspot
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -27,24 +25,17 @@ const (
 	keySetting       = "serviceKey"
 	subscriptionType = "subscriptionType"
 
-	baseURL         = "https://api.hubapi.com"
-	maxResponseSize = 16 << 20
+	baseURL = "https://api.hubapi.com"
 )
 
 var errResponse = errors.New("invalid HubSpot response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The service key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -70,56 +61,12 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// call sends one request with the account's key and decodes its answer. status is 0 when HubSpot
-// gave none.
-func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (status int, err error) {
-	var body io.Reader
+// call sends one request with the account's key and decodes a successful answer into output. A batch
+// read that misses a contact deleted meanwhile succeeds with 207 and the rest.
+func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(key)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	// A batch read that misses a contact deleted meanwhile answers 207 with the rest.
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusMultiStatus {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
-}
-
-func statusIssue(status int) v1.CheckIssue {
-	switch status {
-	case http.StatusOK, http.StatusMultiStatus:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
-	}
-}
-
-// read is call for a request that has to succeed: anything else is an issue of the account.
-func (a *Adapter) read(ctx context.Context, key, method, path string, input, output any) (v1.CheckIssue, error) {
-	status, err := a.call(ctx, key, method, path, input, output)
-	return statusIssue(status), err
+	return a.service.Do(request, method, baseURL+path, output)
 }

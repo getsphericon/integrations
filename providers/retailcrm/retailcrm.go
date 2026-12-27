@@ -89,41 +89,41 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 type account struct{ host, key string }
 
-func accountOf(credentials map[string]string) (account, v1.CheckIssue) {
+func accountOf(credentials map[string]string) (account, *v1.Issue) {
 	acc := account{host: strings.ToLower(strings.TrimSpace(credentials[hostSetting])), key: strings.TrimSpace(credentials[keySetting])}
 	switch {
 	case !accountHost.MatchString(acc.host):
-		return acc, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return acc, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case acc.key == "":
-		return acc, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return acc, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return acc, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return acc, nil
 }
 
 // call reads one method of API v5 with the key.
-func (a *Adapter) call(ctx context.Context, acc account, path string, query url.Values, output any) (v1.CheckIssue, error) {
+func (a *Adapter) call(ctx context.Context, acc account, path string, query url.Values, output any) (*v1.Issue, error) {
 	return a.get(ctx, acc, "/api/v5"+path, query, output)
 }
 
 // identity is the host of the account's technical domain, which the service states without a key and
 // which stays the same whichever of the account's addresses was typed.
-func (a *Adapter) identity(ctx context.Context, acc account) (string, v1.CheckIssue, error) {
+func (a *Adapter) identity(ctx context.Context, acc account) (string, *v1.Issue, error) {
 	var info struct{ TechnicalURL string }
 	issue, err := a.get(ctx, account{host: acc.host}, "/api/system-info", nil, &info)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return "", issue, err
 	}
 	address, err := url.Parse(info.TechnicalURL)
 	if err != nil || !accountHost.MatchString(strings.ToLower(address.Host)) {
-		return "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
-	return strings.ToLower(address.Host), v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return strings.ToLower(address.Host), nil, nil
 }
 
 // get reads one address of the account and decodes a successful answer into output. The error is set
 // only when the context ended. A refusal's message is read only to tell what was refused.
-func (a *Adapter) get(ctx context.Context, acc account, path string, query url.Values, output any) (v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) get(ctx context.Context, acc account, path string, query url.Values, output any) (*v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	target := "https://" + acc.host + path
 	if len(query) != 0 {
 		target += "?" + query.Encode()
@@ -154,18 +154,18 @@ func (a *Adapter) get(ctx context.Context, acc account, path string, query url.V
 	switch status := resp.StatusCode; {
 	// The service answers 503 to more than 10 requests a second.
 	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case status == http.StatusOK:
 		if !envelope.Success || json.Unmarshal(content, output) != nil {
 			return unavailable, nil
 		}
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return nil, nil
 	case status == http.StatusUnauthorized || strings.Contains(envelope.ErrorMsg, "apiKey"):
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case strings.HasPrefix(envelope.ErrorMsg, "Account does not exist") || status == http.StatusNotFound || (status >= 300 && status < 400):
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	case status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	default:
 		return unavailable, nil
 	}

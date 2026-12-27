@@ -97,32 +97,32 @@ func (a *Adapter) account(credentials map[string]string, saved string) (*account
 // no answer at all. The text of an answer can repeat the request, so it is never read.
 type refusal struct{ status, code, subcode int }
 
-func (r refusal) Error() string { return "Meta refused: " + r.issue().String() }
+func (r refusal) Error() string { return "Meta refused: " + r.issue().GetKind().String() }
 
-func (r refusal) issue() v1.CheckIssue {
+func (r refusal) issue() *v1.Issue {
 	// is matches a number that Meta's documentation does not say to be a code or a subcode.
 	is := func(numbers ...int) bool {
 		return slices.Contains(numbers, r.code) || slices.Contains(numbers, r.subcode)
 	}
 	switch code := r.code; {
 	case code == 190, code == 102, code == 0 && r.status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case r.status == http.StatusTooManyRequests, code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	// The terms are not accepted, a look-alike is built on the audience, or Meta has flagged it.
 	case is(1870090, 1870034, 2656, 1713230):
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	// The list is longer than Meta takes.
 	case code == 2650 && r.subcode == 1870144:
-		return v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}
 	case r.unknownObject(), code == 10, code >= 200 && code < 300, code == 294, code == 2654 && r.subcode == 1713092,
 		code == 0 && r.status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	// Any other invalid request, as Meta answers when the app asks for its secret with every call.
 	case code == 100:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -130,11 +130,11 @@ func (r refusal) issue() v1.CheckIssue {
 func (r refusal) unknownObject() bool { return r.code == 803 || (r.code == 100 && r.subcode == 33) }
 
 // issueIn takes a refusal out of err.
-func issueIn(err error) (v1.CheckIssue, error) {
+func issueIn(err error) (*v1.Issue, error) {
 	if refused, ok := errors.AsType[refusal](err); ok {
 		return refused.issue(), nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+	return nil, err
 }
 
 // call sends one request and decodes a successful answer into output, unless it is nil. What Meta did not
@@ -191,7 +191,7 @@ func (a *account) call(ctx context.Context, method, path string, params url.Valu
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
 	if !ok {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var read struct {
 		ID     string          `json:"account_id"`
@@ -208,7 +208,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		issue, rest := issueIn(err)
 		if rest != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return unavailable(issue), nil
 	}
@@ -220,15 +220,15 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	// An account in its grace period still runs ads.
 	const active, gracePeriod = 1, 9
 	if (read.Status != active && read.Status != gracePeriod) || terms.Audiences != 1 {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: held.id}, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNAVAILABLE
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		access = v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

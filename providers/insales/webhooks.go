@@ -63,7 +63,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	s, issue := shopOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	var row orderRecord
@@ -73,7 +73,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	if strconv.FormatInt(row.ID, 10) != reference.GetId() {
@@ -121,19 +121,19 @@ func bare(address string) string {
 // SetTopicSubscription keeps one webhook of each order topic to the address, with a secret token, or
 // none. A webhook to the same address with another token is removed.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue, err error) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if req.GetTopicId() != ordersTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
 	s, issue := shopOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return answer(issue, nil)
 	}
 	// The credentials must be of the connected store.
 	if s.host != req.GetAccountId() {
-		return answer(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	secret := req.GetVerificationSettings()[tokenSetting]
 	if secret == "" && req.GetActive() {
@@ -148,7 +148,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	wanted.RawQuery = query.Encode()
 	var hooks []webhook
 	_, issue, err = a.call(ctx, s, http.MethodGet, "/admin/webhooks.json", nil, nil, &hooks)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return answer(issue, err)
 	}
 	present := make(map[string]bool)
@@ -161,12 +161,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			continue
 		}
 		status, issue, err := a.call(ctx, s, http.MethodDelete, "/admin/webhooks/"+strconv.FormatInt(hook.ID, 10)+".json", nil, nil, nil)
-		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
+		if err != nil || (issue != nil && status != http.StatusNotFound) {
 			return answer(issue, err)
 		}
 	}
 	if !req.GetActive() {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil)
+		return answer(nil, nil)
 	}
 	// The token comes beside an issue too, for a webhook that carries it may have been made.
 	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{tokenSetting: secret}}
@@ -179,10 +179,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			// The store refuses an address it will not post to.
 			if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-				issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+				issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 			}
 			response.Issue = issue
 			return response, nil

@@ -13,7 +13,7 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	s, ok := siteOf(req.GetCredentials())
 	if !ok {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	_, orders, err := a.call(ctx, s, http.MethodPost, ordersSearchPath, searchRequest{Search: query{Paging: paging{Limit: 1}}}, new(json.RawMessage))
 	if err != nil {
@@ -24,15 +24,15 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return nil, err
 	}
 	// A refused key refuses both, and an answer that says nothing of one says nothing of the account.
-	for _, issue := range []v1.CheckIssue{orders, contacts} {
-		switch issue {
-		case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS:
+	for _, issue := range []*v1.Issue{orders, contacts} {
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
-		case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+		case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 		}
 	}
-	if orders != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && contacts != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if orders != nil && contacts != nil {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: contacts}, nil
 	}
 	return &v1.CheckConnectionResponse{
@@ -41,8 +41,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func access(id string, issue v1.CheckIssue) *v1.ResourceAccess {
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+func access(id string, issue *v1.Issue) *v1.ResourceAccess {
+	if issue != nil {
 		return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}
 	}
 	return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}

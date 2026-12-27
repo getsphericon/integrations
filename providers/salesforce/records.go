@@ -88,23 +88,23 @@ func (f field) recordsConsent() bool {
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	index := slices.IndexFunc(objects, func(o object) bool { return o.stream == req.GetStreamId() })
 	if index < 0 {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	object := objects[index]
 	statement, ok := pageQuery(object, req.GetWindow(), req.GetCheckpoint())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	s, issue, err := a.open(ctx, req.GetCredentials())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	// The token may open another organization than the one the records are kept under.
 	if s.organization != req.GetAccountId() {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	found, issue, err := a.query(ctx, s, statement)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if len(found) == 0 {
@@ -112,7 +112,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	consent := strings.TrimSpace(req.GetParameters()[consentField])
 	names, imported, issue, err := a.fields(ctx, s, object, consent)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	ids := make([]string, 0, len(found))
@@ -121,7 +121,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	var records []record
 	issue, err = a.read(ctx, s, http.MethodPost, "/composite/sobjects/"+object.name, map[string][]string{"ids": ids, "fields": names}, &records)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if len(records) != len(found) {
@@ -209,26 +209,26 @@ func nextPosition(window *v1.ImportReadWindow, last record) ([]byte, error) {
 	return json.Marshal(next)
 }
 
-func (a *Adapter) query(ctx context.Context, s session, statement string) ([]record, v1.CheckIssue, error) {
+func (a *Adapter) query(ctx context.Context, s session, statement string) ([]record, *v1.Issue, error) {
 	var page struct{ Records []record }
 	issue, err := a.read(ctx, s, http.MethodGet, "/query?"+url.Values{"q": {statement}}.Encode(), nil, &page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, issue, err
 	}
 	for _, row := range page.Records {
 		if !recordID.MatchString(row.text("Id")) {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 	}
-	return page.Records, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return page.Records, nil, nil
 }
 
 // fields are the names to read and, of them, those imported as custom fields. Salesforce describes
 // only what the user may read and refuses a read that names anything else.
-func (a *Adapter) fields(ctx context.Context, s session, object object, consent string) (names, imported []string, issue v1.CheckIssue, err error) {
+func (a *Adapter) fields(ctx context.Context, s session, object object, consent string) (names, imported []string, issue *v1.Issue, err error) {
 	var description struct{ Fields []field }
 	issue, err = a.read(ctx, s, http.MethodGet, "/sobjects/"+object.name+"/describe", nil, &description)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, nil, issue, err
 	}
 	person := []string{"Id", "Email", "Phone", "MobilePhone", "FirstName", "LastName", optOutField}
@@ -248,9 +248,9 @@ func (a *Adapter) fields(ctx context.Context, s session, object object, consent 
 	}
 	// Without the opt-out a person who refused email would come as one who never answered.
 	if !refusal || !agreement {
-		return nil, nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return nil, nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
-	return names, imported, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return names, imported, nil, nil
 }
 
 func (r record) properties(names []string) map[string]*structpb.Value {

@@ -29,10 +29,10 @@ type webhook struct {
 	Secret  string `json:"secretKey"`
 }
 
-func (a *Adapter) remove(ctx context.Context, token, id string) (v1.CheckIssue, error) {
+func (a *Adapter) remove(ctx context.Context, token, id string) (*v1.Issue, error) {
 	status, issue, err := a.call(ctx, token, http.MethodDelete, "/webhooks/"+url.PathEscape(id), nil, nil)
 	if status == http.StatusNotFound {
-		issue = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		issue = nil
 	}
 	return issue, err
 }
@@ -41,19 +41,19 @@ func (a *Adapter) remove(ctx context.Context, token, id string) (v1.CheckIssue, 
 // removes every one. Webflow gives a webhook's secret only when it is made: a webhook is kept while the
 // secret and id an earlier answer returned are passed back, and replaced otherwise.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != submissionsTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	token, issue := access(req.GetCredentials(), req.GetAccountId())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return answer(issue)
 	}
 	var list struct{ Webhooks []webhook }
 	_, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodGet, "/webhooks", nil, &list)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	var hooks []string
@@ -70,12 +70,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if id == kept {
 			continue
 		}
-		if issue, err := a.remove(ctx, token, id); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue, err := a.remove(ctx, token, id); err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 	}
 	if !req.GetActive() {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED)
+		return answer(nil)
 	}
 	settings := func(id, secret string) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{webhookSetting: id, secretSetting: secret}}, nil
@@ -91,9 +91,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	// The list was just read, so the token is good: what it may not do is make webhooks.
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return answer(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return answer(issue)
 	}
 	if !objectID.MatchString(made.ID) {
@@ -101,10 +101,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	// Without a secret of its own nothing it sends can be verified.
 	if made.Secret == "" {
-		if issue, err := a.remove(ctx, token, made.ID); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue, err := a.remove(ctx, token, made.ID); err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
-		return answer(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	}
 	return settings(made.ID, made.Secret)
 }
@@ -205,7 +205,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	token, issue := access(req.GetCredentials(), req.GetAccountId())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	ignored := func(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
@@ -219,7 +219,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	i := slices.IndexFunc(forms, func(f form) bool { return f.ID == kept.Form })

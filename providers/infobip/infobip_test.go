@@ -158,7 +158,7 @@ func TestAPIKeyGoesOnlyToInfobip(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": base, "apiKey": apiKey},
 				})
-				if err != nil || report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+				if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}
 			})
@@ -321,15 +321,15 @@ func TestCheckConnection(t *testing.T) {
 		status int
 		body   string
 		access v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		amount float64
 	}{
 		{"available", 200, `{"balance":47.79134,"currency":"EUR"}`, available, 0, 47.79134},
 		{"no balance scope", 403, `{}`, available, 0, 0},
-		{"refused key", 401, `{}`, unavailable, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		{"throttled", 429, `{}`, unknown, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
-		{"server failure", 502, `{}`, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
-		{"malformed", 200, `<html>`, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
+		{"refused key", 401, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		{"throttled", 429, `{}`, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
+		{"server failure", 502, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
+		{"malformed", 200, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.Host != baseURL || r.URL.Path != "/account/1/balance" {
@@ -342,7 +342,7 @@ func TestCheckConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": baseURL, "apiKey": apiKey},
 				})
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue ||
+				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 					report.GetAccountBalance().GetAmount() != tc.amount {
 					t.Fatalf("unexpected report: %v, %v", report, err)
 				}

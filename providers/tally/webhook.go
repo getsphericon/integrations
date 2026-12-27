@@ -33,7 +33,7 @@ func formIDs(parameter string) []string {
 
 // webhooks are the ids of the webhooks to the address by form, of one form or, without one, of all the
 // key can reach. An issue beside some ids says that the list was not read to its end.
-func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[string][]string, v1.CheckIssue, error) {
+func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[string][]string, *v1.Issue, error) {
 	ids := map[string][]string{}
 	for page := 1; page <= maxWebhookPages; page++ {
 		var list struct {
@@ -49,7 +49,7 @@ func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[
 			query.Set("formId", form)
 		}
 		_, issue, err := a.call(ctx, key, http.MethodGet, "/webhooks?"+query.Encode(), nil, &list)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, hook := range list.Webhooks {
@@ -58,27 +58,27 @@ func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[
 			}
 		}
 		if !list.More {
-			return ids, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return ids, nil, nil
 		}
 	}
-	return ids, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+	return ids, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 }
 
-func (a *Adapter) remove(ctx context.Context, key string, ids []string) (v1.CheckIssue, error) {
+func (a *Adapter) remove(ctx context.Context, key string, ids []string) (*v1.Issue, error) {
 	for _, id := range ids {
 		status, issue, err := a.call(ctx, key, http.MethodDelete, "/webhooks/"+url.PathEscape(id), nil, nil)
-		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
+		if err != nil || (issue != nil && status != http.StatusNotFound) {
 			return issue, err
 		}
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil
 }
 
 // register keeps one webhook of the form to the address. Tally makes a new one on every create, so an
 // earlier one is updated instead.
-func (a *Adapter) register(ctx context.Context, key, form, address, secret string) (v1.CheckIssue, error) {
+func (a *Adapter) register(ctx context.Context, key, form, address, secret string) (*v1.Issue, error) {
 	found, issue, err := a.webhooks(ctx, key, form, address)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return issue, err
 	}
 	ids := found[form]
@@ -90,7 +90,7 @@ func (a *Adapter) register(ctx context.Context, key, form, address, secret strin
 	}
 	hook["isEnabled"] = true
 	_, issue, err = a.call(ctx, key, http.MethodPatch, "/webhooks/"+url.PathEscape(ids[0]), hook, nil)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return issue, err
 	}
 	return a.remove(ctx, key, ids[1:])
@@ -99,19 +99,19 @@ func (a *Adapter) register(ctx context.Context, key, form, address, secret strin
 // SetTopicSubscription keeps a webhook to the address on each form the Member names, and removes it
 // from those an earlier call named and this one does not. An inactive one removes them all.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != responsesTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return answer(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	secret, named := req.GetVerificationSettings()[secretSetting], formIDs(req.GetParameters()[formsParameter])
 	if req.GetActive() && (secret == "" || len(named) == 0) {
-		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	var dropped []string
 	for _, earlier := range req.GetPreviousParameters() {
@@ -125,7 +125,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		dropped = append(dropped, named...)
 	}
 	// Removals come first, so that no later failure keeps a form the Member dropped sending.
-	var refused v1.CheckIssue
+	var refused *v1.Issue
 	if len(dropped) != 0 {
 		// One list of all webhooks, so that many forms take no more time to look up than one.
 		found, issue, err := a.webhooks(ctx, key, "", req.GetUrl())
@@ -138,7 +138,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if err != nil {
 				return nil, err
 			}
-			if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if issue != nil {
 				refused = issue
 			}
 		}
@@ -146,7 +146,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() {
 		for _, form := range named {
 			issue, err := a.register(ctx, key, form, req.GetUrl(), secret)
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return &v1.TopicSubscriptionResponse{Issue: issue}, err
 			}
 		}

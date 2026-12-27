@@ -266,25 +266,25 @@ func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 func TestRefusals(t *testing.T) {
 	for name, want := range map[string]struct {
 		status int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		access v1.CheckState
 	}{
-		"unauthorized": {401, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"forbidden":    {403, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"not found":    {404, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"throttled":    {429, v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"server error": {503, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"redirect":     {302, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"unauthorized": {401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"forbidden":    {403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"not found":    {404, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"throttled":    {429, v1.IssueKind_ISSUE_KIND_THROTTLED, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"server error": {503, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"redirect":     {302, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
 	} {
 		s := newService()
 		s.replies["GET /v2/me"] = []reply{{want.status, `jordan@example.com`}}
 		for kind, executor := range s.executors(t) {
 			got := check(t, executor, credentials)
-			if got.GetIssue() != want.issue || got.GetAccess() != want.access {
+			if got.GetIssue().GetKind() != want.issue || got.GetAccess() != want.access {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(nil, ""))
-			if err != nil || page.GetIssue() != want.issue {
+			if err != nil || page.GetIssue().GetKind() != want.issue {
 				t.Errorf("%s %s import: %v %v", kind, name, page, err)
 			}
 		}
@@ -324,7 +324,7 @@ func TestSubscription(t *testing.T) {
 			got := subscribe(t, s.executors(t)[kind], true, nil)
 			made := got.GetVerificationSettings()["webhookSecret"]
 			body := s.bodies["POST /v2/webhooks"]
-			if got.GetIssue() != 0 || len(made) < 16 || !strings.Contains(body, made) || !strings.Contains(body, address) ||
+			if got.GetIssue().GetKind() != 0 || len(made) < 16 || !strings.Contains(body, made) || !strings.Contains(body, address) ||
 				!strings.Contains(body, "BOOKING_NO_SHOW_UPDATED") {
 				t.Errorf("created: %v %s", got, body)
 			}
@@ -333,7 +333,7 @@ func TestSubscription(t *testing.T) {
 			s.replies["GET /v2/webhooks"] = []reply{{200, listed}}
 			s.replies["PATCH /v2/webhooks/hook-1"] = []reply{{200, `{}`}}
 			got = subscribe(t, s.executors(t)[kind], true, held)
-			if got.GetIssue() != 0 || got.GetVerificationSettings()["webhookSecret"] != secret ||
+			if got.GetIssue().GetKind() != 0 || got.GetVerificationSettings()["webhookSecret"] != secret ||
 				!strings.Contains(s.bodies["PATCH /v2/webhooks/hook-1"], secret) ||
 				// A webhook made with fewer triggers gets them all.
 				!strings.Contains(s.bodies["PATCH /v2/webhooks/hook-1"], "BOOKING_SEAT_ACCEPTED") || slices.Contains(s.sent, "POST /v2/webhooks") {
@@ -344,20 +344,20 @@ func TestSubscription(t *testing.T) {
 			s.replies["GET /v2/webhooks"] = []reply{{200, listed}}
 			s.replies["DELETE /v2/webhooks/hook-1"] = []reply{{200, `{}`}}
 			got = subscribe(t, s.executors(t)[kind], false, held)
-			if got.GetIssue() != 0 || !slices.Equal(s.sent, []string{"GET /v2/webhooks", "DELETE /v2/webhooks/hook-1"}) {
+			if got.GetIssue().GetKind() != 0 || !slices.Equal(s.sent, []string{"GET /v2/webhooks", "DELETE /v2/webhooks/hook-1"}) {
 				t.Errorf("removed: %v %v", got, s.sent)
 			}
 
 			s = newService()
 			s.replies["POST /v2/webhooks"] = []reply{{409, ``}}
-			if got = subscribe(t, s.executors(t)[kind], true, nil); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if got = subscribe(t, s.executors(t)[kind], true, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Errorf("taken: %v", got)
 			}
 
 			s = newService()
 			s.replies["POST /v2/webhooks"] = []reply{{429, ``}}
 			got = subscribe(t, s.executors(t)[kind], true, nil)
-			if got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || got.GetVerificationSettings()["webhookSecret"] == "" {
+			if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || got.GetVerificationSettings()["webhookSecret"] == "" {
 				t.Errorf("refused: %v", got)
 			}
 		})
@@ -388,7 +388,7 @@ func TestImport(t *testing.T) {
 		s.replies["GET /v2/bookings"] = []reply{{200, page}, {200, empty}}
 		reader := s.executors(t)[kind].(integrations.ImportStreamReader)
 		first, err := reader.ReadImportPage(t.Context(), importRequest(nil, "2026-12-27T00:00:00Z"))
-		if err != nil || first.GetIssue() != 0 || first.GetComplete() || string(first.GetCheckpoint()) != "NEXT" {
+		if err != nil || first.GetIssue().GetKind() != 0 || first.GetComplete() || string(first.GetCheckpoint()) != "NEXT" {
 			t.Fatalf("%s: %v %v", kind, first, err)
 		}
 		var got []string

@@ -142,7 +142,7 @@ func TestAnAnswerThatDoesNotCoverTheListIsRefused(t *testing.T) {
 		count   int
 		refused bool
 	}{
-		"a refusal before the end": {&v1.ReplaceAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED}, 5000, false},
+		"a refusal before the end": {&v1.ReplaceAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}, 5000, false},
 		"a success before the end": {&v1.ReplaceAdAudienceResponse{ExternalId: "1", State: v1.AdAudienceState_AD_AUDIENCE_STATE_READY}, 5000, true},
 		"no answer":                {nil, 0, true},
 		"no state":                 {&v1.ReplaceAdAudienceResponse{ExternalId: "1"}, 0, true},
@@ -153,7 +153,7 @@ func TestAnAnswerThatDoesNotCoverTheListIsRefused(t *testing.T) {
 	} {
 		for mode, executor := range adExecutors(t, &hastyPlatform{answer: tc.answer}) {
 			response, err := executor.ReplaceAdAudience(t.Context(), adTarget("Buyers", ""), people(tc.count, nil))
-			if (err != nil) != tc.refused || (!tc.refused && response.GetIssue() != tc.answer.GetIssue()) {
+			if (err != nil) != tc.refused || (!tc.refused && response.GetIssue().GetKind() != tc.answer.GetIssue().GetKind()) {
 				t.Errorf("%s, %s: %v, %v", name, mode, response, err)
 			}
 		}
@@ -172,11 +172,11 @@ func TestAnAudienceNeedsAnAccountAndAName(t *testing.T) {
 			target := adTarget("Buyers", "")
 			spoil(target)
 			response, err := executor.ReplaceAdAudience(t.Context(), target, people(3, nil))
-			if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Errorf("%s, %s: %v, %v", mode, name, response, err)
 			}
 		}
-		if response, err := executor.DeleteAdAudience(t.Context(), adRequest("")); err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if response, err := executor.DeleteAdAudience(t.Context(), adRequest("")); err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("%s: deleting no audience answers %v, %v", mode, response, err)
 		}
 	}
@@ -225,8 +225,8 @@ func TestTheProgressHasABoundBesideThatOfTheRequest(t *testing.T) {
 				ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, Name: "Buyers fixture",
 				ExternalId: "1", Oauth: oauth, Progress: strings.Repeat("a", tc.sent), Credentials: map[string]string{"key": strings.Repeat("a", tc.rest)},
 			})
-			if tc.refused != (err != nil) || tc.unsupported != (response.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED) {
-				t.Errorf("%s, %s: answers %v, %v", mode, name, response.GetIssue(), err)
+			if tc.refused != (err != nil) || tc.unsupported != (response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSUPPORTED) {
+				t.Errorf("%s, %s: answers %v, %v", mode, name, response.GetIssue().GetKind(), err)
 			}
 		}
 	}

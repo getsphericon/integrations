@@ -108,17 +108,17 @@ func TestARefusedConnection(t *testing.T) {
 		key, path string
 		status    int
 		access    v1.CheckState
-		issue     v1.CheckIssue
+		issue     v1.IssueKind
 	}{
-		"a secret key":        {"sk_live_example", "", 0, available, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no key":              {"", "", 0, available, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"an expired key":      {liveKey, "/v1/account", 401, available, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no account read":     {liveKey, "/v1/account", 403, available, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no customers read":   {liveKey, "/v1/customers", 403, available, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no products read":    {liveKey, "/v1/products", 403, available, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":           {liveKey, "/v1/account", 429, unknown, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"Stripe is down":      {liveKey, "/v1/account", 503, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {liveKey, "/v1/account", 302, unknown, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"a secret key":        {"sk_live_example", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no key":              {"", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"an expired key":      {liveKey, "/v1/account", 401, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no account read":     {liveKey, "/v1/account", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no customers read":   {liveKey, "/v1/customers", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no products read":    {liveKey, "/v1/products", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":           {liveKey, "/v1/account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"Stripe is down":      {liveKey, "/v1/account", 503, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a redirect is ended": {liveKey, "/v1/account", 302, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -126,7 +126,7 @@ func TestARefusedConnection(t *testing.T) {
 				a.status = map[string]int{test.path: test.status}
 				return a
 			}, func(t *testing.T, executor integrations.Executor, _ *account) {
-				if reply := check(t, executor, test.key); reply.GetAccess() != test.access || reply.GetIssue() != test.issue || reply.GetAccountId() != "" {
+				if reply := check(t, executor, test.key); reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != "" {
 					t.Errorf("check = %v", reply)
 				}
 			})
@@ -171,19 +171,19 @@ func TestTheLastPageAndRefusedReads(t *testing.T) {
 	for name, test := range map[string]struct {
 		status int
 		window *v1.ImportReadWindow
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		"last page": {0, nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
-		"changes":   {0, &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z"}, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED},
-		"refused":   {401, nil, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"throttled": {429, nil, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"last page": {0, nil, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"changes":   {0, &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z"}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
+		"refused":   {401, nil, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"throttled": {429, nil, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
 				return &account{answers: map[string]string{"/v1/customers": `{"has_more":false,"data":[]}`}, status: map[string]int{"/v1/customers": test.status}}
 			}, func(t *testing.T, executor integrations.Executor, _ *account) {
 				page := read(t, executor, "", test.window)
-				if page.GetIssue() != test.issue || page.GetComplete() != (test.issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED) {
+				if page.GetIssue().GetKind() != test.issue || page.GetComplete() != (test.issue == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
 					t.Errorf("page = %v", page)
 				}
 			})
@@ -386,7 +386,7 @@ func TestARefusedCursorStartsTheListingOver(t *testing.T) {
 			}
 		}, func(t *testing.T, executor integrations.Executor, a *account) {
 			page := read(t, executor, "cus_gone", nil)
-			if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || string(page.GetCheckpoint()) != "cus_first" || len(page.GetOperations()) != 1 ||
+			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || string(page.GetCheckpoint()) != "cus_first" || len(page.GetOperations()) != 1 ||
 				!slices.Equal(a.sent, []string{"/v1/customers?limit=100&starting_after=cus_gone", "/v1/customers?limit=100"}) {
 				t.Errorf("page = %v after %v", page, a.sent)
 			}
@@ -537,17 +537,17 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 		key, path, answer string
 		status            int
 		ignored           v1.NotificationIgnoreReason
-		issue             v1.CheckIssue
+		issue             v1.IssueKind
 		reason            bool
 	}{
 		"no email":            {key: liveKey, path: customerPath, answer: `{"id":"cus_1","email":null}`, reason: true},
 		"a test key":          {key: testKey, reason: true},
 		"a deleted customer":  {key: liveKey, path: customerPath, answer: `{"id":"cus_1","deleted":true}`, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
 		"no customer":         {key: liveKey, path: customerPath, status: 404, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"a lost permission":   {key: liveKey, path: customerPath, status: 403, issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"a refused key":       {key: liveKey, path: customerPath, status: 401, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a throttled read":    {key: liveKey, path: customerPath, status: 429, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"a throttled product": {key: liveKey, path: productPath, status: 429, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"a lost permission":   {key: liveKey, path: customerPath, status: 403, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"a refused key":       {key: liveKey, path: customerPath, status: 401, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a throttled read":    {key: liveKey, path: customerPath, status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"a throttled product": {key: liveKey, path: productPath, status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -560,7 +560,7 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, _ *account) {
 				reply := resolve(t, executor, test.key, body)
 				items := reply.GetOperations().GetItems()
-				if reply.GetIgnored() != test.ignored || reply.GetIssue() != test.issue ||
+				if reply.GetIgnored() != test.ignored || reply.GetIssue().GetKind() != test.issue ||
 					test.reason != (len(items) == 1 && items[0].GetIgnore().GetReason() != "") {
 					t.Errorf("reply = %v", reply)
 				}

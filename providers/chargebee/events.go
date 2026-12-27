@@ -264,13 +264,13 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if price := facts.Read["price"]; price != "" {
 		s, ok := accountOf(req.GetCredentials())
 		if !ok {
-			return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+			return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 		}
 		issue, err := a.plan(ctx, s, price, facts.Properties)
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			return &v1.ResolveNotificationResponse{Issue: issue}, nil
 		}
 	}
@@ -280,7 +280,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 }
 
 // plan adds the product and the plan's name of the item price. One that is gone is left out.
-func (a *Adapter) plan(ctx context.Context, s account, price string, properties map[string]any) (v1.CheckIssue, error) {
+func (a *Adapter) plan(ctx context.Context, s account, price string, properties map[string]any) (*v1.Issue, error) {
 	var found struct {
 		ItemPrice struct {
 			Item string `json:"item_id"`
@@ -306,13 +306,13 @@ func (a *Adapter) plan(ctx context.Context, s account, price string, properties 
 	return missing(status), err
 }
 
-func missing(status int) v1.CheckIssue {
+func missing(status int) *v1.Issue {
 	switch status {
 	case http.StatusNotFound:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	// A site with Product Catalog 1.0 has no item prices to read.
 	case http.StatusBadRequest:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return billing.StatusIssue(status)
 }

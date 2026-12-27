@@ -94,20 +94,20 @@ const (
 func TestCheckConnection(t *testing.T) {
 	for name, test := range map[string]struct {
 		status map[string]int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"accepted":               {},
-		"a refused token":        {map[string]int{me: 401}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a missing scope":        {map[string]int{list: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"throttled":              {map[string]int{me: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"while Intercom is down": {map[string]int{me: 503}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"a refused token":        {map[string]int{me: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a missing scope":        {map[string]int{list: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":              {map[string]int{me: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"while Intercom is down": {map[string]int{me: 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *workspace {
 				return &workspace{status: test.status, answers: map[string]string{me: app, list: `{"type":"list","data":[]}`}}
 			}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
 				report := check(t, executor, credentials)
-				if report.GetIssue() != test.issue || (test.issue == 0) != (report.GetAccountId() == "a86dr8yl") {
+				if report.GetIssue().GetKind() != test.issue || (test.issue == 0) != (report.GetAccountId() == "a86dr8yl") {
 					t.Errorf("report = %v", report)
 				}
 			})
@@ -128,7 +128,7 @@ func TestEachRegionHasItsHost(t *testing.T) {
 	}
 	each(t, func() *workspace { return &workspace{} }, func(t *testing.T, executor integrations.Executor, w *workspace) {
 		report := check(t, executor, map[string]string{"region": "example.com", "accessToken": "example-access-token"})
-		if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(w.sent) != 0 {
+		if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(w.sent) != 0 {
 			t.Errorf("report = %v after %v", report, w.sent)
 		}
 	})
@@ -250,13 +250,13 @@ func TestAWindowEndsAtTheFirstOlderContact(t *testing.T) {
 }
 
 func TestARefusedReadIsAnIssue(t *testing.T) {
-	for status, want := range map[int]v1.CheckIssue{
-		401: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 403: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		429: v1.CheckIssue_CHECK_ISSUE_THROTTLED, 500: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+	for status, want := range map[int]v1.IssueKind{
+		401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *workspace { return &workspace{status: map[string]int{search: status}} },
 			func(t *testing.T, executor integrations.Executor, _ *workspace) {
-				if page := read(t, executor, "", nil); page.GetIssue() != want || page.GetComplete() {
+				if page := read(t, executor, "", nil); page.GetIssue().GetKind() != want || page.GetComplete() {
 					t.Errorf("%d: page = %v", status, page)
 				}
 			})
@@ -406,7 +406,7 @@ func TestAnEventIsAboutItsContact(t *testing.T) {
 			}
 		}},
 		"throttled": {`{}`, 429, func(t *testing.T, reply *v1.ResolveNotificationResponse) {
-			if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || reply.GetResult() != nil {
+			if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || reply.GetResult() != nil {
 				t.Errorf("reply = %v", reply)
 			}
 		}},

@@ -37,14 +37,14 @@ type definition struct {
 // issue too, for the webhook may have been written.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != conversationsTopic {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	token, issue, err := a.authorize(ctx, req.GetCredentials())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	hooks, issue, err := a.webhooksAt(ctx, token, req.GetUrl())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	// A webhook Help Scout deactivated is replaced: an update cannot set its state.
@@ -81,7 +81,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}, nil)
 	switch {
 	case err != nil, status == 0:
-		response.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	case status != done:
 		response.Issue = webhookIssue(status)
 	}
@@ -89,7 +89,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 }
 
 // webhooksAt lists the webhooks whose address is the given one.
-func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webhook, v1.CheckIssue, error) {
+func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webhook, *v1.Issue, error) {
 	var found []webhook
 	for number := 1; ; number++ {
 		var page struct {
@@ -100,7 +100,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webh
 		}
 		status, err := a.send(ctx, token, http.MethodGet, "/v2/webhooks?page="+strconv.Itoa(number), nil, &page)
 		if err != nil {
-			return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return nil, nil, err
 		}
 		if status != http.StatusOK {
 			return nil, webhookIssue(status), nil
@@ -110,25 +110,25 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webh
 				continue
 			}
 			if hook.ID <= 0 {
-				return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, hook)
 		}
 		if number >= page.Page.TotalPages || len(page.Embedded.Webhooks) == 0 {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 	}
 }
 
 // webhookIssue reads a refusal of the Webhooks API: a request it takes for wrong or conflicting names
 // something of the account to set right.
-func webhookIssue(status int) v1.CheckIssue {
+func webhookIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusBadRequest, http.StatusConflict:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	// Any other answer of success than the documented one is not understood.
 	case http.StatusOK:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	default:
 		return statusIssue(status)
 	}

@@ -122,12 +122,12 @@ func TestAnOrganizationIsNamedWhenTheTokenSeesSeveral(t *testing.T) {
 	second := `{"page_count":2,"items":[{"account_id":"01HZ000000000000000000000A"}]}`
 	for _, tc := range []struct {
 		named, account string
-		issue          v1.CheckIssue
+		issue          v1.IssueKind
 	}{
-		{"", "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		{"", "", v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		{"01HZ000000000000000000000B", "01HZ000000000000000000000B", 0},
 		{"01HZ000000000000000000000A", "01HZ000000000000000000000A", 0},
-		{"01HZ000000000000000000000C", "", v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		{"01HZ000000000000000000000C", "", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		each(t, func() *service {
 			s := open(map[string]string{"GET /forms": `{"items":[]}`})
@@ -135,7 +135,7 @@ func TestAnOrganizationIsNamedWhenTheTokenSeesSeveral(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
 			report := check(t, executor, map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named})
-			if report.GetAccountId() != tc.account || report.GetIssue() != tc.issue {
+			if report.GetAccountId() != tc.account || report.GetIssue().GetKind() != tc.issue {
 				t.Fatalf("%q: report = %v", tc.named, report)
 			}
 		})
@@ -146,11 +146,11 @@ func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
 	two := `{"page_count":1,"items":[{"account_id":"01HZ000000000000000000000A"},{"account_id":"01HZ000000000000000000000B"}]}`
 	for _, tc := range []struct {
 		bound, named, account string
-		issue                 v1.CheckIssue
+		issue                 v1.IssueKind
 	}{
 		{"01HZ000000000000000000000B", "", "01HZ000000000000000000000B", 0},
 		{"01HZ000000000000000000000B", "01HZ000000000000000000000A", "01HZ000000000000000000000A", 0},
-		{"01HZ000000000000000000000C", "", "", v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		{"01HZ000000000000000000000C", "", "", v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 	} {
 		each(t, func() *service {
 			return open(map[string]string{"GET /workspaces": two, "GET /forms": `{"items":[]}`})
@@ -159,7 +159,7 @@ func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
 				ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: tc.bound,
 				Credentials: map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named},
 			})
-			if err != nil || report.GetAccountId() != tc.account || report.GetIssue() != tc.issue {
+			if err != nil || report.GetAccountId() != tc.account || report.GetIssue().GetKind() != tc.issue {
 				t.Fatalf("%q, %q: report = %v, %v", tc.bound, tc.named, report, err)
 			}
 		})
@@ -197,13 +197,13 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		state  v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		{http.StatusUnauthorized, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{http.StatusForbidden, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{http.StatusTooManyRequests, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{http.StatusBadGateway, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{http.StatusUnauthorized, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{http.StatusForbidden, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{http.StatusTooManyRequests, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{http.StatusBadGateway, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusFound, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, func() *service {
 			s := open(nil)
@@ -211,7 +211,7 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
 			report := check(t, executor, credentials)
-			if report.GetAccess() != tc.state || report.GetIssue() != tc.issue || len(s.sent) != 1 {
+			if report.GetAccess() != tc.state || report.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
 				t.Fatalf("%d: report = %v", tc.status, report)
 			}
 		})
@@ -227,7 +227,7 @@ func TestAWrongTokenAnsweredWith403IsInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
-		if report := check(t, executor, credentials); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if report := check(t, executor, credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("report = %v", report)
 		}
 	}
@@ -543,7 +543,7 @@ func TestAFormUpdatedSinceTheResponseRecordsNoConsent(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
 			reply := resolve(t, executor, reference(t, executor, consentFields, consentAnswers))
-			if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || reply.GetOperations() != nil {
+			if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || reply.GetOperations() != nil {
 				t.Fatalf("reply = %v", reply)
 			}
 		})
@@ -610,14 +610,14 @@ func TestAReferenceStaysWithinItsBound(t *testing.T) {
 func TestAFormThatCannotBeReadSettlesOrWaits(t *testing.T) {
 	for _, tc := range []struct {
 		status int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		reason v1.NotificationIgnoreReason
 	}{
 		{http.StatusNotFound, 0, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
 		{http.StatusForbidden, 0, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED},
-		{http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		{http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
-		{http.StatusInternalServerError, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
+		{http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		{http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
+		{http.StatusInternalServerError, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 	} {
 		each(t, func() *service {
 			s := open(nil)
@@ -625,7 +625,7 @@ func TestAFormThatCannotBeReadSettlesOrWaits(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
 			reply := resolve(t, executor, reference(t, executor, consentFields, consentAnswers))
-			if reply.GetIssue() != tc.issue || reply.GetIgnored() != tc.reason || reply.GetOperations() != nil {
+			if reply.GetIssue().GetKind() != tc.issue || reply.GetIgnored() != tc.reason || reply.GetOperations() != nil {
 				t.Fatalf("%d: reply = %v", tc.status, reply)
 			}
 		})
@@ -682,7 +682,7 @@ func TestTheNamedFormsHaveAWebhookAndThoseNoLongerNamedDoNot(t *testing.T) {
 		s.answers["DELETE /forms/bbb/webhooks/"+tag] = ``
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
 		// Nothing was registered before, so no other form of the account is touched.
@@ -695,14 +695,14 @@ func TestTheNamedFormsHaveAWebhookAndThoseNoLongerNamedDoNot(t *testing.T) {
 		}
 		s.sent = nil
 		// The webhook of zzz is not there to remove, which is success.
-		if reply := subscribe(t, executor, true, "aaa", "aaa,bbb", "bbb, zzz"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, true, "aaa", "aaa,bbb", "bbb, zzz"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
 		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE zzz", "PUT aaa"}) {
 			t.Fatalf("changes = %v", got)
 		}
 		s.sent = nil
-		if reply := subscribe(t, executor, false, "aaa", "aaa,bbb"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, false, "aaa", "aaa,bbb"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
 		// Removing reads nothing: the forms are known.
@@ -717,12 +717,12 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		forms, list string
 		status      int
-		issue       v1.CheckIssue
+		issue       v1.IssueKind
 	}{
-		"no forms named":      {"", twoPages, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a form that is gone": {"gone", twoPages, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"another data center": {"aaa", away, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"no write scope":      {"aaa", twoPages, http.StatusForbidden, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		"no forms named":      {"", twoPages, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a form that is gone": {"gone", twoPages, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"another data center": {"aaa", away, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"no write scope":      {"aaa", twoPages, http.StatusForbidden, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -732,7 +732,7 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 				}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := subscribe(t, executor, true, tc.forms); reply.GetIssue() != tc.issue {
+				if reply := subscribe(t, executor, true, tc.forms); reply.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("reply = %v", reply)
 				}
 			})
@@ -749,7 +749,7 @@ func TestAThrottledSubscriptionIsTriedAgain(t *testing.T) {
 		s.answers["DELETE /forms/bbb/webhooks/"+tag] = ``
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "aaa", "bbb,ccc"); reply.GetIssue() != 0 {
+		if reply := subscribe(t, executor, true, "aaa", "bbb,ccc"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
 		if got := changes(s); !slices.Equal(got, []string{"DELETE bbb", "DELETE bbb", "DELETE ccc", "PUT aaa", "PUT aaa"}) {
@@ -765,7 +765,7 @@ func TestADroppedFormIsRemovedThoughANamedOneCannotBeRegistered(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, "aaa", "bbb")
-		if got := changes(s); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || !slices.Equal(got, []string{"DELETE bbb", "PUT aaa"}) {
+		if got := changes(s); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || !slices.Equal(got, []string{"DELETE bbb", "PUT aaa"}) {
 			t.Fatalf("reply = %v after %v", reply, got)
 		}
 	})
@@ -803,7 +803,7 @@ func TestTheLargestChangeFitsOneCall(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply := subscribe(t, registry, true, strings.Join(named, ","), strings.Join(dropped, ","))
-		if reply.GetIssue() != 0 || taken != 21 {
+		if reply.GetIssue().GetKind() != 0 || taken != 21 {
 			t.Fatalf("reply = %v after %d requests", reply, taken)
 		}
 	})
@@ -837,7 +837,7 @@ func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(reply.GetForms()) != 1 || reply.GetForms()[0].GetId() != "lT4Z3j" || reply.GetIncomplete() || reply.GetIssue() != 0 {
+		if len(reply.GetForms()) != 1 || reply.GetForms()[0].GetId() != "lT4Z3j" || reply.GetIncomplete() || reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("forms = %v", reply)
 		}
 		var questions []string
@@ -939,7 +939,7 @@ func TestAThrottledImportIsReadAgain(t *testing.T) {
 		s.status["GET /forms/lT4Z3j/responses"] = []int{http.StatusTooManyRequests}
 		return s
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
-		if page := read(t, executor, nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || len(page.GetCheckpoint()) != 0 {
+		if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || len(page.GetCheckpoint()) != 0 {
 			t.Fatalf("page = %v", page)
 		}
 	})

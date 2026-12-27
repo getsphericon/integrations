@@ -56,12 +56,12 @@ type orderPosition struct {
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := sellerOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if req.GetStreamId() != customersStream && req.GetStreamId() != ordersStream {
 		return unsupported(), nil
 	}
-	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if req.GetStreamId() == customersStream {
@@ -71,7 +71,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func unsupported() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }
 
 // period is the window's period of changes, a second wider on each side, as Square's bounds are not
@@ -108,7 +108,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s seller, req *v1.ReadImpor
 		Cursor    string
 	}
 	var status int
-	var issue v1.CheckIssue
+	var issue *v1.Issue
 	var err error
 	window := req.GetWindow()
 	if window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
@@ -134,7 +134,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s seller, req *v1.ReadImpor
 	if status == http.StatusBadRequest && at.Cursor != "" {
 		return restart(customerPosition{})
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{Complete: reply.Cursor == ""}
@@ -185,7 +185,7 @@ func (a *Adapter) readOrders(ctx context.Context, s seller, req *v1.ReadImportPa
 		return nil, errResponse
 	}
 	all, issue, err := a.locations(ctx, s)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	// Without a cursor the position names the locations already read.
@@ -217,7 +217,7 @@ func (a *Adapter) readOrders(ctx context.Context, s seller, req *v1.ReadImportPa
 		done := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return id >= chunk[0] })
 		return restart(orderPosition{Locations: done})
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	page := a.reading(s)
@@ -245,12 +245,12 @@ func (a *Adapter) readOrders(ctx context.Context, s seller, req *v1.ReadImportPa
 		}
 	}
 	sold, issue, err := page.orders(ctx, sources)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	rows = append(rows, sold...)
 	found, issue, err := page.report(ctx, rows)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	out := &v1.ReadImportPageResponse{}

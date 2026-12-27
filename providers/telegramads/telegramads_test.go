@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	unspecified = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	unsupported = v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED
-	invalid     = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	denied      = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	setup       = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	throttled   = v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	down        = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	unsupported = v1.IssueKind_ISSUE_KIND_UNSUPPORTED
+	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
+	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
@@ -333,7 +333,7 @@ func TestTheCheckReadsTheAccountAndItsAudiences(t *testing.T) {
 		answer *answer
 		saved  string
 		access v1.CheckState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
 		"a new connection":    {"", nil, "", available, unspecified},
 		"the saved account":   {"", nil, accountID, available, unspecified},
@@ -367,7 +367,7 @@ func TestTheCheckReadsTheAccountAndItsAudiences(t *testing.T) {
 					m.refusals[tc.call] = *tc.answer
 				}
 				response := check(t, executor, credentials(), tc.saved)
-				if response.GetAccess() != tc.access || response.GetIssue() != tc.issue {
+				if response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("answer = %v", response)
 				}
 				if tc.access == available && (response.GetAccountId() != accountID || m.count(listCall) != 1) {
@@ -386,7 +386,7 @@ func TestOnlyAnEmptyListIsTooSmall(t *testing.T) {
 
 func TestSettingsWithoutATokenAskNothing(t *testing.T) {
 	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
-		if response := check(t, executor, nil, ""); response.GetIssue() != invalid {
+		if response := check(t, executor, nil, ""); response.GetIssue().GetKind() != invalid {
 			t.Errorf("answers %v", response)
 		}
 		if len(m.calls) != 0 {

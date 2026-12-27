@@ -232,16 +232,16 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 	for name, test := range map[string]struct {
 		refusals      map[string]string
 		access, leads v1.CheckState
-		issue         v1.CheckIssue
+		issue         v1.IssueKind
 	}{
-		"all is allowed":       {nil, available, available, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
-		"an expired token":     {map[string]string{getPage: "190"}, unavailable, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"an unknown Page":      {map[string]string{getPage: "100"}, unavailable, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a limit of the Page":  {map[string]string{getPage: "80001"}, unknown, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"an outage":            {map[string]string{getPage: "down"}, unknown, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no access to forms":   {map[string]string{getForms: "200"}, available, unavailable, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"no access to leads":   {map[string]string{getLeads: "10"}, available, unavailable, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"a limit of the leads": {map[string]string{getLeads: "80005"}, available, unknown, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"all is allowed":       {nil, available, available, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"an expired token":     {map[string]string{getPage: "190"}, unavailable, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"an unknown Page":      {map[string]string{getPage: "100"}, unavailable, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a limit of the Page":  {map[string]string{getPage: "80001"}, unknown, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"an outage":            {map[string]string{getPage: "down"}, unknown, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no access to forms":   {map[string]string{getForms: "200"}, available, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no access to leads":   {map[string]string{getLeads: "10"}, available, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"a limit of the leads": {map[string]string{getLeads: "80005"}, available, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph { return &graph{refusals: test.refusals} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
@@ -252,13 +252,13 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 					t.Fatalf("report = %v, %v", report, err)
 				}
 				if test.access != available {
-					if report.GetIssue() != test.issue {
-						t.Errorf("issue = %v", report.GetIssue())
+					if report.GetIssue().GetKind() != test.issue {
+						t.Errorf("issue = %v", report.GetIssue().GetKind())
 					}
 					return
 				}
 				leads := report.GetSubscriptionTopics()[0]
-				if report.GetAccountId() != "1001" || leads.GetId() != "leads" || leads.GetAvailability() != test.leads || leads.GetIssue() != test.issue {
+				if report.GetAccountId() != "1001" || leads.GetId() != "leads" || leads.GetAvailability() != test.leads || leads.GetIssue().GetKind() != test.issue {
 					t.Errorf("report = %v", report)
 				}
 			})
@@ -266,7 +266,7 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 	}
 }
 
-func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.CheckIssue {
+func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
 	reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: "1001", TopicId: "leads", Url: address, Active: active,
@@ -275,7 +275,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.Che
 	if err != nil {
 		t.Fatal(err)
 	}
-	return reply.GetIssue()
+	return reply.GetIssue().GetKind()
 }
 
 func TestSubscribingAnswersMetasOwnCheckOfTheAddress(t *testing.T) {
@@ -306,7 +306,7 @@ func TestSubscribingAnswersMetasOwnCheckOfTheAddress(t *testing.T) {
 	}
 	each(t, open, func(t *testing.T, running integrations.Executor, g *graph) {
 		executor = running
-		if issue := subscribe(t, executor, true); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := subscribe(t, executor, true); issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 			t.Fatalf("issue = %v", issue)
 		}
 		if calls := g.calls(); !slices.Equal(calls, []string{getHooks, getPage, addHook, install}) {
@@ -326,17 +326,17 @@ func TestTheOneAddressOfAnApp(t *testing.T) {
 		present  string
 		active   bool
 		refusals map[string]string
-		issue    v1.CheckIssue
+		issue    v1.IssueKind
 		calls    []string
 	}{
 		"ours is registered again":            {address, true, nil, 0, []string{getHooks, getPage, addHook, install}},
-		"another's is not replaced":           {"https://example.com/other", true, nil, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, []string{getHooks}},
+		"another's is not replaced":           {"https://example.com/other", true, nil, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, []string{getHooks}},
 		"another's is not removed":            {"https://example.com/other", false, nil, 0, []string{getHooks}},
 		"ours is removed":                     {address, false, nil, 0, []string{getHooks, getPage, endHook, remove}},
 		"ours is removed with an old token":   {address, false, map[string]string{getPage: "190"}, 0, []string{getHooks, getPage, endHook}},
-		"a removal Meta refuses is not ended": {address, false, map[string]string{endHook: "4"}, v1.CheckIssue_CHECK_ISSUE_THROTTLED, []string{getHooks, getPage, endHook}},
-		"a wrong app secret":                  {address, true, map[string]string{getHooks: "190"}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, []string{getHooks}},
-		"a Page the token may not manage":     {address, true, map[string]string{install: "200"}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, []string{getHooks, getPage, addHook, install}},
+		"a removal Meta refuses is not ended": {address, false, map[string]string{endHook: "4"}, v1.IssueKind_ISSUE_KIND_THROTTLED, []string{getHooks, getPage, endHook}},
+		"a wrong app secret":                  {address, true, map[string]string{getHooks: "190"}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{getHooks}},
+		"a Page the token may not manage":     {address, true, map[string]string{install: "200"}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{getHooks, getPage, addHook, install}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph {
@@ -491,7 +491,7 @@ func TestAWorkEmailNamesThePersonWhenThereIsNoOther(t *testing.T) {
 func TestTheTokenIsNotTakenElsewhere(t *testing.T) {
 	each(t, func() *graph { return &graph{redirect: true} }, func(t *testing.T, executor integrations.Executor, g *graph) {
 		reply, err := resolve(t, executor, "1001")
-		retriedFor(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)(t, reply, err)
+		retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)(t, reply, err)
 		if calls := g.calls(); !slices.Equal(calls, []string{getPage}) {
 			t.Errorf("calls = %v", calls)
 		}
@@ -530,7 +530,7 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 		lead     string
 		check    func(t *testing.T, reply *v1.ResolveNotificationResponse, err error)
 	}{
-		"gone, or not loaded for now": {refusals: map[string]string{getLead: "100"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)},
+		"gone, or not loaded for now": {refusals: map[string]string{getLead: "100"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)},
 		"withheld": {refusals: map[string]string{getLead: "10"}, check: func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
 			if err != nil || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 				t.Errorf("reply = %v, %v", reply, err)
@@ -546,11 +546,11 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 			}
 			same(t, items[1].GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","answers":{"cake":"Lemon, Plum"}}`)
 		}},
-		"of a form not loaded for now": {refusals: map[string]string{getForm: "100"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)},
-		"of a form withheld":           {refusals: map[string]string{getForm: "10"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)},
-		"an expired token":             {refusals: map[string]string{getPage: "190"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)},
-		"a limit":                      {refusals: map[string]string{getLead: "80005"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_THROTTLED)},
-		"an outage":                    {refusals: map[string]string{getLead: "down"}, check: retriedFor(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE)},
+		"of a form not loaded for now": {refusals: map[string]string{getForm: "100"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)},
+		"of a form withheld":           {refusals: map[string]string{getForm: "10"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED)},
+		"an expired token":             {refusals: map[string]string{getPage: "190"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
+		"a limit":                      {refusals: map[string]string{getLead: "80005"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED)},
+		"an outage":                    {refusals: map[string]string{getLead: "down"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph {
@@ -582,10 +582,10 @@ func skippedAs(reason string) func(*testing.T, *v1.ResolveNotificationResponse, 
 }
 
 // retriedFor tells that the lead was left to be read again, and why.
-func retriedFor(issue v1.CheckIssue) func(*testing.T, *v1.ResolveNotificationResponse, error) {
+func retriedFor(issue v1.IssueKind) func(*testing.T, *v1.ResolveNotificationResponse, error) {
 	return func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
 		t.Helper()
-		if err != nil || reply.GetIssue() != issue || reply.GetResult() != nil {
+		if err != nil || reply.GetIssue().GetKind() != issue || reply.GetResult() != nil {
 			t.Errorf("reply = %v, %v", reply, err)
 		}
 	}
@@ -613,7 +613,7 @@ func TestTheFormsThatAskForConsent(t *testing.T) {
 	}, func(t *testing.T, executor integrations.Executor, g *graph) {
 		reply := listForms(t, executor)
 		forms := reply.GetForms()
-		if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || len(forms) != 2 || forms[0].GetDisplayName() != "Spring form" || forms[1].GetDisplayName() != "3006" {
+		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(forms) != 2 || forms[0].GetDisplayName() != "Spring form" || forms[1].GetDisplayName() != "3006" {
 			t.Fatalf("forms = %v", reply)
 		}
 		if reply.GetIncomplete() {
@@ -631,7 +631,7 @@ func TestTheFormsThatAskForConsent(t *testing.T) {
 
 func TestFormsThatCannotBeRead(t *testing.T) {
 	each(t, func() *graph { return &graph{refusals: map[string]string{getForms: "200"}} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
-		if reply := listForms(t, executor); reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || len(reply.GetForms()) != 0 {
+		if reply := listForms(t, executor); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || len(reply.GetForms()) != 0 {
 			t.Errorf("reply = %v", reply)
 		}
 	})

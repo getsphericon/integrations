@@ -137,7 +137,7 @@ func unread(said answer) *v1.ResolveNotificationResponse {
 	switch {
 	case said.status == http.StatusBadRequest && (said.code == "NOT_FOUND" || strings.Contains(said.description, "Not found")):
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)
-	case said.status == http.StatusBadRequest && said.issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	case said.status == http.StatusBadRequest && said.issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED)
 	default:
 		return &v1.ResolveNotificationResponse{Issue: said.issue}
@@ -157,7 +157,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	acc, ok := accountOf(req.GetCredentials())
 	if !ok || acc.host != req.GetAccountId() {
-		return &v1.ResolveNotificationResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var found deal
 	said, err := a.call(ctx, acc, "crm.deal.get", map[string]any{"id": id}, &found)
@@ -198,7 +198,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		properties["currency"] = found.Currency
 	}
 	stage, pipeline, issue, err := a.names(ctx, acc, found)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	if stage != "" {
@@ -232,10 +232,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 }
 
 // names are what the deal's stage and pipeline are called, each empty when Bitrix24 does not tell.
-func (a *Adapter) names(ctx context.Context, acc account, d deal) (stage, pipeline string, _ v1.CheckIssue, _ error) {
+func (a *Adapter) names(ctx context.Context, acc account, d deal) (stage, pipeline string, _ *v1.Issue, _ error) {
 	category, err := strconv.ParseInt(cmp.Or(d.CategoryID, "0"), 10, 64)
 	if err != nil || category < 0 {
-		return "", "", 0, errResponse
+		return "", "", nil, errResponse
 	}
 	// The stages of the general pipeline are a directory of their own.
 	directory := "DEAL_STAGE"
@@ -258,11 +258,11 @@ func (a *Adapter) names(ctx context.Context, acc account, d deal) (stage, pipeli
 	if said.ok() {
 		pipeline = found.Category.Name
 	}
-	return stage, pipeline, 0, nil
+	return stage, pipeline, nil, nil
 }
 
 // passing is a failure that a later attempt may not meet, so the event waits for it.
 func passing(said answer) bool {
 	return said.status == 0 || said.status >= http.StatusInternalServerError ||
-		said.issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || said.issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		said.issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || said.issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 }

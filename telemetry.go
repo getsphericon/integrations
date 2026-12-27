@@ -81,8 +81,8 @@ func providerResult(response any, err error) string {
 		if result.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
 			return "refused"
 		}
-	case interface{ GetIssue() v1.CheckIssue }:
-		if result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	case interface{ GetIssue() *v1.Issue }:
+		if result.GetIssue() != nil {
 			return "unavailable"
 		}
 	}

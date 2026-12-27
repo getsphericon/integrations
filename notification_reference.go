@@ -98,7 +98,7 @@ func validNotificationRequest(req *v1.ResolveNotificationRequest) bool {
 }
 
 func validNotificationResult(result *v1.ResolveNotificationResponse) bool {
-	if result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if result.GetIssue() != nil {
 		return result.GetResult() == nil
 	}
 	switch result.GetIgnored() {

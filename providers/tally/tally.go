@@ -89,18 +89,18 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 // call sends one request and decodes a successful answer into output. The issue says why Tally
 // refused it or gave no answer. The body of a refusal is not read: it can repeat the request.
-func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (int, *v1.Issue, error) {
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
 		if err != nil {
-			return 0, 0, errResponse
+			return 0, nil, errResponse
 		}
 		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, body)
 	if err != nil {
-		return 0, 0, errResponse
+		return 0, nil, errResponse
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "application/json")
@@ -109,41 +109,41 @@ func (a *Adapter) call(ctx context.Context, key, method, path string, input, out
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch status := resp.StatusCode; {
 	case status >= 200 && status < 300:
 		if output != nil && json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-			return status, 0, errResponse
+			return status, nil, errResponse
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized:
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound:
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
-		return status, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 }
 
 // CheckConnection names the organization of the key's user, which stays the same when the key is
 // replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var user struct {
 		Organization string `json:"organizationId"`
@@ -152,7 +152,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	if user.Organization == "" {
@@ -161,10 +161,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	_, issue, err = a.call(ctx, key, http.MethodGet, "/forms?limit=1", nil, nil)
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	topic := &v1.ResourceAccess{Id: responsesTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: issue}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		topic.Availability = refused(issue).Access
 	}
 	return &v1.CheckConnectionResponse{

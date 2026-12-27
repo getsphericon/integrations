@@ -64,10 +64,10 @@ func TestConnectionCheckSeparatesRevokedCredentialsFromDeniedPermission(t *testi
 	for _, tc := range []struct {
 		code   int
 		access integrationv1.CheckState
-		issue  integrationv1.CheckIssue
+		issue  integrationv1.IssueKind
 	}{
-		{http.StatusUnauthorized, integrationv1.CheckState_CHECK_STATE_UNAVAILABLE, integrationv1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{http.StatusForbidden, integrationv1.CheckState_CHECK_STATE_UNKNOWN, integrationv1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
+		{http.StatusUnauthorized, integrationv1.CheckState_CHECK_STATE_UNAVAILABLE, integrationv1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{http.StatusForbidden, integrationv1.CheckState_CHECK_STATE_UNKNOWN, integrationv1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(http.StatusText(tc.code), func(t *testing.T) {
 			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +87,7 @@ func TestConnectionCheckSeparatesRevokedCredentialsFromDeniedPermission(t *testi
 				ProviderId: vonage.ID, SettingsVersion: 1,
 				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},
 			})
-			if err != nil || report.GetAccess() != tc.access || report.GetIssue() != tc.issue {
+			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
 				t.Fatalf("expected classified safe account check, got %v, %v", report, err)
 			}
 		})

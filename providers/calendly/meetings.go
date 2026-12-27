@@ -163,12 +163,12 @@ type position struct {
 
 // ReadImportPage reads the meetings in the order they start, and each meeting's invitees.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	refuse := func(issue v1.CheckIssue) (*v1.ReadImportPageResponse, error) {
+	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	token := req.GetCredentials()[tokenSetting]
 	if token == "" {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	var at position
 	if len(req.GetCheckpoint()) != 0 && json.Unmarshal(req.GetCheckpoint(), &at) != nil {
@@ -183,15 +183,15 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		end = parsed
 	}
 	o, issue, err := a.owner(ctx, token, req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	// The token may belong to another account than the one the meetings are kept under.
 	if o.accountID() != req.GetAccountId() {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	if o.refused() {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	}
 	query := o.filter()
 	query.Set("count", eventsPerPage)
@@ -204,7 +204,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		Pagination pagination
 	}
 	got, err := a.call(ctx, token, http.MethodGet, "/scheduled_events?"+query.Encode(), nil, &page)
-	if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || got.issue() != nil {
 		return &v1.ReadImportPageResponse{Issue: got.issue()}, err
 	}
 	// A meeting that left the page since the last call makes the page be read again, whose ids are the same.
@@ -245,7 +245,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			if got.status == http.StatusNotFound {
 				break
 			}
-			if got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if got.issue() != nil {
 				return refuse(got.issue())
 			}
 			for _, person := range people.Collection {

@@ -138,26 +138,26 @@ func TestEmailSubscription(t *testing.T) {
 	for name, test := range map[string]struct {
 		consentField, values string
 		want                 v1.EmailSubscriptionState
-		issue                v1.CheckIssue
+		issue                v1.IssueKind
 	}{
 		"never asked":                 {"", `,"HasOptedOutOfEmail":false,"Agreed__c":true`, 0, 0},
 		"agreed":                      {"Agreed__c", `,"HasOptedOutOfEmail":false,"Agreed__c":true`, subscribed, 0},
 		"an unchecked box":            {"Agreed__c", `,"HasOptedOutOfEmail":false,"Agreed__c":false`, 0, 0},
 		"opted out":                   {"", `,"HasOptedOutOfEmail":true`, unsubscribed, 0},
 		"opted out after an answer":   {"Agreed__c", `,"HasOptedOutOfEmail":true,"Agreed__c":true`, unsubscribed, 0},
-		"a field that does not exist": {"Missing__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a box of Salesforce's own":   {"DoNotCall", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a formula":                   {"Mailable__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a box checked by default":    {"Asked__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"a field that is no checkbox": {"Agreed_On__c", ``, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"a field that does not exist": {"Missing__c", ``, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a box of Salesforce's own":   {"DoNotCall", ``, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a formula":                   {"Mailable__c", ``, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a box checked by default":    {"Asked__c", ``, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a field that is no checkbox": {"Agreed_On__c", ``, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, oneContact(agreement, test.values), func(t *testing.T, executor integrations.Executor) {
 				page := read(t, executor, func(req *v1.ReadImportPageRequest) {
 					req.Parameters = map[string]string{"consentField": test.consentField}
 				})
-				if page.GetIssue() != test.issue {
-					t.Fatalf("issue = %v", page.GetIssue())
+				if page.GetIssue().GetKind() != test.issue {
+					t.Fatalf("issue = %v", page.GetIssue().GetKind())
 				}
 				if test.issue == 0 {
 					if got := page.GetOperations()[0].GetCustomer().GetEmailSubscription(); got.GetState() != test.want || got.GetRecordedAt() != nil {
@@ -174,7 +174,7 @@ func TestAHiddenOptOutStopsTheImport(t *testing.T) {
 	org := oneContact("", "")
 	org[contactPath] = says(200, `{"fields":[{"name":"Id","type":"id"},{"name":"Email","type":"email"}]}`)
 	each(t, org, func(t *testing.T, executor integrations.Executor) {
-		if page := read(t, executor, nil); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("page = %v", page)
 		}
 	})
@@ -253,8 +253,8 @@ func readAll(t *testing.T, executor integrations.Executor, window *v1.ImportRead
 	var checkpoint []byte
 	for number := range 20 {
 		page := read(t, executor, func(req *v1.ReadImportPageRequest) { req.Checkpoint, req.Window = checkpoint, window })
-		if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-			t.Fatalf("issue = %v", page.GetIssue())
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+			t.Fatalf("issue = %v", page.GetIssue().GetKind())
 		}
 		for _, operation := range page.GetOperations() {
 			seen[operation.GetCustomer().GetExternalId()] = true
@@ -379,18 +379,18 @@ func TestCheckConnection(t *testing.T) {
 		tokenStatus   int
 		query         string
 		queryStatus   int
-		issue, stream v1.CheckIssue
+		issue, stream v1.IssueKind
 	}{
 		"available":            {"", tokenAnswer, 200, `{"records":[]}`, 200, 0, 0},
-		"another host":         {"example.com", tokenAnswer, 200, ``, 200, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		"a host made to match": {"example.com/.my.salesforce.com", tokenAnswer, 200, ``, 200, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		"a wrong secret":       {"", `{"error":"invalid_client"}`, 400, ``, 200, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, 0},
-		"no user to run as":    {"", `{"error":"invalid_grant"}`, 400, ``, 200, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, 0},
-		"too many logins":      {"", `{"error":"invalid_grant","error_description":"login rate exceeded"}`, 400, ``, 200, v1.CheckIssue_CHECK_ISSUE_THROTTLED, 0},
-		"a hidden opt-out":     {"", tokenAnswer, 200, `[{"errorCode":"INVALID_FIELD"}]`, 400, 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"Salesforce is down":   {"", ``, 503, ``, 200, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, 0},
-		"no access to objects": {"", tokenAnswer, 200, `[{"errorCode":"INVALID_TYPE"}]`, 400, 0, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"out of requests":      {"", tokenAnswer, 200, `[{"errorCode":"REQUEST_LIMIT_EXCEEDED"}]`, 403, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"another host":         {"example.com", tokenAnswer, 200, ``, 200, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		"a host made to match": {"example.com/.my.salesforce.com", tokenAnswer, 200, ``, 200, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		"a wrong secret":       {"", `{"error":"invalid_client"}`, 400, ``, 200, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
+		"no user to run as":    {"", `{"error":"invalid_grant"}`, 400, ``, 200, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 0},
+		"too many logins":      {"", `{"error":"invalid_grant","error_description":"login rate exceeded"}`, 400, ``, 200, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
+		"a hidden opt-out":     {"", tokenAnswer, 200, `[{"errorCode":"INVALID_FIELD"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"Salesforce is down":   {"", ``, 503, ``, 200, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
+		"no access to objects": {"", tokenAnswer, 200, `[{"errorCode":"INVALID_TYPE"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"out of requests":      {"", tokenAnswer, 200, `[{"errorCode":"REQUEST_LIMIT_EXCEEDED"}]`, 403, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			org := organization{tokenPath: says(test.tokenStatus, test.token), queryPath: says(test.queryStatus, test.query)}
@@ -402,13 +402,13 @@ func TestCheckConnection(t *testing.T) {
 				report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Credentials: credentials,
 				})
-				if err != nil || report.GetIssue() != test.issue {
+				if err != nil || report.GetIssue().GetKind() != test.issue {
 					t.Fatalf("check returned %v, %v", report, err)
 				}
 				if test.issue != 0 {
 					return
 				}
-				if report.GetAccountId() != organizationID || len(report.GetImportStreams()) != 2 || report.GetImportStreams()[0].GetIssue() != test.stream {
+				if report.GetAccountId() != organizationID || len(report.GetImportStreams()) != 2 || report.GetImportStreams()[0].GetIssue().GetKind() != test.stream {
 					t.Errorf("report = %v", report)
 				}
 			})
@@ -420,7 +420,7 @@ func TestCheckConnection(t *testing.T) {
 func TestAnotherOrganizationIsRefused(t *testing.T) {
 	each(t, oneContact("", ""), func(t *testing.T, executor integrations.Executor) {
 		page := read(t, executor, func(req *v1.ReadImportPageRequest) { req.AccountId = "00Dxx0000009zzzEAA" })
-		if page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(page.GetOperations()) != 0 {
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(page.GetOperations()) != 0 {
 			t.Errorf("page = %v", page)
 		}
 	})

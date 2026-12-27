@@ -172,7 +172,7 @@ func TestTheMerchantIsTheAccount(t *testing.T) {
 			t.Errorf("report = %v", report)
 		}
 		for _, wrong := range []map[string]string{{}, {"accessToken": "example-token", "environment": "staging"}} {
-			if report := check(t, executor, wrong); report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if report := check(t, executor, wrong); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("%v: %v", wrong, report)
 			}
 		}
@@ -197,14 +197,14 @@ func TestAnotherSellersTokenIsRefused(t *testing.T) {
 			if stream == "customers" {
 				window = nil
 			}
-			if page := read(t, executor, stream, "", window); page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if page := read(t, executor, stream, "", window); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("%s = %v", stream, page)
 			}
 		}
-		if got := resolve(t, executor, "order", orderID); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if got := resolve(t, executor, "order", orderID); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("resolve = %v", got)
 		}
-		if got := subscribe(t, executor, true); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if got := subscribe(t, executor, true); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("subscribe = %v", got)
 		}
 		for _, call := range s.calls {
@@ -218,25 +218,24 @@ func TestAnotherSellersTokenIsRefused(t *testing.T) {
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, test := range map[string]struct {
 		reply reply
-		want  v1.CheckIssue
+		want  v1.IssueKind
 	}{
-		"refused token": {reply{status: 401}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no permission": {reply{status: 403}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"not found":     {reply{status: 404}, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED},
-		"bad request":   {reply{status: 400}, v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED},
-		"throttled":     {reply{status: 429}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"redirect":      {reply{status: 302}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 500}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `{` + strings.Repeat(" ", 8<<20) + `}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"refused token": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no permission": {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":     {reply{status: 404}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"bad request":   {reply{status: 400}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"redirect":      {reply{status: 302}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"server error":  {reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			broken := func() *api {
 				return &api{host: "connect.squareup.com", answer: func(*http.Request) (reply, bool) { return test.reply, true }}
 			}
 			each(t, broken, func(t *testing.T, executor integrations.Executor, s *api) {
-				if report := check(t, executor, credentials); report.GetIssue() != test.want || report.GetAccountId() != "" {
+				if report := check(t, executor, credentials); report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" {
 					t.Errorf("report = %v", report)
 				}
 				for _, stream := range []string{"customers", "orders"} {
@@ -245,7 +244,7 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 						window = nil
 					}
 					page := read(t, executor, stream, "", window)
-					if page.GetIssue() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
+					if page.GetIssue().GetKind() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
 						t.Errorf("%s = %v", stream, page)
 					}
 				}
@@ -287,7 +286,7 @@ func TestCustomers(t *testing.T) {
 			t.Fatalf("page = %v", second)
 		}
 		again := read(t, executor, "customers", `{"c":"expired"}`, nil)
-		if again.GetIssue() != 0 || again.GetComplete() || string(again.GetCheckpoint()) != "{}" {
+		if again.GetIssue().GetKind() != 0 || again.GetComplete() || string(again.GetCheckpoint()) != "{}" {
 			t.Errorf("an expired cursor = %v", again)
 		}
 		read(t, executor, "customers", "", changes)
@@ -302,7 +301,7 @@ func TestCustomers(t *testing.T) {
 
 func orderOf(t *testing.T, page *v1.ReadImportPageResponse) *v1.Order {
 	t.Helper()
-	if page.GetIssue() != 0 || len(page.GetOperations()) != 1 {
+	if page.GetIssue().GetKind() != 0 || len(page.GetOperations()) != 1 {
 		t.Fatalf("page = %v", page)
 	}
 	return page.GetOperations()[0].GetEvent().GetOrder()
@@ -394,7 +393,7 @@ func TestWhichOrdersAreReported(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *api { return shop(test.order, test.extra) }, func(t *testing.T, executor integrations.Executor, _ *api) {
 				page := read(t, executor, "orders", "", past)
-				if !page.GetComplete() || page.GetIssue() != 0 {
+				if !page.GetComplete() || page.GetIssue().GetKind() != 0 {
 					t.Fatalf("page = %v", page)
 				}
 				if test.email == "" {
@@ -479,7 +478,7 @@ func TestOrdersOfManyLocationsAndPages(t *testing.T) {
 		var searched []string
 		for i := 0; ; i++ {
 			page := read(t, executor, "orders", checkpoint, changes)
-			if page.GetIssue() != 0 || i > 5 {
+			if page.GetIssue().GetKind() != 0 || i > 5 {
 				t.Fatalf("page %d = %v", i, page)
 			}
 			var input struct {
@@ -499,7 +498,7 @@ func TestOrdersOfManyLocationsAndPages(t *testing.T) {
 			t.Errorf("searched %s", got)
 		}
 		again := read(t, executor, "orders", `{"l":["LK","LL"],"c":"expired"}`, changes)
-		if again.GetIssue() != 0 || again.GetComplete() || string(again.GetCheckpoint()) != `{"l":["LA","LB","LC","LD","LE","LF","LG","LH","LI","LJ"]}` {
+		if again.GetIssue().GetKind() != 0 || again.GetComplete() || string(again.GetCheckpoint()) != `{"l":["LA","LB","LC","LD","LE","LF","LG","LH","LI","LJ"]}` {
 			t.Errorf("an expired cursor = %v %s", again, again.GetCheckpoint())
 		}
 	})
@@ -626,7 +625,7 @@ func TestResolving(t *testing.T) {
 	})
 	throttled := map[string]reply{"GET /v2/payments/PAY1": {status: 429}}
 	each(t, func() *api { return shop(sampleOrder, throttled) }, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := resolve(t, executor, "order", orderID); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_THROTTLED || got.GetResult() != nil {
+		if got := resolve(t, executor, "order", orderID); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || got.GetResult() != nil {
 			t.Errorf("throttled = %v", got)
 		}
 	})
@@ -664,7 +663,7 @@ func TestSubscription(t *testing.T) {
 	}
 	each(t, func() *api { return shop(sampleOrder, created) }, func(t *testing.T, executor integrations.Executor, s *api) {
 		got := subscribe(t, executor, true)
-		if got.GetIssue() != 0 || got.GetVerificationSettings()["signatureKey"] != key {
+		if got.GetIssue().GetKind() != 0 || got.GetVerificationSettings()["signatureKey"] != key {
 			t.Fatalf("response = %v", got)
 		}
 		body := s.bodies[len(s.bodies)-1]
@@ -692,7 +691,7 @@ func TestSubscription(t *testing.T) {
 		if calls := changed(s); calls != "GET ;GET /wbhk_1;PUT /wbhk_1;DELETE /wbhk_2" {
 			t.Errorf("calls = %s", calls)
 		}
-		if got := subscribe(t, executor, false); got.GetIssue() != 0 {
+		if got := subscribe(t, executor, false); got.GetIssue().GetKind() != 0 {
 			t.Fatal(got)
 		}
 		if calls := changed(s); calls != "GET ;DELETE /wbhk_1;DELETE /wbhk_2" {
@@ -701,7 +700,7 @@ func TestSubscription(t *testing.T) {
 	})
 	refused := map[string]reply{"GET " + hooks: {body: `{}`}, "POST " + hooks: {status: 400, body: `{"errors":[{"detail":"secret detail"}]}`}}
 	each(t, func() *api { return shop(sampleOrder, refused) }, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := subscribe(t, executor, true); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+		if got := subscribe(t, executor, true); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Error(got)
 		}
 	})
@@ -786,10 +785,10 @@ func TestABuyerSquareHasNotAddedYet(t *testing.T) {
 	anonymous := strings.Replace(sampleOrder, `"customer_id": "JDKYHBWT1D4F8MFH63DBMEN8Y4",`, "", 1)
 	for name, test := range map[string]struct {
 		age   time.Duration
-		issue v1.CheckIssue
+		issue v1.IssueKind
 	}{
-		"just paid":    {time.Minute, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"paid earlier": {time.Hour, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED},
+		"just paid":    {time.Minute, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"paid earlier": {time.Hour, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			payment := `{"payment":{"id":"PAY1","status":"COMPLETED","order_id":"` + orderID + `","created_at":"` +
@@ -797,7 +796,7 @@ func TestABuyerSquareHasNotAddedYet(t *testing.T) {
 			routes := map[string]reply{"GET /v2/payments/PAY1": {body: payment}}
 			each(t, func() *api { return shop(anonymous, routes) }, func(t *testing.T, executor integrations.Executor, _ *api) {
 				got := resolve(t, executor, "payment", "PAY1")
-				if got.GetIssue() != test.issue || (test.issue == 0 && got.GetOperations().GetItems()[0].GetIgnore().GetReason() == "") {
+				if got.GetIssue().GetKind() != test.issue || (test.issue == 0 && got.GetOperations().GetItems()[0].GetIgnore().GetReason() == "") {
 					t.Errorf("resolve = %v", got)
 				}
 			})

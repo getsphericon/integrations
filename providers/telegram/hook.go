@@ -12,21 +12,21 @@ import (
 // ConfigureHook registers the callback or releases it while it points at the expected URL.
 func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	bot, ok := a.accountBot(req.GetCredentials()["token"])
 	if !ok {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, ErrorCode: 401}, nil
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, ErrorCode: 401}}, nil
 	}
 	if req.GetUrl() == "" {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, ErrorCode: 400}, nil
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, ErrorCode: 400}}, nil
 	}
 	hook, err := bot.GetWebhookInfo(ctx)
 	if err != nil {
 		return hookFailure(ctx, err)
 	}
 	if hook == nil {
-		return &v1.ConfigureHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
 	}
 	if result := hookownership.WithoutWrite(req, hook.URL, false); result != nil {
 		return result, nil
@@ -49,19 +49,19 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 
 func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
 	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
-		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	bot, ok := a.accountBot(req.GetCredentials()["token"])
 	if !ok {
-		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, ErrorCode: 401}, nil
+		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, ErrorCode: 401}}, nil
 	}
 	hook, err := bot.GetWebhookInfo(ctx)
 	if err != nil {
 		result, err := hookFailure(ctx, err)
-		return &v1.InspectHookResponse{Issue: result.GetIssue(), ErrorCode: result.GetErrorCode()}, err
+		return &v1.InspectHookResponse{Issue: result.GetIssue()}, err
 	}
 	if hook == nil {
-		return &v1.InspectHookResponse{Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, nil
+		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
 	}
 	return &v1.InspectHookResponse{Url: hook.URL}, nil
 }
@@ -71,14 +71,14 @@ func hookFailure(ctx context.Context, err error) (*v1.ConfigureHookResponse, err
 		return nil, ctx.Err()
 	}
 	out := failure(err)
-	issue := v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+	issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, ErrorCode: out.code, RetryAfter: out.retryAfter}
 	switch {
 	case out.code == 401 || out.code == 403:
-		issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	case out.code == http.StatusTooManyRequests:
-		issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
 	case out.outcome == v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || out.diagnostic == v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED:
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	}
-	return &v1.ConfigureHookResponse{Issue: issue, ErrorCode: out.code}, nil
+	return &v1.ConfigureHookResponse{Issue: issue}, nil
 }

@@ -37,12 +37,12 @@ const (
 	missing    = v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING
 	noState    = v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED
 
-	unspecified = v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	invalid     = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	denied      = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	setup       = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	throttled   = v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	down        = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
+	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 
 	audienceName = `Buyers "fixture" \ one`
 	customer     = "1234567890"
@@ -418,7 +418,7 @@ func (a *audiences) read(external, progress string) *v1.ReadAdAudienceResponse {
 	return response
 }
 
-func (a *audiences) remove(external string) v1.CheckIssue {
+func (a *audiences) remove(external string) v1.IssueKind {
 	a.t.Helper()
 	response, err := a.executor.(integrations.AdAudienceExecutor).DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{
 		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings,
@@ -427,7 +427,7 @@ func (a *audiences) remove(external string) v1.CheckIssue {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	return response.GetIssue()
+	return response.GetIssue().GetKind()
 }
 
 func (a *audiences) check(account string) *v1.CheckConnectionResponse {
@@ -444,7 +444,7 @@ func (a *audiences) check(account string) *v1.CheckConnectionResponse {
 func (a *audiences) made(count int) *v1.ReplaceAdAudienceResponse {
 	a.t.Helper()
 	response := a.replace("", crowd(0, count))
-	if response.GetState() != processing || response.GetIssue() != unspecified || response.GetExternalId() == "" || response.GetProgress() == "" {
+	if response.GetState() != processing || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" || response.GetProgress() == "" {
 		a.t.Fatalf("made %v", response)
 	}
 	return response
@@ -602,7 +602,7 @@ func TestAReadingAsksAboutSoManyRequestsAndCarriesOn(t *testing.T) {
 		if a.google.count(status) != 120 || len(a.google.removals) != 1 || next.GetState() != processing {
 			t.Fatalf("asks %d times, reads %v", a.google.count(status), next)
 		}
-		if response := a.read(id, strings.Repeat("a", 65<<10)); response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+		if response := a.read(id, strings.Repeat("a", 65<<10)); response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 			t.Errorf("a progress past the limit reads %v", response)
 		}
 	})
@@ -656,7 +656,7 @@ func TestAnIngestThatFailsLeavesTheMembersBefore(t *testing.T) {
 		a.google.age()
 		a.google.refusals[ingest], a.google.after[ingest] = refused{http.StatusInternalServerError, ""}, 1
 		response := a.replace(id, crowd(50_000, 20_100))
-		if response.GetIssue() != down || response.GetExternalId() != id || response.GetProgress() != "" || response.GetState() != noState {
+		if response.GetIssue().GetKind() != down || response.GetExternalId() != id || response.GetProgress() != "" || response.GetState() != noState {
 			t.Errorf("answers %v", response)
 		}
 		if len(a.google.lists[id].members) != 26_800 || a.google.count(deletion) != 0 {
@@ -666,12 +666,12 @@ func TestAnIngestThatFailsLeavesTheMembersBefore(t *testing.T) {
 		delete(a.google.lists, id)
 		a.google.after[ingest] = 1
 		response = a.replace("", crowd(0, 20_100))
-		if response.GetIssue() != down || response.GetExternalId() != "" || len(a.google.lists) != 0 {
+		if response.GetIssue().GetKind() != down || response.GetExternalId() != "" || len(a.google.lists) != 0 {
 			t.Errorf("answers %v, %d lists stand", response, len(a.google.lists))
 		}
 		// One that just was made and is not found yet is not missing.
 		a.google.refusals[ingest], a.google.after[ingest] = refused{http.StatusNotFound, "NOT_FOUND"}, 0
-		if response = a.replace("", crowd(0, 100)); response.GetIssue() != down || response.GetState() != noState || a.google.lists[response.GetExternalId()] == nil {
+		if response = a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetState() != noState || a.google.lists[response.GetExternalId()] == nil {
 			t.Errorf("answers %v, %d lists stand", response, len(a.google.lists))
 		}
 		// So is one that is forbidden and not listed yet.
@@ -682,7 +682,7 @@ func TestAnIngestThatFailsLeavesTheMembersBefore(t *testing.T) {
 				clear(a.google.lists)
 			}
 		}
-		if response = a.replace("", crowd(0, 100)); response.GetIssue() != down || response.GetExternalId() == "" || response.GetState() != noState {
+		if response = a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetExternalId() == "" || response.GetState() != noState {
 			t.Errorf("answers %v", response)
 		}
 		a.google.before, a.google.refusals[ingest] = nil, refused{http.StatusNotFound, "NOT_FOUND"}
@@ -696,7 +696,7 @@ func TestAnIngestThatFailsLeavesTheMembersBefore(t *testing.T) {
 func TestALostAnswerIsTakenUp(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		a.google.lost[create] = true
-		if lost := a.replace("", crowd(0, 100)); lost.GetIssue() != down || len(a.google.lists) != 1 {
+		if lost := a.replace("", crowd(0, 100)); lost.GetIssue().GetKind() != down || len(a.google.lists) != 1 {
 			t.Fatalf("answers %v", lost)
 		}
 		clear(a.google.lost)
@@ -709,7 +709,7 @@ func TestALostAnswerIsTakenUp(t *testing.T) {
 		a.google.finish("SUCCESS")
 		a.google.lost[removal] = true
 		lost := a.read(id, made.GetProgress())
-		if lost.GetIssue() != down || lost.GetState() != processing || lost.GetProgress() == "" {
+		if lost.GetIssue().GetKind() != down || lost.GetState() != processing || lost.GetProgress() == "" {
 			t.Fatalf("answers %v", lost)
 		}
 		clear(a.google.lost)
@@ -753,7 +753,7 @@ func TestNobodyStaysInAListTooShortForAds(t *testing.T) {
 		}
 		id := a.made(100).GetExternalId()
 		for name, external := range map[string]string{"by its ID": id, "that is gone": id, "by no ID": ""} {
-			if short := a.replace(external, nil); short.GetState() != small || short.GetExternalId() != "" || short.GetIssue() != unspecified || len(a.google.lists) != 0 {
+			if short := a.replace(external, nil); short.GetState() != small || short.GetExternalId() != "" || short.GetIssue().GetKind() != unspecified || len(a.google.lists) != 0 {
 				t.Errorf("%s answers %v, %d lists stand", name, short, len(a.google.lists))
 			}
 		}
@@ -838,7 +838,7 @@ func TestTheCheckListsAUserList(t *testing.T) {
 				t.Errorf("answers %v", report)
 			}
 		}
-		if report := a.check("1111111111"); report.GetIssue() != invalid {
+		if report := a.check("1111111111"); report.GetIssue().GetKind() != invalid {
 			t.Errorf("another account answers %v", report)
 		}
 	})
@@ -849,7 +849,7 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 	for name, tc := range map[string]struct {
 		at      string
 		refusal refused
-		want    v1.CheckIssue
+		want    v1.IssueKind
 		access  v1.CheckState
 	}{
 		"a key Google does not know": {tokens, refused{400, ""}, invalid, unavailable},
@@ -876,14 +876,14 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 				id := made.GetExternalId()
 				a.google.refusals[tc.at] = tc.refusal
 				report := a.check("")
-				if report.GetIssue() != tc.want || report.GetAccess() != tc.access {
+				if report.GetIssue().GetKind() != tc.want || report.GetAccess() != tc.access {
 					t.Errorf("a check answers %v", report)
 				}
 				if tc.at == find {
 					a.google.refusals = map[string]refused{ingest: tc.refusal}
 				}
 				replaced := a.replace(id, crowd(0, 100))
-				if replaced.GetIssue() != tc.want && replaced.GetState() != missing && tc.refusal.reason != "NOT_FOUND" {
+				if replaced.GetIssue().GetKind() != tc.want && replaced.GetState() != missing && tc.refusal.reason != "NOT_FOUND" {
 					t.Errorf("a replacement answers %v", replaced)
 				}
 				if tc.at == find {
@@ -897,7 +897,7 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 					if reading.GetState() != failed {
 						t.Errorf("a reading answers %v", reading)
 					}
-				case reading.GetIssue() != tc.want || reading.GetProgress() != made.GetProgress():
+				case reading.GetIssue().GetKind() != tc.want || reading.GetProgress() != made.GetProgress():
 					t.Errorf("a reading answers %v", reading)
 				}
 				if tc.at == find {
@@ -951,13 +951,13 @@ func TestAKeyThatIsNoServiceAccountKeyReachesNothing(t *testing.T) {
 		} {
 			a.settings = settings()
 			maps.Copy(a.settings, change)
-			if got := a.check(""); got.GetIssue() != invalid {
+			if got := a.check(""); got.GetIssue().GetKind() != invalid {
 				t.Errorf("%s: a check answers %v", name, got)
 			}
-			if got := a.replace("", crowd(0, 100)); got.GetIssue() != invalid {
+			if got := a.replace("", crowd(0, 100)); got.GetIssue().GetKind() != invalid {
 				t.Errorf("%s: a replacement answers %v", name, got)
 			}
-			if got := a.read("1", "kept"); got.GetIssue() != invalid || got.GetProgress() != "kept" {
+			if got := a.read("1", "kept"); got.GetIssue().GetKind() != invalid || got.GetProgress() != "kept" {
 				t.Errorf("%s: a reading answers %v", name, got)
 			}
 			if got := a.remove("1"); got != invalid {
@@ -995,7 +995,7 @@ func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
 				}
 			}
 		})
-	if err != nil || response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED || len(g.calls) != 0 {
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED || len(g.calls) != 0 {
 		t.Errorf("%v, %v", response, err)
 	}
 }
@@ -1048,7 +1048,7 @@ func TestTheRequestsOfAListAreAsLargeAsEachOther(t *testing.T) {
 }
 
 func TestAFailureForWantOfConsentNamesTheSetup(t *testing.T) {
-	for reason, want := range map[string]v1.CheckIssue{
+	for reason, want := range map[string]v1.IssueKind{
 		"PROCESSING_ERROR_REASON_NO_CONSENT": setup, "PROCESSING_ERROR_REASON_DENIED_CONSENT": setup,
 		"PROCESSING_ERROR_REASON_INVALID_EMAIL": unspecified,
 	} {
@@ -1056,7 +1056,7 @@ func TestAFailureForWantOfConsentNamesTheSetup(t *testing.T) {
 			made := a.made(100)
 			a.google.reason = reason
 			a.google.finish("FAILED")
-			if reading := a.read(made.GetExternalId(), made.GetProgress()); reading.GetState() != failed || reading.GetIssue() != want || reading.GetProgress() != "" {
+			if reading := a.read(made.GetExternalId(), made.GetProgress()); reading.GetState() != failed || reading.GetIssue().GetKind() != want || reading.GetProgress() != "" {
 				t.Errorf("%s reads %v", reason, reading)
 			}
 		})
@@ -1084,7 +1084,7 @@ func TestTheTimeOfARemovalIsGooglesLessAMinute(t *testing.T) {
 func TestAReplacementWithoutGooglesTimeSendsNothing(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		a.google.undated = true
-		if response := a.replace("", crowd(0, 100)); response.GetIssue() != down || response.GetState() != noState || !slices.Equal(a.google.calls, []string{tokens}) {
+		if response := a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetState() != noState || !slices.Equal(a.google.calls, []string{tokens}) {
 			t.Errorf("answers %v after %v", response, a.google.calls)
 		}
 		if report := a.check(""); report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
@@ -1103,31 +1103,31 @@ func TestAListInUseIsEmptiedAndReadTooSmall(t *testing.T) {
 		for _, external := range []string{id, ""} {
 			a.google.fresh = "PROCESSING"
 			kept := a.replace(external, crowd(0, 10))
-			if kept.GetIssue() != setup || kept.GetState() != processing || kept.GetExternalId() != id || kept.GetProgress() == "" || len(a.google.lists[id].members) != 0 {
+			if kept.GetIssue().GetKind() != setup || kept.GetState() != processing || kept.GetExternalId() != id || kept.GetProgress() == "" || len(a.google.lists[id].members) != 0 {
 				t.Fatalf("answers %v, holds %d", kept, len(a.google.lists[id].members))
 			}
 			waiting := a.read(id, kept.GetProgress())
-			if waiting.GetState() != processing || waiting.GetIssue() != setup || waiting.GetProgress() != kept.GetProgress() {
+			if waiting.GetState() != processing || waiting.GetIssue().GetKind() != setup || waiting.GetProgress() != kept.GetProgress() {
 				t.Errorf("reads %v", waiting)
 			}
 			a.google.finish("SUCCESS")
-			if done := a.read(id, waiting.GetProgress()); done.GetState() != small || done.GetIssue() != setup || done.GetProgress() != "" {
+			if done := a.read(id, waiting.GetProgress()); done.GetState() != small || done.GetIssue().GetKind() != setup || done.GetProgress() != "" {
 				t.Errorf("reads %v", done)
 			}
 			a.google.finish("FAILED")
-			if reading := a.read(id, kept.GetProgress()); reading.GetState() != failed || reading.GetIssue() != setup {
+			if reading := a.read(id, kept.GetProgress()); reading.GetState() != failed || reading.GetIssue().GetKind() != setup {
 				t.Errorf("a removal that failed reads %v", reading)
 			}
 		}
 		// The people stay when the removal is refused too.
 		a.google.refusals[removal] = refused{http.StatusTooManyRequests, ""}
-		if kept := a.replace("", crowd(0, 10)); kept.GetIssue() != setup || kept.GetState() != noState || kept.GetExternalId() != id {
+		if kept := a.replace("", crowd(0, 10)); kept.GetIssue().GetKind() != setup || kept.GetState() != noState || kept.GetExternalId() != id {
 			t.Errorf("answers %v", kept)
 		}
 		// Another refusal of a deletion removes nobody.
 		removals := len(a.google.removals)
 		a.google.refusals = map[string]refused{deletion: {http.StatusInternalServerError, ""}}
-		if kept := a.replace("", crowd(0, 10)); kept.GetIssue() != down || kept.GetExternalId() != id || len(a.google.removals) != removals {
+		if kept := a.replace("", crowd(0, 10)); kept.GetIssue().GetKind() != down || kept.GetExternalId() != id || len(a.google.removals) != removals {
 			t.Errorf("answers %v", kept)
 		}
 	})
@@ -1137,7 +1137,7 @@ func TestAFinishedReplacementReadsTheList(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(a *audiences, id string)
 		want   v1.AdAudienceState
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		under  bool
 	}{
 		"deleted":   {func(a *audiences, id string) { delete(a.google.lists, id) }, missing, unspecified, false},
@@ -1153,7 +1153,7 @@ func TestAFinishedReplacementReadsTheList(t *testing.T) {
 				a.google.finish("SUCCESS")
 				tc.change(a, id)
 				reading := a.read(id, removing.GetProgress())
-				if reading.GetState() != tc.want || reading.GetIssue() != tc.issue || (reading.GetProgress() != "") != tc.under {
+				if reading.GetState() != tc.want || reading.GetIssue().GetKind() != tc.issue || (reading.GetProgress() != "") != tc.under {
 					t.Errorf("reads %v", reading)
 				}
 			})
@@ -1179,41 +1179,41 @@ func TestAForbiddenListIsGoneOnlyWhenTheListingLacksIt(t *testing.T) {
 		id := made.GetExternalId()
 		a.google.finish("SUCCESS")
 		forbidden := refused{http.StatusForbidden, "PERMISSION_DENIED"}
-		calls := func() (answers []v1.CheckIssue, states []v1.AdAudienceState) {
+		calls := func() (answers []v1.IssueKind, states []v1.AdAudienceState) {
 			for _, call := range []string{get, ingest, deletion, removal} {
 				a.google.refusals = map[string]refused{call: forbidden}
 				switch call {
 				case get:
 					reading := a.read(id, "")
-					answers, states = append(answers, reading.GetIssue()), append(states, reading.GetState())
+					answers, states = append(answers, reading.GetIssue().GetKind()), append(states, reading.GetState())
 				case ingest:
 					replaced := a.replace(id, crowd(0, 100))
-					answers, states = append(answers, replaced.GetIssue()), append(states, replaced.GetState())
+					answers, states = append(answers, replaced.GetIssue().GetKind()), append(states, replaced.GetState())
 				case deletion:
 					answers = append(answers, a.remove(id))
 				case removal:
 					reading := a.read(id, made.GetProgress())
-					answers, states = append(answers, reading.GetIssue()), append(states, reading.GetState())
+					answers, states = append(answers, reading.GetIssue().GetKind()), append(states, reading.GetState())
 				}
 			}
 			return answers, states
 		}
 		answers, states := calls()
-		if !slices.Equal(answers, []v1.CheckIssue{denied, denied, denied, denied}) || !slices.Equal(states, []v1.AdAudienceState{noState, noState, processing}) {
+		if !slices.Equal(answers, []v1.IssueKind{denied, denied, denied, denied}) || !slices.Equal(states, []v1.AdAudienceState{noState, noState, processing}) {
 			t.Errorf("a list that is listed answers %v %v", answers, states)
 		}
 		held := a.google.lists[id]
 		delete(a.google.lists, id)
 		// The stand-in refuses the call before it looks for the list.
 		answers, states = calls()
-		if !slices.Equal(answers, []v1.CheckIssue{unspecified, unspecified, unspecified, unspecified}) ||
+		if !slices.Equal(answers, []v1.IssueKind{unspecified, unspecified, unspecified, unspecified}) ||
 			!slices.Equal(states, []v1.AdAudienceState{missing, missing, missing}) {
 			t.Errorf("a list that is not listed answers %v %v", answers, states)
 		}
 		a.google.lists[id] = held
 		a.google.refusals = map[string]refused{get: forbidden, find: {http.StatusInternalServerError, ""}}
 		delete(a.google.lists, id)
-		if reading := a.read(id, ""); reading.GetIssue() != denied || reading.GetState() != noState {
+		if reading := a.read(id, ""); reading.GetIssue().GetKind() != denied || reading.GetState() != noState {
 			t.Errorf("a listing that fails reads %v", reading)
 		}
 	})
@@ -1230,7 +1230,7 @@ func TestOnlyAListOfThisNameThatCanBeChangedIsTakenUp(t *testing.T) {
 		}
 		// The ID of one found by its name is answered when its ingest fails.
 		a.google.refusals[ingest] = refused{http.StatusInternalServerError, ""}
-		if response := a.replace("", crowd(0, 100)); response.GetIssue() != down || response.GetExternalId() != "300" {
+		if response := a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetExternalId() != "300" {
 			t.Errorf("answers %v", response)
 		}
 	})
@@ -1276,15 +1276,15 @@ func TestARequestOrListThatGoogleNamesAsGoneIsOne(t *testing.T) {
 		made := a.made(100)
 		id := made.GetExternalId()
 		a.google.refusals[status] = refused{http.StatusBadRequest, "REQUEST_TOO_OLD"}
-		if reading := a.read(id, made.GetProgress()); reading.GetState() != failed || reading.GetIssue() != unspecified {
+		if reading := a.read(id, made.GetProgress()); reading.GetState() != failed || reading.GetIssue().GetKind() != unspecified {
 			t.Errorf("a request too old reads %v", reading)
 		}
 		a.google.refusals[status] = refused{http.StatusNotFound, ""}
-		if reading := a.read(id, made.GetProgress()); reading.GetState() != processing || reading.GetIssue() != down || reading.GetProgress() != made.GetProgress() {
+		if reading := a.read(id, made.GetProgress()); reading.GetState() != processing || reading.GetIssue().GetKind() != down || reading.GetProgress() != made.GetProgress() {
 			t.Errorf("a bare 404 of a request reads %v", reading)
 		}
 		a.google.refusals = map[string]refused{get: {http.StatusNotFound, ""}}
-		if reading := a.read(id, ""); reading.GetState() != noState || reading.GetIssue() != down {
+		if reading := a.read(id, ""); reading.GetState() != noState || reading.GetIssue().GetKind() != down {
 			t.Errorf("a bare 404 of a list reads %v", reading)
 		}
 		a.google.refusals[get] = refused{http.StatusBadRequest, "INVALID_USER_LIST_ID"}

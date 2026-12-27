@@ -45,7 +45,7 @@ func (r *Registry) MigrateSettings(ctx context.Context, req *v1.MigrateSettingsR
 	if result == nil || proto.Size(result) > 32<<10 {
 		return nil, errExecutorOperation
 	}
-	if result.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if result.GetIssue() != nil {
 		return &v1.MigrateSettingsResponse{Issue: result.GetIssue()}, nil
 	}
 	return result, nil
@@ -89,5 +89,5 @@ func validMigration(req *v1.MigrateSettingsRequest) bool {
 }
 
 func unsupportedMigration() *v1.MigrateSettingsResponse {
-	return &v1.MigrateSettingsResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.MigrateSettingsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

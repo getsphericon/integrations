@@ -12,14 +12,14 @@ import (
 // read the wallet balance. https://bird.com/openapi.json
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
-	unavailable := func(issue v1.CheckIssue) (*v1.CheckConnectionResponse, error) {
+	unavailable := func(issue *v1.Issue) (*v1.CheckConnectionResponse, error) {
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		report.Issue = issue
 		return report, nil
 	}
 	region, key := req.GetCredentials()["region"], req.GetCredentials()["apiKey"]
 	if !validKey(region, key) {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	status, body, err := a.request(ctx, region, key, http.MethodGet, "workspace", nil)
 	if ctx.Err() != nil {
@@ -32,14 +32,14 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	switch {
 	// 421 is the host of another region than the key's.
 	case status == http.StatusUnauthorized, status == http.StatusMisdirectedRequest:
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	case status == http.StatusForbidden:
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	case status == http.StatusTooManyRequests:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 		return report, nil
 	case status != http.StatusOK, err != nil, json.Unmarshal(body, &workspace) != nil, !workspaceID.MatchString(workspace.ID):
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		return report, nil
 	}
 	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE

@@ -46,8 +46,8 @@ func TestShopifyCustomerPage(t *testing.T) {
 				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
 				Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"}, Checkpoint: []byte("previous-page"),
 			})
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
-				t.Fatalf("expected a customer and continuation, issue=%v error=%v", page.GetIssue(), err)
+			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 1 {
+				t.Fatalf("expected a customer and continuation, issue=%v error=%v", page.GetIssue().GetKind(), err)
 			}
 			customer := page.GetOperations()[0].GetCustomer()
 			if got := customer.GetEmailSubscription().GetRecordedAt().AsTime(); !got.Equal(time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)) {
@@ -90,7 +90,7 @@ func TestShopifyCustomerEmailSubscription(t *testing.T) {
 					Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"},
 				})
 				if err != nil || len(page.GetOperations()) != 1 {
-					t.Fatalf("expected one customer, issue=%v error=%v", page.GetIssue(), err)
+					t.Fatalf("expected one customer, issue=%v error=%v", page.GetIssue().GetKind(), err)
 				}
 				if got := page.GetOperations()[0].GetCustomer().GetEmailSubscription(); !proto.Equal(got, want) {
 					t.Fatalf("expected %v, got %v", want, got)

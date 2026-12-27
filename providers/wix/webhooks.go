@@ -123,12 +123,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if reference.GetKind() != orderReference || !guid.MatchString(reference.GetId()) {
 		return nil, errResponse
 	}
-	failed := func(issue v1.CheckIssue, err error) (*v1.ResolveNotificationResponse, error) {
+	failed := func(issue *v1.Issue, err error) (*v1.ResolveNotificationResponse, error) {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	s, ok := siteOf(req.GetCredentials())
 	if !ok || s.id != req.GetAccountId() {
-		return failed(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil)
+		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	var reply struct{ Order orderRecord }
 	status, issue, err := a.call(ctx, s, http.MethodGet, orderPath+reference.GetId(), nil, &reply)
@@ -138,7 +138,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	row := reply.Order
@@ -156,7 +156,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		ids = []string{row.ID}
 	}
 	refunds, issue, err := a.refunds(ctx, s, ids)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	if _, read := refunds[row.ID]; row.wasRefunded() && !read {

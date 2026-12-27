@@ -36,7 +36,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		from, fromErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 		end, untilErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 		if fromErr != nil || untilErr != nil || !from.Before(end) {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 		until = end
 		// modifiedSince takes whole seconds and returns what changed after it, and the start is inclusive.
@@ -50,7 +50,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	path := "/v3/customers"
@@ -67,7 +67,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	// Only the cursor is taken from the link, so the token goes to no address an answer names.

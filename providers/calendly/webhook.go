@@ -45,7 +45,7 @@ func (o owner) webhookFilter() url.Values {
 }
 
 // webhooksAt lists the webhooks of the owner that call the address.
-func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address string) ([]webhook, v1.CheckIssue, error) {
+func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address string) ([]webhook, *v1.Issue, error) {
 	query := o.webhookFilter()
 	query.Set("count", "100")
 	var found []webhook
@@ -55,7 +55,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address
 			Pagination pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/webhook_subscriptions?"+query.Encode(), nil, &page)
-		if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || got.issue() != nil {
 			return nil, got.issue(), err
 		}
 		for _, hook := range page.Collection {
@@ -63,13 +63,13 @@ func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address
 				continue
 			}
 			if last(hook.URI) == "" {
-				return nil, 0, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, hook)
 		}
 		next, err := page.Pagination.token(query.Get("page_token"))
 		if err != nil || next == "" {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+			return found, nil, err
 		}
 		query.Set("page_token", next)
 	}
@@ -100,33 +100,33 @@ func (p pagination) token(current string) (string, error) {
 // one. Calendly never shows a webhook's signing key again, so a webhook is kept only when the key it
 // was made with came back with the request, and is otherwise replaced.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != meetingsTopic {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	token := req.GetCredentials()[tokenSetting]
 	if token == "" {
-		return answered(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	o, issue, err := a.owner(ctx, token, req.GetAccountId())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	// Another account's token cannot see the webhooks of this one, so it answers no success.
 	if o.accountID() != req.GetAccountId() {
-		return answered(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	if !req.GetActive() {
 		issue, err := a.unsubscribe(ctx, token, o, req.GetUrl())
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if o.refused() {
-		return answered(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	}
 	hooks, issue, err := a.webhooksAt(ctx, token, o, req.GetUrl())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	key := req.GetVerificationSettings()[signingSetting]
@@ -142,7 +142,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if i == kept {
 			continue
 		}
-		if issue, err := a.remove(ctx, token, hook); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue, err := a.remove(ctx, token, hook); err != nil || issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 	}
@@ -171,26 +171,26 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 
 // unsubscribe removes the webhooks of the address from both scopes, for the role may have changed since
 // one was made. A scope the token may not list holds nothing of the account, unless the account's own.
-func (a *Adapter) unsubscribe(ctx context.Context, token string, o owner, address string) (v1.CheckIssue, error) {
-	var left v1.CheckIssue
+func (a *Adapter) unsubscribe(ctx context.Context, token string, o owner, address string) (*v1.Issue, error) {
+	var left *v1.Issue
 	for _, whole := range []bool{true, false} {
 		scope := o
 		scope.whole = whole
 		hooks, issue, err := a.webhooksAt(ctx, token, scope, address)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		if issue == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			if whole == o.whole {
 				left = issue
 			}
 			continue
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			return issue, nil
 		}
 		for _, hook := range hooks {
-			if issue, err := a.remove(ctx, token, hook); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if issue, err := a.remove(ctx, token, hook); err != nil || issue != nil {
 				return issue, err
 			}
 		}
@@ -199,10 +199,10 @@ func (a *Adapter) unsubscribe(ctx context.Context, token string, o owner, addres
 }
 
 // remove deletes a webhook, which may be gone already.
-func (a *Adapter) remove(ctx context.Context, token string, hook webhook) (v1.CheckIssue, error) {
+func (a *Adapter) remove(ctx context.Context, token string, hook webhook) (*v1.Issue, error) {
 	got, err := a.call(ctx, token, http.MethodDelete, "/webhook_subscriptions/"+last(hook.URI), nil, nil)
 	if err != nil || got.status == http.StatusNotFound {
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return nil, err
 	}
 	return got.issue(), nil
 }

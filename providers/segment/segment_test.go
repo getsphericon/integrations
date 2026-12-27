@@ -158,7 +158,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 			res, err := normalizer.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
 				ProviderId: "segment", SettingsVersion: 2,
 			})
-			if err != nil || res.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED {
+			if err != nil || res.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("expected an unsupported settings revision: %v", err)
 			}
 		})

@@ -3,12 +3,10 @@
 package woocommerce
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/publichttp"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -38,15 +37,14 @@ const (
 	webhookSecret = "webhookSecret"
 
 	// WordPress describes the site at its REST API's index.
-	indexPath       = "/wp-json/"
-	apiPath         = "/wp-json/wc/v3"
-	maxResponseSize = 16 << 20
+	indexPath = "/wp-json/"
+	apiPath   = "/wp-json/wc/v3"
 )
 
 var errResponse = errors.New("invalid WooCommerce response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New guards the store's address, which a member types, against private networks by default. The
@@ -55,10 +53,7 @@ func New(client *http.Client) *Adapter {
 	if client == nil {
 		client = publichttp.NewClient()
 	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -94,37 +89,39 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// answer is what the store said. status is 0 when it gave no answer. api is false when the body is
-// not JSON: a security plugin's page, a maintenance page or a server error, which says nothing of
-// the store's data.
-type answer struct {
-	status int
-	api    bool
-	code   string // WordPress's error code.
-	total  int    // How many rows a list has on all its pages, -1 when the store does not say.
+// answered tells whether the store's API gave the answer. A body that is not JSON is a security plugin's
+// page, a maintenance page or a server error, which says nothing of the store's data.
+func answered(answer exchange.Answer) bool {
+	media, _, _ := mime.ParseMediaType(answer.Header.Get("Content-Type"))
+	return media == "application/json" && json.Valid(answer.Body)
 }
 
-func (a answer) issue() v1.CheckIssue {
+// explain reads what the status alone does not tell.
+func explain(answer exchange.Answer) *v1.Issue {
 	switch {
-	case a.status == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
-	// The address is not the one the store answers at, for example without its "www".
-	case a.status >= 300 && a.status < 400:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	case !a.api:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
-	case a.status == http.StatusOK || a.status == http.StatusCreated:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
-	case a.status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
-	case a.status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
-	// WordPress runs there without WooCommerce's API.
-	case a.status == http.StatusNotFound && a.code == "rest_no_route":
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
-	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	// Whoever answers, a redirect is about the address and a 429 about the calls.
+	case answer.Status == http.StatusTooManyRequests, answer.Status >= 300 && answer.Status < 400:
+		return nil
+	case !answered(answer):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	case answer.Status == http.StatusNotFound:
+		var failure struct{ Code string }
+		// An error that is not an object leaves the code empty.
+		_ = json.Unmarshal(answer.Body, &failure)
+		// WordPress runs there without WooCommerce's API.
+		if failure.Code == "rest_no_route" {
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+		}
 	}
+	return nil
+}
+
+// total is how many rows a list has on all its pages, -1 when the store does not say.
+func total(answer exchange.Answer) int {
+	if rows, err := strconv.Atoi(answer.Header.Get("X-WP-Total")); err == nil && rows >= 0 {
+		return rows
+	}
+	return -1
 }
 
 type store struct {
@@ -139,65 +136,15 @@ func storeOf(credentials map[string]string) (store, bool) {
 }
 
 // call sends one request to the API with the store's key, or to the index without it, and decodes a
-// successful answer into output. The error is set only when the context ended or a successful answer
-// cannot be read.
-func (a *Adapter) call(ctx context.Context, s store, method, path string, query url.Values, input, output any) (answer, error) {
-	var body io.Reader
+// successful answer into output.
+func (a *Adapter) call(ctx context.Context, s store, method, path string, query url.Values, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetQueryParamsFromValues(query)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return answer{}, errResponse
-		}
-		body = bytes.NewReader(payload)
-	}
-	target := "https://" + s.address + apiPath + path
-	if path == indexPath {
-		target = "https://" + s.address + indexPath
-	}
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return answer{}, errResponse
+		request.SetBody(input)
 	}
 	// WordPress takes a key sent to the index for an Application Password and refuses it.
-	if path != indexPath {
-		req.SetBasicAuth(s.key, s.secret)
+	if path == indexPath {
+		return a.service.Do(request, method, "https://"+s.address+indexPath, output)
 	}
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return answer{}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	result := answer{status: resp.StatusCode, total: -1}
-	if total, err := strconv.Atoi(resp.Header.Get("X-WP-Total")); err == nil && total >= 0 {
-		result.total = total
-	}
-	content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil || len(content) > maxResponseSize {
-		return answer{status: resp.StatusCode}, ctx.Err()
-	}
-	// Some plugins write a byte order mark before the JSON.
-	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
-	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	result.api = media == "application/json" && json.Valid(content)
-	if !result.api {
-		return result, nil
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		var failure struct{ Code string }
-		// An error that is not an object leaves the code empty.
-		_ = json.Unmarshal(content, &failure)
-		result.code = failure.Code
-		return result, nil
-	}
-	if output != nil && json.Unmarshal(content, output) != nil {
-		return result, errResponse
-	}
-	return result, nil
+	return a.service.Do(request.SetBasicAuth(s.key, s.secret), method, "https://"+s.address+apiPath+path, output)
 }

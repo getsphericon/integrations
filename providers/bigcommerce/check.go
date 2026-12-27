@@ -14,9 +14,9 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	issues := make(map[string]v1.CheckIssue)
+	issues := make(map[string]*v1.Issue)
 	for _, read := range [...]struct{ stream, path string }{{ordersStream, "/v2/orders"}, {customersStream, "/v3/customers"}} {
 		_, issue, err := a.call(ctx, s, http.MethodGet, read.path, url.Values{"limit": {"1"}}, nil, new(json.RawMessage))
 		if err != nil {
@@ -26,16 +26,16 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// An answer that says nothing of one stream's permission says nothing of the account.
 	for _, stream := range []string{ordersStream, customersStream} {
-		switch issue := issues[stream]; issue {
-		case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
-		case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS:
+		switch issue := issues[stream]; issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_UNSPECIFIED, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
 		default:
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 		}
 	}
-	if issues[ordersStream] != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && issues[customersStream] != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, nil
+	if issues[ordersStream] != nil && issues[customersStream] != nil {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, nil
 	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: s.hash,
@@ -47,8 +47,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func access(id string, issue v1.CheckIssue) *v1.ResourceAccess {
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+func access(id string, issue *v1.Issue) *v1.ResourceAccess {
+	if issue != nil {
 		return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}
 	}
 	return &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}

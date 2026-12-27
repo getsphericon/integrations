@@ -91,22 +91,22 @@ type answer struct {
 	message string
 }
 
-func (a answer) issue() v1.CheckIssue {
+func (a answer) issue() *v1.Issue {
 	switch {
 	case a.status >= 200 && a.status < 300:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case a.status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case a.status == http.StatusForbidden && a.message == upgradeRefusal, a.status == http.StatusBadRequest,
 		// A webhook is already at the address, which the Member has to remove.
 		a.status == http.StatusConflict:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case a.status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case a.status == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -186,7 +186,7 @@ func (o owner) filter() url.Values {
 
 // owner reads whose meetings the token reads. An account keeps what it was bound to, whatever the role
 // has become; a new one takes the organization when the role allows it.
-func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, v1.CheckIssue, error) {
+func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, *v1.Issue, error) {
 	var me struct {
 		Resource struct {
 			URI          string
@@ -194,57 +194,57 @@ func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, v1.Che
 		}
 	}
 	got, err := a.call(ctx, token, http.MethodGet, "/users/me", nil, &me)
-	if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || got.issue() != nil {
 		return owner{}, got.issue(), err
 	}
 	o := owner{user: me.Resource.URI, organization: me.Resource.Organization}
 	if last(o.user) == "" || last(o.organization) == "" {
-		return owner{}, 0, errResponse
+		return owner{}, nil, errResponse
 	}
 	var memberships struct {
 		Collection []struct{ Role, Organization string }
 	}
 	query := url.Values{"user": {o.user}, "organization": {o.organization}}
 	got, err = a.call(ctx, token, http.MethodGet, "/organization_memberships?"+query.Encode(), nil, &memberships)
-	if err != nil || got.issue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || got.issue() != nil {
 		return owner{}, got.issue(), err
 	}
 	for _, membership := range memberships.Collection {
 		if membership.Organization == o.organization {
 			o.admin = membership.Role == "owner" || membership.Role == "admin"
 			o.whole = bound == last(o.organization) || (o.admin && bound != last(o.user))
-			return o, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return o, nil, nil
 		}
 	}
-	return owner{}, 0, errResponse
+	return owner{}, nil, errResponse
 }
 
 // CheckConnection names the organization, or the member who reads only their own meetings, which stays
 // the same when the token is replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: access(issue), Issue: issue}
 	}
 	token := req.GetCredentials()[tokenSetting]
 	if token == "" {
-		return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	o, issue, err := a.owner(ctx, token, req.GetAccountId())
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	if o.refused() {
-		return refused(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(id, path string) *v1.ResourceAccess {
 		got, err := a.call(ctx, token, http.MethodGet, path, nil, nil)
 		issue := got.issue()
 		if err != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return &v1.ResourceAccess{Id: id, Availability: access(issue), Issue: issue}
 	}
@@ -257,11 +257,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func access(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func access(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE

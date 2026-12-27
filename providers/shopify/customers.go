@@ -81,7 +81,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	case "orders":
 		return a.readOrderPage(ctx, req)
 	default:
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 }
 
@@ -91,13 +91,13 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		updated, ok := updatedFilter(window)
 		if !ok {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 		filter = updated
 	}
 	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery,
 		map[string]any{"after": cursorValue(string(req.GetCheckpoint())), "filter": filter})
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if page.Customers == nil {
@@ -120,7 +120,7 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 			continue
 		}
 		props, issue, err := a.customerProperties(ctx, req.GetOauth(), row)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
@@ -152,7 +152,7 @@ func (row customer) emailSubscription() *v1.EmailSubscription {
 	return subscription
 }
 
-func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, v1.CheckIssue, error) {
+func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, *v1.Issue, error) {
 	values := make(map[string]*structpb.Value)
 	fields := row.Metafields
 	var previous string
@@ -163,18 +163,18 @@ func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnectio
 			}
 		}
 		if !fields.PageInfo.HasNextPage {
-			return values, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return values, nil, nil
 		}
 		cursor := fields.PageInfo.EndCursor
 		if cursor == "" || cursor == previous {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		page, issue, err := graphql[customerGraphQLData](ctx, a, req, morePropertiesQuery, map[string]any{"id": row.ID, "after": cursor})
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		if page.Customer == nil {
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		fields, previous = page.Customer.Metafields, cursor
 	}

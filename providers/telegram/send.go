@@ -18,7 +18,7 @@ func (a *Adapter) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest)
 	messageID, out := send(ctx, bot, req)
 	return &v1.SendTelegramResponse{
 		Outcome: out.outcome, MessageId: messageID, ErrorCode: out.code,
-		Diagnostic: out.diagnostic, RetryAfterSeconds: out.retryAfter,
+		Diagnostic: out.diagnostic, RetryAfter: out.retryAfter,
 	}, nil
 }
 
@@ -83,7 +83,7 @@ func (a *Adapter) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeTe
 		}
 		out := failure(err)
 		return &v1.AcknowledgeTelegramResponse{
-			Outcome: out.outcome, ErrorCode: out.code, Diagnostic: out.diagnostic, RetryAfterSeconds: out.retryAfter,
+			Outcome: out.outcome, ErrorCode: out.code, Diagnostic: out.diagnostic, RetryAfter: out.retryAfter,
 		}, nil
 	}
 	return &v1.AcknowledgeTelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil

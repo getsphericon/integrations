@@ -90,7 +90,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 				Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT, Action: v1.HookAction_HOOK_ACTION_RELEASE,
 				Url: "https://example.com/our-hook",
 			})
-			if err != nil || released.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || released.GetRegistered() {
+			if err != nil || released.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || released.GetRegistered() {
 				t.Fatalf("release returned %v, %v", released, err)
 			}
 			callbacks := executor.(integrations.CallbackExecutor)
@@ -212,7 +212,7 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 				Url: hookURL, Secret: "hook-secret", DiscardPending: true,
 			}
 			reply, err := hook.ConfigureHook(t.Context(), request)
-			if err != nil || !reply.GetRegistered() || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || !set {
+			if err != nil || !reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !set {
 				t.Fatalf("registration answered %v, %v (set %v)", reply, err, set)
 			}
 			if !strings.Contains(secret, "hook-secret") || !strings.Contains(secret, hookURL) || !strings.Contains(secret, "true") {
@@ -220,7 +220,7 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 			}
 			request.Action = v1.HookAction_HOOK_ACTION_RELEASE
 			reply, err = hook.ConfigureHook(t.Context(), request)
-			if err != nil || reply.GetRegistered() || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || !deleted {
+			if err != nil || reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !deleted {
 				t.Fatalf("release answered %v, %v (deleted %v)", reply, err, deleted)
 			}
 		})
@@ -248,7 +248,7 @@ func TestTelegramCannotTakeAForeignHook(t *testing.T) {
 			ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": token},
 			Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
 		})
-		if err != nil || reply.GetRegistered() || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || reply.GetRegistered() || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 			t.Fatalf("want the foreign route left alone, got %v, %v", reply, err)
 		}
 	}
@@ -266,7 +266,7 @@ func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
 		ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 		Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
 	})
-	if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || reply.GetRegistered() {
+	if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || reply.GetRegistered() {
 		t.Fatalf("want invalid credentials, got %v, %v", reply, err)
 	}
 }

@@ -223,7 +223,7 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 							t.Fatal(err)
 						}
 						if scenario.domain == "denied.example.com" {
-							if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || report.GetMailFrom() != nil {
+							if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || report.GetMailFrom() != nil {
 								t.Fatalf("expected permission denied and no requirements, got %v", report)
 							}
 							return
@@ -271,10 +271,10 @@ func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
 					Access: v1.CheckState_CHECK_STATE_AVAILABLE,
 				}},
 				{"compatible service, wrong secret", "https://ses.example.com", refusedKey, &v1.CheckConnectionResponse{
-					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 				}},
 				{"Amazon", "", "fixture", &v1.CheckConnectionResponse{
-					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+					Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 				}},
 			} {
 				t.Run(scenario.name, func(t *testing.T) {

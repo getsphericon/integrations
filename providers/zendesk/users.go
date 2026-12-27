@@ -46,7 +46,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		from, fromErr = time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 		until, untilErr = time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 		if fromErr != nil || untilErr != nil || !from.Before(until) {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 	}
 	query := url.Values{"per_page": {strconv.Itoa(pageSize)}}
@@ -63,7 +63,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		query.Set("start_time", strconv.FormatInt(from.Unix(), 10))
 	}
 	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	var page struct {
@@ -75,7 +75,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: page.EndOfStream}

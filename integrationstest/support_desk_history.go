@@ -28,7 +28,7 @@ func (HistorySupportDesk) Manifest() *v1.ProviderManifest {
 func (HistorySupportDesk) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if req.GetCredentials()["apiKey"] != "desk-key" {
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
 	}
 	return &v1.CheckConnectionResponse{
@@ -39,7 +39,7 @@ func (HistorySupportDesk) CheckConnection(_ context.Context, req *v1.CheckConnec
 func (h HistorySupportDesk) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	account, err := h.CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: req.GetCredentials()})
 	if err != nil || account.GetAccountId() == "" || req.GetAccountId() != account.GetAccountId() {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, err
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, err
 	}
 	switch req.GetStreamId() {
 	case "replies":
@@ -61,7 +61,7 @@ func (h HistorySupportDesk) ReadImportPage(ctx context.Context, req *v1.ReadImpo
 			}}, nil
 		}
 	}
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 }
 
 func deskHistoryEvent(id, email, action, ticket string) *v1.ImportOperation {

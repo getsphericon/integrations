@@ -34,13 +34,13 @@ type AdAudience struct {
 // too small.
 type AdPlatform struct {
 	mu        sync.Mutex
-	issue     v1.CheckIssue
+	issue     *v1.Issue
 	made      int
 	audiences map[string]*AdAudience
 }
 
 // Refuse makes every operation on an audience answer issue until it is UNSPECIFIED again.
-func (p *AdPlatform) Refuse(issue v1.CheckIssue) {
+func (p *AdPlatform) Refuse(issue *v1.Issue) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.issue = issue
@@ -91,11 +91,11 @@ func (*AdPlatform) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthResp
 	case *v1.OAuthRequest_Exchange:
 		query, err := url.ParseQuery(req.GetExchange().GetCallbackQuery())
 		if err != nil || query.Get("code") == "" || query.Get("state") != req.GetExchange().GetState() || req.GetAccount() != AdPlatformAccount {
-			return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+			return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 		}
 	case *v1.OAuthRequest_Refresh:
 	default:
-		return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	return &v1.OAuthResponse{Tokens: &v1.OAuthTokens{
 		AccessToken: adPlatformToken, RefreshToken: "fixture-ad-refresh", ExpiresInSeconds: 86400, RefreshExpiresInSeconds: 30 * 86400,
@@ -105,16 +105,16 @@ func (*AdPlatform) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthResp
 func (*AdPlatform) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if req.GetOauth().GetAccessToken() != adPlatformToken || req.GetOauth().GetAccount() != AdPlatformAccount {
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: AdPlatformAccount}, nil
 }
 
 // refusal is why an operation with oauth is not carried out. p.mu is held.
-func (p *AdPlatform) refusal(oauth *v1.OAuthConnection) v1.CheckIssue {
+func (p *AdPlatform) refusal(oauth *v1.OAuthConnection) *v1.Issue {
 	if oauth.GetAccessToken() != adPlatformToken {
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	return p.issue
 }
@@ -129,7 +129,7 @@ func (p *AdPlatform) ReplaceAdAudience(_ context.Context, target *v1.AdAudienceT
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if issue := p.refusal(target.GetOauth()); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := p.refusal(target.GetOauth()); issue != nil {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: issue}, nil
 	}
 	id := target.GetExternalId()
@@ -170,7 +170,7 @@ func (p *AdPlatform) named(name string) string {
 func (p *AdPlatform) ReadAdAudience(_ context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if issue := p.refusal(req.GetOauth()); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := p.refusal(req.GetOauth()); issue != nil {
 		return &v1.ReadAdAudienceResponse{Issue: issue}, nil
 	}
 	audience := p.audiences[req.GetExternalId()]
@@ -183,7 +183,7 @@ func (p *AdPlatform) ReadAdAudience(_ context.Context, req *v1.ReadAdAudienceReq
 func (p *AdPlatform) DeleteAdAudience(_ context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if issue := p.refusal(req.GetOauth()); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := p.refusal(req.GetOauth()); issue != nil {
 		return &v1.DeleteAdAudienceResponse{Issue: issue}, nil
 	}
 	delete(p.audiences, req.GetExternalId())

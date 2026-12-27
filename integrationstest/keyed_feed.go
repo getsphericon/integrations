@@ -63,16 +63,16 @@ func (f *KeyedFeed) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 		return &v1.OAuthResponse{}, nil
 	}
 	if req.GetAccount() != KeyedFeedClientID || req.GetClientId() != KeyedFeedClientID || req.GetClientSecret() != KeyedFeedClientSecret {
-		return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if refresh := req.GetRefresh(); refresh != nil {
 		access, ok := f.accessOf(refresh.GetRefreshToken())
 		if !ok {
-			return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+			return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 		}
 		delete(f.live, access)
 	} else if f.Limit != 0 && len(f.live) >= f.Limit {
-		return &v1.OAuthResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	return &v1.OAuthResponse{Tokens: f.issue()}, nil
 }
@@ -110,7 +110,7 @@ func (f *KeyedFeed) admits(oauth *v1.OAuthConnection) bool {
 func (f *KeyedFeed) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if !f.admits(req.GetOauth()) {
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS,
+			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: KeyedFeedClientID}, nil
@@ -118,7 +118,7 @@ func (f *KeyedFeed) CheckConnection(_ context.Context, req *v1.CheckConnectionRe
 
 func (f *KeyedFeed) ReadImportPage(_ context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	if !f.admits(req.GetOauth()) || req.GetAccountId() != KeyedFeedClientID {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return f.page(req)
 }

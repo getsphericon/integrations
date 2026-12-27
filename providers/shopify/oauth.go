@@ -16,7 +16,7 @@ import (
 func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
 	shop := req.GetAccount()
 	if !shopDomain.MatchString(shop) {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	switch req.GetOperation().(type) {
 	case *v1.OAuthRequest_Begin:
@@ -30,14 +30,14 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	case *v1.OAuthRequest_Revoke:
 		return a.revoke(ctx, shop, req.GetRevoke().GetAccessToken())
 	default:
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
 }
 
 func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
 	begin := req.GetBegin()
 	if req.GetClientId() == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	query := url.Values{
 		"client_id": {req.GetClientId()}, "redirect_uri": {begin.GetRedirectUri()},
@@ -49,14 +49,14 @@ func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
 func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
 	code, ok := authorizationCode(req, req.GetExchange().GetState(), req.GetExchange().GetCallbackQuery())
 	if !ok {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	return a.tokens(ctx, req, url.Values{"code": {code}, "expiring": {"1"}})
 }
 
 func verifyCallback(req *v1.OAuthRequest) *v1.OAuthResponse {
 	if _, ok := authorizationCode(req, req.GetVerifyCallback().GetState(), req.GetVerifyCallback().GetCallbackQuery()); !ok {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	return &v1.OAuthResponse{CallbackVerified: true}
 }
@@ -92,7 +92,7 @@ func validCallback(query url.Values, secret string) bool {
 func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Values) (*v1.OAuthResponse, error) {
 	if req.GetClientId() == "" || req.GetClientSecret() == "" ||
 		(form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == "") {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	form.Set("client_id", req.GetClientId())
 	form.Set("client_secret", req.GetClientSecret())
@@ -104,7 +104,7 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 		RefreshExpiresIn int64  `json:"refresh_token_expires_in"`
 	}
 	issue, err := a.request(ctx, req.GetAccount(), "/admin/oauth/access_token", "application/x-www-form-urlencoded", "", strings.NewReader(form.Encode()), &response)
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED || err != nil {
+	if issue != nil || err != nil {
 		return oauthIssue(issue), err
 	}
 	if response.AccessToken == "" || response.RefreshToken == "" || response.ExpiresIn <= 0 || response.RefreshExpiresIn <= 0 {
@@ -121,7 +121,7 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 
 func (a *Adapter) revoke(ctx context.Context, shop, token string) (*v1.OAuthResponse, error) {
 	if token == "" {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	var response struct {
 		Data struct {
@@ -133,18 +133,18 @@ func (a *Adapter) revoke(ctx context.Context, shop, token string) (*v1.OAuthResp
 	}
 	body := strings.NewReader(`{"query":"mutation { appUninstall { userErrors { code } } }"}`)
 	issue, err := a.request(ctx, shop, graphqlPath, "application/json", token, body, &response)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return oauthIssue(issue), err
 	}
-	if errorsIssue(response.Errors) == v1.CheckIssue_CHECK_ISSUE_THROTTLED {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_THROTTLED), nil
+	if errorsIssue(response.Errors).GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED {
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}), nil
 	}
 	if response.Data.Uninstall == nil || len(response.Data.Uninstall.UserErrors) > 0 || len(response.Errors) > 0 {
-		return oauthIssue(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
 	return &v1.OAuthResponse{}, nil
 }
 
-func oauthIssue(issue v1.CheckIssue) *v1.OAuthResponse {
+func oauthIssue(issue *v1.Issue) *v1.OAuthResponse {
 	return &v1.OAuthResponse{Issue: issue}
 }

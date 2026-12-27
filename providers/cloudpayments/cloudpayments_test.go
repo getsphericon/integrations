@@ -119,23 +119,23 @@ func TestConnections(t *testing.T) {
 		account map[string]string
 		status  int
 		access  v1.CheckState
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		"connected":           {account: credentials, access: v1.CheckState_CHECK_STATE_AVAILABLE},
-		"no secret":           {account: map[string]string{"publicId": public}, access: unavailable, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"a refused key":       {account: credentials, status: 401, access: unavailable, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"throttled":           {account: credentials, status: 429, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"a redirect is ended": {account: credentials, status: 302, access: unknown, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"no secret":           {account: map[string]string{"publicId": public}, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a refused key":       {account: credentials, status: 401, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"throttled":           {account: credentials, status: 429, access: unknown, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"a redirect is ended": {account: credentials, status: 302, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return &service{status: map[string]int{"/test": test.status}} },
 				func(t *testing.T, executor integrations.Executor, s *service) {
 					reply := check(t, executor, test.account)
 					wantID := ""
-					if test.issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+					if test.issue == v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 						wantID = public
 					}
-					if reply.GetAccess() != test.access || reply.GetIssue() != test.issue || reply.GetAccountId() != wantID {
+					if reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != wantID {
 						t.Errorf("check = %v", reply)
 					}
 					if test.status == 302 && len(s.sent) != 1 {
@@ -345,17 +345,17 @@ func TestRefunds(t *testing.T) {
 	for name, test := range map[string]struct {
 		refund, payment string
 		status          int
-		issue           v1.CheckIssue
+		issue           v1.IssueKind
 		want            string
 	}{
 		"recorded":          {want: "order"},
 		"declined":          {refund: refundOperation(`,"Status":"Declined"`), want: "ignore"},
-		"pending":           {refund: refundOperation(`,"Status":"Authorized"`), issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"pending":           {refund: refundOperation(`,"Status":"Authorized"`), issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"a test":            {payment: model(operation(1001, 0, "100.5", `,"TestMode":true`)), want: "ignore"},
-		"no answer":         {refund: `{"Success":false,"Message":"Try later"}`, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"an unread payment": {payment: `{"Success":false}`, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		"throttled":         {status: 429, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"refused key":       {status: 401, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
+		"no answer":         {refund: `{"Success":false,"Message":"Try later"}`, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"an unread payment": {payment: `{"Success":false}`, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"throttled":         {status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"refused key":       {status: 401, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -365,7 +365,7 @@ func TestRefunds(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
 				events := acknowledged(t, callback(t, executor, body, sign(body, secret)))
 				reply := resolve(t, executor, events.GetNotificationReferences()[0])
-				if reply.GetIssue() != test.issue {
+				if reply.GetIssue().GetKind() != test.issue {
 					t.Fatalf("reply = %v", reply)
 				}
 				items := reply.GetOperations().GetItems()
@@ -412,11 +412,11 @@ func TestConfirm(t *testing.T) {
 	body := payment("OperationType", "", "GatewayName", "")
 	for name, test := range map[string]struct {
 		answer string
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		want   string
 	}{
 		"recorded":          {answer: model(operation(1001, 0, "90", `,"ConfirmDateIso":"2026-05-07T12:00:00"`)), want: "order"},
-		"not yet confirmed": {answer: model(operation(1001, 0, "90", `,"Status":"Authorized"`)), issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"not yet confirmed": {answer: model(operation(1001, 0, "90", `,"Status":"Authorized"`)), issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"a test":            {answer: model(operation(1001, 0, "90", `,"TestMode":true`)), want: "ignore"},
 		"unknown":           {answer: `{"Success":false,"Message":"Not found"}`, want: "gone"},
 	} {
@@ -429,7 +429,7 @@ func TestConfirm(t *testing.T) {
 						t.Fatalf("reference = %v", reference)
 					}
 					reply := resolve(t, executor, reference)
-					if reply.GetIssue() != test.issue {
+					if reply.GetIssue().GetKind() != test.issue {
 						t.Fatalf("reply = %v", reply)
 					}
 					items := reply.GetOperations().GetItems()
@@ -483,16 +483,16 @@ func TestSubscriptions(t *testing.T) {
 		answers map[string]string
 		status  map[string]int
 		active  bool
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 		updated []string
 	}{
 		"registered":      {active: true, updated: []string{"confirm", "fail", "pay", "recurrent", "refund"}},
 		"already there":   {active: true, answers: all(present(true, address))},
-		"another's":       {active: true, answers: map[string]string{get("refund"): present(true, "https://example.com/theirs")}, issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
+		"another's":       {active: true, answers: map[string]string{get("refund"): present(true, "https://example.com/theirs")}, issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"an unused one":   {active: true, answers: all(present(false, "https://example.com/old")), updated: []string{"confirm", "fail", "pay", "recurrent", "refund"}},
 		"released":        {answers: map[string]string{get("pay"): present(true, address), get("fail"): present(true, "https://example.com/theirs")}, updated: []string{"pay"}},
-		"throttled":       {active: true, status: map[string]int{get("fail"): 429}, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"a refused write": {active: true, answers: map[string]string{"/site/notifications/pay/update": `{"Success":false}`}, issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, updated: []string{"pay"}},
+		"throttled":       {active: true, status: map[string]int{get("fail"): 429}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"a refused write": {active: true, answers: map[string]string{"/site/notifications/pay/update": `{"Success":false}`}, issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, updated: []string{"pay"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return &service{answers: test.answers, status: test.status} },
@@ -510,7 +510,7 @@ func TestSubscriptions(t *testing.T) {
 						}
 					}
 					slices.Sort(updated)
-					if reply.GetIssue() != test.issue || !slices.Equal(updated, test.updated) {
+					if reply.GetIssue().GetKind() != test.issue || !slices.Equal(updated, test.updated) {
 						t.Errorf("reply = %v, updated %v", reply, updated)
 					}
 					if kept := reply.GetVerificationSettings()["apiSecret"]; (len(updated) > 0 || test.issue == 0) && test.active && kept != secret {
@@ -593,11 +593,11 @@ func TestImportRefusals(t *testing.T) {
 	for name, test := range map[string]struct {
 		status int
 		answer string
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		"throttled":   {status: 429, issue: v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		"refused key": {status: 401, issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		"no success":  {answer: `{"Success":false}`, issue: v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		"throttled":   {status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"refused key": {status: 401, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no success":  {answer: `{"Success":false}`, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -607,7 +607,7 @@ func TestImportRefusals(t *testing.T) {
 				}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := read(t, executor, nil); reply.GetIssue() != test.issue || reply.GetComplete() {
+				if reply := read(t, executor, nil); reply.GetIssue().GetKind() != test.issue || reply.GetComplete() {
 					t.Errorf("reply = %v", reply)
 				}
 			})
@@ -675,7 +675,7 @@ func TestImportKeepsARefundOfAnUnreadPayment(t *testing.T) {
 		}}
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		reply := read(t, executor, nil)
-		if reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE || reply.GetComplete() || len(reply.GetOperations()) != 0 {
+		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || reply.GetComplete() || len(reply.GetOperations()) != 0 {
 			t.Errorf("reply = %v", reply)
 		}
 	})
@@ -687,11 +687,11 @@ func TestARefundThatIsNotFound(t *testing.T) {
 	const gone = `{"Success":false,"Message":"Not found"}`
 	card := model(operation(1001, 0, "100.5", `,"CardLastFour":"4242"`))
 	noCard := model(operation(1001, 0, "100.5", ""))
-	unavailable := v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+	unavailable := v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	for name, test := range map[string]struct {
 		fields        []string
 		payment, want string
-		issue         v1.CheckIssue
+		issue         v1.IssueKind
 	}{
 		"completed":                 {fields: []string{"Status", "Completed", "PaymentMethod", "Sbp"}, payment: noCard, want: "order"},
 		"a card method":             {fields: []string{"PaymentMethod", "TinkoffPay"}, payment: noCard, want: "order"},
@@ -708,7 +708,7 @@ func TestARefundThatIsNotFound(t *testing.T) {
 				body := refundForm(test.fields...)
 				events := acknowledged(t, callback(t, executor, body, sign(body, secret)))
 				reply := resolve(t, executor, events.GetNotificationReferences()[0])
-				if reply.GetIssue() != test.issue || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_UNSPECIFIED {
+				if reply.GetIssue().GetKind() != test.issue || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_UNSPECIFIED {
 					t.Fatalf("reply = %v", reply)
 				}
 				items := reply.GetOperations().GetItems()

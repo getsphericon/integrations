@@ -94,7 +94,7 @@ func (*ChangingFeed) ListOptions(ctx context.Context, req *v1.ListOptionsRequest
 func (f *ChangingFeed) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	account, err := f.CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: req.GetCredentials()})
 	if err != nil || account.GetAccountId() != "team-42" || req.GetAccountId() != account.GetAccountId() {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED}, err
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, err
 	}
 	return f.page(req)
 }
@@ -109,7 +109,7 @@ func (f *ChangingFeed) page(req *v1.ReadImportPageRequest) (*v1.ReadImportPageRe
 			until, err = time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 		}
 		if err != nil {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 	}
 	f.mu.Lock()

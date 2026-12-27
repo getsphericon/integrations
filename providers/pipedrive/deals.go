@@ -38,14 +38,14 @@ type webhook struct {
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	token, password := req.GetCredentials()[tokenSetting], req.GetVerificationSettings()[passwordSetting]
 	if req.GetTopicId() != dealsTopic {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if req.GetActive() && password == "" {
-		return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	var hooks struct{ Data []webhook }
 	status, err := a.call(ctx, token, http.MethodGet, "/v1/webhooks", nil, &hooks)
-	if issue := statusIssue(status); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	var stale []int64
@@ -70,9 +70,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			return nil, err
 		}
 		if status == http.StatusBadRequest {
-			return &v1.TopicSubscriptionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+			return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 		}
-		if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := statusIssue(status); issue != nil {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 		}
 	}
@@ -82,7 +82,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound {
+		if issue := statusIssue(status); issue != nil && status != http.StatusNotFound {
 			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 		}
 	}
@@ -239,7 +239,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			return &v1.ResolveNotificationResponse{Issue: issue}, nil
 		}
 		if title != "" {
@@ -271,14 +271,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 }
 
 // name is what a stage or a pipeline is called, empty when it is gone.
-func (a *Adapter) name(ctx context.Context, token, path string) (string, v1.CheckIssue, error) {
+func (a *Adapter) name(ctx context.Context, token, path string) (string, *v1.Issue, error) {
 	var object struct{ Data struct{ Name string } }
 	status, err := a.call(ctx, token, http.MethodGet, path, nil, &object)
 	if err != nil {
-		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return "", nil, err
 	}
 	if status == http.StatusNotFound || status == http.StatusForbidden {
-		return "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return "", nil, nil
 	}
 	return object.Data.Name, statusIssue(status), nil
 }

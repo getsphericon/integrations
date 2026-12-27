@@ -286,7 +286,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		switch {
 		case err != nil:
 			return nil, err
-		case issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+		case issue != nil:
 			return &v1.ResolveNotificationResponse{Issue: issue}, nil
 		case kind == "":
 			return billing.Ignore("the update changed no plan and no cancellation"), nil
@@ -331,7 +331,7 @@ type historyEntry struct {
 // The update's own entry is the newest reported one no later than the update: a later one belongs to
 // a later update. The history may trail the notification, so while no entry at all is dated near the
 // update, its own is taken to be still missing.
-func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) (kind, id string, issue v1.CheckIssue, err error) {
+func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) (kind, id string, issue *v1.Issue, err error) {
 	query := url.Values{
 		"occurred_at[GTE]": {facts.At.Add(-historyBefore).Format(time.RFC3339)},
 		"occurred_at[LTE]": {facts.At.Add(historyAfter).Format(time.RFC3339)},
@@ -340,7 +340,7 @@ func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) 
 	var page struct{ Data []historyEntry }
 	status, err := a.get(ctx, key, "/subscriptions/"+url.PathEscape(facts.Read["history"])+"/history?"+query.Encode(), &page)
 	if err != nil {
-		return "", "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+		return "", "", nil, err
 	}
 	if status != http.StatusOK && status != http.StatusNotFound {
 		return "", "", billing.StatusIssue(status), nil
@@ -350,7 +350,7 @@ func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) 
 	for _, entry := range page.Data {
 		at, err := time.Parse(time.RFC3339Nano, entry.At)
 		if err != nil {
-			return "", "", v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, errResponse
+			return "", "", nil, errResponse
 		}
 		written = written || facts.At.Sub(at).Abs() <= historyAfter
 		if is := entry.kind(facts.Read["cancelsAt"] != ""); kind == "" && is != "" && !at.After(facts.At.Add(clockTolerance)) {
@@ -358,9 +358,9 @@ func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) 
 		}
 	}
 	if !written && time.Since(facts.At) < historyLag {
-		return "", "", v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return "", "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
-	return kind, id, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return kind, id, nil, nil
 }
 
 // kind is what the entry reports, empty when nothing. leaving says whether the update shows a

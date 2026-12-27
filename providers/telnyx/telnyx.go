@@ -2,18 +2,16 @@
 package telnyx
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strconv"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed telnyx.png
@@ -52,17 +50,12 @@ func validKey(key string) bool {
 }
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for Telnyx's API.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: c}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -86,31 +79,13 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// request calls Telnyx. A refusal keeps the body, which carries the error code.
-func (a *Adapter) request(ctx context.Context, key, method, path string, payload []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint+path, bytes.NewReader(payload))
-	if err != nil {
-		return 0, nil, err
+// call sends one request with the account's key and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(key)
+	if input != nil {
+		request.SetBody(input)
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Accept", "application/json")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	const maxResponse = 512 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse {
-		return resp.StatusCode, nil, errors.New("cannot read provider response")
-	}
-	return resp.StatusCode, body, nil
+	return a.service.Do(request, method, endpoint+path, output)
 }
 
 func validSender(settings map[string]string) bool {
@@ -149,30 +124,29 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		// Delivery reports of this message go to the caller alone.
 		message["use_profile_webhooks"] = false
 	}
-	payload, _ := json.Marshal(message)
-	status, body, err := a.request(ctx, key, http.MethodPost, "messages", payload)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
-		code := errorCode(body)
-		kind := refusalKind(status, code)
-		out := refused(diagnostic(kind), kind)
-		out.ErrorCode = int32(code)
-		return out, nil
-	}
 	var accepted struct {
 		Data struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err != nil || status != http.StatusOK || json.Unmarshal(body, &accepted) != nil || !uuid.MatchString(accepted.Data.ID) {
-		return &v1.SendSMSResponse{
-			Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}, nil
+	answer, err := a.call(ctx, key, http.MethodPost, "messages", message, &accepted)
+	if err != nil {
+		return nil, err
 	}
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.Data.ID}, nil
+	if answer.Issue == nil && uuid.MatchString(accepted.Data.ID) {
+		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.Data.ID}, nil
+	}
+	failure, code := answer.Failure(), 0
+	if answer.Refused() {
+		code = errorCode(answer.Body)
+		if kind := codeKind(code); kind != v1.FailureKind_FAILURE_KIND_UNSPECIFIED {
+			failure = failure.As(kind)
+		}
+	}
+	return &v1.SendSMSResponse{
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
+	}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
@@ -200,9 +174,10 @@ func numericCode(code string) int {
 	return int(n)
 }
 
-// refusalKind classifies a refused send by Telnyx's messaging error code, then by the status.
+// codeKind classifies a refused send by Telnyx's messaging error code, and leaves a code it does not
+// know unspecified.
 // https://developers.telnyx.com/docs/messaging/messages/error-codes
-func refusalKind(status, code int) v1.FailureKind {
+func codeKind(code int) v1.FailureKind {
 	switch code {
 	case 40300:
 		return v1.FailureKind_FAILURE_KIND_OPTED_OUT
@@ -218,34 +193,7 @@ func refusalKind(status, code int) v1.FailureKind {
 		return v1.FailureKind_FAILURE_KIND_QUOTA
 	case 40318:
 		return v1.FailureKind_FAILURE_KIND_THROTTLED
-	}
-	switch status {
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return v1.FailureKind_FAILURE_KIND_VALIDATION
-	case http.StatusUnauthorized:
-		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
-	case http.StatusPaymentRequired:
-		return v1.FailureKind_FAILURE_KIND_QUOTA
-	case http.StatusForbidden:
-		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	case http.StatusTooManyRequests:
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
 	default:
 		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
-	}
-}
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
 	}
 }

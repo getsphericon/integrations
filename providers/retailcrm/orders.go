@@ -59,13 +59,13 @@ type books struct {
 	currencies map[string]string
 }
 
-func (r reader) books(ctx context.Context, orders []orderRecord) (books, v1.CheckIssue, error) {
+func (r reader) books(ctx context.Context, orders []orderRecord) (books, *v1.Issue, error) {
 	b := books{groups: map[string]string{}, currencies: map[string]string{}}
 	var statuses struct {
 		Statuses map[string]struct{ Group string }
 	}
 	issue, err := r.a.call(ctx, r.acc, "/reference/statuses", nil, &statuses)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return b, issue, err
 	}
 	for code, status := range statuses.Statuses {
@@ -79,7 +79,7 @@ func (r reader) books(ctx context.Context, orders []orderRecord) (books, v1.Chec
 		Sites map[string]struct{ Currency string }
 	}
 	issue, err = r.a.call(ctx, r.acc, "/reference/sites", nil, &sites)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return b, issue, err
 	}
 	for code, site := range sites.Sites {

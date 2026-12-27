@@ -311,8 +311,8 @@ func TestMigrationGoesFromAVersionReadToTheVersionWritten(t *testing.T) {
 		ok       bool
 	}{{1, 2, true}, {3, 2, false}, {2, 1, false}} {
 		result, err := registry.MigrateSettings(t.Context(), &v1.MigrateSettingsRequest{ProviderId: "reader", FromVersion: move.from, ToVersion: move.to})
-		if err != nil || (result.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED) != move.ok {
-			t.Errorf("from %d to %d: %v, %v", move.from, move.to, result.GetIssue(), err)
+		if err != nil || (result.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) != move.ok {
+			t.Errorf("from %d to %d: %v, %v", move.from, move.to, result.GetIssue().GetKind(), err)
 		}
 	}
 }

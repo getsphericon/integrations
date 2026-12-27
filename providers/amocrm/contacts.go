@@ -97,7 +97,7 @@ type contactPage struct {
 // amoCRM pages by number, so a contact that leaves an earlier page moves the later ones back, past a page
 // already read. So each page but the first is read with the one before it, after it, which shows the move.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	unsupported := &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	unsupported := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 	if req.GetStreamId() != contactsStream {
 		return unsupported, nil
 	}
@@ -121,7 +121,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	acc, ok := accountOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if until > 0 {
 		return a.readChanges(ctx, req.GetAccountId(), acc, at, until)
@@ -134,7 +134,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 func (a *Adapter) readAll(ctx context.Context, id string, acc account, at position) (*v1.ReadImportPageResponse, error) {
 	query := url.Values{"order[id]": {"asc"}}
 	page, issue, err := a.contacts(ctx, id, acc, query, at.Page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	rows := page.Embedded.Contacts
@@ -146,7 +146,7 @@ func (a *Adapter) readAll(ctx context.Context, id string, acc account, at positi
 	next := position{Page: at.Page + 1, Last: at.Last}
 	if at.Page > 1 {
 		before, issue, err := a.contacts(ctx, id, acc, query, at.Page-1)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
 		earlier := before.Embedded.Contacts
@@ -192,7 +192,7 @@ func (a *Adapter) readChanges(ctx context.Context, id string, acc account, at po
 		query.Set("filter[updated_at][from]", strconv.FormatInt(at.From-1, 10))
 	}
 	page, issue, err := a.contacts(ctx, id, acc, query, at.Page)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	rows := page.Embedded.Contacts
@@ -201,7 +201,7 @@ func (a *Adapter) readChanges(ctx context.Context, id string, acc account, at po
 		// The filter is an add-on of an account. Contacts from before the time asked for show that
 		// it was not applied, and reading on would never end.
 		if row.UpdatedAt < at.From-1 {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 		}
 		// Out of order, the next page could not start at the last one's time.
 		if row.UpdatedAt < previous {
@@ -213,7 +213,7 @@ func (a *Adapter) readChanges(ctx context.Context, id string, acc account, at po
 	// moved the others back, and the second is read again from its first page.
 	if at.Page > 1 {
 		before, issue, err := a.contacts(ctx, id, acc, query, at.Page-1)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
 		if earlier := before.Embedded.Contacts; len(earlier) == 0 || earlier[len(earlier)-1].ID != at.Last {
@@ -231,26 +231,26 @@ func (a *Adapter) readChanges(ctx context.Context, id string, acc account, at po
 }
 
 // contacts reads one page of the account's contacts, and makes sure they are of the connected account.
-func (a *Adapter) contacts(ctx context.Context, id string, acc account, query url.Values, number int) (contactPage, v1.CheckIssue, error) {
+func (a *Adapter) contacts(ctx context.Context, id string, acc account, query url.Values, number int) (contactPage, *v1.Issue, error) {
 	var page contactPage
 	query.Set("limit", strconv.Itoa(pageSize))
 	query.Set("page", strconv.Itoa(number))
 	status, err := a.call(ctx, acc, http.MethodGet, "/api/v4/contacts?"+query.Encode(), nil, &page)
 	if err != nil {
-		return page, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return page, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return page, issue, nil
 	}
 	for _, row := range page.Embedded.Contacts {
 		if row.ID <= 0 || row.AccountID <= 0 {
-			return page, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return page, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		if strconv.FormatInt(row.AccountID, 10) != id {
-			return page, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+			return page, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 		}
 	}
-	return page, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return page, nil, nil
 }
 
 // answer imports the rows and goes on at next, or is complete when next names no page.

@@ -55,7 +55,7 @@ func (q question) options() []string {
 }
 
 // questions reads the fields of a form by their ids.
-func (a *Adapter) questions(ctx context.Context, acc account, form string) (map[string]question, int, v1.CheckIssue, error) {
+func (a *Adapter) questions(ctx context.Context, acc account, form string) (map[string]question, int, *v1.Issue, error) {
 	var questions map[string]question
 	status, issue, err := a.call(ctx, acc, http.MethodGet, "/form/"+form+"/questions", nil, &questions)
 	return questions, status, issue, err

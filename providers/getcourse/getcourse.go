@@ -92,15 +92,15 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 type account struct{ name, key string }
 
-func accountOf(credentials map[string]string) (account, v1.CheckIssue) {
+func accountOf(credentials map[string]string) (account, *v1.Issue) {
 	found := account{name: strings.TrimSpace(credentials[accountSetting]), key: strings.TrimSpace(credentials[keySetting])}
 	switch {
 	case !accountName.MatchString(found.name):
-		return account{}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return account{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case found.key == "":
-		return account{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return account{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return found, nil
 }
 
 // flag is GetCourse's truth, written as a boolean or as a word.
@@ -160,25 +160,25 @@ func (a answer) empty() bool {
 }
 
 // issue is what a refusal says of the account or of the service.
-func (a answer) issue() v1.CheckIssue {
+func (a answer) issue() *v1.Issue {
 	switch {
 	case bool(a.Success):
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case a.code() == codeLimit || a.code() == codeBusy || a.code() == codeNotReady:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case a.code() == codeKey || a.says("неавторизованное", "unauthorized"):
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case a.says("действие запрещено"):
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
 // call sends one request to the account's API and decodes its envelope. The key travels in the query
 // or the body, so a transport error, which quotes the address, is not passed on.
-func (a *Adapter) call(ctx context.Context, to account, method, path string, query url.Values) (answer, v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) call(ctx context.Context, to account, method, path string, query url.Values) (answer, *v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	if query == nil {
 		query = url.Values{}
 	}
@@ -205,14 +205,14 @@ func (a *Adapter) call(ctx context.Context, to account, method, path string, que
 	switch status := resp.StatusCode; {
 	case status == http.StatusOK:
 	case status == http.StatusUnauthorized:
-		return answer{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
-		return answer{}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return answer{}, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	// An address sent on to the account's own domain, or an account that is not there.
 	case status == http.StatusNotFound || status >= 300 && status < 400:
-		return answer{}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
 		return answer{}, unavailable, nil
 	}
@@ -227,30 +227,30 @@ func (a *Adapter) call(ctx context.Context, to account, method, path string, que
 	if json.Unmarshal(raw, &out) != nil {
 		return answer{}, unavailable, errResponse
 	}
-	return out, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return out, nil, nil
 }
 
 // CheckConnection reads the list of the account's additional fields, which builds no export. The
 // account is named by its address.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	to, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	if req.GetAccountId() != "" && req.GetAccountId() != to.name {
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	reply, issue, err := a.call(ctx, to, http.MethodPost, "fields", url.Values{"action": {"get"}})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return unavailable(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE), nil
+		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 	}
-	if issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue == nil {
 		issue = reply.issue()
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: to.name}
@@ -260,11 +260,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	return out, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

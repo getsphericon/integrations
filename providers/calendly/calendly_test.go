@@ -223,7 +223,7 @@ func TestCheckConnection(t *testing.T) {
 		for kind, executor := range s.executors(t) {
 			got := check(t, executor, credentials)
 			if got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || got.GetAccountId() != account ||
-				got.GetSubscriptionTopics()[0].GetIssue() != 0 || got.GetImportStreams()[0].GetIssue() != 0 {
+				got.GetSubscriptionTopics()[0].GetIssue().GetKind() != 0 || got.GetImportStreams()[0].GetIssue().GetKind() != 0 {
 				t.Errorf("%s %s: %v", kind, account, got)
 			}
 		}
@@ -236,26 +236,26 @@ func TestCheckConnection(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	for name, want := range map[string]struct {
 		answer reply
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 		access v1.CheckState
 	}{
-		"unauthorized": {reply{401, `{"message":"The access token is invalid"}`}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"scope":        {reply{403, `{"title":"Insufficient scope"}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"not found":    {reply{404, `{}`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"throttled":    {reply{429, `{}`}, v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"server error": {reply{503, `<html>`}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"redirect":     {reply{302, ``}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"unauthorized": {reply{401, `{"message":"The access token is invalid"}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"scope":        {reply{403, `{"title":"Insufficient scope"}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"not found":    {reply{404, `{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"throttled":    {reply{429, `{}`}, v1.IssueKind_ISSUE_KIND_THROTTLED, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"server error": {reply{503, `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"redirect":     {reply{302, ``}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
 	} {
 		s := newService(admin)
 		s.replies["GET /users/me"] = []reply{want.answer}
 		for kind, executor := range s.executors(t) {
 			got := check(t, executor, credentials)
-			if got.GetIssue() != want.issue || got.GetAccess() != want.access {
+			if got.GetIssue().GetKind() != want.issue || got.GetAccess() != want.access {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(nil, ""))
-			if err != nil || page.GetIssue() != want.issue {
+			if err != nil || page.GetIssue().GetKind() != want.issue {
 				t.Errorf("%s %s import: %v %v", kind, name, page, err)
 			}
 		}
@@ -316,7 +316,7 @@ func TestSubscription(t *testing.T) {
 			if err := json.Unmarshal([]byte(s.bodies["POST /webhook_subscriptions"]), &body); err != nil {
 				t.Fatal(err)
 			}
-			if got.GetIssue() != 0 || len(made) < 16 || body["signing_key"] != made || body["scope"] != "organization" ||
+			if got.GetIssue().GetKind() != 0 || len(made) < 16 || body["signing_key"] != made || body["scope"] != "organization" ||
 				body["organization"] != orgURI || body["url"] != address || body["user"] != nil {
 				t.Errorf("created: %v %v", got, body)
 			}
@@ -348,7 +348,7 @@ func TestSubscription(t *testing.T) {
 			s.replies[listHook] = []reply{{200, hooks(hook("HOOK1", address, "active"), hook("HOOK2", "https://other.example.com/", "active"))}, {200, empty}}
 			s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
 			got = subscribe(t, s.executors(t)[kind], "ORG1", false, held)
-			if want := []string{"DELETE /webhook_subscriptions/HOOK1"}; !slices.Equal(changes(s), want) || got.GetIssue() != 0 {
+			if want := []string{"DELETE /webhook_subscriptions/HOOK1"}; !slices.Equal(changes(s), want) || got.GetIssue().GetKind() != 0 {
 				t.Errorf("removed: %v %v", got, changes(s))
 			}
 		})
@@ -358,20 +358,20 @@ func TestSubscription(t *testing.T) {
 func TestSubscriptionRefusals(t *testing.T) {
 	for name, want := range map[string]struct {
 		answer reply
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		"not an admin": {reply{403, `{"message":"You do not have permission"}`}, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"address":      {reply{400, `{}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"taken":        {reply{409, `{"title":"Already Exists"}`}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		"throttled":    {reply{429, `{}`}, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
+		"not an admin": {reply{403, `{"message":"You do not have permission"}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"address":      {reply{400, `{}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"taken":        {reply{409, `{"title":"Already Exists"}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"throttled":    {reply{429, `{}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		s := newService(admin)
 		s.replies["POST /webhook_subscriptions"] = []reply{want.answer}
 		for kind, executor := range s.executors(t) {
 			got := subscribe(t, executor, "ORG1", true, nil)
 			// The key comes beside the issue too.
-			if got.GetIssue() != want.issue || got.GetVerificationSettings()["signingKey"] == "" {
+			if got.GetIssue().GetKind() != want.issue || got.GetVerificationSettings()["signingKey"] == "" {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 		}
@@ -411,7 +411,7 @@ func TestImport(t *testing.T) {
 		var checkpoint []byte
 		for pages := 0; ; pages++ {
 			page, err := reader.ReadImportPage(t.Context(), importRequest(checkpoint, "2026-12-27T00:00:00Z"))
-			if err != nil || page.GetIssue() != 0 || pages > 2 {
+			if err != nil || page.GetIssue().GetKind() != 0 || pages > 2 {
 				t.Fatalf("%s: %v %v", kind, page, err)
 			}
 			for _, operation := range page.GetOperations() {
@@ -487,11 +487,11 @@ func TestAnotherAccount(t *testing.T) {
 			req := importRequest(nil, "")
 			req.AccountId = "OTHER"
 			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), req)
-			if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("%s import: %v %v", kind, page, err)
 			}
 			for _, active := range []bool{true, false} {
-				if got := subscribe(t, executor, "OTHER", active, nil); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+				if got := subscribe(t, executor, "OTHER", active, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 					t.Errorf("%s active %v: %v", kind, active, got)
 				}
 			}
@@ -529,7 +529,7 @@ func TestRoleChange(t *testing.T) {
 			// Promoted: the member's account stays the member's.
 			s := newService(admin)
 			checked, page := bound(s, "USER1")
-			if checked.GetAccountId() != "USER1" || page.GetIssue() != 0 {
+			if checked.GetAccountId() != "USER1" || page.GetIssue().GetKind() != 0 {
 				t.Errorf("promoted: %v %v", checked, page)
 			}
 			for _, query := range s.queries["GET /scheduled_events"] {
@@ -550,7 +550,7 @@ func TestRoleChange(t *testing.T) {
 				s = newService(admin)
 				s.replies[listHook] = listed
 				s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
-				if got := subscribe(t, s.executors(t)[kind], "USER1", false, nil); got.GetIssue() != 0 ||
+				if got := subscribe(t, s.executors(t)[kind], "USER1", false, nil); got.GetIssue().GetKind() != 0 ||
 					!slices.Contains(s.sent, "DELETE /webhook_subscriptions/HOOK1") {
 					t.Errorf("%s: %v %v", name, got, s.sent)
 				}
@@ -559,24 +559,24 @@ func TestRoleChange(t *testing.T) {
 			// Demoted: the organization's account is refused.
 			s = newService(member)
 			checked, page = bound(s, "ORG1")
-			if checked.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			if checked.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 				t.Errorf("demoted: %v %v", checked, page)
 			}
 			s = newService(member)
-			if got := subscribe(t, s.executors(t)[kind], "ORG1", true, nil); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED ||
+			if got := subscribe(t, s.executors(t)[kind], "ORG1", true, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED ||
 				slices.Contains(s.sent, "POST /webhook_subscriptions") {
 				t.Errorf("demoted: %v %v", got, s.sent)
 			}
 			// The organization's webhook cannot be listed, so its removal does not answer success.
 			s = newService(member)
 			s.replies[listHook] = []reply{refusal, {200, empty}}
-			if got := subscribe(t, s.executors(t)[kind], "ORG1", false, nil); got.GetIssue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED {
+			if got := subscribe(t, s.executors(t)[kind], "ORG1", false, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 				t.Errorf("demoted removal: %v", got)
 			}
 			// A member's removal does not need the organization's.
 			s = newService(member)
 			s.replies[listHook] = []reply{refusal, {200, empty}}
-			if got := subscribe(t, s.executors(t)[kind], "USER1", false, nil); got.GetIssue() != 0 {
+			if got := subscribe(t, s.executors(t)[kind], "USER1", false, nil); got.GetIssue().GetKind() != 0 {
 				t.Errorf("member removal: %v", got)
 			}
 		})

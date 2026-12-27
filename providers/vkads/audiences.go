@@ -38,19 +38,19 @@ const (
 )
 
 // refusal is an operation VK Ads did not carry out.
-type refusal v1.CheckIssue
+type refusal struct{ issue *v1.Issue }
 
-func (r refusal) Error() string { return "VK Ads refused: " + v1.CheckIssue(r).String() }
+func (r *refusal) Error() string { return "VK Ads refused: " + r.issue.GetKind().String() }
 
 // errInUse is the refusal to delete what something else at VK Ads is built on.
-const errInUse = refusal(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+var errInUse = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}
 
 // issueIn takes a refusal out of err.
-func issueIn(err error) (v1.CheckIssue, error) {
-	if refused, ok := errors.AsType[refusal](err); ok {
-		return v1.CheckIssue(refused), nil
+func issueIn(err error) (*v1.Issue, error) {
+	if refused, ok := errors.AsType[*refusal](err); ok {
+		return refused.issue, nil
 	}
-	return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, err
+	return nil, err
 }
 
 // source is what an audience is made of: a list of people, or something the owner added.
@@ -141,7 +141,7 @@ func idOf(external string) int64 {
 func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
 	people, err := peoplefile.Read(members, header, md5Of, peoplefile.Limits{People: maxListPeople, Bytes: maxListLength})
 	if errors.Is(err, peoplefile.ErrTooLong) {
-		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -181,10 +181,10 @@ func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudience
 
 // issueBeside is issueIn for a call that may have found out or changed what the audience is before it failed.
 // That is answered in any case, or the caller would take a deleted audience for one that stands.
-func issueBeside(state v1.AdAudienceState, err error) (v1.CheckIssue, error) {
+func issueBeside(state v1.AdAudienceState, err error) (*v1.Issue, error) {
 	issue, err := issueIn(err)
 	if err != nil && state != v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED {
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 	return issue, err
 }
@@ -485,7 +485,7 @@ func (a *audience) upload(ctx context.Context, people *peoplefile.File) (int64, 
 	case status == http.StatusBadRequest && answer.tooShort():
 		return 0, nil
 	case status == http.StatusBadRequest:
-		return 0, refusal(issueOf(status))
+		return 0, &refusal{issueOf(status)}
 	}
 	return 0, errResponse
 }
@@ -540,8 +540,8 @@ func (a *audience) call(ctx context.Context, method, path string, query url.Valu
 	}
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	status, err := a.send(req, output)
-	if issue := issueOf(status); err == nil && issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && !slices.Contains(expected, status) {
-		err = refusal(issue)
+	if issue := issueOf(status); err == nil && issue != nil && !slices.Contains(expected, status) {
+		err = &refusal{issue}
 	}
 	return status, err
 }

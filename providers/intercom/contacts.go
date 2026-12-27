@@ -71,7 +71,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		from, fromErr = time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 		until, untilErr = time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 		if fromErr != nil || untilErr != nil || !from.Before(until) {
-			return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+			return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 		}
 		from = from.Add(-indexLag).Truncate(time.Second)
 		query = filter{Operator: "AND", Value: []filter{
@@ -99,7 +99,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := statusIssue(status); issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	next := page.Pages.Next.StartingAfter

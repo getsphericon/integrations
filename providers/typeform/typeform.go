@@ -107,7 +107,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 // account is what a request to Typeform is made with.
 type account struct{ host, token string }
 
-func accountOf(credentials map[string]string) (account, v1.CheckIssue) {
+func accountOf(credentials map[string]string) (account, *v1.Issue) {
 	center := credentials[centerSetting]
 	if center == "" {
 		center = "us"
@@ -115,27 +115,27 @@ func accountOf(credentials map[string]string) (account, v1.CheckIssue) {
 	acc := account{host: hosts[center], token: credentials[tokenSetting]}
 	switch {
 	case acc.host == "":
-		return acc, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return acc, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case acc.token == "":
-		return acc, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return acc, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return acc, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+	return acc, nil
 }
 
 // call sends one request and decodes a successful answer into output. The issue says why Typeform
 // refused it or gave no answer. Its error texts can repeat the request, so only its codes are read.
-func (a *Adapter) call(ctx context.Context, acc account, method, path string, input, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) call(ctx context.Context, acc account, method, path string, input, output any) (int, *v1.Issue, error) {
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
 		if err != nil {
-			return 0, 0, errResponse
+			return 0, nil, errResponse
 		}
 		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "https://"+acc.host+path, body)
 	if err != nil {
-		return 0, 0, errResponse
+		return 0, nil, errResponse
 	}
 	req.Header.Set("Authorization", "Bearer "+acc.token)
 	req.Header.Set("Accept", "application/json")
@@ -144,46 +144,46 @@ func (a *Adapter) call(ctx context.Context, acc account, method, path string, in
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
 	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
 	switch status := resp.StatusCode; {
 	case status >= 200 && status < 300:
 		if output != nil && reader.Decode(output) != nil {
-			return status, 0, errResponse
+			return status, nil, errResponse
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return status, nil, nil
 	case status == http.StatusUnauthorized:
-		return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case status == http.StatusForbidden:
 		var refusal struct{ Code string }
 		// An answer without a code is judged by its status alone.
 		_ = reader.Decode(&refusal)
 		// Typeform answers a wrong token with 403 too.
 		if refusal.Code == "AUTHENTICATION_ERROR" || refusal.Code == "INVALID_AUTHORIZATION" {
-			return status, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+			return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 		}
-		return status, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case status == http.StatusTooManyRequests:
-		return status, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound:
-		return status, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	default:
-		return status, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 }
 
 // patient is call, tried again while Typeform throttles it and there is time left before until.
-func (a *Adapter) patient(ctx context.Context, until time.Time, acc account, method, path string, input, output any) (int, v1.CheckIssue, error) {
+func (a *Adapter) patient(ctx context.Context, until time.Time, acc account, method, path string, input, output any) (int, *v1.Issue, error) {
 	for {
 		status, issue, err := a.call(ctx, acc, method, path, input, output)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_THROTTLED || time.Until(until) <= throttlePause {
+		if err != nil || issue.GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || time.Until(until) <= throttlePause {
 			return status, issue, err
 		}
 		select {
 		case <-ctx.Done():
-			return 0, 0, ctx.Err()
+			return 0, nil, ctx.Err()
 		case <-time.After(throttlePause):
 		}
 	}
@@ -202,7 +202,7 @@ type formsPage struct {
 
 // forms reads every form the token sees, the most recently updated first. A throttled page is waited
 // for until the given time.
-func (a *Adapter) forms(ctx context.Context, acc account, until time.Time) ([]listedForm, v1.CheckIssue, error) {
+func (a *Adapter) forms(ctx context.Context, acc account, until time.Time) ([]listedForm, *v1.Issue, error) {
 	var all []listedForm
 	for page := 1; page <= maxFormPages; page++ {
 		var list formsPage
@@ -211,7 +211,7 @@ func (a *Adapter) forms(ctx context.Context, acc account, until time.Time) ([]li
 			"sort_by": {"last_updated_at"}, "order_by": {"desc"},
 		}
 		_, issue, err := a.patient(ctx, until, acc, http.MethodGet, "/forms?"+query.Encode(), nil, &list)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, form := range list.Items {
@@ -223,11 +223,11 @@ func (a *Adapter) forms(ctx context.Context, acc account, until time.Time) ([]li
 			break
 		}
 	}
-	return all, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return all, nil, nil
 }
 
 // organizations reads the organizations that own the workspaces of the token.
-func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, v1.CheckIssue, error) {
+func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, *v1.Issue, error) {
 	var owners []string
 	for page := 1; ; page++ {
 		var list struct {
@@ -238,7 +238,7 @@ func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, v1.
 		}
 		query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)}}
 		_, issue, err := a.call(ctx, acc, http.MethodGet, "/workspaces?"+query.Encode(), nil, &list)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, workspace := range list.Items {
@@ -247,7 +247,7 @@ func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, v1.
 			}
 		}
 		if page >= list.Pages {
-			return owners, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return owners, nil, nil
 		}
 	}
 }
@@ -256,22 +256,22 @@ func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, v1.
 // when the token is replaced. A token that sees several is connected to the one the Member names, or
 // else stays with the one it is bound to, so that joining another does not rename the account.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED || issue == v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	owners, issue, err := a.organizations(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	owner := strings.TrimSpace(req.GetCredentials()[orgSetting])
@@ -283,17 +283,17 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	case owner == "" && slices.Contains(owners, req.GetAccountId()):
 		owner = req.GetAccountId()
 	case owner == "":
-		return refused(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	case !slices.Contains(owners, owner):
-		return refused(v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
 	_, issue, err = a.call(ctx, acc, http.MethodGet, "/forms?page_size=1", nil, nil)
 	if err != nil {
 		// A slow read of the forms leaves only them unknown.
-		issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	topic := &v1.ResourceAccess{Id: responsesTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: issue}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		topic.Availability = refused(issue).Access
 	}
 	return &v1.CheckConnectionResponse{

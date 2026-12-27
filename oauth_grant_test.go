@@ -59,7 +59,7 @@ func TestAProviderAnswersOnlyTheOperationsOfItsGrant(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if refused := response.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED; refused != want[operation] {
+				if refused := response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSUPPORTED; refused != want[operation] {
 					t.Errorf("%s, %s, %s: refused=%v", name, mode, operation, refused)
 				}
 			}

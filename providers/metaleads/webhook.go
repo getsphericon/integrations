@@ -37,15 +37,15 @@ type subscription struct {
 // SetTopicSubscription points the app's Page webhook at the address and installs the app on the Page.
 // Meta keeps one address per app for all Pages, so an address that is someone else's is left alone.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	refuse := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	refuse := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != leadsTopic {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	app, secret := req.GetVerificationSettings()[appSetting], req.GetVerificationSettings()[appSecretSetting]
 	if !objectID.MatchString(app) || secret == "" {
-		return refuse(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	appToken, appPath := app+"|"+secret, "/"+app+"/subscriptions"
 	var present struct{ Data []subscription }
@@ -61,7 +61,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	if address != "" && address != req.GetUrl() {
 		if req.GetActive() {
-			return refuse(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+			return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 		}
 		return &v1.TopicSubscriptionResponse{}, nil
 	}

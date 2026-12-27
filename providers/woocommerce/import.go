@@ -65,7 +65,7 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, s
 	if err != nil {
 		return nil, nil, err
 	}
-	if issue := reply.issue(); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue := reply.Issue; issue != nil {
 		return nil, &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	for i, row := range rows {
@@ -80,7 +80,7 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, s
 	case at.Offset > 0 && (len(rows) == 0 || rows[0].recordID() > at.After):
 		at.Offset = max(0, at.Offset-(size-1))
 	default:
-		if reply.total < 0 {
+		if total(reply) < 0 {
 			return nil, nil, errResponse
 		}
 		for _, row := range rows {
@@ -88,7 +88,7 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, s
 				fresh = append(fresh, row)
 			}
 		}
-		complete := at.Offset+size >= reply.total
+		complete := at.Offset+size >= total(reply)
 		// A store or a cache that ignores the offset answers the same rows again, and a page left
 		// with nothing new before the end would be asked for again for ever.
 		if len(fresh) == 0 && (!complete || (at.Offset > 0 && len(rows) == size)) {
@@ -111,7 +111,7 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, s
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := storeOf(req.GetCredentials())
 	if !ok {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	switch req.GetStreamId() {
 	case customersStream:
@@ -124,7 +124,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 }
 
 func unsupported() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }
 
 func (a *Adapter) readCustomers(ctx context.Context, s store, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
@@ -191,7 +191,7 @@ func (a *Adapter) readOrders(ctx context.Context, s store, req *v1.ReadImportPag
 		case before.IsZero() || at.Before(before):
 			if len(order.Refunds) != 0 {
 				issue, reason, err := a.dateRefunds(ctx, s, order)
-				if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+				if err != nil || issue != nil {
 					return &v1.ReadImportPageResponse{Issue: issue}, err
 				}
 				if reason != 0 {
@@ -215,7 +215,7 @@ func skippedOrder(id int64, reason v1.SkippedRecordReason) *v1.ImportOperation {
 
 // dateRefunds gives each refund of the order the time the store made it, which an order does not list.
 // A refund the store no longer has keeps the order's time.
-func (a *Adapter) dateRefunds(ctx context.Context, s store, order *v1.Order) (v1.CheckIssue, v1.SkippedRecordReason, error) {
+func (a *Adapter) dateRefunds(ctx context.Context, s store, order *v1.Order) (*v1.Issue, v1.SkippedRecordReason, error) {
 	dates := make(map[string]string)
 	// The store lists ten refunds unless asked for more.
 	for page, read := 1, 0; ; page++ {
@@ -225,13 +225,13 @@ func (a *Adapter) dateRefunds(ctx context.Context, s store, order *v1.Order) (v1
 		}
 		query := url.Values{"_fields": {"id,date_created_gmt"}, "per_page": {"100"}, "page": {strconv.Itoa(page)}}
 		reply, err := a.call(ctx, s, http.MethodGet, "/orders/"+order.GetExternalId()+"/refunds", query, nil, &refunds)
-		if issue := reply.issue(); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue := reply.Issue; err != nil || issue != nil {
 			return issue, 0, err
 		}
 		for _, refund := range refunds {
 			dates[strconv.FormatInt(refund.ID, 10)] = refund.DateCreatedGMT
 		}
-		if read += len(refunds); len(refunds) == 0 || read >= reply.total {
+		if read += len(refunds); len(refunds) == 0 || read >= total(reply) {
 			break
 		}
 	}
@@ -242,11 +242,11 @@ func (a *Adapter) dateRefunds(ctx context.Context, s store, order *v1.Order) (v1
 		}
 		made, err := time.Parse(gmtLayout, date)
 		if err != nil {
-			return 0, invalid, nil
+			return nil, invalid, nil
 		}
 		refund.OccurredAt = made.Format(time.RFC3339Nano)
 	}
-	return 0, 0, nil
+	return nil, 0, nil
 }
 
 func roundUp(at time.Time) string {

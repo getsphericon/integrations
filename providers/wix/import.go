@@ -141,7 +141,7 @@ func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint
 		PagingMetadata *cursorMetadata
 	}
 	_, issue, err := a.call(ctx, s, http.MethodPost, contactsQueryPath, queryRequest{Query: p.page(checkpoint, contactPageSize)}, &reply)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if reply.PagingMetadata == nil {
@@ -152,7 +152,7 @@ func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint
 		return nil, errResponse
 	}
 	if len(next) > maxCheckpoint {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: next == "", Checkpoint: []byte(next)}
 	for _, row := range reply.Contacts {
@@ -181,7 +181,7 @@ func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := siteOf(req.GetCredentials())
 	if !ok || s.id != req.GetAccountId() {
-		return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS}, nil
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	p, ok := periodOf(req.GetWindow())
 	switch {
@@ -191,5 +191,5 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	case req.GetStreamId() == ordersStream && (!p.from.IsZero() || !p.before.IsZero()):
 		return a.readOrders(ctx, s, p, req.GetCheckpoint())
 	}
-	return &v1.ReadImportPageResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 }

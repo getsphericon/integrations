@@ -166,7 +166,7 @@ func TestTheAccountIsTheShopDomain(t *testing.T) {
 			}
 			for _, name := range []string{"example", "example.com/shop", "a@example.com", "example.com?x=1"} {
 				report := check(t, executor, map[string]string{"shopDomain": name, "apiToken": token})
-				if report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED || report.GetAccountId() != "" {
+				if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || report.GetAccountId() != "" {
 					t.Fatalf("%s: report = %v", name, report)
 				}
 			}
@@ -176,16 +176,16 @@ func TestTheAccountIsTheShopDomain(t *testing.T) {
 func TestEveryOperationSaysWhyItWasRefused(t *testing.T) {
 	for _, tc := range []struct {
 		status int
-		issue  v1.CheckIssue
+		issue  v1.IssueKind
 	}{
-		{http.StatusUnauthorized, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{http.StatusForbidden, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED},
-		{http.StatusNotFound, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{http.StatusUnprocessableEntity, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED},
-		{http.StatusTooManyRequests, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{http.StatusBadGateway, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{http.StatusOK, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE}, // not JSON
+		{http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{http.StatusForbidden, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		{http.StatusNotFound, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{http.StatusUnprocessableEntity, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		{http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{http.StatusBadGateway, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusFound, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusOK, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, // not JSON
 	} {
 		each(t, func() *service {
 			s := open(map[string]string{"GET /reviews": "private-value", "GET /webhooks": "private-value"})
@@ -197,7 +197,7 @@ func TestEveryOperationSaysWhyItWasRefused(t *testing.T) {
 			report := check(t, executor, credentials)
 			imported := read(t, executor, nil, nil)
 			subscribed := subscribe(t, executor, true)
-			if report.GetIssue() != tc.issue || imported.GetIssue() != tc.issue || subscribed.GetIssue() != tc.issue || len(s.sent) != 3 {
+			if report.GetIssue().GetKind() != tc.issue || imported.GetIssue().GetKind() != tc.issue || subscribed.GetIssue().GetKind() != tc.issue || len(s.sent) != 3 {
 				t.Fatalf("%d: %v, %v, %v after %v", tc.status, report, imported, subscribed, s.sent)
 			}
 			noPrivate(t, report)
@@ -357,14 +357,14 @@ func TestAReviewThatCannotBeRead(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
 		ignored v1.NotificationIgnoreReason
-		issue   v1.CheckIssue
+		issue   v1.IssueKind
 	}{
 		{http.StatusNotFound, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, 0},
 		{http.StatusForbidden, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED, 0},
-		{http.StatusUnauthorized, 0, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS},
-		{http.StatusTooManyRequests, 0, v1.CheckIssue_CHECK_ISSUE_THROTTLED},
-		{http.StatusInternalServerError, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE},
+		{http.StatusUnauthorized, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		{http.StatusTooManyRequests, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		{http.StatusInternalServerError, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusFound, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, func() *service {
 			s := open(nil)
@@ -372,7 +372,7 @@ func TestAReviewThatCannotBeRead(t *testing.T) {
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
 			reply := resolve(t, executor, ref)
-			if reply.GetIgnored() != tc.ignored || reply.GetIssue() != tc.issue || len(s.sent) != 1 {
+			if reply.GetIgnored() != tc.ignored || reply.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
 				t.Fatalf("%d: reply = %v", tc.status, reply)
 			}
 		})
@@ -455,7 +455,7 @@ func TestOneWebhookIsKeptToTheAddress(t *testing.T) {
 				if tc.active {
 					want = token
 				}
-				if reply := subscribe(t, executor, tc.active, tc.key); reply.GetIssue() != 0 || reply.GetVerificationSettings()["signingKey"] != want || !slices.Equal(s.sent, tc.want) {
+				if reply := subscribe(t, executor, tc.active, tc.key); reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["signingKey"] != want || !slices.Equal(s.sent, tc.want) {
 					t.Fatalf("reply = %v after %v", reply, s.sent)
 				}
 				if body := s.bodies["POST /webhooks"]; body != "" && body != `{"webhook":{"key":"review/created","url":"`+address+`"}}` {
@@ -496,21 +496,21 @@ func TestAnotherShopIsNotReached(t *testing.T) {
 			ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: "other.myshopify.com", Credentials: credentials,
 			StreamId: "reviews", SyncMode: "backfill",
 		})
-		if err != nil || page.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("page = %v, %v", page, err)
 		}
 		reply, err := executor.(integrations.TopicSubscriber).SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 			ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: "other.myshopify.com", TopicId: "reviews",
 			Url: address, Active: true, Credentials: credentials,
 		})
-		if err != nil || reply.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
+		if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Fatalf("subscription = %v, %v", reply, err)
 		}
 		resolved, err := executor.(integrations.NotificationResolver).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 			ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, AccountId: "other.myshopify.com", Credentials: credentials,
 			Reference: &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"},
 		})
-		if err != nil || resolved.GetIssue() != v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS || len(s.sent) != 0 {
+		if err != nil || resolved.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(s.sent) != 0 {
 			t.Fatalf("resolved = %v, %v after %v", resolved, err, s.sent)
 		}
 	})

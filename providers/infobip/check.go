@@ -18,7 +18,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	name, key := host(req.GetCredentials()["baseUrl"]), req.GetCredentials()["apiKey"]
 	if name == "" || !validKey(key) {
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return report, nil
 	}
 	code, body, err := a.request(ctx, name, key, http.MethodGet, "/account/1/balance", nil)
@@ -33,10 +33,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	switch {
 	case code == http.StatusUnauthorized:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return report, nil
 	case code == http.StatusTooManyRequests:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 		return report, nil
 	case code == http.StatusForbidden:
 		permission.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE
@@ -44,7 +44,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		permission.Availability = v1.CheckState_CHECK_STATE_AVAILABLE
 		report.AccountBalance = &v1.AccountBalance{Amount: *balance.Amount, Currency: balance.Currency}
 	default:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		return report, nil
 	}
 	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE

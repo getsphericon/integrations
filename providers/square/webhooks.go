@@ -142,12 +142,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if (reference.GetKind() != orderReference && reference.GetKind() != paymentReference) || !recordID.MatchString(id) {
 		return nil, errResponse
 	}
-	failed := func(issue v1.CheckIssue, err error) (*v1.ResolveNotificationResponse, error) {
+	failed := func(issue *v1.Issue, err error) (*v1.ResolveNotificationResponse, error) {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	s, ok := sellerOf(req.GetCredentials())
 	if !ok {
-		return failed(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil)
+		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	// The application's subscription can carry events of other sellers who authorized it.
 	if s.prefix+string(reference.GetFacts()) != req.GetAccountId() {
@@ -155,7 +155,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED,
 		}}, nil
 	}
-	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	notFound := &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
@@ -167,7 +167,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		if gone {
 			return notFound, nil
 		}
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return failed(issue, err)
 		}
 		if id = reply.Payment.OrderID; id == "" {
@@ -178,16 +178,16 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if gone {
 		return notFound, nil
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	read := a.reading(s)
 	sold, issue, err := read.orders(ctx, row.sources())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	found, issue, err := read.report(ctx, append([]orderRecord{row}, sold...))
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	var items []*v1.EventSourceResult
@@ -195,7 +195,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	for _, one := range found {
 		switch {
 		case one.awaiting:
-			return failed(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil)
+			return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil)
 		case one.order != nil:
 			items = append(items, &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: one.order}})
 		case reason == "":
@@ -226,17 +226,17 @@ const subscriptions = "/v2/webhooks/subscriptions"
 // SetTopicSubscription keeps one enabled subscription of the application at the address, with the
 // present events, or none. An existing one is written again, which turns a disabled one back on.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue, err error) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue, err error) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if req.GetTopicId() != ordersTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
 	s, ok := sellerOf(req.GetCredentials())
 	if !ok {
-		return answer(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
-	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
 		return answer(issue, err)
 	}
 	var present []string
@@ -251,7 +251,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			Cursor        string
 		}
 		_, issue, err := a.call(ctx, s, http.MethodGet, subscriptions, query, nil, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return answer(issue, err)
 		}
 		for _, hook := range reply.Subscriptions {
@@ -273,13 +273,13 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if status == http.StatusNotFound {
 				continue
 			}
-			if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if err != nil || issue != nil {
 				return answer(issue, err)
 			}
 			if reply.Subscription.Key != "" {
 				status, issue, err = a.call(ctx, s, http.MethodPut, path, nil, map[string]any{"subscription": wanted}, nil)
 				if status != http.StatusNotFound {
-					if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+					if err != nil || issue != nil {
 						return answer(writeIssue(status, issue), err)
 					}
 					key = reply.Subscription.Key
@@ -288,23 +288,23 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			}
 		}
 		status, issue, err := a.call(ctx, s, http.MethodDelete, path, nil, nil, nil)
-		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
+		if err != nil || (issue != nil && status != http.StatusNotFound) {
 			return answer(issue, err)
 		}
 	}
 	if !req.GetActive() {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil)
+		return answer(nil, nil)
 	}
 	if key == "" {
 		var reply struct{ Subscription subscription }
 		status, issue, err := a.call(ctx, s, http.MethodPost, subscriptions, nil, map[string]any{
 			"idempotency_key": rand.Text(), "subscription": wanted,
 		}, &reply)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return answer(writeIssue(status, issue), err)
 		}
 		if key = reply.Subscription.Key; key == "" {
-			return answer(v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil)
+			return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil)
 		}
 	}
 	return &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{keySetting: key}}, nil
@@ -312,9 +312,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 
 // writeIssue reads the answer to a change made with a token that has just listed the subscriptions:
 // Square refuses an address it will not post to.
-func writeIssue(status int, issue v1.CheckIssue) v1.CheckIssue {
+func writeIssue(status int, issue *v1.Issue) *v1.Issue {
 	if status == http.StatusBadRequest {
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return issue
 }

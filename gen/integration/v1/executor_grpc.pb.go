@@ -19,37 +19,37 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecutorV5Service_CheckConnection_FullMethodName       = "/integration.v1.ExecutorV5Service/CheckConnection"
-	ExecutorV5Service_ListConsentForms_FullMethodName      = "/integration.v1.ExecutorV5Service/ListConsentForms"
-	ExecutorV5Service_ListOptions_FullMethodName           = "/integration.v1.ExecutorV5Service/ListOptions"
-	ExecutorV5Service_ListProviders_FullMethodName         = "/integration.v1.ExecutorV5Service/ListProviders"
-	ExecutorV5Service_MigrateSettings_FullMethodName       = "/integration.v1.ExecutorV5Service/MigrateSettings"
-	ExecutorV5Service_OAuth_FullMethodName                 = "/integration.v1.ExecutorV5Service/OAuth"
-	ExecutorV5Service_ReadImportPage_FullMethodName        = "/integration.v1.ExecutorV5Service/ReadImportPage"
-	ExecutorV5Service_ReplaceAdAudience_FullMethodName     = "/integration.v1.ExecutorV5Service/ReplaceAdAudience"
-	ExecutorV5Service_ReadAdAudience_FullMethodName        = "/integration.v1.ExecutorV5Service/ReadAdAudience"
-	ExecutorV5Service_DeleteAdAudience_FullMethodName      = "/integration.v1.ExecutorV5Service/DeleteAdAudience"
-	ExecutorV5Service_TopicSubscription_FullMethodName     = "/integration.v1.ExecutorV5Service/TopicSubscription"
-	ExecutorV5Service_SendEmail_FullMethodName             = "/integration.v1.ExecutorV5Service/SendEmail"
-	ExecutorV5Service_InspectHook_FullMethodName           = "/integration.v1.ExecutorV5Service/InspectHook"
-	ExecutorV5Service_ConfigureHook_FullMethodName         = "/integration.v1.ExecutorV5Service/ConfigureHook"
-	ExecutorV5Service_SendSMS_FullMethodName               = "/integration.v1.ExecutorV5Service/SendSMS"
-	ExecutorV5Service_SendWhatsApp_FullMethodName          = "/integration.v1.ExecutorV5Service/SendWhatsApp"
-	ExecutorV5Service_ListWhatsAppTemplates_FullMethodName = "/integration.v1.ExecutorV5Service/ListWhatsAppTemplates"
-	ExecutorV5Service_SendMobilePush_FullMethodName        = "/integration.v1.ExecutorV5Service/SendMobilePush"
-	ExecutorV5Service_SendTelegram_FullMethodName          = "/integration.v1.ExecutorV5Service/SendTelegram"
-	ExecutorV5Service_AcknowledgeTelegram_FullMethodName   = "/integration.v1.ExecutorV5Service/AcknowledgeTelegram"
-	ExecutorV5Service_NormalizeEventSource_FullMethodName  = "/integration.v1.ExecutorV5Service/NormalizeEventSource"
-	ExecutorV5Service_ResolveNotification_FullMethodName   = "/integration.v1.ExecutorV5Service/ResolveNotification"
-	ExecutorV5Service_VerifyCallback_FullMethodName        = "/integration.v1.ExecutorV5Service/VerifyCallback"
+	ExecutorV6Service_CheckConnection_FullMethodName       = "/integration.v1.ExecutorV6Service/CheckConnection"
+	ExecutorV6Service_ListConsentForms_FullMethodName      = "/integration.v1.ExecutorV6Service/ListConsentForms"
+	ExecutorV6Service_ListOptions_FullMethodName           = "/integration.v1.ExecutorV6Service/ListOptions"
+	ExecutorV6Service_ListProviders_FullMethodName         = "/integration.v1.ExecutorV6Service/ListProviders"
+	ExecutorV6Service_MigrateSettings_FullMethodName       = "/integration.v1.ExecutorV6Service/MigrateSettings"
+	ExecutorV6Service_OAuth_FullMethodName                 = "/integration.v1.ExecutorV6Service/OAuth"
+	ExecutorV6Service_ReadImportPage_FullMethodName        = "/integration.v1.ExecutorV6Service/ReadImportPage"
+	ExecutorV6Service_ReplaceAdAudience_FullMethodName     = "/integration.v1.ExecutorV6Service/ReplaceAdAudience"
+	ExecutorV6Service_ReadAdAudience_FullMethodName        = "/integration.v1.ExecutorV6Service/ReadAdAudience"
+	ExecutorV6Service_DeleteAdAudience_FullMethodName      = "/integration.v1.ExecutorV6Service/DeleteAdAudience"
+	ExecutorV6Service_TopicSubscription_FullMethodName     = "/integration.v1.ExecutorV6Service/TopicSubscription"
+	ExecutorV6Service_SendEmail_FullMethodName             = "/integration.v1.ExecutorV6Service/SendEmail"
+	ExecutorV6Service_InspectHook_FullMethodName           = "/integration.v1.ExecutorV6Service/InspectHook"
+	ExecutorV6Service_ConfigureHook_FullMethodName         = "/integration.v1.ExecutorV6Service/ConfigureHook"
+	ExecutorV6Service_SendSMS_FullMethodName               = "/integration.v1.ExecutorV6Service/SendSMS"
+	ExecutorV6Service_SendWhatsApp_FullMethodName          = "/integration.v1.ExecutorV6Service/SendWhatsApp"
+	ExecutorV6Service_ListWhatsAppTemplates_FullMethodName = "/integration.v1.ExecutorV6Service/ListWhatsAppTemplates"
+	ExecutorV6Service_SendMobilePush_FullMethodName        = "/integration.v1.ExecutorV6Service/SendMobilePush"
+	ExecutorV6Service_SendTelegram_FullMethodName          = "/integration.v1.ExecutorV6Service/SendTelegram"
+	ExecutorV6Service_AcknowledgeTelegram_FullMethodName   = "/integration.v1.ExecutorV6Service/AcknowledgeTelegram"
+	ExecutorV6Service_NormalizeEventSource_FullMethodName  = "/integration.v1.ExecutorV6Service/NormalizeEventSource"
+	ExecutorV6Service_ResolveNotification_FullMethodName   = "/integration.v1.ExecutorV6Service/ResolveNotification"
+	ExecutorV6Service_VerifyCallback_FullMethodName        = "/integration.v1.ExecutorV6Service/VerifyCallback"
 )
 
-// ExecutorV5ServiceClient is the client API for ExecutorV5Service service.
+// ExecutorV6ServiceClient is the client API for ExecutorV6Service service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // The service name gates every operation, including calls on a reconnected transport.
-type ExecutorV5ServiceClient interface {
+type ExecutorV6ServiceClient interface {
 	CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error)
 	ListConsentForms(ctx context.Context, in *ListConsentFormsRequest, opts ...grpc.CallOption) (*ListConsentFormsResponse, error)
 	ListOptions(ctx context.Context, in *ListOptionsRequest, opts ...grpc.CallOption) (*ListOptionsResponse, error)
@@ -78,87 +78,87 @@ type ExecutorV5ServiceClient interface {
 	VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error)
 }
 
-type executorV5ServiceClient struct {
+type executorV6ServiceClient struct {
 	cc grpc.ClientConnInterface
 }
 
-func NewExecutorV5ServiceClient(cc grpc.ClientConnInterface) ExecutorV5ServiceClient {
-	return &executorV5ServiceClient{cc}
+func NewExecutorV6ServiceClient(cc grpc.ClientConnInterface) ExecutorV6ServiceClient {
+	return &executorV6ServiceClient{cc}
 }
 
-func (c *executorV5ServiceClient) CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error) {
+func (c *executorV6ServiceClient) CheckConnection(ctx context.Context, in *CheckConnectionRequest, opts ...grpc.CallOption) (*CheckConnectionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CheckConnectionResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_CheckConnection_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_CheckConnection_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ListConsentForms(ctx context.Context, in *ListConsentFormsRequest, opts ...grpc.CallOption) (*ListConsentFormsResponse, error) {
+func (c *executorV6ServiceClient) ListConsentForms(ctx context.Context, in *ListConsentFormsRequest, opts ...grpc.CallOption) (*ListConsentFormsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListConsentFormsResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ListConsentForms_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ListConsentForms_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ListOptions(ctx context.Context, in *ListOptionsRequest, opts ...grpc.CallOption) (*ListOptionsResponse, error) {
+func (c *executorV6ServiceClient) ListOptions(ctx context.Context, in *ListOptionsRequest, opts ...grpc.CallOption) (*ListOptionsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListOptionsResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ListOptions_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ListOptions_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error) {
+func (c *executorV6ServiceClient) ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListProvidersResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ListProviders_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ListProviders_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) MigrateSettings(ctx context.Context, in *MigrateSettingsRequest, opts ...grpc.CallOption) (*MigrateSettingsResponse, error) {
+func (c *executorV6ServiceClient) MigrateSettings(ctx context.Context, in *MigrateSettingsRequest, opts ...grpc.CallOption) (*MigrateSettingsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MigrateSettingsResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_MigrateSettings_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_MigrateSettings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error) {
+func (c *executorV6ServiceClient) OAuth(ctx context.Context, in *OAuthRequest, opts ...grpc.CallOption) (*OAuthResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OAuthResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_OAuth_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_OAuth_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ReadImportPage(ctx context.Context, in *ReadImportPageRequest, opts ...grpc.CallOption) (*ReadImportPageResponse, error) {
+func (c *executorV6ServiceClient) ReadImportPage(ctx context.Context, in *ReadImportPageRequest, opts ...grpc.CallOption) (*ReadImportPageResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadImportPageResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ReadImportPage_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ReadImportPage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ReplaceAdAudience(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse], error) {
+func (c *executorV6ServiceClient) ReplaceAdAudience(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &ExecutorV5Service_ServiceDesc.Streams[0], ExecutorV5Service_ReplaceAdAudience_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &ExecutorV6Service_ServiceDesc.Streams[0], ExecutorV6Service_ReplaceAdAudience_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,164 +167,164 @@ func (c *executorV5ServiceClient) ReplaceAdAudience(ctx context.Context, opts ..
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type ExecutorV5Service_ReplaceAdAudienceClient = grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]
+type ExecutorV6Service_ReplaceAdAudienceClient = grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]
 
-func (c *executorV5ServiceClient) ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error) {
+func (c *executorV6ServiceClient) ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadAdAudienceResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ReadAdAudience_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ReadAdAudience_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error) {
+func (c *executorV6ServiceClient) DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteAdAudienceResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_DeleteAdAudience_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_DeleteAdAudience_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error) {
+func (c *executorV6ServiceClient) TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TopicSubscriptionResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_TopicSubscription_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_TopicSubscription_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error) {
+func (c *executorV6ServiceClient) SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendEmailResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_SendEmail_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_SendEmail_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error) {
+func (c *executorV6ServiceClient) InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(InspectHookResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_InspectHook_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_InspectHook_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ConfigureHook(ctx context.Context, in *ConfigureHookRequest, opts ...grpc.CallOption) (*ConfigureHookResponse, error) {
+func (c *executorV6ServiceClient) ConfigureHook(ctx context.Context, in *ConfigureHookRequest, opts ...grpc.CallOption) (*ConfigureHookResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ConfigureHookResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ConfigureHook_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ConfigureHook_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error) {
+func (c *executorV6ServiceClient) SendSMS(ctx context.Context, in *SendSMSRequest, opts ...grpc.CallOption) (*SendSMSResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendSMSResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_SendSMS_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_SendSMS_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) SendWhatsApp(ctx context.Context, in *SendWhatsAppRequest, opts ...grpc.CallOption) (*SendWhatsAppResponse, error) {
+func (c *executorV6ServiceClient) SendWhatsApp(ctx context.Context, in *SendWhatsAppRequest, opts ...grpc.CallOption) (*SendWhatsAppResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendWhatsAppResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_SendWhatsApp_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_SendWhatsApp_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ListWhatsAppTemplates(ctx context.Context, in *ListWhatsAppTemplatesRequest, opts ...grpc.CallOption) (*ListWhatsAppTemplatesResponse, error) {
+func (c *executorV6ServiceClient) ListWhatsAppTemplates(ctx context.Context, in *ListWhatsAppTemplatesRequest, opts ...grpc.CallOption) (*ListWhatsAppTemplatesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListWhatsAppTemplatesResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ListWhatsAppTemplates_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ListWhatsAppTemplates_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) SendMobilePush(ctx context.Context, in *SendMobilePushRequest, opts ...grpc.CallOption) (*SendMobilePushResponse, error) {
+func (c *executorV6ServiceClient) SendMobilePush(ctx context.Context, in *SendMobilePushRequest, opts ...grpc.CallOption) (*SendMobilePushResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendMobilePushResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_SendMobilePush_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_SendMobilePush_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) SendTelegram(ctx context.Context, in *SendTelegramRequest, opts ...grpc.CallOption) (*SendTelegramResponse, error) {
+func (c *executorV6ServiceClient) SendTelegram(ctx context.Context, in *SendTelegramRequest, opts ...grpc.CallOption) (*SendTelegramResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendTelegramResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_SendTelegram_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_SendTelegram_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) AcknowledgeTelegram(ctx context.Context, in *AcknowledgeTelegramRequest, opts ...grpc.CallOption) (*AcknowledgeTelegramResponse, error) {
+func (c *executorV6ServiceClient) AcknowledgeTelegram(ctx context.Context, in *AcknowledgeTelegramRequest, opts ...grpc.CallOption) (*AcknowledgeTelegramResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AcknowledgeTelegramResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_AcknowledgeTelegram_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_AcknowledgeTelegram_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) NormalizeEventSource(ctx context.Context, in *NormalizeEventSourceRequest, opts ...grpc.CallOption) (*NormalizeEventSourceResponse, error) {
+func (c *executorV6ServiceClient) NormalizeEventSource(ctx context.Context, in *NormalizeEventSourceRequest, opts ...grpc.CallOption) (*NormalizeEventSourceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(NormalizeEventSourceResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_NormalizeEventSource_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_NormalizeEventSource_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) ResolveNotification(ctx context.Context, in *ResolveNotificationRequest, opts ...grpc.CallOption) (*ResolveNotificationResponse, error) {
+func (c *executorV6ServiceClient) ResolveNotification(ctx context.Context, in *ResolveNotificationRequest, opts ...grpc.CallOption) (*ResolveNotificationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveNotificationResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_ResolveNotification_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ResolveNotification_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *executorV5ServiceClient) VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error) {
+func (c *executorV6ServiceClient) VerifyCallback(ctx context.Context, in *VerifyCallbackRequest, opts ...grpc.CallOption) (*VerifyCallbackResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(VerifyCallbackResponse)
-	err := c.cc.Invoke(ctx, ExecutorV5Service_VerifyCallback_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_VerifyCallback_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// ExecutorV5ServiceServer is the server API for ExecutorV5Service service.
-// All implementations must embed UnimplementedExecutorV5ServiceServer
+// ExecutorV6ServiceServer is the server API for ExecutorV6Service service.
+// All implementations must embed UnimplementedExecutorV6ServiceServer
 // for forward compatibility.
 //
 // The service name gates every operation, including calls on a reconnected transport.
-type ExecutorV5ServiceServer interface {
+type ExecutorV6ServiceServer interface {
 	CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error)
 	ListConsentForms(context.Context, *ListConsentFormsRequest) (*ListConsentFormsResponse, error)
 	ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error)
@@ -351,609 +351,609 @@ type ExecutorV5ServiceServer interface {
 	NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error)
 	ResolveNotification(context.Context, *ResolveNotificationRequest) (*ResolveNotificationResponse, error)
 	VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error)
-	mustEmbedUnimplementedExecutorV5ServiceServer()
+	mustEmbedUnimplementedExecutorV6ServiceServer()
 }
 
-// UnimplementedExecutorV5ServiceServer must be embedded to have
+// UnimplementedExecutorV6ServiceServer must be embedded to have
 // forward compatible implementations.
 //
 // NOTE: this should be embedded by value instead of pointer to avoid a nil
 // pointer dereference when methods are called.
-type UnimplementedExecutorV5ServiceServer struct{}
+type UnimplementedExecutorV6ServiceServer struct{}
 
-func (UnimplementedExecutorV5ServiceServer) CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) CheckConnection(context.Context, *CheckConnectionRequest) (*CheckConnectionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckConnection not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ListConsentForms(context.Context, *ListConsentFormsRequest) (*ListConsentFormsResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ListConsentForms(context.Context, *ListConsentFormsRequest) (*ListConsentFormsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListConsentForms not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ListOptions(context.Context, *ListOptionsRequest) (*ListOptionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOptions not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviders not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) MigrateSettings(context.Context, *MigrateSettingsRequest) (*MigrateSettingsResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) MigrateSettings(context.Context, *MigrateSettingsRequest) (*MigrateSettingsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MigrateSettings not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) OAuth(context.Context, *OAuthRequest) (*OAuthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OAuth not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ReadImportPage(context.Context, *ReadImportPageRequest) (*ReadImportPageResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ReadImportPage(context.Context, *ReadImportPageRequest) (*ReadImportPageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadImportPage not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ReplaceAdAudience(grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]) error {
+func (UnimplementedExecutorV6ServiceServer) ReplaceAdAudience(grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]) error {
 	return status.Error(codes.Unimplemented, "method ReplaceAdAudience not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadAdAudience not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAdAudience not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TopicSubscription not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendEmail not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method InspectHook not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ConfigureHook(context.Context, *ConfigureHookRequest) (*ConfigureHookResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ConfigureHook(context.Context, *ConfigureHookRequest) (*ConfigureHookResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConfigureHook not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) SendSMS(context.Context, *SendSMSRequest) (*SendSMSResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendSMS not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) SendWhatsApp(context.Context, *SendWhatsAppRequest) (*SendWhatsAppResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendWhatsApp not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ListWhatsAppTemplates(context.Context, *ListWhatsAppTemplatesRequest) (*ListWhatsAppTemplatesResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ListWhatsAppTemplates(context.Context, *ListWhatsAppTemplatesRequest) (*ListWhatsAppTemplatesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWhatsAppTemplates not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) SendMobilePush(context.Context, *SendMobilePushRequest) (*SendMobilePushResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) SendMobilePush(context.Context, *SendMobilePushRequest) (*SendMobilePushResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendMobilePush not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) SendTelegram(context.Context, *SendTelegramRequest) (*SendTelegramResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) SendTelegram(context.Context, *SendTelegramRequest) (*SendTelegramResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendTelegram not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) AcknowledgeTelegram(context.Context, *AcknowledgeTelegramRequest) (*AcknowledgeTelegramResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) AcknowledgeTelegram(context.Context, *AcknowledgeTelegramRequest) (*AcknowledgeTelegramResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AcknowledgeTelegram not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) NormalizeEventSource(context.Context, *NormalizeEventSourceRequest) (*NormalizeEventSourceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method NormalizeEventSource not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) ResolveNotification(context.Context, *ResolveNotificationRequest) (*ResolveNotificationResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) ResolveNotification(context.Context, *ResolveNotificationRequest) (*ResolveNotificationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveNotification not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error) {
+func (UnimplementedExecutorV6ServiceServer) VerifyCallback(context.Context, *VerifyCallbackRequest) (*VerifyCallbackResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyCallback not implemented")
 }
-func (UnimplementedExecutorV5ServiceServer) mustEmbedUnimplementedExecutorV5ServiceServer() {}
-func (UnimplementedExecutorV5ServiceServer) testEmbeddedByValue()                           {}
+func (UnimplementedExecutorV6ServiceServer) mustEmbedUnimplementedExecutorV6ServiceServer() {}
+func (UnimplementedExecutorV6ServiceServer) testEmbeddedByValue()                           {}
 
-// UnsafeExecutorV5ServiceServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to ExecutorV5ServiceServer will
+// UnsafeExecutorV6ServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ExecutorV6ServiceServer will
 // result in compilation errors.
-type UnsafeExecutorV5ServiceServer interface {
-	mustEmbedUnimplementedExecutorV5ServiceServer()
+type UnsafeExecutorV6ServiceServer interface {
+	mustEmbedUnimplementedExecutorV6ServiceServer()
 }
 
-func RegisterExecutorV5ServiceServer(s grpc.ServiceRegistrar, srv ExecutorV5ServiceServer) {
-	// If the following call panics, it indicates UnimplementedExecutorV5ServiceServer was
+func RegisterExecutorV6ServiceServer(s grpc.ServiceRegistrar, srv ExecutorV6ServiceServer) {
+	// If the following call panics, it indicates UnimplementedExecutorV6ServiceServer was
 	// embedded by pointer and is nil.  This will cause panics if an
 	// unimplemented method is ever invoked, so we test this at initialization
 	// time to prevent it from happening at runtime later due to I/O.
 	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
 		t.testEmbeddedByValue()
 	}
-	s.RegisterService(&ExecutorV5Service_ServiceDesc, srv)
+	s.RegisterService(&ExecutorV6Service_ServiceDesc, srv)
 }
 
-func _ExecutorV5Service_CheckConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_CheckConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CheckConnectionRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).CheckConnection(ctx, in)
+		return srv.(ExecutorV6ServiceServer).CheckConnection(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_CheckConnection_FullMethodName,
+		FullMethod: ExecutorV6Service_CheckConnection_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).CheckConnection(ctx, req.(*CheckConnectionRequest))
+		return srv.(ExecutorV6ServiceServer).CheckConnection(ctx, req.(*CheckConnectionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ListConsentForms_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ListConsentForms_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListConsentFormsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ListConsentForms(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ListConsentForms(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ListConsentForms_FullMethodName,
+		FullMethod: ExecutorV6Service_ListConsentForms_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ListConsentForms(ctx, req.(*ListConsentFormsRequest))
+		return srv.(ExecutorV6ServiceServer).ListConsentForms(ctx, req.(*ListConsentFormsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ListOptions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ListOptions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListOptionsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ListOptions(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ListOptions(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ListOptions_FullMethodName,
+		FullMethod: ExecutorV6Service_ListOptions_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ListOptions(ctx, req.(*ListOptionsRequest))
+		return srv.(ExecutorV6ServiceServer).ListOptions(ctx, req.(*ListOptionsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ListProviders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ListProviders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListProvidersRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ListProviders(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ListProviders(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ListProviders_FullMethodName,
+		FullMethod: ExecutorV6Service_ListProviders_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ListProviders(ctx, req.(*ListProvidersRequest))
+		return srv.(ExecutorV6ServiceServer).ListProviders(ctx, req.(*ListProvidersRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_MigrateSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_MigrateSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MigrateSettingsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).MigrateSettings(ctx, in)
+		return srv.(ExecutorV6ServiceServer).MigrateSettings(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_MigrateSettings_FullMethodName,
+		FullMethod: ExecutorV6Service_MigrateSettings_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).MigrateSettings(ctx, req.(*MigrateSettingsRequest))
+		return srv.(ExecutorV6ServiceServer).MigrateSettings(ctx, req.(*MigrateSettingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_OAuth_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_OAuth_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(OAuthRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).OAuth(ctx, in)
+		return srv.(ExecutorV6ServiceServer).OAuth(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_OAuth_FullMethodName,
+		FullMethod: ExecutorV6Service_OAuth_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).OAuth(ctx, req.(*OAuthRequest))
+		return srv.(ExecutorV6ServiceServer).OAuth(ctx, req.(*OAuthRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ReadImportPage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ReadImportPage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReadImportPageRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ReadImportPage(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ReadImportPage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ReadImportPage_FullMethodName,
+		FullMethod: ExecutorV6Service_ReadImportPage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ReadImportPage(ctx, req.(*ReadImportPageRequest))
+		return srv.(ExecutorV6ServiceServer).ReadImportPage(ctx, req.(*ReadImportPageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ReplaceAdAudience_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(ExecutorV5ServiceServer).ReplaceAdAudience(&grpc.GenericServerStream[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]{ServerStream: stream})
+func _ExecutorV6Service_ReplaceAdAudience_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(ExecutorV6ServiceServer).ReplaceAdAudience(&grpc.GenericServerStream[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type ExecutorV5Service_ReplaceAdAudienceServer = grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]
+type ExecutorV6Service_ReplaceAdAudienceServer = grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]
 
-func _ExecutorV5Service_ReadAdAudience_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ReadAdAudience_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReadAdAudienceRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ReadAdAudience(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ReadAdAudience(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ReadAdAudience_FullMethodName,
+		FullMethod: ExecutorV6Service_ReadAdAudience_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ReadAdAudience(ctx, req.(*ReadAdAudienceRequest))
+		return srv.(ExecutorV6ServiceServer).ReadAdAudience(ctx, req.(*ReadAdAudienceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_DeleteAdAudience_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_DeleteAdAudience_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DeleteAdAudienceRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).DeleteAdAudience(ctx, in)
+		return srv.(ExecutorV6ServiceServer).DeleteAdAudience(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_DeleteAdAudience_FullMethodName,
+		FullMethod: ExecutorV6Service_DeleteAdAudience_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).DeleteAdAudience(ctx, req.(*DeleteAdAudienceRequest))
+		return srv.(ExecutorV6ServiceServer).DeleteAdAudience(ctx, req.(*DeleteAdAudienceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_TopicSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_TopicSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TopicSubscriptionRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).TopicSubscription(ctx, in)
+		return srv.(ExecutorV6ServiceServer).TopicSubscription(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_TopicSubscription_FullMethodName,
+		FullMethod: ExecutorV6Service_TopicSubscription_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).TopicSubscription(ctx, req.(*TopicSubscriptionRequest))
+		return srv.(ExecutorV6ServiceServer).TopicSubscription(ctx, req.(*TopicSubscriptionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_SendEmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_SendEmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendEmailRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).SendEmail(ctx, in)
+		return srv.(ExecutorV6ServiceServer).SendEmail(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_SendEmail_FullMethodName,
+		FullMethod: ExecutorV6Service_SendEmail_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).SendEmail(ctx, req.(*SendEmailRequest))
+		return srv.(ExecutorV6ServiceServer).SendEmail(ctx, req.(*SendEmailRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_InspectHook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_InspectHook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(InspectHookRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).InspectHook(ctx, in)
+		return srv.(ExecutorV6ServiceServer).InspectHook(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_InspectHook_FullMethodName,
+		FullMethod: ExecutorV6Service_InspectHook_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).InspectHook(ctx, req.(*InspectHookRequest))
+		return srv.(ExecutorV6ServiceServer).InspectHook(ctx, req.(*InspectHookRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ConfigureHook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ConfigureHook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ConfigureHookRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ConfigureHook(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ConfigureHook(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ConfigureHook_FullMethodName,
+		FullMethod: ExecutorV6Service_ConfigureHook_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ConfigureHook(ctx, req.(*ConfigureHookRequest))
+		return srv.(ExecutorV6ServiceServer).ConfigureHook(ctx, req.(*ConfigureHookRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_SendSMS_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_SendSMS_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendSMSRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).SendSMS(ctx, in)
+		return srv.(ExecutorV6ServiceServer).SendSMS(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_SendSMS_FullMethodName,
+		FullMethod: ExecutorV6Service_SendSMS_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).SendSMS(ctx, req.(*SendSMSRequest))
+		return srv.(ExecutorV6ServiceServer).SendSMS(ctx, req.(*SendSMSRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_SendWhatsApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_SendWhatsApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendWhatsAppRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).SendWhatsApp(ctx, in)
+		return srv.(ExecutorV6ServiceServer).SendWhatsApp(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_SendWhatsApp_FullMethodName,
+		FullMethod: ExecutorV6Service_SendWhatsApp_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).SendWhatsApp(ctx, req.(*SendWhatsAppRequest))
+		return srv.(ExecutorV6ServiceServer).SendWhatsApp(ctx, req.(*SendWhatsAppRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ListWhatsAppTemplates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ListWhatsAppTemplates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListWhatsAppTemplatesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ListWhatsAppTemplates(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ListWhatsAppTemplates(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ListWhatsAppTemplates_FullMethodName,
+		FullMethod: ExecutorV6Service_ListWhatsAppTemplates_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ListWhatsAppTemplates(ctx, req.(*ListWhatsAppTemplatesRequest))
+		return srv.(ExecutorV6ServiceServer).ListWhatsAppTemplates(ctx, req.(*ListWhatsAppTemplatesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_SendMobilePush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_SendMobilePush_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendMobilePushRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).SendMobilePush(ctx, in)
+		return srv.(ExecutorV6ServiceServer).SendMobilePush(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_SendMobilePush_FullMethodName,
+		FullMethod: ExecutorV6Service_SendMobilePush_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).SendMobilePush(ctx, req.(*SendMobilePushRequest))
+		return srv.(ExecutorV6ServiceServer).SendMobilePush(ctx, req.(*SendMobilePushRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_SendTelegram_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_SendTelegram_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendTelegramRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).SendTelegram(ctx, in)
+		return srv.(ExecutorV6ServiceServer).SendTelegram(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_SendTelegram_FullMethodName,
+		FullMethod: ExecutorV6Service_SendTelegram_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).SendTelegram(ctx, req.(*SendTelegramRequest))
+		return srv.(ExecutorV6ServiceServer).SendTelegram(ctx, req.(*SendTelegramRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_AcknowledgeTelegram_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_AcknowledgeTelegram_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AcknowledgeTelegramRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).AcknowledgeTelegram(ctx, in)
+		return srv.(ExecutorV6ServiceServer).AcknowledgeTelegram(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_AcknowledgeTelegram_FullMethodName,
+		FullMethod: ExecutorV6Service_AcknowledgeTelegram_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).AcknowledgeTelegram(ctx, req.(*AcknowledgeTelegramRequest))
+		return srv.(ExecutorV6ServiceServer).AcknowledgeTelegram(ctx, req.(*AcknowledgeTelegramRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_NormalizeEventSource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_NormalizeEventSource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(NormalizeEventSourceRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).NormalizeEventSource(ctx, in)
+		return srv.(ExecutorV6ServiceServer).NormalizeEventSource(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_NormalizeEventSource_FullMethodName,
+		FullMethod: ExecutorV6Service_NormalizeEventSource_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).NormalizeEventSource(ctx, req.(*NormalizeEventSourceRequest))
+		return srv.(ExecutorV6ServiceServer).NormalizeEventSource(ctx, req.(*NormalizeEventSourceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_ResolveNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_ResolveNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveNotificationRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).ResolveNotification(ctx, in)
+		return srv.(ExecutorV6ServiceServer).ResolveNotification(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_ResolveNotification_FullMethodName,
+		FullMethod: ExecutorV6Service_ResolveNotification_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).ResolveNotification(ctx, req.(*ResolveNotificationRequest))
+		return srv.(ExecutorV6ServiceServer).ResolveNotification(ctx, req.(*ResolveNotificationRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ExecutorV5Service_VerifyCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ExecutorV6Service_VerifyCallback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(VerifyCallbackRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ExecutorV5ServiceServer).VerifyCallback(ctx, in)
+		return srv.(ExecutorV6ServiceServer).VerifyCallback(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ExecutorV5Service_VerifyCallback_FullMethodName,
+		FullMethod: ExecutorV6Service_VerifyCallback_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ExecutorV5ServiceServer).VerifyCallback(ctx, req.(*VerifyCallbackRequest))
+		return srv.(ExecutorV6ServiceServer).VerifyCallback(ctx, req.(*VerifyCallbackRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-// ExecutorV5Service_ServiceDesc is the grpc.ServiceDesc for ExecutorV5Service service.
+// ExecutorV6Service_ServiceDesc is the grpc.ServiceDesc for ExecutorV6Service service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
-var ExecutorV5Service_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "integration.v1.ExecutorV5Service",
-	HandlerType: (*ExecutorV5ServiceServer)(nil),
+var ExecutorV6Service_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "integration.v1.ExecutorV6Service",
+	HandlerType: (*ExecutorV6ServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
 			MethodName: "CheckConnection",
-			Handler:    _ExecutorV5Service_CheckConnection_Handler,
+			Handler:    _ExecutorV6Service_CheckConnection_Handler,
 		},
 		{
 			MethodName: "ListConsentForms",
-			Handler:    _ExecutorV5Service_ListConsentForms_Handler,
+			Handler:    _ExecutorV6Service_ListConsentForms_Handler,
 		},
 		{
 			MethodName: "ListOptions",
-			Handler:    _ExecutorV5Service_ListOptions_Handler,
+			Handler:    _ExecutorV6Service_ListOptions_Handler,
 		},
 		{
 			MethodName: "ListProviders",
-			Handler:    _ExecutorV5Service_ListProviders_Handler,
+			Handler:    _ExecutorV6Service_ListProviders_Handler,
 		},
 		{
 			MethodName: "MigrateSettings",
-			Handler:    _ExecutorV5Service_MigrateSettings_Handler,
+			Handler:    _ExecutorV6Service_MigrateSettings_Handler,
 		},
 		{
 			MethodName: "OAuth",
-			Handler:    _ExecutorV5Service_OAuth_Handler,
+			Handler:    _ExecutorV6Service_OAuth_Handler,
 		},
 		{
 			MethodName: "ReadImportPage",
-			Handler:    _ExecutorV5Service_ReadImportPage_Handler,
+			Handler:    _ExecutorV6Service_ReadImportPage_Handler,
 		},
 		{
 			MethodName: "ReadAdAudience",
-			Handler:    _ExecutorV5Service_ReadAdAudience_Handler,
+			Handler:    _ExecutorV6Service_ReadAdAudience_Handler,
 		},
 		{
 			MethodName: "DeleteAdAudience",
-			Handler:    _ExecutorV5Service_DeleteAdAudience_Handler,
+			Handler:    _ExecutorV6Service_DeleteAdAudience_Handler,
 		},
 		{
 			MethodName: "TopicSubscription",
-			Handler:    _ExecutorV5Service_TopicSubscription_Handler,
+			Handler:    _ExecutorV6Service_TopicSubscription_Handler,
 		},
 		{
 			MethodName: "SendEmail",
-			Handler:    _ExecutorV5Service_SendEmail_Handler,
+			Handler:    _ExecutorV6Service_SendEmail_Handler,
 		},
 		{
 			MethodName: "InspectHook",
-			Handler:    _ExecutorV5Service_InspectHook_Handler,
+			Handler:    _ExecutorV6Service_InspectHook_Handler,
 		},
 		{
 			MethodName: "ConfigureHook",
-			Handler:    _ExecutorV5Service_ConfigureHook_Handler,
+			Handler:    _ExecutorV6Service_ConfigureHook_Handler,
 		},
 		{
 			MethodName: "SendSMS",
-			Handler:    _ExecutorV5Service_SendSMS_Handler,
+			Handler:    _ExecutorV6Service_SendSMS_Handler,
 		},
 		{
 			MethodName: "SendWhatsApp",
-			Handler:    _ExecutorV5Service_SendWhatsApp_Handler,
+			Handler:    _ExecutorV6Service_SendWhatsApp_Handler,
 		},
 		{
 			MethodName: "ListWhatsAppTemplates",
-			Handler:    _ExecutorV5Service_ListWhatsAppTemplates_Handler,
+			Handler:    _ExecutorV6Service_ListWhatsAppTemplates_Handler,
 		},
 		{
 			MethodName: "SendMobilePush",
-			Handler:    _ExecutorV5Service_SendMobilePush_Handler,
+			Handler:    _ExecutorV6Service_SendMobilePush_Handler,
 		},
 		{
 			MethodName: "SendTelegram",
-			Handler:    _ExecutorV5Service_SendTelegram_Handler,
+			Handler:    _ExecutorV6Service_SendTelegram_Handler,
 		},
 		{
 			MethodName: "AcknowledgeTelegram",
-			Handler:    _ExecutorV5Service_AcknowledgeTelegram_Handler,
+			Handler:    _ExecutorV6Service_AcknowledgeTelegram_Handler,
 		},
 		{
 			MethodName: "NormalizeEventSource",
-			Handler:    _ExecutorV5Service_NormalizeEventSource_Handler,
+			Handler:    _ExecutorV6Service_NormalizeEventSource_Handler,
 		},
 		{
 			MethodName: "ResolveNotification",
-			Handler:    _ExecutorV5Service_ResolveNotification_Handler,
+			Handler:    _ExecutorV6Service_ResolveNotification_Handler,
 		},
 		{
 			MethodName: "VerifyCallback",
-			Handler:    _ExecutorV5Service_VerifyCallback_Handler,
+			Handler:    _ExecutorV6Service_VerifyCallback_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "ReplaceAdAudience",
-			Handler:       _ExecutorV5Service_ReplaceAdAudience_Handler,
+			Handler:       _ExecutorV6Service_ReplaceAdAudience_Handler,
 			ClientStreams: true,
 		},
 	},

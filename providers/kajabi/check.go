@@ -10,25 +10,25 @@ import (
 )
 
 // sites are the ids of every site the key reaches.
-func (a *Adapter) sites(ctx context.Context, token string) ([]string, v1.CheckIssue, error) {
+func (a *Adapter) sites(ctx context.Context, token string) ([]string, *v1.Issue, error) {
 	var found []string
 	for number := 1; number <= maxPages; number++ {
 		var page listing
 		_, issue, err := a.read(ctx, token, "/v1/sites", pageQuery(number, 50), &page)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		for _, site := range page.Data {
 			if !recordID.MatchString(site.ID) {
-				return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+				return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 			}
 			found = append(found, site.ID)
 		}
 		if page.Links.Next == "" || len(page.Data) == 0 {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 	}
-	return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+	return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 }
 
 // CheckConnection names the account by the id of its site, which stays the same when the key is
@@ -38,19 +38,19 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	sites, issue, err := a.sites(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
-	site, missing := req.GetAccountId(), v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+	site, missing := req.GetAccountId(), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	if site == "" {
-		site, missing = strings.TrimSpace(req.GetCredentials()[siteSetting]), v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		site, missing = strings.TrimSpace(req.GetCredentials()[siteSetting]), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		if site == "" && len(sites) == 1 {
 			site = sites[0]
 		}
@@ -82,16 +82,16 @@ func (a *Adapter) probe(ctx context.Context, token, id, path string, query url.V
 		return nil, err
 	}
 	access := &v1.ResourceAccess{Id: id, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		access.Availability, access.Issue = unavailable(issue).GetAccess(), issue
 	}
 	return access, nil
 }
 
 // bound tells whether the key still reaches the site of the account.
-func (a *Adapter) bound(ctx context.Context, token, site string) (v1.CheckIssue, error) {
+func (a *Adapter) bound(ctx context.Context, token, site string) (*v1.Issue, error) {
 	if !recordID.MatchString(site) {
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	var found document
 	status, issue, err := a.read(ctx, token, "/v1/sites/"+site, nil, &found)
@@ -99,18 +99,18 @@ func (a *Adapter) bound(ctx context.Context, token, site string) (v1.CheckIssue,
 	case err != nil:
 		return issue, err
 	case status == 404:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
-	case issue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && found.Data.ID != site:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
+	case issue == nil && found.Data.ID != site:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	return issue, nil
 }
 
-func unavailable(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNKNOWN
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED,
-		v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+		v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

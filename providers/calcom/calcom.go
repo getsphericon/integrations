@@ -91,21 +91,21 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-func issueOf(status int) v1.CheckIssue {
+func issueOf(status int) *v1.Issue {
 	switch {
 	case status >= 200 && status < 300:
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+		return nil
 	case status == http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case status == http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	// A conflict, as of a webhook already at the address that the list does not show, takes the Member.
 	case status == http.StatusBadRequest, status == http.StatusConflict:
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case status == http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -151,32 +151,32 @@ type profile struct {
 	Email string
 }
 
-func (a *Adapter) me(ctx context.Context, key string) (profile, v1.CheckIssue, error) {
+func (a *Adapter) me(ctx context.Context, key string) (profile, *v1.Issue, error) {
 	var answer struct{ Data profile }
 	status, err := a.call(ctx, key, "", http.MethodGet, "/v2/me", nil, &answer)
-	if err != nil || issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issueOf(status) != nil {
 		return profile{}, issueOf(status), err
 	}
 	if answer.Data.UUID == "" {
-		return profile{}, 0, errResponse
+		return profile{}, nil, errResponse
 	}
-	return answer.Data, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return answer.Data, nil, nil
 }
 
 // CheckConnection names the account by its user's UUID, which stays the same when the key is replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	refused := func(issue v1.CheckIssue) *v1.CheckConnectionResponse {
+	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: access(issue), Issue: issue}
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return refused(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS), nil
+		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	user, issue, err := a.me(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return refused(issue), nil
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
@@ -184,7 +184,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		status, err := a.call(ctx, key, version, http.MethodGet, path, nil, nil)
 		issue := issueOf(status)
 		if err != nil {
-			issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
 		return &v1.ResourceAccess{Id: id, Availability: access(issue), Issue: issue}
 	}
@@ -195,11 +195,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}, nil
 }
 
-func access(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func access(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_THROTTLED, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE
@@ -223,13 +223,13 @@ func (w webhook) name() string {
 	return id
 }
 
-func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhook, v1.CheckIssue, error) {
+func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhook, *v1.Issue, error) {
 	var found []webhook
 	for skip := 0; ; skip += webhookPageLength {
 		var page struct{ Data []webhook }
 		query := url.Values{"take": {strconv.Itoa(webhookPageLength)}, "skip": {strconv.Itoa(skip)}}
 		status, err := a.call(ctx, key, "", http.MethodGet, "/v2/webhooks?"+query.Encode(), nil, &page)
-		if err != nil || issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issueOf(status) != nil {
 			return nil, issueOf(status), err
 		}
 		for _, hook := range page.Data {
@@ -237,12 +237,12 @@ func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhoo
 				continue
 			}
 			if hook.name() == "" {
-				return nil, 0, errResponse
+				return nil, nil, errResponse
 			}
 			found = append(found, hook)
 		}
 		if len(page.Data) < webhookPageLength {
-			return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return found, nil, nil
 		}
 	}
 }
@@ -250,18 +250,18 @@ func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhoo
 // SetTopicSubscription keeps one webhook of the booking events at the address, signed with the secret
 // it returns, or removes it. Cal.com takes one webhook of a user for an address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answered := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != bookingsTopic {
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	key := req.GetCredentials()[keySetting]
 	if key == "" {
-		return answered(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	hooks, issue, err := a.webhooksAt(ctx, key, req.GetUrl())
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if !req.GetActive() {
@@ -270,11 +270,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if err != nil {
 				return nil, err
 			}
-			if status != http.StatusNotFound && issueOf(status) != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+			if status != http.StatusNotFound && issueOf(status) != nil {
 				return answered(issueOf(status))
 			}
 		}
-		return answered(v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED)
+		return answered(nil)
 	}
 	secret := req.GetVerificationSettings()[secretSetting]
 	if secret == "" {

@@ -31,12 +31,12 @@ type subscriptionStatus struct {
 // neither answer. An opt-out of all email is a property of the contact. Who subscribed is read one
 // contact at a time, for the subscription type named: reading them in batches takes the Enterprise
 // plan.
-func (a *Adapter) subscriptions(ctx context.Context, key, typeName string, contacts []contact) ([]*v1.EmailSubscription, v1.CheckIssue, error) {
+func (a *Adapter) subscriptions(ctx context.Context, key, typeName string, contacts []contact) ([]*v1.EmailSubscription, *v1.Issue, error) {
 	out := make([]*v1.EmailSubscription, len(contacts))
 	var typeID int64
 	if typeName != "" {
 		id, issue, err := a.subscriptionTypeID(ctx, key, typeName)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		typeID = id
@@ -57,16 +57,16 @@ func (a *Adapter) subscriptions(ctx context.Context, key, typeName string, conta
 		}
 		select {
 		case <-ctx.Done():
-			return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 		case <-pace.C:
 		}
 		subscription, issue, err := a.subscription(ctx, key, email, typeID)
-		if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if err != nil || issue != nil {
 			return nil, issue, err
 		}
 		out[i] = subscription
 	}
-	return out, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return out, nil, nil
 }
 
 // optedOutAt is when the opt-out that stands was set, nil when the history does not say.
@@ -89,16 +89,16 @@ func recordedAt(at time.Time) *timestamppb.Timestamp {
 
 // subscriptionTypeID finds the active type of a name. A name that finds none, or several, is for a
 // person to correct.
-func (a *Adapter) subscriptionTypeID(ctx context.Context, key, name string) (int64, v1.CheckIssue, error) {
+func (a *Adapter) subscriptionTypeID(ctx context.Context, key, name string) (int64, *v1.Issue, error) {
 	var definitions struct {
 		Results []struct {
 			ID, Name string
 			IsActive bool
 		}
 	}
-	issue, err := a.read(ctx, key, http.MethodGet, "/communication-preferences/2026-09/definitions", nil, &definitions)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return 0, issue, err
+	answer, err := a.call(ctx, key, http.MethodGet, "/communication-preferences/2026-09/definitions", nil, &definitions)
+	if err != nil || answer.Issue != nil {
+		return 0, answer.Issue, err
 	}
 	var found int64
 	for _, definition := range definitions.Results {
@@ -107,32 +107,32 @@ func (a *Adapter) subscriptionTypeID(ctx context.Context, key, name string) (int
 		}
 		id, err := strconv.ParseInt(definition.ID, 10, 64)
 		if err != nil {
-			return 0, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+			return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		if found != 0 {
-			return 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+			return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 		}
 		found = id
 	}
 	if found == 0 {
-		return 0, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
-	return found, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return found, nil, nil
 }
 
-func (a *Adapter) subscription(ctx context.Context, key, email string, typeID int64) (*v1.EmailSubscription, v1.CheckIssue, error) {
+func (a *Adapter) subscription(ctx context.Context, key, email string, typeID int64) (*v1.EmailSubscription, *v1.Issue, error) {
 	var statuses struct{ Results []subscriptionStatus }
 	path := "/communication-preferences/2026-09/statuses/" + url.PathEscape(email) + "?channel=EMAIL"
-	status, err := a.call(ctx, key, http.MethodGet, path, nil, &statuses)
+	answer, err := a.call(ctx, key, http.MethodGet, path, nil, &statuses)
 	if err != nil {
-		return nil, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, err
+		return nil, nil, err
 	}
 	// HubSpot has no status for an address it cannot read, which must not stop the other contacts.
-	if status == http.StatusBadRequest || status == http.StatusNotFound {
-		return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	if answer.Status == http.StatusBadRequest || answer.Status == http.StatusNotFound {
+		return nil, nil, nil
 	}
-	if issue := statusIssue(status); issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
-		return nil, issue, nil
+	if answer.Issue != nil {
+		return nil, answer.Issue, nil
 	}
 	for _, record := range statuses.Results {
 		if record.SubscriptionID != typeID {
@@ -140,12 +140,12 @@ func (a *Adapter) subscription(ctx context.Context, key, email string, typeID in
 		}
 		switch {
 		case record.Status == "UNSUBSCRIBED":
-			return &v1.EmailSubscription{State: unsubscribed, RecordedAt: recordedAt(record.Timestamp)}, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return &v1.EmailSubscription{State: unsubscribed, RecordedAt: recordedAt(record.Timestamp)}, nil, nil
 		case record.Status == "SUBSCRIBED" && record.agreed():
-			return &v1.EmailSubscription{State: subscribed, RecordedAt: recordedAt(record.Timestamp)}, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+			return &v1.EmailSubscription{State: subscribed, RecordedAt: recordedAt(record.Timestamp)}, nil, nil
 		}
 	}
-	return nil, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return nil, nil, nil
 }
 
 // agreed says whether HubSpot's SUBSCRIBED, "opted into the subscription type", is the person's own

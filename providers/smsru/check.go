@@ -13,7 +13,7 @@ func (a *Provider) CheckConnection(ctx context.Context, req *v1.CheckConnectionR
 	key := req.GetCredentials()["apiId"]
 	if !apiID.MatchString(key) {
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return report, nil
 	}
 	var balance struct {
@@ -31,14 +31,14 @@ func (a *Provider) CheckConnection(ctx context.Context, req *v1.CheckConnectionR
 	switch {
 	case kind == v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case kind == v1.FailureKind_FAILURE_KIND_PERMISSION:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case status == http.StatusTooManyRequests, kind == v1.FailureKind_FAILURE_KIND_THROTTLED:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case err != nil || balance.Status != "OK" || balance.Balance == nil:
-		report.Issue = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	default:
 		report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
 		// SMS.ru keeps balances in roubles.

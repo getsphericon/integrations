@@ -11,23 +11,23 @@ import (
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	credentials, ok := a.relay(req.GetProviderId(), req.GetSettingsVersion(), req.GetCredentials())
 	if !ok {
-		return &v1.CheckConnectionResponse{Issue: v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED}, nil
+		return &v1.CheckConnectionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	conn, closeConn, err := a.dial(ctx, credentials)
 	if err != nil {
 		report := classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION)
-		issue := v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		switch report.GetFailureKind() {
 		case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-			issue = v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		case v1.FailureKind_FAILURE_KIND_PERMISSION:
-			issue = v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 		case v1.FailureKind_FAILURE_KIND_VALIDATION:
-			issue = v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		case v1.FailureKind_FAILURE_KIND_THROTTLED:
-			issue = v1.CheckIssue_CHECK_ISSUE_THROTTLED
+			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 		}
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 	}

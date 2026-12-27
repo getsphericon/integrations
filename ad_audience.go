@@ -60,7 +60,7 @@ func (r *Registry) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceT
 	if err != nil {
 		return nil, safeOperationError(err)
 	}
-	if !validAdAudienceReplacement(response) || (response.GetIssue() == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && !list.read) {
+	if !validAdAudienceReplacement(response) || (response.GetIssue() == nil && !list.read) {
 		return nil, errExecutorOperation
 	}
 	return response, nil
@@ -71,7 +71,7 @@ func (r *Registry) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceReq
 	defer cancel()
 	entry, executor := r.adAudiences(req)
 	if executor == nil || !validAdAudienceRequest(req) {
-		return &v1.ReadAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	response, err := observeProviderCall(ctx, r, entry, "ReadAdAudience", req, executor.ReadAdAudience)
 	if err != nil {
@@ -88,7 +88,7 @@ func (r *Registry) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienc
 	defer cancel()
 	entry, executor := r.adAudiences(req)
 	if executor == nil || !validAdAudienceRequest(req) {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	response, err := observeProviderCall(ctx, r, entry, "DeleteAdAudience", req, executor.DeleteAdAudience)
 	if err != nil {
@@ -230,7 +230,7 @@ func (r *remote) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceReque
 	ctx, cancel := context.WithTimeout(ctx, adAudienceTimeout)
 	defer cancel()
 	if !validAdAudienceRequest(req) {
-		return &v1.ReadAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	response, err := r.client.ReadAdAudience(ctx, req)
 	if err != nil {
@@ -246,7 +246,7 @@ func (r *remote) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceR
 	ctx, cancel := context.WithTimeout(ctx, adAudienceTimeout)
 	defer cancel()
 	if !validAdAudienceRequest(req) {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	response, err := r.client.DeleteAdAudience(ctx, req)
 	if err != nil {
@@ -298,7 +298,7 @@ func receivedAdAudience(stream grpc.ClientStreamingServer[v1.ReplaceAdAudienceRe
 func (s *server) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	executor, ok := s.executor.(AdAudienceExecutor)
 	if !ok {
-		return &v1.ReadAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	response, err := executor.ReadAdAudience(ctx, req)
 	if err != nil {
@@ -310,7 +310,7 @@ func (s *server) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceReque
 func (s *server) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
 	executor, ok := s.executor.(AdAudienceExecutor)
 	if !ok {
-		return &v1.DeleteAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}, nil
+		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	response, err := executor.DeleteAdAudience(ctx, req)
 	if err != nil {
@@ -365,7 +365,7 @@ func validAdAudienceReplacement(response *v1.ReplaceAdAudienceResponse) bool {
 	if response == nil || response.GetMembersSent() < 0 || len(response.GetProgress()) > maxAdAudienceProgress {
 		return false
 	}
-	if response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if response.GetIssue() != nil {
 		return true
 	}
 	switch response.GetState() {
@@ -380,10 +380,10 @@ func validAdAudienceReplacement(response *v1.ReplaceAdAudienceResponse) bool {
 
 func validAdAudienceReading(response *v1.ReadAdAudienceResponse) bool {
 	return response != nil && len(response.GetProgress()) <= maxAdAudienceProgress &&
-		(response.GetIssue() != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED ||
+		(response.GetIssue() != nil ||
 			response.GetState() != v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED)
 }
 
 func unsupportedAdAudience() *v1.ReplaceAdAudienceResponse {
-	return &v1.ReplaceAdAudienceResponse{Issue: v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED}
+	return &v1.ReplaceAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

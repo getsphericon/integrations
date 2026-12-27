@@ -91,21 +91,21 @@ type session struct {
 
 // open exchanges the app's key and secret for a token. An adapter keeps no state, so each call of the
 // executor opens a session of its own.
-func (a *Adapter) open(ctx context.Context, credentials map[string]string) (session, v1.CheckIssue, error) {
+func (a *Adapter) open(ctx context.Context, credentials map[string]string) (session, *v1.Issue, error) {
 	host := strings.ToLower(strings.TrimSpace(credentials[domainSetting]))
 	key, secret := credentials[keySetting], credentials[secretSetting]
 	if !domainName.MatchString(host) || key == "" || secret == "" {
-		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {key}, "client_secret": {secret}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/services/oauth2/token", strings.NewReader(form.Encode()))
 	if err != nil {
-		return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, ctx.Err()
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var answer struct {
@@ -117,25 +117,25 @@ func (a *Adapter) open(ctx context.Context, credentials map[string]string) (sess
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || strings.Contains(answer.Description, "rate exceeded"):
 		// Salesforce limits the logins of a user by the hour.
-		return session{}, v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case answer.Error == "invalid_grant":
 		// The app is known, but the flow is off or has no user to run as.
-		return session{}, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	case answer.Error == "invalid_client_id" || answer.Error == "invalid_client":
-		return session{}, v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	case resp.StatusCode != http.StatusOK:
-		return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, nil
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 	organization := organizationID.FindStringSubmatch(answer.ID)
 	if decodeErr != nil || answer.AccessToken == "" || organization == nil {
-		return session{}, v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE, errResponse
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
-	return session{host: host, token: answer.AccessToken, organization: organization[1]}, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+	return session{host: host, token: answer.AccessToken, organization: organization[1]}, nil, nil
 }
 
 // read sends one request of the session and decodes a successful answer into output.
-func (a *Adapter) read(ctx context.Context, s session, method, path string, input, output any) (v1.CheckIssue, error) {
-	const unavailable = v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+func (a *Adapter) read(ctx context.Context, s session, method, path string, input, output any) (*v1.Issue, error) {
+	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
@@ -162,7 +162,7 @@ func (a *Adapter) read(ctx context.Context, s session, method, path string, inpu
 		if err := decoder.Decode(output); err != nil {
 			return unavailable, errResponse
 		}
-		return v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return nil, nil
 	}
 	var refusals []struct{ ErrorCode string }
 	if decoder.Decode(&refusals) != nil || len(refusals) == 0 {
@@ -170,27 +170,27 @@ func (a *Adapter) read(ctx context.Context, s session, method, path string, inpu
 	}
 	switch refusals[0].ErrorCode {
 	case "REQUEST_LIMIT_EXCEEDED":
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
 	case "INVALID_TYPE", "NOT_FOUND", "INSUFFICIENT_ACCESS":
 		// Salesforce answers for an object the user may not read as for one that does not exist.
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	case "INVALID_FIELD":
 		// So it does for a field, and the only one named without asking is the opt-out.
-		return v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
 	return statusIssue(resp.StatusCode), nil
 }
 
-func statusIssue(status int) v1.CheckIssue {
+func statusIssue(status int) *v1.Issue {
 	switch status {
 	case http.StatusUnauthorized:
-		return v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	case http.StatusTooManyRequests:
-		return v1.CheckIssue_CHECK_ISSUE_THROTTLED
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	default:
-		return v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 }
 
@@ -201,7 +201,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.CheckConnectionResponse{Access: accessState(issue), Issue: issue}, nil
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: s.organization}
@@ -215,11 +215,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	return out, nil
 }
 
-func accessState(issue v1.CheckIssue) v1.CheckState {
-	switch issue {
-	case v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED:
+func accessState(issue *v1.Issue) v1.CheckState {
+	switch issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS, v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED:
+	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		return v1.CheckState_CHECK_STATE_UNAVAILABLE
 	default:
 		return v1.CheckState_CHECK_STATE_UNKNOWN

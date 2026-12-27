@@ -26,10 +26,10 @@ const (
 )
 
 // webhooks reads the addresses of a form's webhooks by their ids.
-func (a *Adapter) webhooks(ctx context.Context, acc account, form string) (map[string]string, int, v1.CheckIssue, error) {
+func (a *Adapter) webhooks(ctx context.Context, acc account, form string) (map[string]string, int, *v1.Issue, error) {
 	var content json.RawMessage
 	status, issue, err := a.call(ctx, acc, http.MethodGet, "/form/"+form+"/webhooks", nil, &content)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return nil, status, issue, err
 	}
 	hooks := map[string]string{}
@@ -62,12 +62,12 @@ func bare(address string) string {
 // reconcile leaves a form with one webhook to the wanted address among those of the base address, or
 // with none when none is wanted. The key was checked before: a form it may not list is gone, deleted or
 // another's.
-func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted string) (gone bool, _ v1.CheckIssue, _ error) {
+func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted string) (gone bool, _ *v1.Issue, _ error) {
 	hooks, status, issue, err := a.webhooks(ctx, acc, form)
-	if status == http.StatusNotFound || (status == http.StatusUnauthorized && issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS) {
-		return true, v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED, err
+	if status == http.StatusNotFound || (status == http.StatusUnauthorized && issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS) {
+		return true, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, err
 	}
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return false, issue, err
 	}
 	var remove []int
@@ -83,7 +83,7 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted
 		}
 		number, err := strconv.Atoi(id)
 		if err != nil {
-			return false, 0, errResponse
+			return false, nil, errResponse
 		}
 		remove = append(remove, number)
 	}
@@ -91,12 +91,12 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted
 	slices.Sort(remove)
 	for _, id := range slices.Backward(remove) {
 		status, issue, err := a.call(ctx, acc, http.MethodDelete, "/form/"+form+"/webhooks/"+strconv.Itoa(id), nil, nil)
-		if err != nil || (issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && status != http.StatusNotFound) {
+		if err != nil || (issue != nil && status != http.StatusNotFound) {
 			return false, writeIssue(status, issue), err
 		}
 	}
 	if wanted == "" || kept {
-		return false, v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED, nil
+		return false, nil, nil
 	}
 	status, issue, err = a.call(ctx, acc, http.MethodPost, "/form/"+form+"/webhooks", url.Values{"webhookURL": {wanted}}, nil)
 	return false, writeIssue(status, issue), err
@@ -104,9 +104,9 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form, base, wanted
 
 // writeIssue reads a refused write that follows a read with the same key: the key is good, and what it
 // may not do is change the form.
-func writeIssue(status int, issue v1.CheckIssue) v1.CheckIssue {
-	if status == http.StatusUnauthorized && issue == v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS {
-		return v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+func writeIssue(status int, issue *v1.Issue) *v1.Issue {
+	if status == http.StatusUnauthorized && issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 	}
 	return issue
 }
@@ -115,19 +115,19 @@ func writeIssue(status int, issue v1.CheckIssue) v1.CheckIssue {
 // names, and removes it from those an earlier call named and this one does not. An inactive one removes
 // them all.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	answer := func(issue v1.CheckIssue) (*v1.TopicSubscriptionResponse, error) {
+	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	if req.GetTopicId() != submissionsTopic {
-		return answer(v1.CheckIssue_CHECK_ISSUE_UNSUPPORTED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return answer(issue)
 	}
 	named := formIDs(req.GetParameters()[formsParameter])
 	if req.GetActive() && len(named) == 0 {
-		return answer(v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	var dropped []string
 	for _, earlier := range req.GetPreviousParameters() {
@@ -141,21 +141,21 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		dropped, named = append(dropped, named...), nil
 	}
 	owner, issue, err := a.user(ctx, acc)
-	if err != nil || issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	if owner != req.GetAccountId() {
-		return answer(v1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS)
+		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	// Removals come first, so that no later failure keeps a form the Member dropped sending.
-	var refused v1.CheckIssue
+	var refused *v1.Issue
 	for _, form := range dropped {
 		gone, issue, err := a.reconcile(ctx, acc, form, req.GetUrl(), "")
 		if err != nil {
 			return nil, err
 		}
 		// A form that is gone sends nothing.
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && !gone {
+		if issue != nil && !gone {
 			refused = issue
 		}
 	}
@@ -180,10 +180,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+		if issue != nil {
 			response.Issue = issue
 			// A form to set right keeps no other from its webhook.
-			if issue != v1.CheckIssue_CHECK_ISSUE_SETUP_REQUIRED {
+			if issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				return response, nil
 			}
 		}
@@ -281,9 +281,9 @@ func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse
 }
 
 // refused answers a read Jotform did not serve.
-func (a *Adapter) refused(ctx context.Context, acc account, connected string, status int, issue v1.CheckIssue) (*v1.ResolveNotificationResponse, error) {
+func (a *Adapter) refused(ctx context.Context, acc account, connected string, status int, issue *v1.Issue) (*v1.ResolveNotificationResponse, error) {
 	switch {
-	case issue == v1.CheckIssue_CHECK_ISSUE_THROTTLED:
+	case issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED:
 	case status == http.StatusNotFound:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	case status == http.StatusForbidden:
@@ -294,7 +294,7 @@ func (a *Adapter) refused(ctx context.Context, acc account, connected string, st
 		if err != nil {
 			return nil, err
 		}
-		if userIssue == v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED && owner == connected {
+		if userIssue == nil && owner == connected {
 			return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 		}
 	}
@@ -311,14 +311,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	acc, issue := accountOf(req.GetCredentials())
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	form, status, issue, err := a.form(ctx, acc, req.GetAccountId(), kept.Form)
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return a.refused(ctx, acc, req.GetAccountId(), status, issue)
 	}
 	var sent submission
@@ -326,7 +326,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return a.refused(ctx, acc, req.GetAccountId(), status, issue)
 	}
 	if sent.Form != kept.Form || sent.Status == deleted {
@@ -337,7 +337,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil {
 		return nil, err
 	}
-	if issue != v1.CheckIssue_CHECK_ISSUE_UNSPECIFIED {
+	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	made, reason, _ := sent.read(questions)

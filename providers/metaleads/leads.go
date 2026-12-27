@@ -135,7 +135,7 @@ func (a *Adapter) lead(ctx context.Context, token, id string) (l lead, answer fa
 	for _, fields := range []string{leadFields + adFields, leadFields} {
 		l = lead{}
 		answer, err = a.call(ctx, token, http.MethodGet, "/"+id, url.Values{"fields": {fields}}, &l)
-		if err != nil || (answer.issue() != v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED && answer.code != 100) {
+		if err != nil || (answer.issue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED && answer.code != 100) {
 			break
 		}
 	}
@@ -171,7 +171,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	switch {
 	case err != nil:
 		return nil, err
-	case answer.issue() == v1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED:
+	case answer.issue().GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	case !answer.ok():
 		return unread(answer.issue()), nil
@@ -291,7 +291,7 @@ func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse
 	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
 }
 
-func unread(issue v1.CheckIssue) *v1.ResolveNotificationResponse {
+func unread(issue *v1.Issue) *v1.ResolveNotificationResponse {
 	return &v1.ResolveNotificationResponse{Issue: issue}
 }
 

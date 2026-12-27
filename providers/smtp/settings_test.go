@@ -40,7 +40,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 					report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 						ProviderId: id, SettingsVersion: version, Credentials: example.Account,
 					})
-					if err != nil || report.GetIssue() != v1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE {
+					if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 						t.Fatalf("check returned %v, %v", report, err)
 					}
 				})

@@ -16,7 +16,7 @@ const accountBalanceEndpoint = "https://rest.nexmo.com/account/get-balance"
 func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.CheckConnectionRequest) (*integrationv1.CheckConnectionResponse, error) {
 	report := &integrationv1.CheckConnectionResponse{
 		Access: integrationv1.CheckState_CHECK_STATE_UNKNOWN,
-		Issue:  integrationv1.CheckIssue_CHECK_ISSUE_TEMPORARILY_UNAVAILABLE,
+		Issue:  &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		Features: []*integrationv1.FeatureCheck{{
 			Capability:   integrationv1.Capability_CAPABILITY_SMS_SEND,
 			Availability: integrationv1.CheckState_CHECK_STATE_UNKNOWN,
@@ -25,7 +25,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.Chec
 	key, secret := input.GetCredentials()["apiKey"], input.GetCredentials()["apiSecret"]
 	if key == "" || secret == "" {
 		report.Access = integrationv1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return report, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, accountBalanceEndpoint, nil)
@@ -46,12 +46,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.Chec
 	switch res.StatusCode {
 	case http.StatusUnauthorized:
 		report.Access = integrationv1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_INVALID_CREDENTIALS
+		report.Issue = &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	case http.StatusForbidden:
-		report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_PERMISSION_DENIED
+		report.Issue = &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 		report.Permissions = balancePermission(integrationv1.CheckState_CHECK_STATE_UNAVAILABLE)
 	case http.StatusTooManyRequests:
-		report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_THROTTLED
+		report.Issue = &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_THROTTLED}
 	case http.StatusOK:
 		// Require a complete bounded payload with the documented balance field.
 		const maxResponseBytes = 16 << 10
@@ -61,7 +61,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.Chec
 		}
 		if err == nil && len(raw) <= maxResponseBytes && json.Unmarshal(raw, &balance) == nil && balance.Value != nil {
 			report.Access = integrationv1.CheckState_CHECK_STATE_AVAILABLE
-			report.Issue = integrationv1.CheckIssue_CHECK_ISSUE_UNSPECIFIED
+			report.Issue = nil
 			report.Permissions = balancePermission(integrationv1.CheckState_CHECK_STATE_AVAILABLE)
 			report.AccountBalance = &integrationv1.AccountBalance{Amount: *balance.Value, Currency: "EUR"}
 		}

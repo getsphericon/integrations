@@ -6,7 +6,7 @@ The account is the access token of the seller's own application (`accessToken`) 
 merchant. A personal access token is not scoped; the adapter reads merchants, locations, customers,
 orders, payments and refunds and writes only its webhook subscription. The adapter takes
 `catalog.Options.HTTPClient`, sends the token to `connect.squareup.com` or `connect.squareupsandbox.com`
-only, follows no redirect and reads at most 8 MiB of an answer.
+only.
 
 The `customers` stream reads the customer directory, and on a period the profiles changed in it. A
 customer who unsubscribed from the seller's marketing emails is `UNSUBSCRIBED`; Square records no
