@@ -62,6 +62,9 @@ func (a *Adapter) checkSender(ctx context.Context, token string, settings map[st
 		Capability: v1.Capability_CAPABILITY_WHATSAPP_SEND, Availability: v1.CheckState_CHECK_STATE_AVAILABLE,
 		SendQuota: &v1.SendQuota{PerSecond: new(int64(defaultThroughput))},
 	}
+	if number.DisplayPhoneNumber != "" {
+		feature.UseSettings = map[string]string{"displayPhoneNumber": number.DisplayPhoneNumber}
+	}
 	if number.ThroughputLevel == throughputHigh {
 		feature.SendQuota.PerSecond = new(int64(upgradedThroughput))
 	}

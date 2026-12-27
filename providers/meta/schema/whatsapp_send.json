@@ -7,6 +7,7 @@
   "required": ["phoneNumberId", "messagingAccountId"],
   "properties": {
     "phoneNumberId": {"type": "string", "title": "Phone number ID", "description": "The ID of the sending number, not the number itself. Find it in the app dashboard under WhatsApp, API Setup.", "pattern": "^[0-9]{1,32}$"},
-    "messagingAccountId": {"type": "string", "title": "WhatsApp Business account ID", "description": "The ID of the WhatsApp Business account that owns the number. Find it in the app dashboard under WhatsApp, API Setup.", "pattern": "^[0-9]{1,32}$"}
+    "messagingAccountId": {"type": "string", "title": "WhatsApp Business account ID", "description": "The ID of the WhatsApp Business account that owns the number. Find it in the app dashboard under WhatsApp, API Setup.", "pattern": "^[0-9]{1,32}$"},
+    "displayPhoneNumber": {"type": "string", "title": "Phone number", "description": "The number as WhatsApp shows it. Meta reports it for the phone number ID, so it is never typed.", "readOnly": true}
   }
 }
