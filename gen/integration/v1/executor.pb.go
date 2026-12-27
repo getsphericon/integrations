@@ -2198,8 +2198,14 @@ type EventReception struct {
 	ConsentForms []*ConsentForm `protobuf:"bytes,5,rep,name=consent_forms,json=consentForms,proto3" json:"consent_forms,omitempty"`
 	// The forms belong to the account: ListConsentForms reads them, and consent_forms is empty.
 	AccountConsentForms bool `protobuf:"varint,6,opt,name=account_consent_forms,json=accountConsentForms,proto3" json:"account_consent_forms,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The verification setting that holds a secret of each subscription's address, empty when the
+	// service or the Member gives what verifies its callbacks. The caller makes a value of its own for
+	// each address, 20 to 40 random letters and digits, seals it before the first request for the address
+	// and keeps it as long as the address: an answer that is lost then loses no secret. The settings
+	// schema does not name it, for the Member never enters it.
+	AddressSecretSetting string `protobuf:"bytes,7,opt,name=address_secret_setting,json=addressSecretSetting,proto3" json:"address_secret_setting,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *EventReception) Reset() {
@@ -2265,6 +2271,13 @@ func (x *EventReception) GetAccountConsentForms() bool {
 		return x.AccountConsentForms
 	}
 	return false
+}
+
+func (x *EventReception) GetAddressSecretSetting() string {
+	if x != nil {
+		return x.AddressSecretSetting
+	}
+	return ""
 }
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
@@ -9553,7 +9566,8 @@ type TopicSubscriptionRequest struct {
 	Parameters      map[string]string      `protobuf:"bytes,7,rep,name=parameters,proto3" json:"parameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Credentials     map[string]string      `protobuf:"bytes,8,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Oauth           *OAuthConnection       `protobuf:"bytes,9,opt,name=oauth,proto3" json:"oauth,omitempty"`
-	// The reception settings, with what an earlier answer returned for this topic over them.
+	// The reception settings, with the secret of the address and what an earlier answer returned for this
+	// topic over them.
 	VerificationSettings map[string]string `protobuf:"bytes,10,rep,name=verification_settings,json=verificationSettings,proto3" json:"verification_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Every set of parameters asked for since the last success, that one's included, so that what an
 	// earlier call registered and parameters no longer names can be removed. The caller leaves out a set
@@ -9721,7 +9735,8 @@ type TopicSubscriptionResponse struct {
 	// of the reception settings schema. The caller seals them with the subscription, verifies callbacks
 	// to this URL with them and passes them back later. They may come beside an issue, and the caller
 	// keeps them then too: a webhook can exist although a later step failed. An adapter that neither can
-	// read the secret again nor was handed it replaces the webhook, which also covers a lost answer.
+	// read the secret again nor was handed it replaces the webhook, which also covers a lost answer. The
+	// secret of the address (EventReception.address_secret_setting) is the caller's and is not among them.
 	VerificationSettings map[string]string `protobuf:"bytes,2,rep,name=verification_settings,json=verificationSettings,proto3" json:"verification_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -11433,13 +11448,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x14DataSourceDefinition\x12E\n" +
 	"\x0ereceive_events\x18\x01 \x01(\v2\x1e.integration.v1.EventReceptionR\rreceiveEvents\x12R\n" +
 	"\x13subscription_topics\x18\x02 \x03(\v2!.integration.v1.SubscriptionTopicR\x12subscriptionTopics\x12C\n" +
-	"\x0eimport_streams\x18\x03 \x03(\v2\x1c.integration.v1.ImportStreamR\rimportStreams\"\xc0\x02\n" +
+	"\x0eimport_streams\x18\x03 \x03(\v2\x1c.integration.v1.ImportStreamR\rimportStreams\"\xf6\x02\n" +
 	"\x0eEventReception\x126\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\".integration.v1.EventReceptionModeR\x04mode\x120\n" +
 	"\x14settings_schema_json\x18\x02 \x01(\tR\x12settingsSchemaJson\x127\n" +
 	"\x17notification_references\x18\x04 \x01(\bR\x16notificationReferences\x12@\n" +
 	"\rconsent_forms\x18\x05 \x03(\v2\x1b.integration.v1.ConsentFormR\fconsentForms\x122\n" +
-	"\x15account_consent_forms\x18\x06 \x01(\bR\x13accountConsentFormsJ\x04\b\x03\x10\x04R\x0frequest_headers\"\xd7\x02\n" +
+	"\x15account_consent_forms\x18\x06 \x01(\bR\x13accountConsentForms\x124\n" +
+	"\x16address_secret_setting\x18\a \x01(\tR\x14addressSecretSettingJ\x04\b\x03\x10\x04R\x0frequest_headers\"\xd7\x02\n" +
 	"\x17ListConsentFormsRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +

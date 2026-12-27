@@ -7,11 +7,12 @@ account in EU Safe mode takes the EU host; asked at another, Jotform redirects, 
 `SETUP_REQUIRED`.
 
 The `submissions` topic takes the IDs of the forms to receive, at most 10. Each gets one webhook to the
-address. Jotform does not sign its webhooks, so the address carries a random `token`, which the response
-returns in `verification_settings` as `webhookToken`. A form the key may not read is
-`SETUP_REQUIRED` and keeps no other form from its webhook; one dropped from the list counts as gone. The body is trusted only for the IDs of the form
-and the submission: a callback is a Notification reference, and resolving it reads the submission with
-the API key. A deleted submission, and one of another account, is ignored.
+address. Jotform does not sign its webhooks, so the address carries a random `token`, the caller's secret of
+the address, passed as `webhookToken` in `verification_settings`. A form the key may not read is
+`SETUP_REQUIRED` and keeps no other form from its webhook; one dropped from the list counts as gone. The body
+is trusted only for the IDs of the form and the submission: a callback is a Notification reference, and
+resolving it reads the submission with the API key. A deleted submission, and one of another account, is
+ignored.
 
 A submission is a `Form Submitted` event about the person who answered its email field; a submission
 with no address or with several different ones is ignored. Hidden fields are not read. The event carries

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	key      = "an-example-signing-key"
+	key      = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 	address  = "https://app.example.com/hooks/example"
 	token    = "example-token"
 	userURI  = "https://api.calendly.com/users/USER1"
@@ -297,37 +297,31 @@ func TestSubscription(t *testing.T) {
 				return slices.DeleteFunc(slices.Clone(s.sent), func(call string) bool { return strings.HasPrefix(call, "GET ") })
 			}
 
-			s, got := run(admin, empty, true, nil)
-			made := got.GetVerificationSettings()["signingKey"]
+			held := map[string]string{"signingKey": key}
+			s, got := run(admin, empty, true, held)
 			var body map[string]any
 			if err := json.Unmarshal([]byte(s.bodies["POST /webhook_subscriptions"]), &body); err != nil {
 				t.Fatal(err)
 			}
-			if got.GetIssue().GetKind() != 0 || len(made) < 16 || body["signing_key"] != made || body["scope"] != "organization" ||
+			if got.GetIssue().GetKind() != 0 || len(got.GetVerificationSettings()) != 0 || body["signing_key"] != key || body["scope"] != "organization" ||
 				body["organization"] != orgURI || body["url"] != address || body["user"] != nil {
 				t.Errorf("created: %v %v", got, body)
 			}
 
-			s, _ = run(member, empty, true, nil)
+			s, _ = run(member, empty, true, held)
 			if !strings.Contains(s.bodies["POST /webhook_subscriptions"], `"scope":"user"`) || !strings.Contains(s.queries[listHook][0], "user=") {
 				t.Errorf("member: %v %v", s.bodies, s.queries)
 			}
 
-			held := map[string]string{"signingKey": key}
 			s, got = run(admin, hooks(hook("HOOK1", address, "active")), true, held)
-			if len(changes(s)) != 0 || got.GetVerificationSettings()["signingKey"] != key {
+			if len(changes(s)) != 0 || len(got.GetVerificationSettings()) != 0 {
 				t.Errorf("kept: %v %v", got, s.sent)
 			}
 
-			// A lost key, or a webhook Calendly disabled, replaces the webhook.
-			for name, state := range map[string]struct {
-				state string
-				held  map[string]string
-			}{"no key": {"active", nil}, "disabled": {"disabled", held}} {
-				s, _ = run(admin, hooks(hook("HOOK1", address, state.state)), true, state.held)
-				if want := []string{"DELETE /webhook_subscriptions/HOOK1", "POST /webhook_subscriptions"}; !slices.Equal(changes(s), want) {
-					t.Errorf("%s: %v", name, changes(s))
-				}
+			// A webhook Calendly disabled is replaced.
+			s, _ = run(admin, hooks(hook("HOOK1", address, "disabled")), true, held)
+			if want := []string{"DELETE /webhook_subscriptions/HOOK1", "POST /webhook_subscriptions"}; !slices.Equal(changes(s), want) {
+				t.Errorf("disabled: %v", changes(s))
 			}
 
 			// The organization's list holds the webhook, the member's none.
@@ -356,9 +350,8 @@ func TestSubscriptionRefusals(t *testing.T) {
 		s := newService(admin)
 		s.replies["POST /webhook_subscriptions"] = []reply{want.answer}
 		for kind, executor := range s.executors(t) {
-			got := subscribe(t, executor, "ORG1", true, nil)
-			// The key comes beside the issue too.
-			if got.GetIssue().GetKind() != want.issue || got.GetVerificationSettings()["signingKey"] == "" {
+			got := subscribe(t, executor, "ORG1", true, map[string]string{"signingKey": key})
+			if got.GetIssue().GetKind() != want.issue || len(got.GetVerificationSettings()) != 0 {
 				t.Errorf("%s %s: %v", kind, name, got)
 			}
 		}
@@ -478,7 +471,7 @@ func TestAnotherAccount(t *testing.T) {
 				t.Errorf("%s import: %v %v", kind, page, err)
 			}
 			for _, active := range []bool{true, false} {
-				if got := subscribe(t, executor, "OTHER", active, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
+				if got := subscribe(t, executor, "OTHER", active, map[string]string{"signingKey": key}); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 					t.Errorf("%s active %v: %v", kind, active, got)
 				}
 			}
@@ -525,7 +518,7 @@ func TestRoleChange(t *testing.T) {
 				}
 			}
 			s = newService(admin)
-			subscribe(t, s.executors(t)[kind], "USER1", true, nil)
+			subscribe(t, s.executors(t)[kind], "USER1", true, map[string]string{"signingKey": key})
 			if !strings.Contains(s.bodies["POST /webhook_subscriptions"], `"scope":"user"`) {
 				t.Errorf("promoted: %s", s.bodies["POST /webhook_subscriptions"])
 			}
@@ -550,7 +543,7 @@ func TestRoleChange(t *testing.T) {
 				t.Errorf("demoted: %v %v", checked, page)
 			}
 			s = newService(member)
-			if got := subscribe(t, s.executors(t)[kind], "ORG1", true, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED ||
+			if got := subscribe(t, s.executors(t)[kind], "ORG1", true, map[string]string{"signingKey": key}); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED ||
 				slices.Contains(s.sent, "POST /webhook_subscriptions") {
 				t.Errorf("demoted: %v %v", got, s.sent)
 			}

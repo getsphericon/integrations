@@ -222,6 +222,11 @@ send by the status. An adapter adds only what its service says differently, and 
   `person` by email address and phone number; facts that hold no more than a service's id of someone
   name no `person`. Keep `facts` sealed, pass it back unchanged, and drop the reference on an erasure
   of that person.
+- A provider that names an `address_secret_setting` takes a secret of the caller's own for each address of a
+  subscription. Make it, 20 to 40 random letters and digits, and seal it before the first request for the address,
+  pass it in `verification_settings` with every request and verify callbacks of the address with it. An active
+  subscription without it is `ErrInvalidRequest`. The Member never enters it, and the settings schema does not
+  name it.
 - `verification_settings` in a subscription's answer are settings the service made, such as a signing
   secret. Seal them with the subscription, use them over the reception settings to verify callbacks of
   that address and pass them back. Keep them when the answer has an `issue` too. They are secrets:

@@ -22,7 +22,7 @@ import (
 
 const (
 	key     = "jf-example-key"
-	secret  = "a-long-random-token"
+	secret  = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 	address = "https://app.example.com/hooks/example?source=a"
 	hooked  = "https://app.example.com/hooks/example?source=a&token=" + secret
 	owner   = "us:workshop"
@@ -445,13 +445,12 @@ func TestASubscriptionAddsATokenToTheAddress(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{userCall: user, hooksCall: `[]`, makeCall: `{}`})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		reply := subscribe(t, executor, true, "251", nil)
-		token := reply.GetVerificationSettings()["webhookToken"]
-		if reply.GetIssue().GetKind() != 0 || len(token) < 16 || len(s.bodies) != 1 {
+		reply := subscribe(t, executor, true, "251", map[string]string{"webhookToken": secret})
+		if reply.GetIssue().GetKind() != 0 || len(reply.GetVerificationSettings()) != 0 || len(s.bodies) != 1 {
 			t.Fatalf("reply = %v", reply)
 		}
 		body, err := url.ParseQuery(s.bodies[0])
-		if err != nil || body.Get("webhookURL") != "https://app.example.com/hooks/example?source=a&token="+token {
+		if err != nil || body.Get("webhookURL") != "https://app.example.com/hooks/example?source=a&token="+secret {
 			t.Fatalf("body = %s", s.bodies[0])
 		}
 	})
@@ -468,7 +467,7 @@ func TestARepeatKeepsTheTokenAndOneWebhook(t *testing.T) {
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, "251", map[string]string{"webhookToken": secret}, "251")
-		if reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["webhookToken"] != secret {
+		if reply.GetIssue().GetKind() != 0 || len(reply.GetVerificationSettings()) != 0 {
 			t.Fatalf("reply = %v", reply)
 		}
 		got := changes(s)
@@ -508,14 +507,14 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 				}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := subscribe(t, executor, true, tc.forms, nil); reply.GetIssue().GetKind() != tc.issue {
+				if reply := subscribe(t, executor, true, tc.forms, map[string]string{"webhookToken": secret}); reply.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("reply = %v", reply)
 				}
 			})
 		})
 	}
 	each(t, func() *service { return open(map[string]string{userCall: `{"username":"another"}`}) }, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(s.sent) != 1 {
+		if reply := subscribe(t, executor, true, "251", map[string]string{"webhookToken": secret}); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(s.sent) != 1 {
 			t.Fatalf("another account: %v after %v", reply, s.sent)
 		}
 	})
@@ -628,7 +627,7 @@ func TestAnAccountOfAnotherHostIsToSetUp(t *testing.T) {
 				if report := check(t, executor, credentials); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 					t.Fatalf("report = %v", report)
 				}
-				if reply := subscribe(t, executor, true, "251", nil); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
+				if reply := subscribe(t, executor, true, "251", map[string]string{"webhookToken": secret}); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 					t.Fatalf("reply = %v", reply)
 				}
 			})
@@ -644,13 +643,13 @@ func TestAFormTheKeyMayNotReadIsToSetUpAndKeepsNoOtherWaiting(t *testing.T) {
 		s.status["GET /form/999/webhooks"], s.status[formCall] = http.StatusUnauthorized, http.StatusUnauthorized
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		reply := subscribe(t, executor, true, "251,999,252", nil)
-		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || reply.GetVerificationSettings()["webhookToken"] == "" ||
+		reply := subscribe(t, executor, true, "251,999,252", map[string]string{"webhookToken": secret})
+		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(reply.GetVerificationSettings()) != 0 ||
 			!slices.Equal(changes(s), []string{makeCall, "POST /form/252/webhooks"}) {
 			t.Fatalf("on = %v after %v", reply, s.sent)
 		}
 		// A dropped one counts as gone.
-		if reply := subscribe(t, executor, true, "251", nil, "251,999"); reply.GetIssue().GetKind() != 0 {
+		if reply := subscribe(t, executor, true, "251", map[string]string{"webhookToken": secret}, "251,999"); reply.GetIssue().GetKind() != 0 {
 			t.Fatalf("dropped = %v", reply)
 		}
 		if reply := subscribe(t, executor, false, "251,999,252", nil); reply.GetIssue().GetKind() != 0 {

@@ -143,6 +143,12 @@ message EventReception {
   repeated ConsentForm consent_forms = 5;
   // The forms belong to the account: ListConsentForms reads them, and consent_forms is empty.
   bool account_consent_forms = 6;
+  // The verification setting that holds a secret of each subscription's address, empty when the
+  // service or the Member gives what verifies its callbacks. The caller makes a value of its own for
+  // each address, 20 to 40 random letters and digits, seals it before the first request for the address
+  // and keeps it as long as the address: an answer that is lost then loses no secret. The settings
+  // schema does not name it, for the Member never enters it.
+  string address_secret_setting = 7;
 }
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
@@ -1395,7 +1401,8 @@ message TopicSubscriptionRequest {
   map<string, string> parameters = 7;
   map<string, string> credentials = 8;
   OAuthConnection oauth = 9;
-  // The reception settings, with what an earlier answer returned for this topic over them.
+  // The reception settings, with the secret of the address and what an earlier answer returned for this
+  // topic over them.
   map<string, string> verification_settings = 10;
   // Every set of parameters asked for since the last success, that one's included, so that what an
   // earlier call registered and parameters no longer names can be removed. The caller leaves out a set
@@ -1413,7 +1420,8 @@ message TopicSubscriptionResponse {
   // of the reception settings schema. The caller seals them with the subscription, verifies callbacks
   // to this URL with them and passes them back later. They may come beside an issue, and the caller
   // keeps them then too: a webhook can exist although a later step failed. An adapter that neither can
-  // read the secret again nor was handed it replaces the webhook, which also covers a lost answer.
+  // read the secret again nor was handed it replaces the webhook, which also covers a lost answer. The
+  // secret of the address (EventReception.address_secret_setting) is the caller's and is not among them.
   map<string, string> verification_settings = 2;
 }
 

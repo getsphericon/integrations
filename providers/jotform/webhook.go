@@ -3,7 +3,6 @@ package jotform
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -163,9 +162,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answer(refused)
 	}
 	secret := req.GetVerificationSettings()[secretSetting]
-	if secret == "" {
-		secret = rand.Text()
-	}
 	wanted, err := url.Parse(req.GetUrl())
 	if err != nil {
 		return nil, errResponse
@@ -173,8 +169,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	query := wanted.Query()
 	query.Set(tokenParameter, secret)
 	wanted.RawQuery = query.Encode()
-	// The token comes beside an issue too, for a webhook that carries it may have been made.
-	response := &v1.TopicSubscriptionResponse{Issue: refused, VerificationSettings: map[string]string{secretSetting: secret}}
+	response := &v1.TopicSubscriptionResponse{Issue: refused}
 	for _, form := range named {
 		_, issue, err := a.reconcile(ctx, acc, form, req.GetUrl(), wanted.String())
 		if err != nil {

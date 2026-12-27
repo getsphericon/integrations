@@ -10,10 +10,9 @@ role is `PERMISSION_DENIED`. A token of another account is `INVALID_CREDENTIALS`
 off removes the webhook from whichever scope the token can list.
 
 Turning on the `meetings` topic creates one webhook of `invitee.created`, `invitee.canceled` and
-`invitee_no_show.created` at the address, with a random signing key returned as `signingKey`. Calendly
-never shows the key again, so a webhook found without it, or one Calendly disabled, is replaced. A
-plan that lacks a feature, or a webhook already at the address that cannot be replaced, is
-`SETUP_REQUIRED`.
+`invitee_no_show.created` at the address, signed with the caller's secret of the address, passed as
+`signingKey`. An active webhook with these events is kept, and one Calendly disabled is replaced. A plan that
+lacks a feature, or a webhook already at the address that cannot be replaced, is `SETUP_REQUIRED`.
 
 A delivery becomes an `Identify` of the invitee and `Meeting Booked`, `Meeting Rescheduled`,
 `Meeting Canceled` or `Meeting No-Show`, with `eventTypeId`, `eventTypeName`, `startTime`, `endTime`

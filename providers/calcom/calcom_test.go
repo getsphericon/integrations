@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	secret  = "an-example-webhook-secret"
+	secret  = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 	address = "https://app.example.com/hooks/example"
 	me      = `{"status":"success","data":{"uuid":"0b9c6a1e-0000-4000-8000-000000000001","email":"host@example.com"}}`
 	account = "0b9c6a1e-0000-4000-8000-000000000001"
@@ -299,10 +299,9 @@ func TestSubscription(t *testing.T) {
 	for _, kind := range []string{"embedded", "remote"} {
 		t.Run(kind, func(t *testing.T) {
 			s := newService()
-			got := subscribe(t, s.executors(t)[kind], true, nil)
-			made := got.GetVerificationSettings()["webhookSecret"]
+			got := subscribe(t, s.executors(t)[kind], true, held)
 			body := s.bodies["POST /v2/webhooks"]
-			if got.GetIssue().GetKind() != 0 || len(made) < 16 || !strings.Contains(body, made) || !strings.Contains(body, address) ||
+			if got.GetIssue().GetKind() != 0 || len(got.GetVerificationSettings()) != 0 || !strings.Contains(body, secret) || !strings.Contains(body, address) ||
 				!strings.Contains(body, "BOOKING_NO_SHOW_UPDATED") {
 				t.Errorf("created: %v %s", got, body)
 			}
@@ -311,7 +310,7 @@ func TestSubscription(t *testing.T) {
 			s.replies["GET /v2/webhooks"] = []reply{{200, listed}}
 			s.replies["PATCH /v2/webhooks/hook-1"] = []reply{{200, `{}`}}
 			got = subscribe(t, s.executors(t)[kind], true, held)
-			if got.GetIssue().GetKind() != 0 || got.GetVerificationSettings()["webhookSecret"] != secret ||
+			if got.GetIssue().GetKind() != 0 || len(got.GetVerificationSettings()) != 0 ||
 				!strings.Contains(s.bodies["PATCH /v2/webhooks/hook-1"], secret) ||
 				// A webhook made with fewer triggers gets them all.
 				!strings.Contains(s.bodies["PATCH /v2/webhooks/hook-1"], "BOOKING_SEAT_ACCEPTED") || slices.Contains(s.sent, "POST /v2/webhooks") {
@@ -328,14 +327,14 @@ func TestSubscription(t *testing.T) {
 
 			s = newService()
 			s.replies["POST /v2/webhooks"] = []reply{{409, ``}}
-			if got = subscribe(t, s.executors(t)[kind], true, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
+			if got = subscribe(t, s.executors(t)[kind], true, held); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Errorf("taken: %v", got)
 			}
 
 			s = newService()
 			s.replies["POST /v2/webhooks"] = []reply{{429, ``}}
-			got = subscribe(t, s.executors(t)[kind], true, nil)
-			if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || got.GetVerificationSettings()["webhookSecret"] == "" {
+			got = subscribe(t, s.executors(t)[kind], true, held)
+			if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || len(got.GetVerificationSettings()) != 0 {
 				t.Errorf("refused: %v", got)
 			}
 		})

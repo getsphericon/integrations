@@ -19,7 +19,7 @@ import (
 
 const (
 	token         = "example-token"
-	secret        = "an-example-webhook-token"
+	secret        = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 	address       = "https://app.example.com/hooks/example"
 	account       = "100"
 	organizations = `{"organizations":[{"id":"100"}],"pagination":{"has_more_items":false}}`
@@ -491,9 +491,8 @@ func TestSubscription(t *testing.T) {
 			}
 			return response
 		}
-		made := set(true, address+"?a=b", nil)
-		kept := made.GetVerificationSettings()["webhookToken"]
-		if made.GetIssue().GetKind() != 0 || len(kept) < 16 || !strings.Contains(s.bodies[0], `?a=b\u0026token=`+kept) {
+		made := set(true, address+"?a=b", map[string]string{"webhookToken": secret})
+		if made.GetIssue().GetKind() != 0 || len(made.GetVerificationSettings()) != 0 || !strings.Contains(s.bodies[0], `?a=b\u0026token=`+secret) {
 			t.Errorf("%s: %v %v", kind, made, s.bodies)
 		}
 		hooks := `{"webhooks":[{"id":"1","endpoint_url":"` + address + `?token=` + secret + `","actions":` + actions + `},` +
@@ -503,7 +502,7 @@ func TestSubscription(t *testing.T) {
 		s.replies["DELETE /webhooks/2/"] = []reply{{200, `{"success":true}`}}
 		s.sent = nil
 		again := set(true, address, map[string]string{"webhookToken": secret})
-		if again.GetVerificationSettings()["webhookToken"] != secret ||
+		if len(again.GetVerificationSettings()) != 0 ||
 			!slices.Equal(s.sent, []string{"GET /users/me/organizations/", "GET /organizations/100/webhooks/", "DELETE /webhooks/2/"}) {
 			t.Errorf("%s: %v %v", kind, again, s.sent)
 		}

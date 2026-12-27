@@ -14,9 +14,9 @@ and those unsubscribed by hand, and reports them `UNSUBSCRIBED`. A bounce and a 
 nothing.
 
 The `activity` topic creates the `purchase`, `payment_succeeded`, `course_started` and
-`course_completed` webhooks. Kajabi signs nothing, so the address carries a random `token`, returned as
-`webhookToken` in the verification settings, and a callback gives no more than the id of its record,
-which `ResolveNotification` reads with the key:
+`course_completed` webhooks. Kajabi signs nothing, so the address carries a random `token`, the caller's
+secret of the address, passed as `webhookToken` in `verification_settings`, and a callback gives no more than
+the id of its record, which `ResolveNotification` reads with the key:
 
 - `purchase`: `Offer Purchased` for a one-off or free offer, `Subscription Started` for a subscription
   or payment plan and `Subscription Changed`, with `replacedPurchaseId`, for a purchase that replaces

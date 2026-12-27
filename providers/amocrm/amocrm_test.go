@@ -21,7 +21,7 @@ import (
 
 const (
 	host   = "example.amocrm.ru"
-	secret = "a-long-random-webhook-token"
+	secret = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 )
 
 var credentials = map[string]string{"domain": host, "accessToken": "example-access-token"}
@@ -439,11 +439,11 @@ func TestDealSubscription(t *testing.T) {
 	}
 }
 
-func TestASubscriptionKeepsItsNewToken(t *testing.T) {
+func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 	each(t, map[string]reply{"GET /api/v4/webhooks": {204, ""}, "POST /api/v4/webhooks": {403, `{}`}},
 		func(t *testing.T, executor integrations.Executor, _ *crm) {
-			response := subscribe(t, executor, true, "")
-			if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetVerificationSettings()["webhookToken"] == "" {
+			response := subscribe(t, executor, true, secret)
+			if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || len(response.GetVerificationSettings()) != 0 {
 				t.Errorf("response = %v", response)
 			}
 		})
@@ -463,16 +463,17 @@ func (l lostWrite) RoundTrip(req *http.Request) (*http.Response, error) {
 	return l.crm.RoundTrip(req)
 }
 
-func TestATimedOutSubscriptionKeepsItsNewToken(t *testing.T) {
+func TestATimedOutSubscriptionIsUnavailable(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	transport := lostWrite{&crm{replies: map[string]reply{"GET /api/v4/webhooks": {204, ""}}}, stop}
 	response, err := amocrm.New(&http.Client{Transport: transport}).Topics.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", TopicId: "deals",
 		Url: "https://example.com/hook", Active: true, Credentials: credentials,
+		VerificationSettings: map[string]string{"webhookToken": secret},
 	})
 	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE ||
-		response.GetVerificationSettings()["webhookToken"] == "" {
+		len(response.GetVerificationSettings()) != 0 {
 		t.Errorf("response = %v, %v", response, err)
 	}
 }

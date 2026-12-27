@@ -3,7 +3,6 @@ package helpscout
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"net/http"
 	"net/url"
 	"slices"
@@ -35,9 +34,7 @@ type definition struct {
 }
 
 // SetTopicSubscription keeps one webhook of the conversation events at the address, or removes every
-// webhook of the address. The secret is the one an earlier answer returned, or a new one, and the
-// webhook is written with it on every call, so that a lost answer is made up for. It comes beside an
-// issue too, for the webhook may have been written.
+// webhook of the address. The webhook is written with the secret of the address on every call.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	if req.GetTopicId() != conversationsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
@@ -71,14 +68,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{}, nil
 	}
 	secret := req.GetVerificationSettings()[signingSetting]
-	if secret == "" {
-		secret = rand.Text()
-	}
 	method, path, done := http.MethodPost, "/v2/webhooks", http.StatusCreated
 	if kept >= 0 {
 		method, path, done = http.MethodPut, path+"/"+strconv.FormatInt(hooks[kept].ID, 10), http.StatusNoContent
 	}
-	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{signingSetting: secret}}
+	response := &v1.TopicSubscriptionResponse{}
 	answer, err := a.call(ctx, token, method, path, nil, definition{
 		URL: req.GetUrl(), Events: []string{createdEvent, statusEvent}, Secret: secret, PayloadVersion: "V3", Label: webhookLabel,
 	}, nil)

@@ -2,7 +2,6 @@ package eventbrite
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
@@ -326,9 +325,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	secret := req.GetVerificationSettings()[secretSetting]
-	if secret == "" {
-		secret = rand.Text()
-	}
 	address := prefix + url.QueryEscape(secret)
 	kept := false
 	for _, hook := range hooks {
@@ -347,15 +343,13 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if !req.GetActive() {
 		return answered(nil)
 	}
-	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{secretSetting: secret}}
 	if kept {
-		return response, nil
+		return answered(nil)
 	}
 	got, err := a.call(ctx, token, http.MethodPost, "/organizations/"+req.GetAccountId()+"/webhooks/", nil,
 		map[string]string{"endpoint_url": address, "actions": strings.Join(webhookActions, ",")}, nil)
 	if err != nil {
 		return nil, err
 	}
-	response.Issue = got.Issue
-	return response, nil
+	return answered(got.Issue)
 }

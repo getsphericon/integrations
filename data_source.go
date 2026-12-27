@@ -1,7 +1,9 @@
 package integrations
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -28,6 +30,20 @@ func validateDataSource(manifest *v1.ProviderManifest) error {
 		}
 		if reception.GetNotificationReferences() && !directAccount {
 			return errors.New("notification references require a direct account source")
+		}
+		if name := reception.GetAddressSecretSetting(); name != "" {
+			if len(definition.GetSubscriptionTopics()) == 0 {
+				return errors.New("a secret of the address requires subscription topics")
+			}
+			if settings := reception.GetSettingsSchemaJson(); settings != "" {
+				var schema struct{ Properties map[string]json.RawMessage }
+				if err := json.Unmarshal([]byte(settings), &schema); err != nil {
+					return fmt.Errorf("reception settings schema: %w", err)
+				}
+				if _, asked := schema.Properties[name]; asked {
+					return errors.New("the settings schema asks for the secret of the address, which the caller makes")
+				}
+			}
 		}
 	}
 

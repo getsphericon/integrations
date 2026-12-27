@@ -34,7 +34,10 @@ var (
 	sampleWebhook string
 )
 
-const address = "https://example.com/hook?source=a"
+const (
+	address = "https://example.com/hook?source=a"
+	secret  = "ABCDEFGHIJKLMNOPQRSTUVWX23"
+)
 
 var credentials = map[string]string{"clientId": "example-id", "clientSecret": "example-secret"}
 
@@ -586,9 +589,8 @@ func hooks(rows ...[3]string) string {
 func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 	created := func(replies map[string]reply) { replies["POST /v1/hooks"] = reply{status: http.StatusCreated} }
 	each(t, created, func(t *testing.T, executor integrations.Executor, s *api) {
-		response := subscribe(t, executor, true, nil)
-		token := response.GetVerificationSettings()["webhookToken"]
-		if response.GetIssue().GetKind() != 0 || token == "" || len(s.bodies) != 4 {
+		response := subscribe(t, executor, true, map[string]string{"webhookToken": secret})
+		if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 || len(s.bodies) != 4 {
 			t.Fatalf("response = %v, %v", response, s.calls)
 		}
 		var sent struct {
@@ -600,7 +602,7 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 			t.Fatal(err)
 		}
 		target, _ := url.Parse(sent.Data.Attributes["target_url"])
-		if target.Query().Get("token") != token || target.Query().Get("source") != "a" {
+		if target.Query().Get("token") != secret || target.Query().Get("source") != "a" {
 			t.Errorf("target = %v", target)
 		}
 		if verify(t, executor, address+"&token=tok", sampleWebhook).GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
@@ -610,10 +612,10 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 	present := func(replies map[string]reply) {
 		created(replies)
 		replies["GET /v1/hooks"] = reply{body: hooks(
-			[3]string{"1", "purchase", address + "&token=kept"},
-			[3]string{"2", "purchase", address + "&token=kept"},
+			[3]string{"1", "purchase", address + "&token=" + secret},
+			[3]string{"2", "purchase", address + "&token=" + secret},
 			[3]string{"3", "payment_succeeded", address + "&token=old"},
-			[3]string{"4", "tag_added", address + "&token=kept"},
+			[3]string{"4", "tag_added", address + "&token=" + secret},
 			[3]string{"5", "purchase", "https://example.com/another"},
 		)}
 		for _, id := range []string{"2", "3", "4", "1"} {
@@ -621,14 +623,14 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 		}
 	}
 	each(t, present, func(t *testing.T, executor integrations.Executor, s *api) {
-		response := subscribe(t, executor, true, map[string]string{"webhookToken": "kept"})
+		response := subscribe(t, executor, true, map[string]string{"webhookToken": secret})
 		var deleted []string
 		for _, call := range s.calls {
 			if id, ok := strings.CutPrefix(call, "DELETE /v1/hooks/"); ok {
 				deleted = append(deleted, id)
 			}
 		}
-		if response.GetIssue().GetKind() != 0 || response.GetVerificationSettings()["webhookToken"] != "kept" ||
+		if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 ||
 			!slices.Equal(deleted, []string{"2", "3", "4"}) || len(s.bodies) != 3 {
 			t.Errorf("deleted %v, made %d, %v", deleted, len(s.bodies), response)
 		}
@@ -641,8 +643,8 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 	})
 	refused := func(replies map[string]reply) { replies["POST /v1/hooks"] = reply{status: http.StatusForbidden} }
 	each(t, refused, func(t *testing.T, executor integrations.Executor, _ *api) {
-		response := subscribe(t, executor, true, nil)
-		if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetVerificationSettings()["webhookToken"] == "" {
+		response := subscribe(t, executor, true, map[string]string{"webhookToken": secret})
+		if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || len(response.GetVerificationSettings()) != 0 {
 			t.Errorf("response = %v", response)
 		}
 	})

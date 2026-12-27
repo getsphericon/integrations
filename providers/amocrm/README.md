@@ -21,16 +21,15 @@ changes needs API filtering, an add-on of the subscription: without it such a re
 import too.
 
 The `deals` topic creates one webhook for added deals and changed stages, with a token of its own in
-the address, which is returned in the verification settings (`webhookToken`). The integration needs
-access rights, setting webhooks through the API needs a plan that includes it, and on an ordinary
-account amoCRM may ask to accept its terms on technical support before a private integration is
-connected. amoCRM signs nothing: a delivery is checked by that token, only
-the deals' IDs are trusted, and `ResolveNotification` reads each deal. It reports Deal Created, Deal
-Stage Changed, Deal Won and Deal Lost, each about the deal's main contact. A move keeps the stage,
-pipeline and time the webhook gives. When the deal has moved on before it is read, that move is not
-recorded: the later one is. The value is in the account's currency. amoCRM waits two seconds for an
-answer and turns a webhook off after many failures; turning Deals off and on restores it, and no stream
-recovers what was lost.
+the address: the caller's secret of it, passed as `webhookToken` in `verification_settings`. The integration
+needs access rights, setting webhooks through the API needs a plan that includes it, and on an ordinary
+account amoCRM may ask to accept its terms on technical support before a private integration is connected.
+amoCRM signs nothing: a delivery is checked by that token, only the deals' IDs are trusted, and
+`ResolveNotification` reads each deal. It reports Deal Created, Deal Stage Changed, Deal Won and Deal Lost,
+each about the deal's main contact. A move keeps the stage, pipeline and time the webhook gives. When the deal
+has moved on before it is read, that move is not recorded: the later one is. The value is in the account's
+currency. amoCRM waits two seconds for an answer and turns a webhook off after many failures; turning Deals
+off and on restores it, and no stream recovers what was lost.
 
 amoCRM allows 7 requests a second for an integration and blocks an address that keeps going over, which
 it answers with 403.

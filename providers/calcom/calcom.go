@@ -4,7 +4,6 @@ package calcom
 
 import (
 	"context"
-	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -67,7 +66,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
-				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"webhookSecret":{"type":"string","title":"Webhook secret","description":"Turning on the Bookings subscription creates the webhook in Cal.com with a secret of its own and saves it. Leave this empty.","minLength":16,"maxLength":128,"writeOnly":true}}}`,
+				AddressSecretSetting:   secretSetting,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: bookingsTopic, DisplayName: "Bookings"}},
 			ImportStreams: []*v1.ImportStream{{
@@ -201,7 +200,7 @@ func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhoo
 }
 
 // SetTopicSubscription keeps one webhook of the booking events at the address, signed with the secret
-// it returns, or removes it. Cal.com takes one webhook of a user for an address.
+// of the address, or removes it. Cal.com takes one webhook of a user for an address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
@@ -230,9 +229,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answered(nil)
 	}
 	secret := req.GetVerificationSettings()[secretSetting]
-	if secret == "" {
-		secret = rand.Text()
-	}
 	method, path := http.MethodPost, "/v2/webhooks"
 	if len(hooks) != 0 {
 		method, path = http.MethodPatch, "/v2/webhooks/"+hooks[0].name()
@@ -249,5 +245,5 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if answer.Status == http.StatusConflict {
 		answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
-	return &v1.TopicSubscriptionResponse{Issue: answer.Issue, VerificationSettings: map[string]string{secretSetting: secret}}, nil
+	return answered(answer.Issue)
 }

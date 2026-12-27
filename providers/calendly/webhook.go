@@ -2,7 +2,6 @@ package calendly
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -97,8 +96,8 @@ func (p pagination) token(current string) (string, error) {
 }
 
 // SetTopicSubscription keeps one active webhook of the meeting events at the address, or removes every
-// one. Calendly never shows a webhook's signing key again, so a webhook is kept only when the key it
-// was made with came back with the request, and is otherwise replaced.
+// one. Calendly never shows a webhook's signing key again. The key is the address's own, so a webhook
+// at the address was made with it, and an active one with the events is kept.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	answered := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
@@ -129,14 +128,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	key := req.GetVerificationSettings()[signingSetting]
-	kept := -1
-	if key != "" {
-		kept = slices.IndexFunc(hooks, func(hook webhook) bool {
-			return hook.State == "active" &&
-				!slices.ContainsFunc(webhookEvents, func(event string) bool { return !slices.Contains(hook.Events, event) })
-		})
-	}
+	kept := slices.IndexFunc(hooks, func(hook webhook) bool {
+		return hook.State == "active" &&
+			!slices.ContainsFunc(webhookEvents, func(event string) bool { return !slices.Contains(hook.Events, event) })
+	})
 	// Calendly takes one webhook for an address, so the old one goes before the new one is made.
 	for i, hook := range hooks {
 		if i == kept {
@@ -146,17 +141,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			return &v1.TopicSubscriptionResponse{Issue: issue}, err
 		}
 	}
-	// A key handed back is used again, so that a lost answer never leaves a webhook signed with a key
-	// the caller does not hold.
-	if key == "" {
-		key = rand.Text()
-	}
-	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{signingSetting: key}}
 	if kept >= 0 {
-		return response, nil
+		return answered(nil)
 	}
 	input := map[string]any{
-		"url": req.GetUrl(), "events": webhookEvents, "organization": o.organization, "scope": "organization", "signing_key": key,
+		"url": req.GetUrl(), "events": webhookEvents, "organization": o.organization, "scope": "organization", "signing_key": req.GetVerificationSettings()[signingSetting],
 	}
 	if !o.whole {
 		input["scope"], input["user"] = "user", o.user
@@ -169,8 +158,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if got.Status == http.StatusConflict {
 		got.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
-	response.Issue = got.Issue
-	return response, nil
+	return answered(got.Issue)
 }
 
 // unsubscribe removes the webhooks of the address from both scopes, for the role may have changed since

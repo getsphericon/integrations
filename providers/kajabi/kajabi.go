@@ -64,7 +64,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
-				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"webhookToken":{"type":"string","title":"Webhook token","description":"Turning on the subscription creates the webhooks in Kajabi with a token in their address and saves it. Leave this empty.","minLength":1,"maxLength":128,"writeOnly":true}}}`,
+				AddressSecretSetting:   webhookToken,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: activityTopic, DisplayName: "Purchases and courses"}},
 			ImportStreams: []*v1.ImportStream{{

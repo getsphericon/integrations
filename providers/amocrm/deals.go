@@ -3,7 +3,6 @@ package amocrm
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -75,7 +74,7 @@ type webhookList struct {
 }
 
 // SetTopicSubscription keeps one webhook at the address, with a secret token, or removes every webhook
-// of the address. The token is the one an earlier answer returned, or a new one.
+// of the address.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
 	answer := func(issue *v1.Issue) (*v1.TopicSubscriptionResponse, error) {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
@@ -97,14 +96,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answer(listed.Issue)
 	}
 	response := &v1.TopicSubscriptionResponse{}
-	var wanted string
+	var secret, wanted string
 	if req.GetActive() {
-		secret := req.GetVerificationSettings()[webhookToken]
-		if secret == "" {
-			secret = rand.Text()
-		}
-		// The token comes beside an issue too, for a webhook that carries it may have been made.
-		response.VerificationSettings = map[string]string{webhookToken: secret}
+		secret = req.GetVerificationSettings()[webhookToken]
 		query := address.Query()
 		query.Set(tokenParameter, secret)
 		address.RawQuery = query.Encode()
@@ -112,7 +106,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	present := false
 	var stale []string
-	secret := response.GetVerificationSettings()[webhookToken]
 	off := ""
 	for _, hook := range list.Embedded.Webhooks {
 		// amoCRM may give an address back written another way, so it is compared by its parts.
@@ -138,7 +131,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 		return reply.Issue, nil
 	}
-	// A failed write is answered with an issue, as the token beside it must be kept.
+	// A failed write is answered with an issue.
 	failed := func(issue *v1.Issue, err error) bool {
 		if err != nil {
 			issue = unavailable()

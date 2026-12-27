@@ -52,8 +52,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequestHeaders: append(signature.RequestHeaders(), eventHeader),
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
-				Mode:               v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
-				SettingsSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"signingSecret":{"type":"string","title":"Webhook signing secret","description":"Turning on the Conversations subscription creates the webhook in Help Scout and saves its secret. Leave this empty.","minLength":1,"maxLength":40,"writeOnly":true}}}`,
+				Mode:                 v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
+				AddressSecretSetting: signingSetting,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: conversationsTopic, DisplayName: "Conversations"}},
 			ImportStreams: []*v1.ImportStream{{

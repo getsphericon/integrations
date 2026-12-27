@@ -59,8 +59,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequestHeaders: signature.RequestHeaders(),
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
-				Mode:               v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
-				SettingsSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"signingKey":{"type":"string","title":"Webhook signing key","description":"Turning on the Meetings subscription creates the webhook in Calendly with a key of its own and saves it. Leave this empty.","minLength":16,"maxLength":128,"writeOnly":true}}}`,
+				Mode:                 v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
+				AddressSecretSetting: signingSetting,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: meetingsTopic, DisplayName: "Meetings"}},
 			ImportStreams: []*v1.ImportStream{{

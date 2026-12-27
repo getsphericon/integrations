@@ -62,6 +62,8 @@ type operation[Adapter comparable, Request request, Response message] struct {
 	unsaid bool
 	// accepts says whether what the request asks for is among what the manifest declares.
 	accepts func(*v1.ProviderManifest, Request) bool
+	// complete says whether the request has what the manifest asks the caller for.
+	complete func(*v1.ProviderManifest, Request) bool
 }
 
 // operations are those Register holds a manifest to.
@@ -102,6 +104,10 @@ func (op operation[Adapter, Request, Response]) run(ctx context.Context, registr
 	adapter := op.of(provider)
 	if adapter == none || !ReadsSettings(provider.Manifest, req.GetSettingsVersion()) || (op.accepts != nil && !op.accepts(provider.Manifest, req)) {
 		return op.refuse(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER), nil
+	}
+	if op.complete != nil && !op.complete(provider.Manifest, req) {
+		var none Response
+		return none, ErrInvalidRequest
 	}
 	response, err := observe(ctx, registry.telemetry, req.GetProviderId(), op.name, func(ctx context.Context) (Response, error) {
 		response, err := op.method(adapter, ctx, req)

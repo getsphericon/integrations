@@ -23,7 +23,7 @@ var sampleOrder string
 
 const (
 	host   = "example.myinsales.ru"
-	secret = "a-long-random-token"
+	secret = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 	hook   = "https://app.example.com/hooks/example?source=a"
 	hooked = hook + "&token=" + secret
 )
@@ -400,7 +400,7 @@ func TestSubscription(t *testing.T) {
 	}
 	each(t, answer, func(t *testing.T, executor integrations.Executor, s *api) {
 		response := subscribe(t, executor, true, map[string]string{"webhookToken": secret})
-		if response.Issue.GetKind() != 0 || response.VerificationSettings["webhookToken"] != secret {
+		if response.Issue.GetKind() != 0 || len(response.VerificationSettings) != 0 {
 			t.Fatal(response)
 		}
 		want := []string{"GET /admin/webhooks.json", "DELETE /admin/webhooks/2.json", "POST /admin/webhooks.json"}
@@ -413,9 +413,6 @@ func TestSubscription(t *testing.T) {
 		if !slices.Equal(s.calls, want) {
 			t.Fatal(s.calls)
 		}
-		if first := subscribe(t, executor, true, nil); len(first.VerificationSettings["webhookToken"]) < 16 {
-			t.Fatal(first)
-		}
 	})
 	refused := func(req *http.Request) reply {
 		if req.Method == http.MethodGet {
@@ -424,8 +421,8 @@ func TestSubscription(t *testing.T) {
 		return reply{status: http.StatusUnprocessableEntity}
 	}
 	each(t, refused, func(t *testing.T, executor integrations.Executor, _ *api) {
-		response := subscribe(t, executor, true, nil)
-		if response.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || response.VerificationSettings["webhookToken"] == "" {
+		response := subscribe(t, executor, true, map[string]string{"webhookToken": secret})
+		if response.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(response.VerificationSettings) != 0 {
 			t.Fatal(response)
 		}
 	})

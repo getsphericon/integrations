@@ -27,7 +27,7 @@ const (
 	me        = "GET /v2/users/me"
 	customers = "GET /v3/customers"
 	list      = "GET /v2/webhooks"
-	secret    = "example-signing-secret"
+	secret    = "ABCDEFGHIJKLMNOPQRSTUVWX23"
 )
 
 var credentials = map[string]string{"appId": "example-app-id", "appSecret": "example-app-secret"}
@@ -409,17 +409,16 @@ func webhook(id int, url, state string) string {
 	return fmt.Sprintf(`{"id":%d,"url":%q,"state":%q}`, id, url, state)
 }
 
-func TestASubscriptionCreatesAWebhookWithASecret(t *testing.T) {
+func TestASubscriptionCreatesAWebhookWithItsSecret(t *testing.T) {
 	each(t, func() *api {
 		return &api{answers: map[string]string{list: webhooks(1, webhook(9, "https://example.com/other", "enabled"))}}
 	},
 		func(t *testing.T, executor integrations.Executor, a *api) {
-			response := subscribe(t, executor, true, nil)
-			made := response.GetVerificationSettings()["signingSecret"]
-			if response.GetIssue().GetKind() != 0 || made == "" || len(made) > 40 || !slices.Equal(a.sent, []string{token, list, "POST /v2/webhooks"}) {
+			response := subscribe(t, executor, true, map[string]string{"signingSecret": secret})
+			if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 || !slices.Equal(a.sent, []string{token, list, "POST /v2/webhooks"}) {
 				t.Fatalf("response = %v after %v", response, a.sent)
 			}
-			want := fmt.Sprintf(`{"url":%q,"events":["convo.created","convo.status"],"secret":%q,"payloadVersion":"V3","label":"Sphericon"}`, address, made)
+			want := fmt.Sprintf(`{"url":%q,"events":["convo.created","convo.status"],"secret":%q,"payloadVersion":"V3","label":"Sphericon"}`, address, secret)
 			if a.bodies["POST /v2/webhooks"] != want {
 				t.Errorf("body = %s", a.bodies["POST /v2/webhooks"])
 			}
@@ -432,7 +431,7 @@ func TestARepeatKeepsOneWebhookAndItsSecret(t *testing.T) {
 		func(t *testing.T, executor integrations.Executor, a *api) {
 			response := subscribe(t, executor, true, map[string]string{"signingSecret": secret})
 			want := []string{token, list, "DELETE /v2/webhooks/5", "DELETE /v2/webhooks/7", "PUT /v2/webhooks/6"}
-			if response.GetIssue().GetKind() != 0 || response.GetVerificationSettings()["signingSecret"] != secret || !slices.Equal(a.sent, want) ||
+			if response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 || !slices.Equal(a.sent, want) ||
 				!strings.Contains(a.bodies["PUT /v2/webhooks/6"], secret) {
 				t.Errorf("response = %v after %v", response, a.sent)
 			}
@@ -456,19 +455,18 @@ func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 		call   string
 		status int
 		issue  v1.IssueKind
-		secret bool
 	}{
-		"a wrong secret":  {token, 401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, false},
-		"no right":        {list, 403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, false},
-		"a bad address":   {"POST /v2/webhooks", 400, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, true},
-		"a throttled one": {"POST /v2/webhooks", 429, v1.IssueKind_ISSUE_KIND_THROTTLED, true},
+		"a wrong secret":  {token, 401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no right":        {list, 403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"a bad address":   {"POST /v2/webhooks", 400, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a throttled one": {"POST /v2/webhooks", 429, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *api {
 				return &api{answers: map[string]string{list: webhooks(0)}, status: map[string]int{test.call: test.status}}
 			}, func(t *testing.T, executor integrations.Executor, _ *api) {
-				response := subscribe(t, executor, true, nil)
-				if response.GetIssue().GetKind() != test.issue || test.secret != (response.GetVerificationSettings()["signingSecret"] != "") {
+				response := subscribe(t, executor, true, map[string]string{"signingSecret": secret})
+				if response.GetIssue().GetKind() != test.issue || len(response.GetVerificationSettings()) != 0 {
 					t.Errorf("response = %v", response)
 				}
 			})

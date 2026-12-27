@@ -2,7 +2,6 @@ package insales
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -136,9 +135,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	secret := req.GetVerificationSettings()[tokenSetting]
-	if secret == "" && req.GetActive() {
-		secret = rand.Text()
-	}
 	wanted, err := url.Parse(req.GetUrl())
 	if err != nil {
 		return nil, errResponse
@@ -168,8 +164,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if !req.GetActive() {
 		return answer(nil, nil)
 	}
-	// The token comes beside an issue too, for a webhook that carries it may have been made.
-	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{tokenSetting: secret}}
 	for _, topic := range orderTopics {
 		if present[topic] {
 			continue
@@ -184,9 +178,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
 				issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 			}
-			response.Issue = issue
-			return response, nil
+			return answer(issue, nil)
 		}
 	}
-	return response, nil
+	return answer(nil, nil)
 }

@@ -6,9 +6,9 @@ user's UUID.
 
 Turning on the `bookings` topic creates one webhook of the user with `BOOKING_CREATED`,
 `BOOKING_SEAT_ACCEPTED`, `BOOKING_RESCHEDULED`, `BOOKING_CANCELLED` and `BOOKING_NO_SHOW_UPDATED`,
-signed with a secret returned as `webhookSecret` (`X-Cal-Signature-256`, without a time). It receives the bookings of the
-user's own event types, not of team event types. A webhook already at the address that cannot be
-updated is `SETUP_REQUIRED`.
+signed with the caller's secret of the address, passed as `webhookSecret` (`X-Cal-Signature-256`, without a
+time). It receives the bookings of the user's own event types, not of team event types. A webhook already at
+the address that cannot be updated is `SETUP_REQUIRED`.
 
 A delivery becomes an `Identify` of the invitee and `Meeting Booked`, `Meeting Rescheduled` or
 `Meeting Canceled`, with `eventTypeId`, `eventTypeName`, `startTime`, `endTime` and, for a

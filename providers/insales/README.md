@@ -25,9 +25,10 @@ no refunded amount, so no refund is reported. An order in the `returning` status
 cancelled. Any other order whose payment status goes back from `paid` is no longer reported.
 
 The `orders` topic creates the `orders/create` and `orders/update` webhooks in JSON. InSales signs no
-webhook, so their address carries a random token, saved as `webhookToken`, and a callback gives only the
-order's id: `ResolveNotification` reads the order from the shop. A delivery's id is a digest of the body.
-InSales does not promise to deliver every webhook, so read the changes on a schedule too.
+webhook, so their address carries a random token, the caller's secret of the address, passed as `webhookToken`
+in `verification_settings`, and a callback gives only the order's id: `ResolveNotification` reads the order
+from the shop. A delivery's id is a digest of the body. InSales does not promise to deliver every webhook, so
+read the changes on a schedule too.
 
 Logo: [source](https://cdn.insales-shop.ru/assets/1/6497/11884897/1798099919/apple-touch-icon.png), the
 icon of [insales.ru](https://www.insales.ru/).

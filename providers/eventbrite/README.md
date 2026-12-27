@@ -5,9 +5,10 @@ belongs to several names it in `organizationId`.
 
 - The `tickets` subscription creates one webhook in the organization with the actions `order.placed`, `order.refunded`,
   `order.updated`, `attendee.updated` and `attendee.checked_in`. Eventbrite signs nothing, so the address carries a
-  random `token`, which the answer returns as `webhookToken`. Of a delivery only the ids in `api_url` are used: the
-  callback returns a Notification reference, and `ResolveNotification` reads the order or the attendee with the
-  account's token. `order.updated` is read as `order.placed`, so an order paid later is reported.
+  random `token`, the caller's secret of the address, passed as `webhookToken` in `verification_settings`. Of
+  a delivery only the ids in `api_url` are used: the callback returns a Notification reference, and
+  `ResolveNotification` reads the order or the attendee with the account's token. `order.updated` is read as
+  `order.placed`, so an order paid later is reported.
 - The events are Ticket Purchased, Ticket Canceled and Event Attended, with `orderId`, `attendeeId`, `eventId`,
   `eventName`, `ticketClassName`, `startTime` and `endTime`. A free registration is a Ticket Purchased too.
 - A ticket is its holder's by the address on it. A ticket without one, or marked "Info Requested", is the buyer's.
