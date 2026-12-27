@@ -2,7 +2,6 @@ package bird
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -21,24 +20,24 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !validKey(region, key) {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
-	status, body, err := a.request(ctx, region, key, http.MethodGet, "workspace", nil)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
 	var workspace struct {
 		ID          string `json:"id"`
 		SuspendedAt string `json:"suspended_at"`
 	}
-	switch {
-	// 421 is the host of another region than the key's.
-	case status == http.StatusUnauthorized, status == http.StatusMisdirectedRequest:
-		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
-	case status == http.StatusForbidden:
-		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
-	case status == http.StatusTooManyRequests:
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	answer, err := a.call(ctx, region, key, http.MethodGet, "workspace", nil, &workspace)
+	if err != nil {
+		return nil, err
+	}
+	if issue := answer.Issue; issue != nil {
+		issue.ErrorCode = int32(errorCode(answer.Body))
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+			return unavailable(issue)
+		}
+		report.Issue = issue
 		return report, nil
-	case status != http.StatusOK, err != nil, json.Unmarshal(body, &workspace) != nil, !workspaceID.MatchString(workspace.ID):
+	}
+	if !workspaceID.MatchString(workspace.ID) {
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		return report, nil
 	}

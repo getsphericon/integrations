@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -133,28 +134,23 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 	if slices.ContainsFunc(t.GetUrlButtons(), func(b *v1.WhatsAppURLButton) bool { return b.GetParameterName() != "" }) {
 		return refusedWhatsApp(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-	payload, err := json.Marshal(map[string]any{"messages": []templateMessage{{
+	sent, err := a.send(ctx, name, key, "/whatsapp/1/message/template", map[string]any{"messages": []templateMessage{{
 		From: strings.TrimPrefix(from, "+"), To: strings.TrimPrefix(req.GetTo(), "+"),
 		Content: templateContent{Name: t.GetName(), Language: t.GetLanguage(), Data: dataOf(t)},
 	}}})
 	if err != nil {
-		return refusedWhatsApp(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
-	}
-	sent, err := a.send(ctx, name, key, "/whatsapp/1/message/template", payload)
-	if err != nil {
 		return nil, err
 	}
-	switch sent.outcome {
-	case v1.SendOutcome_SEND_OUTCOME_ACCEPTED:
-		return &v1.SendWhatsAppResponse{Outcome: sent.outcome, MessageId: sent.messageID}, nil
-	case v1.SendOutcome_SEND_OUTCOME_REFUSED:
-		out := refusedWhatsApp(whatsAppDiagnostic(sent.kind, sent.status.Name), sent.kind)
-		out.ErrorCode = sent.status.ID
-		return out, nil
+	if sent.messageID != "" {
+		return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.messageID}, nil
+	}
+	failure := sent.failure
+	if failure.Outcome == v1.SendOutcome_SEND_OUTCOME_REFUSED {
+		failure.Diagnostic = whatsAppDiagnostic(failure, sent.status.Name)
 	}
 	return &v1.SendWhatsAppResponse{
-		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: sent.status.ID, RetryAfter: failure.RetryAfter,
 	}, nil
 }
 
@@ -162,14 +158,14 @@ func refusedWhatsApp(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendWhat
 	return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
-func whatsAppDiagnostic(kind v1.FailureKind, statusName string) v1.Diagnostic {
+func whatsAppDiagnostic(failure exchange.Failure, statusName string) v1.Diagnostic {
 	switch {
 	case statusName == "REJECTED_FLOODING_FILTER":
 		return v1.Diagnostic_DIAGNOSTIC_RECIPIENT_LIMITED
-	case kind == v1.FailureKind_FAILURE_KIND_DESTINATION:
+	case failure.Kind == v1.FailureKind_FAILURE_KIND_DESTINATION:
 		return v1.Diagnostic_DIAGNOSTIC_RECIPIENT_UNREACHABLE
 	default:
-		return diagnostic(kind)
+		return failure.Diagnostic
 	}
 }
 

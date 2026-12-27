@@ -8,7 +8,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -32,7 +32,7 @@ type customerPage struct {
 
 // customers is the page of the list the offset names, the first one without it. The list is in the
 // order of creation, which no change moves.
-func (a *Adapter) customers(ctx context.Context, s account, offset string, filter url.Values) (page customerPage, status int, err error) {
+func (a *Adapter) customers(ctx context.Context, s account, offset string, filter url.Values) (page customerPage, answer exchange.Answer, err error) {
 	query := url.Values{"limit": {"100"}, "sort_by[asc]": {"created_at"}}
 	for name, values := range filter {
 		query[name] = values
@@ -40,8 +40,8 @@ func (a *Adapter) customers(ctx context.Context, s account, offset string, filte
 	if offset != "" {
 		query.Set("offset", offset)
 	}
-	status, err = a.get(ctx, s, "/customers?"+query.Encode(), &page)
-	return page, status, err
+	answer, err = a.get(ctx, s, "/customers?"+query.Encode(), &page)
+	return page, answer, err
 }
 
 // updated is the filter of a period. Chargebee does not say whether its bounds are inclusive, so each
@@ -77,17 +77,17 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	offset := string(req.GetCheckpoint())
-	page, status, err := a.customers(ctx, s, offset, filter)
+	page, answer, err := a.customers(ctx, s, offset, filter)
 	// Chargebee does not say how long an offset lasts. A refused one would be refused for ever, so the
 	// listing starts over.
-	if err == nil && offset != "" && status == http.StatusBadRequest {
-		page, status, err = a.customers(ctx, s, "", filter)
+	if err == nil && offset != "" && answer.Status == http.StatusBadRequest {
+		page, answer, err = a.customers(ctx, s, "", filter)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: page.NextOffset == ""}
 	for _, row := range page.List {

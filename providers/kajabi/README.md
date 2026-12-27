@@ -3,8 +3,8 @@
 The account is one site. The credentials are the Client ID and Client Secret (`clientId`,
 `clientSecret`) of the account owner's API key, which alone creates webhooks, and `siteId` when the
 account has several sites. `CheckConnection` returns the site id as `account_id` and keeps answering
-for it while the key reaches it. The adapter takes `catalog.Options.HTTPClient`, sends the key and its
-token to `api.kajabi.com` only, follows no redirect and reads at most 8 MiB of an answer.
+for it while the key reaches it. The adapter takes `catalog.Options.HTTPClient` and sends the key and its
+token to `api.kajabi.com` only.
 
 The `contacts` stream reads all contacts of the site, a hundred a page in the order they were created;
 Kajabi lists no changes of a period. A contact whose `subscribed` flag is true is reported

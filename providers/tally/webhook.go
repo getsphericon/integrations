@@ -48,7 +48,10 @@ func (a *Adapter) webhooks(ctx context.Context, key, form, address string) (map[
 		if form != "" {
 			query.Set("formId", form)
 		}
-		_, issue, err := a.call(ctx, key, http.MethodGet, "/webhooks?"+query.Encode(), nil, &list)
+		status, issue, err := a.call(ctx, key, http.MethodGet, "/webhooks?"+query.Encode(), nil, &list)
+		if form != "" {
+			issue = ofForm(status, issue)
+		}
 		if err != nil || issue != nil {
 			return nil, issue, err
 		}
@@ -85,8 +88,8 @@ func (a *Adapter) register(ctx context.Context, key, form, address, secret strin
 	hook := map[string]any{"url": address, "signingSecret": secret, "eventTypes": []string{responseEvent}}
 	if len(ids) == 0 {
 		hook["formId"] = form
-		_, issue, err = a.call(ctx, key, http.MethodPost, "/webhooks", hook, nil)
-		return issue, err
+		status, issue, err := a.call(ctx, key, http.MethodPost, "/webhooks", hook, nil)
+		return ofForm(status, issue), err
 	}
 	hook["isEnabled"] = true
 	_, issue, err = a.call(ctx, key, http.MethodPatch, "/webhooks/"+url.PathEscape(ids[0]), hook, nil)

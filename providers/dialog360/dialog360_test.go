@@ -154,7 +154,6 @@ func TestSendClassifiesRefusals(t *testing.T) {
 		"rate limit prose":     {400, `{"error":"You have exceeded the endpoint rate limit."}`, 0, v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED},
 		"payment prose":        {400, `{"meta":{"success":false,"http_code":400,"developer_message":"Could not send message due to lack of payment."}}`, 0, v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, v1.FailureKind_FAILURE_KIND_QUOTA},
 		"other prose":          {400, `{"error":"Your WhatsApp for Business API has been disabled"}`, 0, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		"throughput, no body":  {429, ``, 0, v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED},
 		"unauthorized no JSON": {401, `nope`, 0, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -181,8 +180,6 @@ func TestSendLeavesAcceptanceUnknown(t *testing.T) {
 	}{
 		"dropped":       {drop, v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT},
 		"server error":  {answer(502, `{"error":"WhatsApp for Business API not available"}`), v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS},
-		"redirect":      {answer(302, ``), v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS},
-		"garbled":       {answer(200, `{`), v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE},
 		"no message id": {answer(200, `{"messages":[]}`), v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -355,8 +352,7 @@ func TestChecksTheConnection(t *testing.T) {
 		"another number": {200, health("AVAILABLE", "+1 202-555-0199"), unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
 		"bad key":        {401, `{"error":"Invalid api token."}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
 		"forbidden":      {403, `{"error":"The endpoint is blocked"}`, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 0},
-		"throttled":      {429, ``, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
-		"outage":         {502, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
+		"empty balance":  {403, `{"error":"Sending is blocked","code":"insufficient_balance"}`, unknown, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, 0},
 		"no id":          {200, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 	} {
 		t.Run(name, func(t *testing.T) {

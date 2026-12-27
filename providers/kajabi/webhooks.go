@@ -1,6 +1,7 @@
 package kajabi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 // The events the webhooks are created for, and the reference kinds they make.
@@ -145,12 +147,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			present[found.event] = true
 			continue
 		}
-		status, err := a.send(ctx, token, http.MethodDelete, "/v1/hooks/"+found.id, nil)
+		deleted, err := a.call(a.service.Request(ctx), token, http.MethodDelete, "/v1/hooks/"+found.id, nil)
 		if err != nil {
 			return nil, err
 		}
-		if status != http.StatusNoContent && status != http.StatusNotFound {
-			response.Issue = writeIssue(status)
+		if deleted.Status != http.StatusNoContent && deleted.Status != http.StatusNotFound {
+			response.Issue = writeIssue(deleted)
 			return response, nil
 		}
 	}
@@ -161,17 +163,18 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if present[event] {
 			continue
 		}
-		status, err := a.send(ctx, token, http.MethodPost, "/v1/hooks", map[string]any{"data": map[string]any{
+		request := a.service.Request(ctx).SetHeader("Content-Type", "application/vnd.api+json").SetBody(map[string]any{"data": map[string]any{
 			"type":          "hooks",
 			"attributes":    map[string]string{"target_url": target, "event": event},
 			"relationships": map[string]any{"site": map[string]any{"data": map[string]string{"type": "sites", "id": site}}},
 		}})
+		created, err := a.call(request, token, http.MethodPost, "/v1/hooks", nil)
 		if err != nil {
 			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 			return response, nil
 		}
-		if status != http.StatusCreated {
-			response.Issue = writeIssue(status)
+		if created.Status != http.StatusCreated {
+			response.Issue = writeIssue(created)
 			return response, nil
 		}
 	}
@@ -179,11 +182,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 }
 
 // writeIssue reads a change answered with another status than the documented one.
-func writeIssue(status int) *v1.Issue {
-	if issue := statusIssue(status); status != 0 && issue != nil {
-		return issue
-	}
-	return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+func writeIssue(answer exchange.Answer) *v1.Issue {
+	return cmp.Or(answer.Issue, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }
 
 // webhooksAt lists the webhooks of the site whose address is the given one, whatever token it has.

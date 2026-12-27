@@ -110,12 +110,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 		}
 		for _, id := range named {
-			_, issue, err := a.patient(ctx, until, acc, http.MethodPut, hook(id), map[string]any{
+			status, issue, err := a.patient(ctx, until, acc, http.MethodPut, hook(id), map[string]any{
 				"url": req.GetUrl(), "secret": secret, "enabled": true, "verify_ssl": true,
 				"event_types": map[string]bool{"form_response": true},
 			}, nil)
 			if err != nil || issue != nil {
-				return &v1.TopicSubscriptionResponse{Issue: issue}, err
+				return &v1.TopicSubscriptionResponse{Issue: ofForm(status, issue)}, err
 			}
 		}
 	}

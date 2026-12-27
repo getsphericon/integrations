@@ -5,9 +5,7 @@ package teachable
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed teachable.png
@@ -31,7 +30,6 @@ const (
 	keySetting         = "apiKey"
 	webhookToken       = "webhookToken"
 	origin             = "https://developers.teachable.com"
-	maxResponseSize    = 4 << 20
 	// How many of the first users are read to find the owner, within the school's 100 requests a minute.
 	ownerReads = 10
 )
@@ -43,17 +41,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -85,49 +77,21 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// statusIssue reads the status of an answer. A 400, a 404 and a 422 repeat until something of the
-// account is set right.
-func statusIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusOK:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+// explain reads a 400, a 404 and a 422, which repeat until something of the account is set right.
+func explain(answer exchange.Answer) *v1.Issue {
+	switch answer.Status {
 	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
+	return nil
 }
 
-// get reads path with the key and decodes a 200 answer into output. status is 0 when Teachable gave
-// none. The error is set only when the context ended.
+// get reads path with the key and decodes a successful answer into output. status is 0 when Teachable
+// gave none.
 func (a *Adapter) get(ctx context.Context, key, path string, query url.Values, output any) (int, *v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	if len(query) != 0 {
-		path += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
-	if err != nil {
-		return 0, unavailable, errResponse
-	}
-	req.Header.Set("apiKey", key)
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return 0, unavailable, ctx.Err()
-		}
-	}
-	return resp.StatusCode, statusIssue(resp.StatusCode), nil
+	request := a.service.Request(ctx).SetHeader("apiKey", key).SetQueryParamsFromValues(query)
+	answer, err := a.service.Do(request, http.MethodGet, origin+path, output)
+	return answer.Status, answer.Issue, err
 }
 
 func keyOf(credentials map[string]string) (string, bool) {

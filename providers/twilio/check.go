@@ -18,10 +18,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	var account struct {
 		SID string `json:"sid"`
 	}
-	status, err := a.call(ctx, credentials, http.MethodGet, a.accountURL(credentials.account)+".json", nil, &account)
+	answer, err := a.call(ctx, credentials, http.MethodGet, a.accountURL(credentials.account)+".json", nil, &account)
+	if err != nil {
+		return nil, err
+	}
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
-	if issue := optionsStatus(status, err); issue != nil {
-		report.Issue = issue.GetIssue()
+	if answer.Issue != nil {
+		report.Issue = answer.Issue
 		if report.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 			report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		}

@@ -31,9 +31,9 @@ A template of the NAMED parameter format takes its header and body values by nam
 
 ## Templates
 
-`ListWhatsAppTemplates` reads every page of the templates of the sender's `messagingAccountId`. A refusal reads as
-in the table above, except that 100, which Meta answers to an unknown account id, is `INVALID_SETTINGS` and any
-other code `PROVIDER_REFUSED`.
+`ListWhatsAppTemplates` reads every page of the templates of the sender's `messagingAccountId`. A refused list
+has an `issue` with Meta's code: the codes of the table above give `INVALID_CREDENTIALS`, `PERMISSION_DENIED` and
+`THROTTLED`, 100, which Meta answers to an unknown account id, `SETUP_REQUIRED`, and any other `REQUEST_REFUSED`.
 
 A template is not `fillable`, and so cannot be sent, when it needs a value the send request does not carry: a
 copy-code button's coupon or a location header. The same goes for what the adapter does not know, such as a
@@ -77,9 +77,10 @@ an address that is free, the request's `url` or its `previous_url`, and changing
   also writes when the address is already the request's but a field is missing or the subscription is
   inactive. `InspectHook` reports the address alone.
 - Releasing the app's address removes the app's subscription to WhatsApp. Other webhook objects stay.
-- A registration Meta refuses answers `registered: false` with its `error_code` and no `issue`: show the URL
+- A registration Meta refuses has the `issue` `REQUEST_REFUSED` with Meta's code: show the URL
   and verify token to paste, under WhatsApp, Configuration in the app dashboard for the app's address, with
-  the `messages` and `user_preferences` fields. A refused token, throttling and an outage are an `issue`.
+  the `messages` and `user_preferences` fields. A refused token, throttling and an outage are
+  issues of their own.
 - A webhook at a number's address is verified by `VerifyCallback` with the request's `secret` as
   `verifyToken` and the account's `appSecret`.
 

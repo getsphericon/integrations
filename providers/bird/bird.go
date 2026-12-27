@@ -2,12 +2,9 @@
 package bird
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -15,6 +12,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed bird.png
@@ -42,11 +40,7 @@ const (
 	senderProfile      = "profile"
 )
 
-const (
-	defaultCategory = "marketing"
-	// requestInProgress is Bird's E01004.
-	requestInProgress = 1004
-)
+const defaultCategory = "marketing"
 
 var (
 	apiKey       = regexp.MustCompile(`^[\x21-\x7e]+$`)
@@ -60,17 +54,21 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for Bird's API.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+}
+
+// explain reads 421, with which the host of another region than the key's answers.
+// https://bird.com/docs/api/authentication
+func explain(answer exchange.Answer) *v1.Issue {
+	if answer.Status == http.StatusMisdirectedRequest {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: c}
+	return nil
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -110,32 +108,13 @@ func validKey(region, key string) bool {
 	return len(key) <= 4096 && apiKey.MatchString(key) && !strings.HasPrefix(key, "bk_"+other+"_")
 }
 
-// request calls the API of a region that validKey accepted. A refusal keeps the body, which carries
-// the error code.
-func (a *Adapter) request(ctx context.Context, region, key, method, path string, payload []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+region+".platform.bird.com/v1/"+path, bytes.NewReader(payload))
-	if err != nil {
-		return 0, nil, err
+// call calls the API of a region that validKey accepted and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, region, key, method, path string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(key)
+	if input != nil {
+		request.SetBody(input)
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Accept", "application/json")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	const maxResponse = 64 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse {
-		return resp.StatusCode, nil, errors.New("cannot read provider response")
-	}
-	return resp.StatusCode, body, nil
+	return a.service.Do(request, method, "https://"+region+".platform.bird.com/v1/"+path, output)
 }
 
 // message is the send request without its recipient and text, or nil when the sender settings are
@@ -188,33 +167,27 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	send["to"], send["text"] = req.GetTo(), req.GetBody()
-	payload, _ := json.Marshal(send)
-	status, body, err := a.request(ctx, region, key, http.MethodPost, "sms/messages", payload)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	// 499 is a request that Bird saw canceled and may have finished. https://bird.com/docs/api/errors
-	if status >= 400 && status < 499 && status != http.StatusRequestTimeout {
-		code := errorCode(body)
-		// A 409 for a request still in progress does not settle whether it is accepted.
-		// https://bird.com/docs/guides/sms/delivery-errors
-		if status != http.StatusConflict || code != requestInProgress && code != 0 {
-			kind := refusalKind(status, code)
-			out := refused(diagnostic(kind), kind)
-			out.ErrorCode = int32(code)
-			return out, nil
-		}
-	}
 	var accepted struct {
 		ID string `json:"id"`
 	}
-	if err != nil || status != http.StatusAccepted || json.Unmarshal(body, &accepted) != nil || !messageID.MatchString(accepted.ID) {
-		return &v1.SendSMSResponse{
-			Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}, nil
+	answer, err := a.call(ctx, region, key, http.MethodPost, "sms/messages", send, &accepted)
+	if err != nil {
+		return nil, err
 	}
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.ID}, nil
+	if answer.Issue == nil && answer.Status == http.StatusAccepted && messageID.MatchString(accepted.ID) {
+		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.ID}, nil
+	}
+	failure, code := answer.Failure(), 0
+	if answer.Refused() {
+		code = errorCode(answer.Body)
+		if kind, ok := refusalKind(answer.Status, code); ok {
+			failure = failure.As(kind)
+		}
+	}
+	return &v1.SendSMSResponse{
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
+	}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
@@ -239,55 +212,31 @@ func errorCode(body []byte) int {
 	return int(n)
 }
 
-// refusalKind classifies a refused send by Bird's error code, then by the status.
+// refusalKind classifies a refused send by Bird's error code, or by 421, and tells whether either
+// says more than the status does.
 // https://bird.com/docs/api/errors
-func refusalKind(status, code int) v1.FailureKind {
+func refusalKind(status, code int) (v1.FailureKind, bool) {
 	switch code {
 	case 12077, 25000, 25001:
-		return v1.FailureKind_FAILURE_KIND_OPTED_OUT
+		return v1.FailureKind_FAILURE_KIND_OPTED_OUT, true
 	// The country or the number of this recipient, which another recipient does not share. A sender
 	// not registered for that country is one of them: it still sends elsewhere.
 	case 12003, 12014, 12015, 12016, 12018, 12020, 12021, 12023, 12087, 12093:
-		return v1.FailureKind_FAILURE_KIND_DESTINATION
+		return v1.FailureKind_FAILURE_KIND_DESTINATION, true
 	case 12001:
-		return v1.FailureKind_FAILURE_KIND_CONTENT
+		return v1.FailureKind_FAILURE_KIND_CONTENT, true
 	case 2001, 2035, 2084, 2102, 2103,
 		12017, 12056, 12088, 12127, 12128, 12138, 12139:
-		return v1.FailureKind_FAILURE_KIND_PERMISSION
+		return v1.FailureKind_FAILURE_KIND_PERMISSION, true
 	// 12111 is the daily spend limit of one country.
 	case 3000, 7001, 7012, 12111:
-		return v1.FailureKind_FAILURE_KIND_QUOTA
+		return v1.FailureKind_FAILURE_KIND_QUOTA, true
 	// No rate for what was asked: a 402 that does not say the wallet is empty.
 	case 7003:
-		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
+		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED, true
 	}
-	switch status {
-	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusMisdirectedRequest:
-		return v1.FailureKind_FAILURE_KIND_VALIDATION
-	case http.StatusUnauthorized:
-		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
-	case http.StatusPaymentRequired:
-		return v1.FailureKind_FAILURE_KIND_QUOTA
-	case http.StatusForbidden:
-		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	case http.StatusTooManyRequests:
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
-	default:
-		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
+	if status == http.StatusMisdirectedRequest {
+		return v1.FailureKind_FAILURE_KIND_VALIDATION, true
 	}
-}
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
-	}
+	return v1.FailureKind_FAILURE_KIND_UNSPECIFIED, false
 }

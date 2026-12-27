@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -30,27 +30,18 @@ const (
 	keySetting = "apiKey"
 
 	apiURL = "https://api.squarespace.com"
-	// Squarespace refuses a request without a User-Agent.
-	userAgent       = "Sphericon"
-	maxResponseSize = 8 << 20
 )
 
 var errResponse = errors.New("invalid Squarespace response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New takes the client that calls Squarespace's API. The optional client supplies the transport for
 // controlled fixtures or operator policy.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -77,44 +68,11 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// call reads from the site's API and decodes a successful answer into output. The error is set only
-// when the context ended.
+// call reads from the site's API and decodes a successful answer into output.
 func (a *Adapter) call(ctx context.Context, key, path string, query url.Values, output any) (*v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	target := apiURL + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return unavailable, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
-			return unavailable, ctx.Err()
-		}
-		return nil, nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case http.StatusBadRequest, http.StatusNotFound:
-		// The same request would be refused again.
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil
-	default:
-		return unavailable, nil
-	}
+	request := a.service.Request(ctx).SetAuthToken(key).SetQueryParamsFromValues(query)
+	answer, err := a.service.Do(request, http.MethodGet, apiURL+path, output)
+	return answer.Issue, err
 }
 
 func keyOf(credentials map[string]string) string { return strings.TrimSpace(credentials[keySetting]) }

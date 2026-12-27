@@ -3,7 +3,6 @@ package shopify
 import (
 	"context"
 	"slices"
-	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -19,10 +18,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 				AccessScopes []struct{ Handle string } `json:"accessScopes"`
 			} `json:"currentAppInstallation"`
 		}
-		Errors []graphqlError
 	}
-	body := strings.NewReader(`{"query":"{ currentAppInstallation { accessScopes { handle } } }"}`)
-	issue, err := a.request(ctx, oauth.GetAccount(), graphqlPath, "application/json", oauth.GetAccessToken(), body, &response)
+	request := a.service.Request(ctx).SetBody(map[string]any{"query": "{ currentAppInstallation { accessScopes { handle } } }"})
+	_, issue, err := a.call(request, oauth.GetAccount(), graphqlPath, oauth.GetAccessToken(), &response)
 	if err != nil {
 		return nil, err
 	}
@@ -33,10 +31,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 	}
-	if errorsIssue(response.Errors).GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED {
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}, nil
-	}
-	if response.Data.Installation == nil || len(response.Errors) > 0 {
+	if response.Data.Installation == nil {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
 	}
 	scopes := make([]string, 0, len(response.Data.Installation.AccessScopes))

@@ -2,7 +2,6 @@ package infobip
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -21,31 +20,30 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return report, nil
 	}
-	code, body, err := a.request(ctx, name, key, http.MethodGet, "/account/1/balance", nil)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
 	var balance struct {
 		Amount   *float64 `json:"balance"`
 		Currency string   `json:"currency"`
 	}
+	answer, err := a.call(ctx, name, key, http.MethodGet, "/account/1/balance", nil, &balance)
+	if err != nil {
+		return nil, err
+	}
 	permission := &v1.PermissionCheck{Permission: v1.Permission_PERMISSION_ACCOUNT_BALANCE_READ}
 	switch {
-	case code == http.StatusUnauthorized:
-		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-		return report, nil
-	case code == http.StatusTooManyRequests:
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-		return report, nil
-	case code == http.StatusForbidden:
+	case answer.Status == http.StatusForbidden:
 		permission.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE
-	case code == http.StatusOK && err == nil && json.Unmarshal(body, &balance) == nil && balance.Amount != nil && balance.Currency != "":
-		permission.Availability = v1.CheckState_CHECK_STATE_AVAILABLE
-		report.AccountBalance = &v1.AccountBalance{Amount: *balance.Amount, Currency: balance.Currency}
-	default:
+	case answer.Issue != nil:
+		report.Issue = answer.Issue
+		if report.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
+			report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		}
+		return report, nil
+	case balance.Amount == nil || balance.Currency == "":
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		return report, nil
+	default:
+		permission.Availability = v1.CheckState_CHECK_STATE_AVAILABLE
+		report.AccountBalance = &v1.AccountBalance{Amount: *balance.Amount, Currency: balance.Currency}
 	}
 	report.Access = v1.CheckState_CHECK_STATE_AVAILABLE
 	report.Permissions = []*v1.PermissionCheck{permission}

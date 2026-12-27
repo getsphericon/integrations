@@ -2,17 +2,16 @@
 package vonage
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
-	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/getsphericon/integrations"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed vonage.png
@@ -32,25 +31,17 @@ var smsSendSchema string
 var messageID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 type Adapter struct {
-	client   http.Client
+	service  *exchange.Service
 	endpoint string
 }
 
 // New creates an SMS adapter. The endpoint is a full Messages API URL. An empty
 // endpoint uses the production URL. Overrides support controlled fixtures.
 func New(client *http.Client, endpoint string) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
 	if endpoint == "" {
 		endpoint = defaultEndpoint
 	}
-	config := *client
-	// A redirect can replay the SMS POST or expose credentials to another endpoint.
-	config.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	return &Adapter{client: config, endpoint: endpoint}
+	return &Adapter{service: exchange.New(client), endpoint: endpoint}
 }
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {
@@ -100,45 +91,40 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 		message.WebhookURL = hook
 		message.WebhookVersion = "v1"
 	}
-	payload, err := json.Marshal(message)
-	if err != nil {
-		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint, bytes.NewReader(payload))
-	if err != nil {
+	if _, err := url.Parse(a.endpoint); err != nil {
 		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_ENDPOINT, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
-	request.SetBasicAuth(key, secret)
-
-	response, err := a.client.Do(request)
-	if err != nil {
-		return transportFailure(ctx)
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = response.Body.Close()
-	}()
-	if response.StatusCode != http.StatusAccepted {
-		return classifyStatus(response.StatusCode), nil
-	}
-
-	const maxResponseBytes = 16 << 10
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	if err != nil {
-		return transportFailure(ctx)
 	}
 	var result struct {
 		MessageID string `json:"message_uuid"`
 	}
-	if len(body) > maxResponseBytes || json.Unmarshal(body, &result) != nil || !messageID.MatchString(result.MessageID) {
-		return unconfirmed(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE), nil
+	answer, err := a.call(ctx, key, secret, http.MethodPost, a.endpoint, message, &result)
+	if err != nil {
+		return nil, err
+	}
+	if answer.Issue == nil && answer.Status == http.StatusAccepted && messageID.MatchString(result.MessageID) {
+		return &integrationv1.SendSMSResponse{
+			Outcome:   integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED,
+			MessageId: result.MessageID,
+		}, nil
+	}
+	failure := answer.Failure()
+	// Vonage answers both for a message it does not take as written.
+	// https://developer.vonage.com/en/api/messages
+	if answer.Status == http.StatusBadRequest || answer.Status == http.StatusUnprocessableEntity {
+		failure.Diagnostic = integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE
 	}
 	return &integrationv1.SendSMSResponse{
-		Outcome:   integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED,
-		MessageId: result.MessageID,
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
 	}, nil
+}
+
+// call sends one request with the account's key and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, key, secret, method, address string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetBasicAuth(key, secret)
+	if input != nil {
+		request.SetBody(input)
+	}
+	return a.service.Do(request, method, address, output)
 }
 
 type outboundSMS struct {
@@ -151,42 +137,10 @@ type outboundSMS struct {
 	WebhookVersion string `json:"webhook_version,omitempty"`
 }
 
-func transportFailure(ctx context.Context) (*integrationv1.SendSMSResponse, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return unconfirmed(integrationv1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT), nil
-}
-
-func classifyStatus(status int) *integrationv1.SendSMSResponse {
-	switch status {
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, integrationv1.FailureKind_FAILURE_KIND_VALIDATION)
-	case http.StatusUnauthorized:
-		return refused(integrationv1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, integrationv1.FailureKind_FAILURE_KIND_AUTHENTICATION)
-	case http.StatusPaymentRequired:
-		return refused(integrationv1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, integrationv1.FailureKind_FAILURE_KIND_QUOTA)
-	case http.StatusForbidden:
-		return refused(integrationv1.Diagnostic_DIAGNOSTIC_FORBIDDEN, integrationv1.FailureKind_FAILURE_KIND_PERMISSION)
-	case http.StatusTooManyRequests:
-		return refused(integrationv1.Diagnostic_DIAGNOSTIC_THROTTLED, integrationv1.FailureKind_FAILURE_KIND_THROTTLED)
-	default:
-		return unconfirmed(integrationv1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS)
-	}
-}
-
 func refused(diagnostic integrationv1.Diagnostic, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {
 	return &integrationv1.SendSMSResponse{
 		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
 		Diagnostic:  diagnostic,
 		FailureKind: kind,
-	}
-}
-
-func unconfirmed(diagnostic integrationv1.Diagnostic) *integrationv1.SendSMSResponse {
-	return &integrationv1.SendSMSResponse{
-		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Diagnostic:  diagnostic,
-		FailureKind: integrationv1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 	}
 }

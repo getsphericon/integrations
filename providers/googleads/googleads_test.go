@@ -43,6 +43,7 @@ const (
 	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
 	audienceName = `Buyers "fixture" \ one`
 	customer     = "1234567890"
@@ -861,13 +862,12 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 		"a request of no known kind": {find, refused{400, ""}, setup, unknown},
 		"no access":                  {find, refused{403, "PERMISSION_DENIED"}, denied, unavailable},
 		"no such account":            {find, refused{404, "NOT_FOUND"}, denied, unavailable},
-		"a bare 404":                 {find, refused{404, ""}, down, unknown},
+		"a bare 404":                 {find, refused{404, ""}, rejected, unknown},
 		"the API not enabled":        {find, refused{403, "SERVICE_DISABLED"}, setup, unknown},
 		"terms not signed":           {find, refused{400, "TERMS_AND_CONDITIONS_NOT_SIGNED"}, setup, unknown},
 		"an account not eligible":    {find, refused{400, "ADVERTISER_NOT_ALLOWLISTED_FOR_UPLOADED_DATA"}, setup, unknown},
 		"throttled":                  {find, refused{429, "RESOURCE_EXHAUSTED"}, throttled, unknown},
 		"down":                       {find, refused{500, ""}, down, unknown},
-		"redirected":                 {find, refused{302, ""}, down, unknown},
 		"no answer":                  {find, refused{}, down, unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -916,11 +916,11 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 	}
 }
 
-func TestAnAnswerThatCannotBeReadIsAnErrorWithNothingOfTheRequest(t *testing.T) {
+func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), echo}})
-	_, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
-	if err == nil || strings.Contains(err.Error(), echo) || strings.Contains(err.Error(), "PRIVATE") {
-		t.Errorf("error = %v", err)
+	reading, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
+	if err != nil || reading.GetIssue().GetKind() != down || strings.Contains(reading.String(), echo) {
+		t.Errorf("reads %v, %v", reading, err)
 	}
 }
 
@@ -1280,11 +1280,11 @@ func TestARequestOrListThatGoogleNamesAsGoneIsOne(t *testing.T) {
 			t.Errorf("a request too old reads %v", reading)
 		}
 		a.google.refusals[status] = refused{http.StatusNotFound, ""}
-		if reading := a.read(id, made.GetProgress()); reading.GetState() != processing || reading.GetIssue().GetKind() != down || reading.GetProgress() != made.GetProgress() {
+		if reading := a.read(id, made.GetProgress()); reading.GetState() != processing || reading.GetIssue().GetKind() != rejected || reading.GetProgress() != made.GetProgress() {
 			t.Errorf("a bare 404 of a request reads %v", reading)
 		}
 		a.google.refusals = map[string]refused{get: {http.StatusNotFound, ""}}
-		if reading := a.read(id, ""); reading.GetState() != noState || reading.GetIssue().GetKind() != down {
+		if reading := a.read(id, ""); reading.GetState() != noState || reading.GetIssue().GetKind() != rejected {
 			t.Errorf("a bare 404 of a list reads %v", reading)
 		}
 		a.google.refusals[get] = refused{http.StatusBadRequest, "INVALID_USER_LIST_ID"}

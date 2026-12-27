@@ -243,7 +243,7 @@ func TestExecutorDoesNotReplayWhenProviderResponseIsLost(t *testing.T) {
 		before := attempts.Load()
 		response, err := executor.SendSMS(t.Context(), testRequest())
 		if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
-			response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT {
+			response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE {
 			t.Fatalf("expected unconfirmed after truncated acceptance, got %v, %v", response, err)
 		}
 		if got := attempts.Load() - before; got != 1 {

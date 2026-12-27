@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/publichttp"
 	"golang.org/x/net/idna"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -44,14 +44,13 @@ const (
 	creditMemosPath = "/rest/V1/creditmemos"
 
 	// The maximum length of an account's id, which the address is.
-	maxAddress      = 255
-	maxResponseSize = 16 << 20
+	maxAddress = 255
 )
 
 var errResponse = errors.New("invalid Magento response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New guards the store's address, which a member types, against private networks by default. The
@@ -60,10 +59,7 @@ func New(client *http.Client) *Adapter {
 	if client == nil {
 		client = publichttp.NewClient()
 	}
-	copy := *client
-	// The signed request must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -138,63 +134,51 @@ func storeOf(credentials map[string]string) (store, bool) {
 	return s, ok && s.consumerKey != "" && s.consumerSecret != "" && s.token != "" && s.tokenSecret != ""
 }
 
-// search reads one page of a list and decodes it into output. The error is set only when the context
-// ended or the request could not be made.
-func (a *Adapter) search(ctx context.Context, s store, resource string, query criteria, output any) (*v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	values := query.values()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+s.address+resource+"?"+values.Encode(), nil)
-	if err != nil {
-		return unavailable, errResponse
-	}
-	nonce, timestamp := newNonce(), strconv.FormatInt(time.Now().Unix(), 10)
-	req.Header.Set("Authorization", s.authorization(req.Method, "https://"+req.URL.Host+req.URL.EscapedPath(), values, nonce, timestamp))
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
+// explain reads what the status alone does not tell.
+func explain(answer exchange.Answer) *v1.Issue {
+	success := answer.Status >= 200 && answer.Status < 300
+	media, _, _ := mime.ParseMediaType(answer.Header.Get("Content-Type"))
 	switch {
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	// The address is not the one the store answers at.
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	}
-	content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	// Whoever answers, a redirect is about the address and a 429 about the calls.
+	case answer.Status == http.StatusTooManyRequests, answer.Status >= 300 && answer.Status < 400:
+		return nil
+	// The common rules tell a success that was cut off from one that is too large.
+	case success && len(answer.Body) == 0:
+		return nil
 	// An answer that is not JSON is a firewall's or a maintenance page, which says nothing of the store.
-	if err != nil || len(content) > maxResponseSize || media != "application/json" || !json.Valid(content) {
-		return unavailable, ctx.Err()
+	case media != "application/json" || !json.Valid(answer.Body):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	var failure struct{ Message string }
 	// A body of another shape leaves the message empty.
-	_ = json.Unmarshal(content, &failure)
-	switch resp.StatusCode {
-	case http.StatusOK:
-		if json.Unmarshal(content, output) != nil {
-			return unavailable, nil
-		}
-		return nil, nil
+	_ = json.Unmarshal(answer.Body, &failure)
+	switch answer.Status {
 	case http.StatusUnauthorized:
 		// Magento answers 401 to a resource the integration was not given, too.
 		if strings.Contains(failure.Message, "%resources") {
-			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 		}
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 	// Magento refuses a token of a wrong length as bad input.
 	case http.StatusBadRequest:
 		if strings.Contains(failure.Message, "token length") {
-			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		}
 		// What else it refuses, such as the time of a clock set wrong, stays refused until it is set right.
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case http.StatusNotFound:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return unavailable, nil
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
+	return nil
+}
+
+// search reads one page of a list and decodes it into output.
+func (a *Adapter) search(ctx context.Context, s store, resource string, query criteria, output any) (*v1.Issue, error) {
+	values := query.values()
+	// The address is written as it is sent, so it is what is signed.
+	address := "https://" + s.address + resource
+	nonce, timestamp := newNonce(), strconv.FormatInt(time.Now().Unix(), 10)
+	request := a.service.Request(ctx).SetQueryParamsFromValues(values).
+		SetHeader("Authorization", s.authorization(http.MethodGet, address, values, nonce, timestamp))
+	answer, err := a.service.Do(request, http.MethodGet, address, output)
+	return answer.Issue, err
 }

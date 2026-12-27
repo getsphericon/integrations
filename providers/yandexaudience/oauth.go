@@ -65,12 +65,12 @@ func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuth
 	if err != nil || response.GetTokens() == nil {
 		return response, err
 	}
-	owner, refused, err := a.owner(ctx, response.GetTokens().GetAccessToken())
+	owner, issue, err := a.owner(ctx, response.GetTokens().GetAccessToken())
 	switch {
 	case err != nil:
 		return nil, err
-	case refused.status != 0:
-		return oauthIssue(refused.issue()), nil
+	case issue != nil:
+		return oauthIssue(issue), nil
 	case owner.Login != req.GetAccount() || owner.ClientID != req.GetClientId():
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
@@ -83,42 +83,37 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 	}
 	form.Set("client_id", req.GetClientId())
 	form.Set("client_secret", req.GetClientSecret())
-	call, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, errResponse
-	}
-	call.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	var answer struct {
+	var token struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"`
 		// Yandex names the scopes only when it gave fewer than were asked for.
 		Scope string `json:"scope"`
 	}
-	refused, err := a.send(call, &answer)
+	answer, err := a.service.Do(a.service.Request(ctx).SetFormDataFromValues(form), http.MethodPost, tokenURL, &token)
 	if err != nil {
 		return nil, err
 	}
-	switch refused.kind {
-	case "invalid_grant", "bad_verification_code":
-		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
-	case "invalid_client", "unauthorized_client", "invalid_scope":
-		// The app at Yandex is not the one configured, or Yandex has blocked it.
-		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
+	if answer.Issue != nil {
+		switch kindOf(answer.Body) {
+		case "invalid_grant", "bad_verification_code":
+			return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
+		case "invalid_client", "unauthorized_client", "invalid_scope":
+			// The app at Yandex is not the one configured, or Yandex has blocked it.
+			return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
+		}
+		return oauthIssue(answer.Issue), nil
 	}
-	if refused.status != 0 {
-		return oauthIssue(refused.issue()), nil
-	}
-	if answer.AccessToken == "" || answer.RefreshToken == "" || answer.ExpiresIn <= 0 {
+	if token.AccessToken == "" || token.RefreshToken == "" || token.ExpiresIn <= 0 {
 		return nil, errResponse
 	}
 	// The refresh token ends together with the access token, so a caller that waited for the end could
 	// no longer refresh. It is told of an earlier one.
-	lifetime := min(answer.ExpiresIn, maxLifetime)
+	lifetime := min(token.ExpiresIn, maxLifetime)
 	return &v1.OAuthResponse{Tokens: &v1.OAuthTokens{
-		AccessToken: answer.AccessToken, RefreshToken: answer.RefreshToken,
+		AccessToken: token.AccessToken, RefreshToken: token.RefreshToken,
 		ExpiresInSeconds: max(1, min(lifetime/2, refreshAfter)), RefreshExpiresInSeconds: lifetime,
-		GrantedScopes: strings.Fields(answer.Scope),
+		GrantedScopes: strings.Fields(token.Scope),
 	}}, nil
 }
 
@@ -128,18 +123,14 @@ type user struct {
 }
 
 // owner is whose the token is, which Yandex tells of a token with any rights.
-func (a *Adapter) owner(ctx context.Context, token string) (user, refusal, error) {
-	call, err := http.NewRequestWithContext(ctx, http.MethodGet, userURL+"?format=json", nil)
-	if err != nil {
-		return user{}, unreachable, errResponse
-	}
-	call.Header.Set("Authorization", "OAuth "+token)
+func (a *Adapter) owner(ctx context.Context, token string) (user, *v1.Issue, error) {
 	var owner user
-	refused, err := a.send(call, &owner)
-	if err == nil && refused.status == 0 && owner.Login == "" {
-		return user{}, unreachable, errResponse
+	request := a.service.Request(ctx).SetAuthScheme("OAuth").SetAuthToken(token).SetQueryParam("format", "json")
+	answer, err := a.service.Do(request, http.MethodGet, userURL, &owner)
+	if err == nil && answer.Issue == nil && owner.Login == "" {
+		return user{}, nil, errResponse
 	}
-	return owner, refused, err
+	return owner, answer.Issue, err
 }
 
 func oauthIssue(issue *v1.Issue) *v1.OAuthResponse { return &v1.OAuthResponse{Issue: issue} }

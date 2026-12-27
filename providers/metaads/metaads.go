@@ -6,16 +6,15 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed metaads.png
@@ -28,8 +27,7 @@ const (
 	accountSetting = "adAccountId"
 	tokenSetting   = "accessToken"
 
-	baseURL         = "https://graph.facebook.com/v27.0"
-	maxResponseSize = 4 << 20
+	baseURL = "https://graph.facebook.com/v27.0"
 )
 
 var (
@@ -42,17 +40,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -93,46 +85,78 @@ func (a *Adapter) account(credentials map[string]string, saved string) (*account
 	return &account{Adapter: a, id: named[1], token: token}, true
 }
 
-// refusal is a request Meta did not carry out, by the status and the codes of its answer. A status of zero is
-// no answer at all. The text of an answer can repeat the request, so it is never read.
-type refusal struct{ status, code, subcode int }
+// refusal is a request Meta did not carry out, by the issue and the codes of its answer. The text of an
+// answer can repeat the request, so it is never read.
+type refusal struct {
+	issue         *v1.Issue
+	code, subcode int
+}
 
-func (r refusal) Error() string { return "Meta refused: " + r.issue().GetKind().String() }
+func (r refusal) Error() string { return "Meta refused: " + r.issue.GetKind().String() }
 
-func (r refusal) issue() *v1.Issue {
-	// is matches a number that Meta's documentation does not say to be a code or a subcode.
-	is := func(numbers ...int) bool {
-		return slices.Contains(numbers, r.code) || slices.Contains(numbers, r.subcode)
+// busy is a request that may succeed later.
+func busy() refusal {
+	return refusal{issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
+}
+
+// codesOf are the codes of an answer, zero when it has no envelope of an error.
+func codesOf(body []byte) (code, subcode int) {
+	var answer struct {
+		Error struct {
+			Code    int `json:"code"`
+			Subcode int `json:"error_subcode"`
+		} `json:"error"`
 	}
-	switch code := r.code; {
-	case code == 190, code == 102, code == 0 && r.status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case r.status == http.StatusTooManyRequests, code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	// The terms are not accepted, a look-alike is built on the audience, or Meta has flagged it.
-	case is(1870090, 1870034, 2656, 1713230):
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	// The list is longer than Meta takes.
-	case code == 2650 && r.subcode == 1870144:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}
-	case r.unknownObject(), code == 10, code >= 200 && code < 300, code == 294, code == 2654 && r.subcode == 1713092,
-		code == 0 && r.status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	// Any other invalid request, as Meta answers when the app asks for its secret with every call.
-	case code == 100:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
+	// An answer without the envelope is judged by its status alone.
+	_ = json.Unmarshal(body, &answer)
+	return answer.Error.Code, answer.Error.Subcode
 }
 
 // unknownObject is what Meta says of an object that the token may not see, and of one that is not there.
-func (r refusal) unknownObject() bool { return r.code == 803 || (r.code == 100 && r.subcode == 33) }
+func unknownObject(code, subcode int) bool { return code == 803 || (code == 100 && subcode == 33) }
+
+// explain reads what Meta's codes say beside the status.
+func explain(answer exchange.Answer) *v1.Issue {
+	if answer.Status >= 200 && answer.Status < 300 {
+		return nil
+	}
+	code, subcode := codesOf(answer.Body)
+	// is matches a number that Meta's documentation does not say to be a code or a subcode.
+	is := func(numbers ...int) bool {
+		return slices.Contains(numbers, code) || slices.Contains(numbers, subcode)
+	}
+	var kind v1.IssueKind
+	switch {
+	case code == 190, code == 102:
+		kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	case code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
+		kind = v1.IssueKind_ISSUE_KIND_THROTTLED
+	// The terms are not accepted, a look-alike is built on the audience, or Meta has flagged it.
+	case is(1870090, 1870034, 2656, 1713230):
+		kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	// The list is longer than Meta takes.
+	case code == 2650 && subcode == 1870144:
+		kind = v1.IssueKind_ISSUE_KIND_UNSUPPORTED
+	case unknownObject(code, subcode), code == 10, code >= 200 && code < 300, code == 294, code == 2654 && subcode == 1713092:
+		kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	// Any other invalid request, as Meta answers when the app asks for its secret with every call.
+	case code == 100:
+		kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	// An unknown error and a service that is down pass whatever the status
+	// (https://developers.facebook.com/docs/graph-api/guides/error-handling), and so does what is said of a
+	// session of a replacement.
+	case code == 1, code == 2, code == 2650:
+		kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	default:
+		return nil
+	}
+	return &v1.Issue{Kind: kind}
+}
 
 // issueIn takes a refusal out of err.
 func issueIn(err error) (*v1.Issue, error) {
 	if refused, ok := errors.AsType[refusal](err); ok {
-		return refused.issue(), nil
+		return refused.issue, nil
 	}
 	return nil, err
 }
@@ -140,50 +164,28 @@ func issueIn(err error) (*v1.Issue, error) {
 // call sends one request and decodes a successful answer into output, unless it is nil. What Meta did not
 // carry out is a refusal.
 func (a *account) call(ctx context.Context, method, path string, params url.Values, output any) error {
-	target, body := baseURL+path, io.Reader(nil)
-	if method == http.MethodPost {
-		body = strings.NewReader(params.Encode())
-	} else if len(params) != 0 {
-		target += "?" + params.Encode()
-	}
-	request, cancel := context.WithTimeout(ctx, requestTimeout)
+	timed, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(request, method, target, body)
-	if err != nil {
-		return errResponse
+	request := a.service.Request(timed).SetAuthToken(a.token)
+	if method == http.MethodPost {
+		request.SetFormDataFromValues(params)
+	} else {
+		request.SetQueryParamsFromValues(params)
 	}
-	req.Header.Set("Authorization", "Bearer "+a.token)
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	answer, err := a.service.Do(request, method, baseURL+path, output)
+	switch {
+	case ctx.Err() != nil && (err != nil || answer.Issue != nil):
+		return ctx.Err()
+	case err != nil && timed.Err() != nil:
+		return busy()
+	case err != nil:
+		return err
+	case answer.Issue == nil:
+		return nil
 	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return refusal{}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var answer struct {
-			Error struct {
-				Code    int `json:"code"`
-				Subcode int `json:"error_subcode"`
-			} `json:"error"`
-		}
-		// An answer without the envelope is judged by its status alone.
-		_ = reader.Decode(&answer)
-		return refusal{status: resp.StatusCode, code: answer.Error.Code, subcode: answer.Error.Subcode}
-	}
-	if output != nil && reader.Decode(output) != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errResponse
-	}
-	return nil
+	code, subcode := codesOf(answer.Body)
+	answer.Issue.ErrorCode = int32(code) //nolint:gosec // Meta's codes are small
+	return refusal{issue: answer.Issue, code: code, subcode: subcode}
 }
 
 // CheckConnection reads the ad account: whether the token reaches it, whether it is active and whether the
@@ -228,7 +230,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNAVAILABLE
 	switch issue.GetKind() {
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		access = v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

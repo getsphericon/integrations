@@ -7,14 +7,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -25,27 +24,20 @@ const (
 	ID              = "vk-ads"
 	SettingsVersion = 1
 
-	leadsStream     = "leads"
-	baseURL         = "https://ads.vk.ru"
-	tokenPath       = "/api/v2/oauth2/token.json"
-	leadsPath       = "/api/v1/lead_ads/leads.json"
-	maxResponseSize = 4 << 20
+	leadsStream = "leads"
+	baseURL     = "https://ads.vk.ru"
+	tokenPath   = "/api/v2/oauth2/token.json"
+	leadsPath   = "/api/v1/lead_ads/leads.json"
 )
 
 var errResponse = errors.New("invalid VK Ads response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The secret and the token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -79,48 +71,6 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// issueOf is what the status of an answer says of the account or of the service.
-func issueOf(status int) *v1.Issue {
-	switch status {
-	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
-}
-
-// send sends one request and decodes a successful answer into output, unless it is nil. A status of zero is
-// no answer.
-func (a *Adapter) send(req *http.Request, output any) (status int, err error) {
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, req.Context().Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusCreated:
-	case http.StatusBadRequest:
-		// The text of a refusal can repeat the request, so only the codes of an upload are read.
-		if upload, ok := output.(*uploaded); ok {
-			_ = json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(upload)
-		}
-		return resp.StatusCode, nil
-	default:
-		return resp.StatusCode, nil
-	}
-	if output != nil && json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-		return resp.StatusCode, errResponse
-	}
-	return resp.StatusCode, nil
-}
-
 // OAuth issues and refreshes the token of the account's own keys. VK Ads revokes only every token of an
 // account at once, so none is revoked here.
 func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
@@ -138,27 +88,22 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	if req.GetClientId() == "" || req.GetClientSecret() == "" || req.GetAccount() != req.GetClientId() {
 		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	call, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+tokenPath, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, errResponse
-	}
-	call.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var tokens struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		// VK Ads writes it as a number or as a string.
 		ExpiresIn json.Number `json:"expires_in"`
 	}
-	status, err := a.send(call, &tokens)
+	answer, err := a.service.Do(a.service.Request(ctx).SetFormDataFromValues(form), http.MethodPost, baseURL+tokenPath, &tokens)
 	if err != nil {
 		return nil, err
 	}
-	issue := issueOf(status)
+	issue := answer.Issue
 	switch {
-	case status == http.StatusForbidden && refresh == "":
+	case answer.Status == http.StatusForbidden && refresh == "":
 		// The account has all the tokens VK Ads allows it.
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case status == http.StatusBadRequest:
+	case answer.Status == http.StatusBadRequest:
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	if issue != nil {
@@ -177,15 +122,11 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 }
 
 func (a *Adapter) leads(ctx context.Context, token string, query url.Values) ([]lead, *v1.Issue, error) {
-	call, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+leadsPath+"?"+query.Encode(), nil)
-	if err != nil {
-		return nil, nil, errResponse
-	}
-	call.Header.Set("Authorization", "Bearer "+token)
 	var list struct{ Items *[]lead }
-	status, err := a.send(call, &list)
-	if issue := issueOf(status); err != nil || issue != nil {
-		return nil, issue, err
+	request := a.service.Request(ctx).SetAuthToken(token).SetQueryParamsFromValues(query)
+	answer, err := a.service.Do(request, http.MethodGet, baseURL+leadsPath, &list)
+	if err != nil || answer.Issue != nil {
+		return nil, answer.Issue, err
 	}
 	if list.Items == nil {
 		return nil, nil, errResponse

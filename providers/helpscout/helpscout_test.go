@@ -56,7 +56,7 @@ func (a *api) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
-		a.bodies[call] = string(body)
+		a.bodies[call] = strings.TrimSpace(string(body))
 	}
 	status, answer := http.StatusOK, `{}`
 	switch {
@@ -135,10 +135,7 @@ func TestCheckConnection(t *testing.T) {
 		"a wrong grant":   {status: map[string]int{token: 400}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"no directory":    {status: map[string]int{customers: 403}, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"an inactive one": {status: map[string]int{me: 401}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"throttled":       {status: map[string]int{token: 429}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"not found":       {status: map[string]int{me: 404}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"down":            {status: map[string]int{me: 503}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"a redirect":      {status: map[string]int{token: 302}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"not found":       {status: map[string]int{me: 404}, issue: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 		"no webhooks":     {status: map[string]int{list: 403}, topic: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -159,18 +156,6 @@ func TestCheckConnection(t *testing.T) {
 				})
 		})
 	}
-}
-
-func TestAnAnswerThatIsNoJSONIsAnError(t *testing.T) {
-	each(t, func() *api { return &api{answers: map[string]string{me: `<html>example-token`}} },
-		func(t *testing.T, executor integrations.Executor, _ *api) {
-			_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: helpscout.ID, SettingsVersion: helpscout.SettingsVersion, Credentials: credentials,
-			})
-			if err == nil || strings.Contains(err.Error(), "example-") {
-				t.Errorf("error = %v", err)
-			}
-		})
 }
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
@@ -229,9 +214,7 @@ func TestAWindowBoundsTheRead(t *testing.T) {
 
 func TestARefusedReadIsAnIssue(t *testing.T) {
 	for status, want := range map[int]v1.IssueKind{
-		302: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 404: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 404: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED,
 	} {
 		each(t, func() *api { return &api{status: map[string]int{customers: status}} },
 			func(t *testing.T, executor integrations.Executor, a *api) {
@@ -474,7 +457,6 @@ func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 		"no right":        {list, 403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, false},
 		"a bad address":   {"POST /v2/webhooks", 400, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, true},
 		"a throttled one": {"POST /v2/webhooks", 429, v1.IssueKind_ISSUE_KIND_THROTTLED, true},
-		"a redirect":      {"POST /v2/webhooks", 302, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *api {

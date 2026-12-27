@@ -5,7 +5,6 @@ package billing
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -39,22 +38,6 @@ var actions = map[string]string{
 func Action(kind string) (string, bool) {
 	action, known := actions[kind]
 	return action, known
-}
-
-// StatusIssue reads the status of a billing service's answer.
-func StatusIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusOK:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
 }
 
 // Unavailable is the answer of a connection check that found an issue.

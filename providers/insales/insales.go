@@ -3,12 +3,9 @@
 package insales
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +14,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -35,8 +33,6 @@ const (
 	idSetting       = "apiId"
 	passwordSetting = "apiPassword"
 	tokenSetting    = "webhookToken"
-
-	maxResponseSize = 16 << 20
 )
 
 var (
@@ -46,19 +42,13 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New takes the client that calls the store's API. The optional client supplies the transport for
 // controlled fixtures or operator policy.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API password must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -109,55 +99,24 @@ func shopOf(credentials map[string]string) (shop, *v1.Issue) {
 	return s, nil
 }
 
-// call sends one request to the shop's API and decodes a successful answer into output. The error is
-// set only when the context ended. A caller that reads one record takes a 404 by its status.
+// explain reads what the status alone does not tell.
+func explain(answer exchange.Answer) *v1.Issue {
+	// No shop answers at the host.
+	if answer.Status == http.StatusNotFound {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	}
+	return nil
+}
+
+// call sends one request to the shop's API and decodes a successful answer into output. A caller that
+// reads one record takes a 404 by its status.
 func (a *Adapter) call(ctx context.Context, s shop, method, path string, query url.Values, input, output any) (int, *v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	var body io.Reader
-	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, unavailable, errResponse
-		}
-		body = bytes.NewReader(payload)
-	}
-	target := "https://" + s.host + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return 0, unavailable, errResponse
-	}
-	req.SetBasicAuth(s.id, s.password)
-	req.Header.Set("Accept", "application/json")
 	// InSales asks for the content type on every request.
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, unavailable, ctx.Err()
+	request := a.service.Request(ctx).SetBasicAuth(s.id, s.password).SetHeader("Content-Type", "application/json").
+		SetQueryParamsFromValues(query)
+	if input != nil {
+		request.SetBody(input)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status >= 200 && status < 300:
-		if output == nil {
-			return status, nil, nil
-		}
-		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
-			return status, unavailable, ctx.Err()
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	// No shop answers at the host, or it sends elsewhere.
-	case status == http.StatusNotFound || (status >= 300 && status < 400):
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return status, unavailable, nil
-	}
+	answer, err := a.service.Do(request, method, "https://"+s.host+path, output)
+	return answer.Status, answer.Issue, err
 }

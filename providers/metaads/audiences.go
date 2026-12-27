@@ -129,7 +129,7 @@ func (a *account) replace(ctx context.Context, external, name string, people *pe
 			// Deleted since it was listed: the caller named none, so none is missing.
 			id = ""
 		case held.Operation.Code == replaceInProgress:
-			return nil, refusal{}
+			return nil, busy()
 		}
 	}
 	made := id == ""
@@ -222,7 +222,7 @@ func (a *account) remove(ctx context.Context, id string) error {
 // gone settles a refusal that may mean a missing audience or a token that may not see it: the audience is gone
 // only when the audiences of the account can be listed and it is not among them. Otherwise the error stays.
 func (a *account) gone(ctx context.Context, id string, failure error) (bool, error) {
-	if refused, ok := errors.AsType[refusal](failure); !ok || !refused.unknownObject() {
+	if refused, ok := errors.AsType[refusal](failure); !ok || !unknownObject(refused.code, refused.subcode) {
 		return false, failure
 	}
 	found, err := a.find(ctx, func(u audience) bool { return u.ID == id })
@@ -355,7 +355,7 @@ func (a *account) send(ctx context.Context, id string, params url.Values) error 
 // unavailable. What Meta says of the session itself (code 2650) stays said.
 func passing(err error) bool {
 	if refused, ok := errors.AsType[refusal](err); ok {
-		return refused.issue().GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE && refused.code != 2650
+		return refused.issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE && refused.code != 2650
 	}
 	return errors.Is(err, errResponse)
 }

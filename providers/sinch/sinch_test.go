@@ -125,7 +125,8 @@ func TestSendRequest(t *testing.T) {
 func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 	refused, unconfirmed := v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED
 	transport := v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE
-	unknown := v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN
+	unexpected := v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS
+	unreadable := v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE
 	for _, tc := range []struct {
 		name        string
 		tokenStatus int
@@ -144,11 +145,9 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		{"forbidden", 200, 403, `{"error":{"code":403,"status":"UNAUTHORIZED"}}`, refused, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, v1.FailureKind_FAILURE_KIND_PERMISSION},
 		{"throttled", 200, 429, `{}`, refused, v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED},
 		{"unexplained", 200, 404, `<html>`, refused, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, 0},
-		{"request timeout", 200, 408, ``, unconfirmed, unknown, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"server failure", 200, 500, `{}`, unconfirmed, unknown, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"redirect", 200, 307, ``, unconfirmed, unknown, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"malformed acceptance", 200, 200, `{"message_id":`, unconfirmed, unknown, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"acceptance without an id", 200, 200, `{}`, unconfirmed, unknown, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		{"request timeout", 200, 408, ``, unconfirmed, unexpected, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		{"server failure", 200, 500, `{}`, unconfirmed, unexpected, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		{"acceptance without an id", 200, 200, `{}`, unconfirmed, unreadable, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 	} {
 		for mode, executor := range executors(t, answering(tc.tokenStatus, tc.status, tc.body)) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
@@ -323,8 +322,6 @@ func TestCheckConnection(t *testing.T) {
 		{"no such app", 200, 404, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		{"forbidden", 200, 403, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		{"throttled", 429, 0, "", unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{"server failure", 200, 500, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{"malformed", 200, 200, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		handler := answering(tc.tokenStatus, tc.status, tc.body)
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {

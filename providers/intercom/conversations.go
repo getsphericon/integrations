@@ -158,19 +158,20 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	var person contact
-	status, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts/"+said.Contact, nil, &person)
+	status, issue, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts/"+said.Contact, nil, &person)
 	if err != nil {
 		return nil, err
 	}
 	switch status {
-	case http.StatusOK:
 	// A contact merged into another is gone.
 	case http.StatusNotFound, http.StatusGone:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	case http.StatusForbidden:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	default:
-		return &v1.ResolveNotificationResponse{Issue: statusIssue(status)}, nil
+		if issue != nil {
+			return &v1.ResolveNotificationResponse{Issue: issue}, nil
+		}
 	}
 	if !person.person() || person.Email == "" {
 		return operations(ignore("the " + said.Object + "'s contact has no email address")), nil

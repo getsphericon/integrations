@@ -37,9 +37,8 @@ signed JWT, and the adapter keeps none.
 
 `CheckConnection` lists one user list. The API tells no name of the account.
 
-The adapter takes `catalog.Options.HTTPClient`, sends nothing to other than `oauth2.googleapis.com` and
-`datamanager.googleapis.com`, follows no redirect and reads at most 4 MiB of an answer. Of a refusal it reads
-the status and the reasons, and nothing of its text.
+The adapter takes `catalog.Options.HTTPClient` and sends nothing to other than `oauth2.googleapis.com` and
+`datamanager.googleapis.com`. Of a refusal it reads the status and the reasons, and nothing of its text.
 
 ## Consent
 

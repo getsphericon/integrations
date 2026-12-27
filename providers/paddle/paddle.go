@@ -3,12 +3,10 @@
 package paddle
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -17,6 +15,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed paddle.png
@@ -37,8 +36,7 @@ const (
 	liveURL    = "https://api.paddle.com"
 	sandboxURL = "https://sandbox-api.paddle.com"
 	// apiVersion fixes the shapes of what is read back, whatever the account's default version is.
-	apiVersion      = "1"
-	maxResponseSize = 16 << 20
+	apiVersion = "1"
 )
 
 var (
@@ -47,17 +45,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -100,61 +92,34 @@ func host(key string) (string, bool) {
 	return "", false
 }
 
-// call sends one request with the key and decodes a successful answer into output. status is 0 when
-// Paddle gave none. The key has a host.
-func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (status int, err error) {
+// call sends one request with the key and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (exchange.Answer, error) {
 	base, ok := host(key)
 	if !ok {
-		return http.StatusUnauthorized, nil
+		return exchange.Answer{Status: http.StatusUnauthorized, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	var body io.Reader
+	request := a.service.Request(ctx).SetAuthToken(key).SetHeader("Paddle-Version", apiVersion)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Paddle-Version", apiVersion)
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	// Paddle refuses a key it does not know with the status of a key that lacks a permission.
-	if resp.StatusCode == http.StatusForbidden && keyRefused(resp.Body) {
-		return http.StatusUnauthorized, nil
-	}
-	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated) && output != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
+	return a.service.Do(request, method, base+path, output)
 }
 
-// keyRefused says whether the refusal is of the key itself (developer.paddle.com/errors/shared).
-func keyRefused(body io.Reader) bool {
+// explain tells a key Paddle does not know from one that lacks a permission: it refuses both with 403
+// (developer.paddle.com/errors/shared).
+func explain(answer exchange.Answer) *v1.Issue {
 	var refusal struct{ Error struct{ Code string } }
-	if json.NewDecoder(io.LimitReader(body, maxResponseSize)).Decode(&refusal) != nil {
-		return false
+	if answer.Status != http.StatusForbidden || json.Unmarshal(answer.Body, &refusal) != nil {
+		return nil
 	}
 	switch refusal.Error.Code {
 	case "invalid_token", "authentication_malformed", "authentication_missing":
-		return true
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
-	return false
+	return nil
 }
 
-func (a *Adapter) get(ctx context.Context, key, path string, output any) (int, error) {
+func (a *Adapter) get(ctx context.Context, key, path string, output any) (exchange.Answer, error) {
 	return a.call(ctx, key, http.MethodGet, path, nil, output)
 }
 
@@ -170,12 +135,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		path   string
 		output any
 	}{{"/account", &account}, {"/customers?per_page=1", &struct{}{}}} {
-		status, err := a.get(ctx, key, read.path, read.output)
+		answer, err := a.get(ctx, key, read.path, read.output)
 		if err != nil {
 			return nil, err
 		}
-		if issue := billing.StatusIssue(status); issue != nil {
-			return billing.Unavailable(issue), nil
+		if answer.Issue != nil {
+			return billing.Unavailable(answer.Issue), nil
 		}
 	}
 	id := account.Data.ID
@@ -187,11 +152,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// A key that may not manage destinations still imports.
 	topic := &v1.ResourceAccess{Id: billingTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-	status, err := a.get(ctx, key, "/notification-settings?per_page=1", &struct{}{})
+	answer, err := a.get(ctx, key, "/notification-settings?per_page=1", &struct{}{})
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
+	if issue := answer.Issue; issue != nil {
 		topic.Availability, topic.Issue = billing.Unavailable(issue).GetAccess(), issue
 	} else {
 		// Turning the topic on writes destinations, and updates are told by the subscription's history.
@@ -202,11 +167,11 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 				Caller struct{ Permissions []string }
 			}
 		}
-		status, err := a.get(ctx, key, "/", &root)
+		answer, err := a.get(ctx, key, "/", &root)
 		if err != nil {
 			return nil, err
 		}
-		issue := billing.StatusIssue(status)
+		issue := answer.Issue
 		if issue == nil && slices.ContainsFunc([]string{historyPermission, destinationPermission}, func(needed string) bool {
 			return !slices.Contains(root.Data.Caller.Permissions, needed)
 		}) {

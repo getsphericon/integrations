@@ -194,28 +194,17 @@ func TestEachDataCenterHasItsOwnHost(t *testing.T) {
 }
 
 func TestARefusedCheckSaysWhy(t *testing.T) {
-	for _, tc := range []struct {
-		status int
-		state  v1.CheckState
-		issue  v1.IssueKind
-	}{
-		{http.StatusUnauthorized, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{http.StatusForbidden, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{http.StatusTooManyRequests, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{http.StatusBadGateway, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-	} {
-		each(t, func() *service {
-			s := open(nil)
-			s.status["GET /workspaces"] = []int{tc.status}
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			report := check(t, executor, credentials)
-			if report.GetAccess() != tc.state || report.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
-				t.Fatalf("%d: report = %v", tc.status, report)
-			}
-		})
-	}
+	each(t, func() *service {
+		s := open(nil)
+		s.status["GET /workspaces"] = []int{http.StatusBadRequest}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		report := check(t, executor, credentials)
+		if report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN ||
+			report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || len(s.sent) != 1 {
+			t.Fatalf("report = %v", report)
+		}
+	})
 }
 
 func TestAWrongTokenAnsweredWith403IsInvalid(t *testing.T) {
@@ -690,7 +679,7 @@ func TestTheNamedFormsHaveAWebhookAndThoseNoLongerNamedDoNot(t *testing.T) {
 			t.Fatalf("changes = %v", got)
 		}
 		want := `{"enabled":true,"event_types":{"form_response":true},"secret":"` + secret + `","url":"` + address + `","verify_ssl":true}`
-		if got := s.bodies["PUT /forms/aaa/webhooks/"+tag]; got != want {
+		if got := strings.TrimSpace(s.bodies["PUT /forms/aaa/webhooks/"+tag]); got != want {
 			t.Errorf("body = %s", got)
 		}
 		s.sent = nil
@@ -940,6 +929,14 @@ func TestAThrottledImportIsReadAgain(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || len(page.GetCheckpoint()) != 0 {
+			t.Fatalf("page = %v", page)
+		}
+	})
+}
+
+func TestAnImportOfAFormThatIsGoneAsksForTheForms(t *testing.T) {
+	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Fatalf("page = %v", page)
 		}
 	})

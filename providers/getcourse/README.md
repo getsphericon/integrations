@@ -3,8 +3,7 @@
 `providers/getcourse` is a Data source that uses the name of the account (`account`, the part of its
 address before `.getcourse.ru`) and its secret key (`apiKey`). The account is that name. `CheckConnection` reads the list of the account's additional fields, which builds no export.
 
-The adapter takes `catalog.Options.HTTPClient`, sends the key to `<account>.getcourse.ru` only, follows no
-redirect and reads at most 12 MiB of an answer. The export calls carry the key in the address, as
+The adapter takes `catalog.Options.HTTPClient` and sends the key to `<account>.getcourse.ru` only. The export calls carry the key in the address, as
 GetCourse's help writes them, so no error of the adapter quotes it; a proxy or a traced HTTP client on the
 way can record it. An account that sends this address on to a domain of its own is `SETUP_REQUIRED`: a
 typed domain could lead anywhere, so none is taken.
@@ -25,7 +24,7 @@ the text of what it holds, since the export has no price of each offer.
 An export is built by GetCourse over some time and returned whole. One call asks for it, the next ones
 return its rows, up to 500 a page. While it is not ready, and at the limit, a page is `THROTTLED`, and the
 caller reads again later with the same checkpoint. After five minutes of building, one call in four asks.
-An export of more than 5,000 rows or 12 MiB, one not downloaded within 10 seconds and one not built
+An export of more than 5,000 rows or 16 MiB, one not downloaded within 10 seconds and one not built
 within two hours are asked for again in halves of their dates. A period of two dates is not halved: too
 large it is `SETUP_REQUIRED`, too slow to download `TEMPORARILY_UNAVAILABLE`, and not built it is asked
 for again.

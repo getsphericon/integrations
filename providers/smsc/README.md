@@ -7,8 +7,8 @@ and replies, a secret of your own (`callbackSecret`). A sender is a name registe
 A send goes to one number, with a random message id of its own: SMSC's ids are not unique, and its
 reports name a message by this id and the number. A message is at most 1000 characters. SMSC reads
 commands in a text, so the adapter refuses one with a line of `~~~` (what follows it is not sent) or
-one that starts with a prefix such as `__CALL__`, `__VIBER__`, `__MAIL__` or `__PING__`. A transport
-error, a timeout or an unreadable answer leaves the send unconfirmed. SMSC refuses the same request
+one that starts with a prefix such as `__CALL__`, `__VIBER__`, `__MAIL__` or `__PING__`. A lost
+answer, a timeout or an unreadable answer leaves the send unconfirmed. SMSC refuses the same request
 repeated within a minute.
 
 ## Delivery reports and replies

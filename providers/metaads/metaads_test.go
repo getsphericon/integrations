@@ -385,7 +385,6 @@ func TestTheCheckReadsTheAdAccount(t *testing.T) {
 		"no permission":            {"", new(graph(403, 200, 0)), "", refused, denied},
 		"not its account":          {"", new(graph(400, 100, 33)), "", refused, denied},
 		"throttled":                {"", new(graph(400, 80004, 2446079)), "", unknown, throttled},
-		"redirected":               {"", &answer{status: 302}, "", unknown, down},
 		"no answer":                {"", &answer{}, "", unknown, down},
 		"no account":               {`{}`, nil, "", unknown, down},
 		"not JSON":                 {`<html>`, nil, "", unknown, down},
@@ -449,15 +448,20 @@ func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 	id := m.add(audienceName)
-	for _, body := range []string{`{}`, `<html>`} {
-		m.refusals[uploadCall] = answer{200, body}
-		if _, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...)); err == nil {
-			t.Errorf("%s is a success", body)
-		}
-		m.refusals[deleteCall] = answer{200, body}
-		if _, err := adapter.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
-			t.Errorf("%s is a deletion", body)
-		}
+	// An answer that is not JSON may pass, and one that says nothing of what was asked is not one of Meta's.
+	m.refusals[uploadCall], m.refusals[deleteCall] = answer{200, `<html>`}, answer{200, `<html>`}
+	if response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...)); err != nil || response.GetIssue().GetKind() != down {
+		t.Errorf("answers %v, %v", response, err)
+	}
+	if response, err := adapter.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err != nil || response.GetIssue().GetKind() != down {
+		t.Errorf("answers %v, %v", response, err)
+	}
+	m.refusals[uploadCall], m.refusals[deleteCall] = answer{200, `{}`}, answer{200, `{}`}
+	if _, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...)); err == nil {
+		t.Error("an upload of no audience is a success")
+	}
+	if _, err := adapter.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+		t.Error("an unconfirmed deletion is one")
 	}
 	m.refusals[listCall] = answer{200, `{}`}
 	if _, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...)); err == nil {

@@ -3,8 +3,8 @@
 The account is the technical host of a shop (`shop`, such as `example.myinsales.ru`) and an access key
 made in the shop's admin under Extensions, For developers: its identifier (`apiId`) and password
 (`apiPassword`), sent as Basic authentication. `CheckConnection` returns the host as `account_id`. A host
-outside `myinsales.ru` is refused. The adapter takes `catalog.Options.HTTPClient`, follows no redirect
-and reads at most 16 MiB of an answer. InSales allows 500 requests of a shop in 5 minutes; beyond that a
+outside `myinsales.ru` is refused. The adapter takes `catalog.Options.HTTPClient`. A 404 means that no
+shop answers at the host, which needs setup. InSales allows 500 requests of a shop in 5 minutes; beyond that a
 call answers throttled.
 
 The `customers` and `orders` streams read changes. They page as InSales documents it, by `updated_since`

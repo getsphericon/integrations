@@ -477,6 +477,25 @@ func TestTwilioReadsWhatARefusedSendMeansInBothModes(t *testing.T) {
 	}
 }
 
+// Twilio may have taken a message whose request timed out.
+func TestTwilioLeavesAcceptanceUnknownInBothModes(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusRequestTimeout)
+	}))
+	defer fixture.Close()
+	for mode, executor := range twilioInBothModes(t, fixture.Client(), fixture.URL) {
+		response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
+			ProviderId: "twilio", SettingsVersion: 1,
+			Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
+			Settings:    map[string]string{"senderKind": "number", "from": "+12025550102"},
+			To:          "+12025550101", Body: "Example",
+		})
+		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
+			t.Fatalf("%s: want unknown acceptance, got %v, %v", mode, response, err)
+		}
+	}
+}
+
 func TestTwilioSendsFromANumberWithAnAPIKey(t *testing.T) {
 	const keySecret = "fixture-key-secret"
 	key := "SK" + strings.Repeat("01234567", 4)

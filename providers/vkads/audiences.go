@@ -1,13 +1,11 @@
 package vkads
 
 import (
-	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/peoplefile"
 )
 
@@ -305,8 +304,8 @@ func (a *audience) settle(ctx context.Context, id int64) (v1.AdAudienceState, er
 			continue
 		}
 		relation := segmentPath(id) + "/relations/" + strconv.FormatInt(source, 10)
-		status, err := a.call(ctx, http.MethodDelete, relation, nil, nil, nil, http.StatusNotFound, http.StatusBadRequest)
-		if status == http.StatusBadRequest {
+		answer, err := a.call(ctx, http.MethodDelete, relation, nil, nil, nil, http.StatusNotFound, http.StatusBadRequest)
+		if answer.Status == http.StatusBadRequest {
 			// The owner made the audience ask for more sources than would be left.
 			err = errInUse
 		}
@@ -323,11 +322,11 @@ func (a *audience) settle(ctx context.Context, id int64) (v1.AdAudienceState, er
 // audience is, whatever became of the lists.
 func (a *audience) remove(ctx context.Context, id int64) (gone bool, err error) {
 	if id != 0 {
-		status, err := a.call(ctx, http.MethodDelete, segmentPath(id), nil, nil, nil, http.StatusNotFound, http.StatusConflict)
+		answer, err := a.call(ctx, http.MethodDelete, segmentPath(id), nil, nil, nil, http.StatusNotFound, http.StatusConflict)
 		if err != nil {
 			return false, err
 		}
-		if status == http.StatusConflict {
+		if answer.Status == http.StatusConflict {
 			return false, errInUse
 		}
 	}
@@ -351,11 +350,11 @@ func (a *audience) deleteLists(ctx context.Context, lists map[int64]usersList) e
 		if list.gone() {
 			continue
 		}
-		status, err := a.call(ctx, http.MethodDelete, listPath(id), nil, nil, nil, http.StatusNotFound, http.StatusConflict)
+		answer, err := a.call(ctx, http.MethodDelete, listPath(id), nil, nil, nil, http.StatusNotFound, http.StatusConflict)
 		if err != nil {
 			return err
 		}
-		inUse = inUse || status == http.StatusConflict
+		inUse = inUse || answer.Status == http.StatusConflict
 	}
 	if inUse {
 		return errInUse
@@ -408,8 +407,8 @@ func (a *audience) sources(ctx context.Context, id int64) (sources []source, fou
 		}
 		query := pageAt(len(sources))
 		query.Set("fields", "id,object_type,params")
-		status, err := a.call(ctx, http.MethodGet, segmentPath(id)+"/relations", query, nil, &page, http.StatusNotFound)
-		if err != nil || status == http.StatusNotFound {
+		answer, err := a.call(ctx, http.MethodGet, segmentPath(id)+"/relations", query, nil, &page, http.StatusNotFound)
+		if err != nil || answer.Status == http.StatusNotFound {
 			return nil, false, err
 		}
 		// VK Ads documents no pages of sources, and one that takes no offset answers the same again.
@@ -447,8 +446,8 @@ func (a *audience) lists(ctx context.Context) (map[int64]usersList, error) {
 
 func (a *audience) addList(ctx context.Context, lists map[int64]usersList, id int64) error {
 	var list usersList
-	status, err := a.call(ctx, http.MethodGet, listPath(id), nil, nil, &list, http.StatusNotFound, http.StatusForbidden)
-	if err == nil && status == http.StatusOK && list.ID == id && a.owns(list) {
+	answer, err := a.call(ctx, http.MethodGet, listPath(id), nil, nil, &list, http.StatusNotFound, http.StatusForbidden)
+	if err == nil && answer.Status == http.StatusOK && list.ID == id && a.owns(list) {
 		lists[id] = list
 	}
 	return err
@@ -475,26 +474,29 @@ func (a *audience) upload(ctx context.Context, people *peoplefile.File) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	var answer uploaded
-	status, err := a.call(ctx, http.MethodPost, listsPath, nil, form, &answer, http.StatusBadRequest)
+	var made uploaded
+	answer, err := a.call(ctx, http.MethodPost, listsPath, nil, form, &made, http.StatusBadRequest)
+	refused := answer.Status == http.StatusBadRequest
+	if refused {
+		// The text of a refusal can repeat the request, so only its codes are read. A body that cannot be
+		// read leaves none.
+		_ = json.Unmarshal(answer.Body, &made)
+	}
 	switch {
 	case err != nil:
 		return 0, err
-	case answer.ID > 0:
-		return answer.ID, nil
-	case status == http.StatusBadRequest && answer.tooShort():
+	case made.ID > 0:
+		return made.ID, nil
+	case refused && made.tooShort():
 		return 0, nil
-	case status == http.StatusBadRequest:
-		return 0, &refusal{issueOf(status)}
+	case refused:
+		return 0, &refusal{answer.Issue}
 	}
 	return 0, errResponse
 }
 
 func (a *audience) create(ctx context.Context, list int64) (int64, error) {
-	body, err := jsonForm(map[string]any{"name": a.name, "pass_condition": 1, "relations": []source{sourceOf(list)}})
-	if err != nil {
-		return 0, err
-	}
+	body := map[string]any{"name": a.name, "pass_condition": 1, "relations": []source{sourceOf(list)}}
 	var made struct {
 		ID int64 `json:"id"`
 	}
@@ -508,11 +510,8 @@ func (a *audience) create(ctx context.Context, list int64) (int64, error) {
 }
 
 func (a *audience) attach(ctx context.Context, id, list int64) error {
-	body, err := jsonForm(map[string]any{"items": []source{sourceOf(list)}})
-	if err != nil {
-		return err
-	}
-	_, err = a.call(ctx, http.MethodPost, segmentPath(id)+"/relations", nil, body, nil)
+	body := map[string]any{"items": []source{sourceOf(list)}}
+	_, err := a.call(ctx, http.MethodPost, segmentPath(id)+"/relations", nil, body, nil)
 	return err
 }
 
@@ -524,26 +523,22 @@ func (a *audience) discard(ctx context.Context, list int64) {
 	_, _ = a.call(ctx, http.MethodDelete, listPath(list), nil, nil, nil)
 }
 
-// call sends one request. An answer that is neither a success nor one of expected is a refusal.
-func (a *audience) call(ctx context.Context, method, path string, query url.Values, body *peoplefile.Form, output any, expected ...int) (int, error) {
-	target := baseURL + path + ".json"
-	if len(query) != 0 {
-		target += "?" + query.Encode()
+// call sends one request, with a form of the people as it is and anything else as JSON. An answer that is
+// neither a success nor one of expected is a refusal.
+func (a *audience) call(ctx context.Context, method, path string, query url.Values, body, output any, expected ...int) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(a.token).SetQueryParamsFromValues(query)
+	switch form := body.(type) {
+	case nil:
+	case *peoplefile.Form:
+		request.SetBody(form.Content).SetContentLength(form.Length).SetContentType(form.ContentType)
+	default:
+		request.SetBody(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
-	if err != nil {
-		return 0, errResponse
+	answer, err := a.service.Do(request, method, baseURL+path+".json", output)
+	if err == nil && answer.Issue != nil && !slices.Contains(expected, answer.Status) {
+		err = &refusal{answer.Issue}
 	}
-	if body != nil {
-		req.Body, req.ContentLength = io.NopCloser(body.Content), body.Length
-		req.Header.Set("Content-Type", body.ContentType)
-	}
-	req.Header.Set("Authorization", "Bearer "+a.token)
-	status, err := a.send(req, output)
-	if issue := issueOf(status); err == nil && issue != nil && !slices.Contains(expected, status) {
-		err = &refusal{issue}
-	}
-	return status, err
+	return answer, err
 }
 
 func pageAt(offset int) url.Values {
@@ -553,11 +548,3 @@ func pageAt(offset int) url.Values {
 func segmentPath(id int64) string { return segmentsPath + "/" + strconv.FormatInt(id, 10) }
 
 func listPath(id int64) string { return listsPath + "/" + strconv.FormatInt(id, 10) }
-
-func jsonForm(value any) (*peoplefile.Form, error) {
-	body, err := json.Marshal(value)
-	if err != nil {
-		return nil, errResponse
-	}
-	return &peoplefile.Form{Content: bytes.NewReader(body), Length: int64(len(body)), ContentType: "application/json"}, nil
-}

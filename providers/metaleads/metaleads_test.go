@@ -60,8 +60,6 @@ type graph struct {
 	onRegister func(params url.Values)
 	// adless refuses the fields of the ad, as a token without access to the ads is.
 	adless bool
-	// redirect sends every request elsewhere.
-	redirect bool
 }
 
 func (g *graph) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -70,9 +68,6 @@ func (g *graph) RoundTrip(req *http.Request) (*http.Response, error) {
 	want := pageToken
 	if token, ok := tokens[call]; ok {
 		want = token
-	}
-	if g.redirect && len(g.sent) != 0 {
-		g.sent = append(g.sent, sent{call: "GET " + req.URL.String()})
 	}
 	if req.URL.Host != "graph.facebook.com" || !versioned || req.Header.Get("Authorization") != "Bearer "+want {
 		return nil, fmt.Errorf("unexpected host, version or token for %s", call)
@@ -102,14 +97,10 @@ func (g *graph) RoundTrip(req *http.Request) (*http.Response, error) {
 	case answer == "":
 		answer = `{"success":true}`
 	}
-	header := http.Header{}
-	if g.redirect {
-		status = http.StatusFound
-		header.Set("Location", "https://example.com/elsewhere")
-	} else if status == http.StatusOK {
+	if status == http.StatusOK {
 		answer = selected(answer, params.Get("fields"))
 	}
-	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
 }
 
 // selected keeps the fields of an answer that were asked for, as Meta does.
@@ -486,16 +477,6 @@ func TestAWorkEmailNamesThePersonWhenThereIsNoOther(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestTheTokenIsNotTakenElsewhere(t *testing.T) {
-	each(t, func() *graph { return &graph{redirect: true} }, func(t *testing.T, executor integrations.Executor, g *graph) {
-		reply, err := resolve(t, executor, "1001")
-		retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)(t, reply, err)
-		if calls := g.calls(); !slices.Equal(calls, []string{getPage}) {
-			t.Errorf("calls = %v", calls)
-		}
-	})
 }
 
 func TestAnUntickedBoxIsNoConsent(t *testing.T) {

@@ -175,7 +175,7 @@ func TestContactsAreRead(t *testing.T) {
 					t.Errorf("contact = %v", refused)
 				}
 			}
-			if body := w.bodies[0]; body != `{"query":{"field":"updated_at","operator":"\u003e","value":0},"sort":{"field":"updated_at","order":"descending"},"pagination":{"per_page":150}}` {
+			if body := strings.TrimSpace(w.bodies[0]); body != `{"query":{"field":"updated_at","operator":"\u003e","value":0},"sort":{"field":"updated_at","order":"descending"},"pagination":{"per_page":150}}` {
 				t.Errorf("search = %s", body)
 			}
 			read(t, executor, "page-2", nil)

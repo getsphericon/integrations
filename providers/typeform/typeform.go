@@ -3,12 +3,10 @@
 package typeform
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed typeform.png
@@ -36,9 +35,8 @@ const (
 	orgSetting      = "organizationId"
 	formsParameter  = "formIds"
 
-	pageSize        = 200
-	maxFormPages    = 10
-	maxResponseSize = 16 << 20
+	pageSize     = 200
+	maxFormPages = 10
 	// throttlePause is waited out before a throttled request is tried again: Typeform takes two
 	// requests a second.
 	throttlePause = 500 * time.Millisecond
@@ -59,17 +57,11 @@ const formsSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","
 const topicSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["formIds"],"properties":{"formIds":{"type":"string","title":"Form IDs","description":"The forms to receive, separated by commas, at most 10. A form's ID is the last part of its link, after /to/.","pattern":"^[A-Za-z0-9]{1,32}( *, *[A-Za-z0-9]{1,32}){0,9}$"}}}`
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -122,56 +114,33 @@ func accountOf(credentials map[string]string) (account, *v1.Issue) {
 	return acc, nil
 }
 
-// call sends one request and decodes a successful answer into output. The issue says why Typeform
-// refused it or gave no answer. Its error texts can repeat the request, so only its codes are read.
+// explain reads the code of a 403, which Typeform answers to a wrong token too.
+func explain(answer exchange.Answer) *v1.Issue {
+	var refusal struct{ Code string }
+	// An answer without a code is judged by its status alone.
+	_ = json.Unmarshal(answer.Body, &refusal)
+	if answer.Status == http.StatusForbidden && (refusal.Code == "AUTHENTICATION_ERROR" || refusal.Code == "INVALID_AUTHORIZATION") {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	}
+	return nil
+}
+
+// call sends one request with the account's token and decodes a successful answer into output.
 func (a *Adapter) call(ctx context.Context, acc account, method, path string, input, output any) (int, *v1.Issue, error) {
-	var body io.Reader
+	request := a.service.Request(ctx).SetAuthToken(acc.token)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, nil, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+acc.host+path, body)
-	if err != nil {
-		return 0, nil, errResponse
+	answer, err := a.service.Do(request, method, "https://"+acc.host+path, output)
+	return answer.Status, answer.Issue, err
+}
+
+// ofForm reads the answer about a form the Member named: one that is not there is theirs to set right.
+func ofForm(status int, issue *v1.Issue) *v1.Issue {
+	if status == http.StatusNotFound {
+		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
-	req.Header.Set("Authorization", "Bearer "+acc.token)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	switch status := resp.StatusCode; {
-	case status >= 200 && status < 300:
-		if output != nil && reader.Decode(output) != nil {
-			return status, nil, errResponse
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		var refusal struct{ Code string }
-		// An answer without a code is judged by its status alone.
-		_ = reader.Decode(&refusal)
-		// Typeform answers a wrong token with 403 too.
-		if refusal.Code == "AUTHENTICATION_ERROR" || refusal.Code == "INVALID_AUTHORIZATION" {
-			return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-		}
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
-	}
+	return issue
 }
 
 // patient is call, tried again while Typeform throttles it and there is time left before until.
@@ -258,7 +227,8 @@ func (a *Adapter) organizations(ctx context.Context, acc account) ([]string, *v1
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}

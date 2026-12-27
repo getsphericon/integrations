@@ -143,18 +143,16 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 
 func (a *Adapter) start(ctx context.Context, to account, what read, at position) (*v1.ReadImportPageResponse, error) {
 	current := at.Spans[len(at.Spans)-1]
-	reply, issue, err := a.call(ctx, to, http.MethodGet, what.export, url.Values{
+	reply, got, err := a.call(ctx, to, http.MethodGet, what.export, url.Values{
 		what.filter + "[from]": {current[0]}, what.filter + "[to]": {current[1]},
 	})
 	switch {
 	case err != nil:
 		return nil, err
-	case issue != nil:
-		return refused(issue), nil
 	case reply.empty():
 		return next(at.done(), &v1.ReadImportPageResponse{})
-	case !bool(reply.Success):
-		return refused(reply.issue()), nil
+	case got.Issue != nil:
+		return refused(got.Issue), nil
 	}
 	var info struct {
 		ID json.Number `json:"export_id"`
@@ -188,19 +186,19 @@ func (a *Adapter) collect(ctx context.Context, to account, what read, at positio
 	}
 	download, cancel := context.WithTimeout(ctx, a.download)
 	defer cancel()
-	reply, issue, err := a.call(download, to, http.MethodGet, "exports/"+strconv.FormatInt(at.Export, 10), nil)
+	reply, got, err := a.call(download, to, http.MethodGet, "exports/"+strconv.FormatInt(at.Export, 10), nil)
+	issue := got.Issue
 	switch {
-	case errors.Is(err, errTooLarge):
-		return halve(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	// The download's own time ran out, not the caller's.
 	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
 		return halve(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 	case err != nil:
 		return nil, err
-	case issue == nil && reply.empty():
+	// A successful answer is refused only when it is too large to read.
+	case got.Status/100 == 2 && issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
+		return halve(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
+	case reply.empty():
 		return next(at.done(), &v1.ReadImportPageResponse{})
-	case issue == nil:
-		issue = reply.issue()
 	}
 	if issue != nil {
 		// A refusal of the key or of the limit says nothing of the export.
@@ -213,7 +211,8 @@ func (a *Adapter) collect(ctx context.Context, to account, what read, at positio
 			}
 			return restart()
 		// It can be gone by now.
-		case issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || issue.GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
+		case issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || issue.GetKind() == v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED ||
+			issue.GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 			return restart()
 		}
 		return refused(issue), nil

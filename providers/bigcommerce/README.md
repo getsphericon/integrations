@@ -3,8 +3,8 @@
 The account is a store's hash (`storeHash`) and the access token of a store-level API account
 (`accessToken`) with the Customers and Orders scopes read-only; webhooks need no scope of their own.
 `CheckConnection` returns the store hash as `account_id`. The adapter takes
-`catalog.Options.HTTPClient`, sends the token to `api.bigcommerce.com` only, follows no redirect and
-reads at most 4 MiB of an answer.
+`catalog.Options.HTTPClient` and sends the token to `api.bigcommerce.com` only. The API answers 404 to a
+store hash it does not know, which is read as refused credentials.
 
 The `customers` stream reads the registered customers and then the newsletter's subscribers who signed
 up on the storefront, which alone are reported `SUBSCRIBED`, under the id `subscriber-<id>`. The list

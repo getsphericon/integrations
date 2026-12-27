@@ -3,17 +3,15 @@
 package intercom
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -29,8 +27,7 @@ const (
 	regionSetting       = "region"
 	clientSecretSetting = "clientSecret"
 
-	apiVersion      = "2.15"
-	maxResponseSize = 16 << 20
+	apiVersion = "2.15"
 )
 
 // The API host of each region a workspace can be kept in.
@@ -43,17 +40,11 @@ var hosts = map[string]string{
 var errResponse = errors.New("invalid Intercom response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -89,55 +80,17 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 
 // call sends one request to the workspace's region and decodes a successful answer into output.
 // status is 0 when Intercom gave none.
-func (a *Adapter) call(ctx context.Context, credentials map[string]string, method, path string, input, output any) (status int, err error) {
+func (a *Adapter) call(ctx context.Context, credentials map[string]string, method, path string, input, output any) (int, *v1.Issue, error) {
 	host, token := hosts[credentials[regionSetting]], credentials[tokenSetting]
 	if host == "" || token == "" {
-		return http.StatusUnauthorized, nil
+		return http.StatusUnauthorized, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
-	var body io.Reader
+	request := a.service.Request(ctx).SetAuthToken(token).SetHeader("Intercom-Version", apiVersion)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, host+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Intercom-Version", apiVersion)
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
-}
-
-func statusIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusOK:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
+	answer, err := a.service.Do(request, method, host+path, output)
+	return answer.Status, answer.Issue, err
 }
 
 // CheckConnection names the workspace by its id, which stays the same when the token is replaced, and
@@ -148,22 +101,22 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			ID string `json:"id_code"`
 		}
 	}
-	status, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/me", nil, &me)
+	_, issue, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/me", nil, &me)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	if me.App.ID == "" {
 		return nil, errResponse
 	}
 	var contacts struct{}
-	status, err = a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts?per_page=1", nil, &contacts)
+	_, issue, err = a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts?per_page=1", nil, &contacts)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
+	if issue != nil {
 		return unavailable(issue), nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: me.App.ID}, nil

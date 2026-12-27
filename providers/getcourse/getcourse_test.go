@@ -230,12 +230,11 @@ func TestRefusalsOfAnExport(t *testing.T) {
 		"not ready":   {reply{body: waiting}, v1.IssueKind_ISSUE_KIND_THROTTLED},
 		"busy":        {reply{body: busy}, v1.IssueKind_ISSUE_KIND_THROTTLED},
 		"the limit":   {reply{body: limited}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"a 429":       {reply{status: http.StatusTooManyRequests}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"no network":  {reply{failure: errors.New("down")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"the key":     {reply{body: denied}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"code 901":    {reply{body: `{"success":false,"error":true,"error_code":901}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"a redirect":  {reply{status: http.StatusFound}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"an outage":   {reply{status: http.StatusBadGateway}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"no network":  {reply{failure: errors.New("down")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a page":      {reply{body: "<html>"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"another one": {reply{body: `{"success":false}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -307,7 +306,7 @@ func TestADownloadThatTakesTooLongIsAskedForInHalves(t *testing.T) {
 }
 
 func TestAnExportTooLargeForOnePeriodIsRefused(t *testing.T) {
-	large := strings.Repeat(" ", 12<<20) + users(1)
+	large := strings.Repeat(" ", 16<<20) + users(1)
 	each(t, map[string]reply{"exports/77": {body: large}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 		halved(t, page(t, executor, request("users", exported(t))))
 		refused := page(t, executor, request("users", aged(t, []byte(narrow), time.Minute)))
@@ -318,7 +317,7 @@ func TestAnExportTooLargeForOnePeriodIsRefused(t *testing.T) {
 }
 
 func TestAnUnreadableExportIsAnErrorWithoutTheKey(t *testing.T) {
-	for _, body := range []string{"<html>", `{"success":true,"info":{}}`, `{"success":true,"info":{"fields":["x"],"items":[["1"]]}}`} {
+	for _, body := range []string{`{"success":true,"info":{}}`, `{"success":true,"info":{"fields":["x"],"items":[["1"]]}}`} {
 		each(t, map[string]reply{"exports/77": {body: body}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 			_, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), request("users", exported(t)))
 			if err == nil || strings.Contains(err.Error(), "example-key") {

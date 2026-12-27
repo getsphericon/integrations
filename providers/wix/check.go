@@ -26,9 +26,10 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	// A refused key refuses both, and an answer that says nothing of one says nothing of the account.
 	for _, issue := range []*v1.Issue{orders, contacts} {
 		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_UNSPECIFIED, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
 		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
-		case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+		default:
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 		}
 	}

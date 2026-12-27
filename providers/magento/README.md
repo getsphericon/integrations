@@ -8,7 +8,9 @@ default since 2.4.4. `CheckConnection` returns the normalized host and path of t
 `account_id`. Adobe Commerce as a Cloud Service, which has no integrations, is not supported.
 
 A member types the address, so the adapter takes `catalog.Options.AccountHTTPClient`, by default a
-client that refuses private addresses. It follows no redirect and reads at most 16 MiB of an answer.
+client that refuses private addresses. An answer that is not JSON, such as a firewall's or a maintenance
+page, is read as temporarily unavailable. A 401 that names `%resources` is a missing resource, a 400 that
+names the token length is a refused key, and any other 400 or a 404 is a store that needs setup.
 
 The store is only read: Magento Open Source has no webhooks. Both streams read the records changed in a
 period by `updated_at`, paged by entity id. A customer the store marks as subscribed to the newsletter

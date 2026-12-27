@@ -3,17 +3,15 @@
 package acuity
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/webhookhmac"
 )
 
@@ -30,8 +28,7 @@ const (
 	keySetting         = "apiKey"
 	signingSetting     = "signingKey"
 
-	apiOrigin       = "https://acuityscheduling.com/api/v1"
-	maxResponseSize = 16 << 20
+	apiOrigin = "https://acuityscheduling.com/api/v1"
 )
 
 var (
@@ -40,17 +37,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -89,65 +80,21 @@ func credentialsOf(values map[string]string) (credentials, bool) {
 	return c, c.user != "" && c.key != ""
 }
 
-func issueOf(status int) *v1.Issue {
-	switch {
-	case status >= 200 && status < 300:
-		return nil
-	case status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	// Acuity answers 400 when the account holds its 25 webhooks already.
-	case status == http.StatusBadRequest, status == http.StatusNotFound:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case status == http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
-}
-
-// call sends one request and decodes a successful answer into output. status is 0 when Acuity gave
-// none. A refusal's text can repeat the request, so it is not read.
-func (a *Adapter) call(ctx context.Context, c credentials, method, path string, input, output any) (int, error) {
-	var body io.Reader
+// call sends one request with the account's credentials and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, c credentials, method, path string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetBasicAuth(c.user, c.key)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, apiOrigin+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.SetBasicAuth(c.user, c.key)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || output == nil {
-		return resp.StatusCode, nil
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-		// What is not JSON is no answer of the API's.
-		return 0, nil
-	}
-	return resp.StatusCode, nil
+	return a.service.Do(request, method, apiOrigin+path, output)
 }
 
 // account is the id of the user the credentials read, which stays the same when the key is reset.
 func (a *Adapter) account(ctx context.Context, c credentials) (string, *v1.Issue, error) {
 	var me struct{ ID int64 }
-	status, err := a.call(ctx, c, http.MethodGet, "/me", nil, &me)
-	if err != nil || issueOf(status) != nil {
-		return "", issueOf(status), err
+	answer, err := a.call(ctx, c, http.MethodGet, "/me", nil, &me)
+	if err != nil || answer.Issue != nil {
+		return "", answer.Issue, err
 	}
 	if me.ID <= 0 {
 		return "", nil, errResponse
@@ -185,8 +132,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(resource, path string) *v1.ResourceAccess {
-		status, err := a.call(ctx, c, http.MethodGet, path, nil, nil)
-		issue := issueOf(status)
+		answer, err := a.call(ctx, c, http.MethodGet, path, nil, nil)
+		issue := answer.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
@@ -203,7 +150,7 @@ func access(issue *v1.Issue) v1.CheckState {
 	switch issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE

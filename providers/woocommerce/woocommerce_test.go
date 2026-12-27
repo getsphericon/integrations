@@ -148,7 +148,6 @@ func TestWhatACheckMakesOfAnAnswer(t *testing.T) {
 		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"firewall page":    {reply{status: 403, body: `<html>Blocked</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"broken JSON":      {reply{body: `<br />Warning[]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {

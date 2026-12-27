@@ -5,13 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
 )
 
 const (
@@ -86,11 +84,11 @@ func (t transaction) order() (*v1.Order, v1.SkippedRecordReason) {
 
 // transaction reads one operation of the site. found is false when the site has none of that id.
 func (a *Adapter) transaction(ctx context.Context, s site, id string) (out transaction, issue *v1.Issue, found bool, err error) {
-	reply, status, err := a.call(ctx, s, "/payments/get", map[string]json.Number{"TransactionId": json.Number(id)})
+	reply, issue, err := a.call(ctx, s, "/payments/get", map[string]json.Number{"TransactionId": json.Number(id)})
 	if err != nil {
 		return out, issue, false, err
 	}
-	if issue = billing.StatusIssue(status); issue != nil {
+	if issue != nil {
 		return out, issue, false, nil
 	}
 	if !reply.Success {
@@ -129,14 +127,13 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	page, row := position(req.GetCheckpoint())
-	reply, status, err := a.call(ctx, s, "/v2/payments/list", map[string]any{
+	reply, issue, err := a.call(ctx, s, "/v2/payments/list", map[string]any{
 		"CreatedDateGte": since, "CreatedDateLte": before.UTC().Format(time.RFC3339), "PageNumber": page,
 	})
 	if err != nil {
 		return nil, err
 	}
-	issue := billing.StatusIssue(status)
-	if status == http.StatusOK && !reply.Success {
+	if issue == nil && !reply.Success {
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	if issue != nil {

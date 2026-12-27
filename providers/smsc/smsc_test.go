@@ -128,8 +128,6 @@ func TestSendOutcomes(t *testing.T) {
 		{"duplicate", 200, failure(9), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 9, ""},
 		{"rate limit", 429, ``, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 0, ""},
 		{"gateway", 502, ``, unconfirmed, ambiguous, 0, ""},
-		{"redirect", 302, ``, unconfirmed, ambiguous, 0, ""},
-		{"not json", 200, `OK - 1 SMS, ID - 17`, unconfirmed, ambiguous, 0, ""},
 		{"nothing sent", 200, `{"id":17,"cnt":0}`, unconfirmed, ambiguous, 0, ""},
 		{"no id", 200, `{"cnt":1}`, unconfirmed, ambiguous, 0, ""},
 	} {
@@ -355,9 +353,8 @@ func TestCheckConnection(t *testing.T) {
 	}{
 		"available":  {200, `{"balance":"250.80","currency":"RUR"}`, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
 		"wrong key":  {200, `{"error":"no","error_code":2}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"parameters": {200, `{"error":"no","error_code":1}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 		"rate limit": {200, `{"error":"no","error_code":9}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"failure":    {502, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"malformed":  {200, `250.80`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost || r.URL.Path != "/sys/balance.php" || r.PostFormValue("apikey") != apiKey || r.PostFormValue("cur") != "1" {

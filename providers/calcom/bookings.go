@@ -446,16 +446,14 @@ func (a *Adapter) eventTypeNames(ctx context.Context, key string, ids []int64) (
 			continue
 		}
 		var answer struct{ Data struct{ Title string } }
-		status, err := a.call(ctx, key, eventTypeVersion, http.MethodGet, "/v2/event-types/"+strconv.FormatInt(id, 10), nil, &answer)
+		got, err := a.call(ctx, key, eventTypeVersion, http.MethodGet, "/v2/event-types/"+strconv.FormatInt(id, 10), nil, &answer)
 		if err != nil {
 			return nil, nil, err
 		}
-		switch status {
-		case http.StatusOK, http.StatusForbidden, http.StatusNotFound:
-			names[id] = answer.Data.Title
-		default:
-			return nil, issueOf(status), nil
+		if got.Issue != nil && got.Status != http.StatusForbidden && got.Status != http.StatusNotFound {
+			return nil, got.Issue, nil
 		}
+		names[id] = answer.Data.Title
 	}
 	return names, nil, nil
 }
@@ -475,18 +473,17 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var answer struct{ Data booking }
-	status, err := a.call(ctx, key, bookingVersion, http.MethodGet, "/v2/bookings/"+ref.GetId(), nil, &answer)
+	got, err := a.call(ctx, key, bookingVersion, http.MethodGet, "/v2/bookings/"+ref.GetId(), nil, &answer)
 	if err != nil {
 		return nil, err
 	}
-	switch status {
-	case http.StatusOK:
-	case http.StatusNotFound:
+	switch {
+	case got.Status == http.StatusNotFound:
 		return gone(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
-	case http.StatusForbidden:
+	case got.Status == http.StatusForbidden:
 		return gone(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
-	default:
-		return &v1.ResolveNotificationResponse{Issue: issueOf(status)}, nil
+	case got.Issue != nil:
+		return &v1.ResolveNotificationResponse{Issue: got.Issue}, nil
 	}
 	found := answer.Data
 	if found.Start.IsZero() {
@@ -587,9 +584,9 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			More bool   `json:"hasMore"`
 		}
 	}
-	status, err := a.call(ctx, key, listVersion, http.MethodGet, "/v2/bookings?"+query.Encode(), nil, &page)
-	if err != nil || issueOf(status) != nil {
-		return &v1.ReadImportPageResponse{Issue: issueOf(status)}, err
+	answer, err := a.call(ctx, key, listVersion, http.MethodGet, "/v2/bookings?"+query.Encode(), nil, &page)
+	if err != nil || answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, err
 	}
 	var hosted []booking
 	var ids []int64

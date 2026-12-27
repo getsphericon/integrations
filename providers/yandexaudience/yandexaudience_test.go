@@ -31,6 +31,7 @@ const (
 	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
@@ -338,7 +339,7 @@ func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
 		modify := "POST /v1/management/segment/" + id + "/modify_data"
 		yandex.refuse(modify, http.StatusBadRequest, "invalid_uploading")
 		// A refusal of a long list says nothing of its length.
-		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue().GetKind() != down || long.GetExternalId() != id || len(yandex.segments) != 1 {
+		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue().GetKind() != rejected || long.GetExternalId() != id || len(yandex.segments) != 1 {
 			t.Errorf("a refused list of 100 answers %v", long)
 		}
 		if short := replace(t, executor, id, listOf(crowd(40)...)); short.GetState() != small || short.GetExternalId() != "" || len(yandex.segments) != 0 {
@@ -456,7 +457,7 @@ func TestARefusalIsNamed(t *testing.T) {
 	each(t, func(t *testing.T, executor executor, yandex *service) {
 		yandex.segments[1] = &stored{name: "Buyers 7KQ2", status: "processed"}
 		for status, want := range map[int]v1.IssueKind{
-			0: down, http.StatusFound: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied,
+			0: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied,
 			http.StatusTooManyRequests: throttled, http.StatusServiceUnavailable: down,
 		} {
 			for call, issue := range map[string]func() v1.IssueKind{
@@ -553,7 +554,7 @@ func TestATokenIsRefreshedLongBeforeItEnds(t *testing.T) {
 				t.Errorf("a token of %d seconds is told as %v, want %v", lifetime, got, want)
 			}
 		}
-		for kind, want := range map[string]v1.IssueKind{"invalid_grant": invalid, "invalid_client": setup, "unauthorized_client": setup, "other": down} {
+		for kind, want := range map[string]v1.IssueKind{"invalid_grant": invalid, "invalid_client": setup, "unauthorized_client": setup, "other": rejected} {
 			yandex.refuse("POST /token", http.StatusBadRequest, kind)
 			if got := refresh().GetIssue().GetKind(); got != want {
 				t.Errorf("%s is %v, want %v", kind, got, want)

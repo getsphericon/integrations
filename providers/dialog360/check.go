@@ -2,7 +2,6 @@ package dialog360
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -25,20 +24,6 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !ok {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	status, body, err := a.call(ctx, acct.key, http.MethodGet, "health_status?fields=display_phone_number", nil)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if status >= 400 && status < 500 {
-		switch f, _ := refusalOf(status, body); f.Kind {
-		case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-			return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
-		case v1.FailureKind_FAILURE_KIND_PERMISSION:
-			return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
-		case v1.FailureKind_FAILURE_KIND_THROTTLED:
-			return unknown(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}), nil
-		}
-	}
 	var number struct {
 		ID      string `json:"id"`
 		Display string `json:"display_phone_number"`
@@ -46,7 +31,18 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			CanSend string `json:"can_send_message"`
 		} `json:"health_status"`
 	}
-	if status != http.StatusOK || err != nil || json.Unmarshal(body, &number) != nil || !phoneNumberID.MatchString(number.ID) {
+	answer, err := a.call(ctx, acct.key, http.MethodGet, "health_status?fields=display_phone_number", nil, &number)
+	if err != nil {
+		return nil, err
+	}
+	if issue := answer.Issue; issue != nil {
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+			return unavailable(issue), nil
+		}
+		return unknown(issue), nil
+	}
+	if !phoneNumberID.MatchString(number.ID) {
 		return unknown(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 	}
 	// The key is of another number than the typed one, so it is the wrong key for this account. An

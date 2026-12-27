@@ -3,12 +3,9 @@
 package bigcommerce
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +14,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -35,8 +33,7 @@ const (
 	tokenSetting  = "accessToken"
 	webhookSecret = "webhookSecret"
 
-	apiURL          = "https://api.bigcommerce.com/stores/"
-	maxResponseSize = 4 << 20
+	apiURL = "https://api.bigcommerce.com/stores/"
 )
 
 var (
@@ -45,19 +42,13 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New takes the client that calls BigCommerce's API. The optional client supplies the transport for
 // controlled fixtures or operator policy.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -106,55 +97,24 @@ func storeOf(credentials map[string]string) (store, bool) {
 	return s, storeHash.MatchString(s.hash) && s.token != ""
 }
 
+// explain reads what the status alone does not tell.
+func explain(answer exchange.Answer) *v1.Issue {
+	// The API has no path for a store hash it does not know.
+	if answer.Status == http.StatusNotFound {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	}
+	return nil
+}
+
 // call sends one request to the store's API and decodes a successful answer into output, which stays
-// as it was when the store answers that there is nothing. The error is set only when the context ended.
-// A caller that reads one record takes a 404 by its status: the issue is that of a list.
+// as it was when the store answers 204, that there is nothing. A caller that reads one record takes a 404
+// by its status: the issue is that of a list.
 func (a *Adapter) call(ctx context.Context, s store, method, path string, query url.Values, input, output any) (int, *v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	var body io.Reader
+	// The V2 API answers XML unless asked for JSON, which the service asks for.
+	request := a.service.Request(ctx).SetHeader("X-Auth-Token", s.token).SetQueryParamsFromValues(query)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, unavailable, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	target := apiURL + s.hash + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return 0, unavailable, errResponse
-	}
-	req.Header.Set("X-Auth-Token", s.token)
-	// The V2 API answers XML unless asked for JSON.
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status == http.StatusNoContent:
-		return status, nil, nil
-	case status >= 200 && status < 300:
-		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-		if err != nil || len(content) > maxResponseSize || (output != nil && json.Unmarshal(content, output) != nil) {
-			return status, unavailable, ctx.Err()
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized || status == http.StatusNotFound:
-		// The API has no path for a store hash it does not know.
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	default:
-		return status, unavailable, nil
-	}
+	answer, err := a.service.Do(request, method, apiURL+s.hash+path, output)
+	return answer.Status, answer.Issue, err
 }

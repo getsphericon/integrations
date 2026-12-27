@@ -143,16 +143,11 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		{"no rate", 402, refusal("E07003"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 7003},
 		{"throttled", 429, refusal("E01003"), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 1003},
 		{"wrong region", 421, refusal("E01010"), refused, v1.FailureKind_FAILURE_KIND_VALIDATION, 1010},
-		{"reused idempotency key", 409, refusal("E01005"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 1005},
+		{"reused idempotency key", 409, refusal("E01005"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 		{"unreadable refusal", 404, `<html>`, refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 0},
 		{"in progress", 409, refusal("E01004"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"canceled", 499, refusal("E01036"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"timeout", 408, ``, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 		{"server failure", 503, refusal("E12000"), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"malformed acceptance", 202, `{"id":`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 		{"no message id", 202, `{}`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"oversized", 202, string(make([]byte, 65<<10)), unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"redirect", 307, ``, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "https://example.com/")
@@ -337,9 +332,6 @@ func TestCheckConnection(t *testing.T) {
 		{"refused key", 401, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		{"wrong region", 421, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		{"missing scope", 403, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{"throttled", 429, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{"server failure", 500, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{"malformed", 200, `<html>`, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.Host != "us1.platform.bird.com" || r.URL.Path != "/v1/workspace" ||

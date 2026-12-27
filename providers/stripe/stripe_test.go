@@ -110,15 +110,13 @@ func TestARefusedConnection(t *testing.T) {
 		access    v1.CheckState
 		issue     v1.IssueKind
 	}{
-		"a secret key":        {"sk_live_example", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no key":              {"", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"an expired key":      {liveKey, "/v1/account", 401, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no account read":     {liveKey, "/v1/account", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no customers read":   {liveKey, "/v1/customers", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no products read":    {liveKey, "/v1/products", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled":           {liveKey, "/v1/account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"Stripe is down":      {liveKey, "/v1/account", 503, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {liveKey, "/v1/account", 302, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a secret key":      {"sk_live_example", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no key":            {"", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"an expired key":    {liveKey, "/v1/account", 401, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no account read":   {liveKey, "/v1/account", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no customers read": {liveKey, "/v1/customers", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"no products read":  {liveKey, "/v1/products", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":         {liveKey, "/v1/account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -176,7 +174,6 @@ func TestTheLastPageAndRefusedReads(t *testing.T) {
 		"last page": {0, nil, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
 		"changes":   {0, &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z"}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
 		"refused":   {401, nil, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"throttled": {429, nil, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -546,7 +543,6 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 		"no customer":         {key: liveKey, path: customerPath, status: 404, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
 		"a lost permission":   {key: liveKey, path: customerPath, status: 403, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"a refused key":       {key: liveKey, path: customerPath, status: 401, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a throttled read":    {key: liveKey, path: customerPath, status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
 		"a throttled product": {key: liveKey, path: productPath, status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -163,3 +163,33 @@ func testShopifyVerifyCallback(t *testing.T, mode string) {
 		t.Fatalf("a verification reached Shopify %d times", calls.Load())
 	}
 }
+
+func TestShopifyRefusedCodeAndRefusedAccess(t *testing.T) {
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/admin/oauth/access_token" {
+					return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
+					`{"errors":[{"extensions":{"code":"ACCESS_DENIED"}}]}`))}, nil
+			})}
+			executor := executorFor(t, mode, client)
+			refreshed, err := executor.(integrations.OAuthExecutor).OAuth(t.Context(), &v1.OAuthRequest{
+				ProviderId: shopify.ID, SettingsVersion: 1, Account: "sample-store.myshopify.com",
+				ClientId: "example-app-id", ClientSecret: "example-app-secret",
+				Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "example-refresh"}},
+			})
+			if err != nil || refreshed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
+				t.Errorf("refresh = %v, %v", refreshed, err)
+			}
+			report, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				ProviderId: shopify.ID, SettingsVersion: 1, Oauth: connection,
+			})
+			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE ||
+				report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
+				t.Errorf("check = %v, %v", report, err)
+			}
+		})
+	}
+}

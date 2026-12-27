@@ -6,10 +6,9 @@ or `example.simla.com`; the domains are those of the service's
 books (`order_read`, `customer_read`, `reference_read`), sent in the `X-API-KEY` header.
 `CheckConnection` returns as `account_id` the host of the account's technical domain, which the system
 states at `/api/system-info` without a key, so that one account typed by two addresses is one. A host
-outside the listed domains is refused. The adapter calls that method and API v5 only, writes nothing,
-takes `catalog.Options.HTTPClient`, follows no redirect and reads at most 16 MiB of an answer. The
-service allows 10 requests a second from an address and answers 503 beyond that, which is reported as
-throttled.
+outside the listed domains is refused. The adapter calls that method and API v5 only, writes nothing and
+takes `catalog.Options.HTTPClient`. The service allows 10 requests a second from an address and answers
+503 beyond that, which is reported as throttled.
 
 There are no live events: RetailCRM's webhooks are triggers that a person builds by hand. The `customers`
 and `orders` streams read changes instead. A read of a period takes the history of changes in it, its

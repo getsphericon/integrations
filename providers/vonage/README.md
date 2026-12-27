@@ -11,7 +11,7 @@ leading plus sign before sending them. [Vonage Messages API](https://developer.v
   expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
 
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
-does one POST and stops at redirects.
+does one POST.
 
 ## Delivery callbacks
 

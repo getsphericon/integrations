@@ -2,7 +2,6 @@ package smsru
 
 import (
 	"context"
-	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
@@ -20,24 +19,18 @@ func (a *Provider) CheckConnection(ctx context.Context, req *v1.CheckConnectionR
 		verdict
 		Balance *float64 `json:"balance"`
 	}
-	status, err := a.call(ctx, key, "/my/balance", nil, &balance)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	kind := httpFailure(status)
-	if err == nil && balance.refused() {
-		kind = sendFailure(balance.Code)
+	answer, err := a.call(ctx, key, "/my/balance", nil, &balance)
+	if err != nil {
+		return nil, err
 	}
 	switch {
-	case kind == v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case kind == v1.FailureKind_FAILURE_KIND_PERMISSION:
-		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case status == http.StatusTooManyRequests, kind == v1.FailureKind_FAILURE_KIND_THROTTLED:
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	case err != nil || balance.Status != "OK" || balance.Balance == nil:
+	case answer.Issue != nil:
+		report.Issue = answer.Issue
+		switch report.Issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+			report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		}
+	case balance.Status != "OK" || balance.Balance == nil:
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	default:
 		report.Access = v1.CheckState_CHECK_STATE_AVAILABLE

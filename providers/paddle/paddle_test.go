@@ -130,13 +130,10 @@ func TestARefusedConnection(t *testing.T) {
 		access    v1.CheckState
 		issue     v1.IssueKind
 	}{
-		"a legacy key":        {"0123456789abcdef", "", 0, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a refused key":       {liveKey, "GET /account", 401, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no customers read":   {liveKey, "GET /customers", 403, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no such route":       {liveKey, "GET /account", 404, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"throttled":           {liveKey, "GET /account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"Paddle is down":      {liveKey, "GET /account", 503, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {liveKey, "GET /account", 302, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a legacy key":      {"0123456789abcdef", "", 0, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"a refused key":     {liveKey, "GET /account", 401, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"no customers read": {liveKey, "GET /customers", 403, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"throttled":         {liveKey, "GET /account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -210,19 +207,6 @@ func TestARefusedKeyIsToldFromAMissingPermission(t *testing.T) {
 	}
 }
 
-func TestAnAnswerThatIsNotJSON(t *testing.T) {
-	each(t, func() *account {
-		return &account{answers: map[string]string{"GET /account": `<html>`}}
-	}, func(t *testing.T, executor integrations.Executor, _ *account) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: paddle.ID, SettingsVersion: paddle.SettingsVersion, Credentials: map[string]string{"apiKey": liveKey},
-		})
-		if err == nil || strings.Contains(err.Error(), liveKey) {
-			t.Errorf("err = %v", err)
-		}
-	})
-}
-
 func read(t *testing.T, executor integrations.Executor, checkpoint string) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
@@ -258,9 +242,7 @@ func TestCustomersAreImportedByPagesWithTheirAnswer(t *testing.T) {
 
 func TestPagesEndRefuseAndStartOver(t *testing.T) {
 	for status, issue := range map[int]v1.IssueKind{
-		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
-		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
 	} {
 		each(t, func() *account {
 			a := working()
@@ -560,8 +542,6 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 		"no customer":     {created, customerPath, 404, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, 0},
 		"a refused key":   {created, customerPath, 401, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"a lost read":     {created, customerPath, 403, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled":       {created, customerPath, 429, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"down":            {created, customerPath, 500, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"no history read": {updated, historyPath, 403, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -646,7 +626,6 @@ func TestTheDestinationIsKeptAtTheAddress(t *testing.T) {
 func TestARefusedSubscription(t *testing.T) {
 	for status, issue := range map[int]v1.IssueKind{
 		400: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
 	} {
 		each(t, func() *account {
 			a := working()

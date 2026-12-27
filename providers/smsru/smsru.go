@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed smsru.png
@@ -44,18 +44,12 @@ var (
 var errResponse = errors.New("smsru: cannot read the response")
 
 type Provider struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for SMS.ru.
 func New(client *http.Client) *Provider {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	c := *client
-	// A redirect could replay a send or carry the key to another host.
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Provider{client: c}
+	return &Provider{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Provider) Manifest() *v1.ProviderManifest {
@@ -78,37 +72,15 @@ func (*Provider) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// call posts a form to a method and reads the JSON answer. The HTTP status is 0 when nothing
-// answered.
-func (a *Provider) call(ctx context.Context, key, path string, form url.Values, result any) (int, error) {
+// call posts a form to a method and decodes a successful answer into output.
+func (a *Provider) call(ctx context.Context, key, path string, form url.Values, output any) (exchange.Answer, error) {
 	if form == nil {
 		form = url.Values{}
 	}
 	// The key goes in the body, so that it stays out of addresses and their logs.
 	form.Set("api_id", key)
 	form.Set("json", "1")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+path, strings.NewReader(form.Encode()))
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, errResponse
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, errResponse
-	}
-	const maxResponse = 128 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse || json.Unmarshal(body, result) != nil {
-		return resp.StatusCode, errResponse
-	}
-	return resp.StatusCode, nil
+	return a.service.Do(a.service.Request(ctx).SetFormDataFromValues(form), http.MethodPost, endpoint+path, output)
 }
 
 // verdict is the outcome of a request, or of one message or number in it.
@@ -122,13 +94,39 @@ func (v verdict) refused() bool {
 	return v.Status == "ERROR" && v.Code != 0 && v.Code != serverError
 }
 
+// requestVerdict is the outcome of the request as a whole. SMS.ru answers an error with status 200.
+func requestVerdict(answer exchange.Answer) verdict {
+	var v verdict
+	if answer.Status != http.StatusOK || json.Unmarshal(answer.Body, &v) != nil {
+		return verdict{}
+	}
+	return v
+}
+
+func explain(answer exchange.Answer) *v1.Issue {
+	v := requestVerdict(answer)
+	if !v.refused() {
+		return nil
+	}
+	issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: int32(v.Code)}
+	switch sendFailure(v.Code) {
+	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	case v1.FailureKind_FAILURE_KIND_PERMISSION:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	case v1.FailureKind_FAILURE_KIND_THROTTLED:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
+	}
+	return issue
+}
+
 func (a *Provider) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	key, from := req.GetCredentials()["apiId"], req.GetSettings()["from"]
 	if !apiID.MatchString(key) || req.GetSettingsVersion() != 1 || !sender.MatchString(from) {
-		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if !number.MatchString(req.GetTo()) || req.GetBody() == "" {
-		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	// The test parameter, under which nothing is sent, is never set.
 	form := url.Values{"to": {strings.TrimPrefix(req.GetTo(), "+")}, "msg": {req.GetBody()}, "from": {from}}
@@ -139,45 +137,42 @@ func (a *Provider) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Sen
 			ID string `json:"sms_id"`
 		} `json:"sms"`
 	}
-	status, err := a.call(ctx, key, "/sms/send", form, &response)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	answer, err := a.call(ctx, key, "/sms/send", form, &response)
+	if err != nil {
+		return nil, err
 	}
-	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
-		kind := httpFailure(status)
-		return refused(diagnostic(kind), kind, 0), nil
+	if v := requestVerdict(answer); v.refused() {
+		return refusal(answer, v.Code), nil
 	}
-	if err == nil {
-		if response.refused() {
-			return refusal(response.Code), nil
-		}
-		// One number was asked for, however SMS.ru writes it back.
-		if response.Status == "OK" && len(response.SMS) == 1 {
-			for _, message := range response.SMS {
-				if message.refused() {
-					return refusal(message.Code), nil
-				}
-				if message.Status == "OK" && message.Code == statusOK && messageID.MatchString(message.ID) {
-					return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: message.ID}, nil
-				}
+	// One number was asked for, however SMS.ru writes it back.
+	if answer.Issue == nil && answer.Status == http.StatusOK && response.Status == "OK" && len(response.SMS) == 1 {
+		for _, message := range response.SMS {
+			if message.refused() {
+				return refusal(answer, message.Code), nil
+			}
+			if message.Status == "OK" && message.Code == statusOK && messageID.MatchString(message.ID) {
+				return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: message.ID}, nil
 			}
 		}
 	}
-	return &v1.SendSMSResponse{
-		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-	}, nil
+	return failed(answer.Failure(), 0), nil
 }
 
-func refused(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendSMSResponse {
+func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
+	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+}
+
+// refusal answers a send that SMS.ru refused with a code in an answer of status 200.
+func refusal(answer exchange.Answer, code int) *v1.SendSMSResponse {
+	failure := exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: answer.Issue.GetRetryAfter()}
+	return failed(failure.As(sendFailure(code)), code)
+}
+
+func failed(failure exchange.Failure, code int) *v1.SendSMSResponse {
 	return &v1.SendSMSResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind, ErrorCode: int32(code),
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
 	}
-}
-
-func refusal(code int) *v1.SendSMSResponse {
-	kind := sendFailure(code)
-	return refused(diagnostic(kind), kind, code)
 }
 
 // sendFailure classifies a status_code of a refusal. https://sms.ru/api/send
@@ -207,33 +202,5 @@ func sendFailure(code int) v1.FailureKind {
 		return v1.FailureKind_FAILURE_KIND_VALIDATION
 	default:
 		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
-	}
-}
-
-func httpFailure(status int) v1.FailureKind {
-	switch status {
-	case http.StatusUnauthorized:
-		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
-	case http.StatusForbidden:
-		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	case http.StatusTooManyRequests:
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
-	default:
-		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
-	}
-}
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
 	}
 }

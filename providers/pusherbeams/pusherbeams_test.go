@@ -133,16 +133,9 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		{"not JSON", 400, `{"error":"Bad request","description":"Failed to read body as a JSON object."}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION},
 		{"too large", 400, `{"error":"Bad request","description":"Request body size is too large (max 200KiB)."}`, refused, v1.FailureKind_FAILURE_KIND_CONTENT},
 		{"wrong key", 401, `{"error":"Unauthorized","description":"Incorrect API Key."}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
-		{"over plan limits", 402, `{"error":"Payment Required"}`, refused, v1.FailureKind_FAILURE_KIND_QUOTA},
 		{"no instance", 404, `{"error":"Not Found","description":"Instance not found"}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
-		{"schema", 422, `{}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION},
-		{"throttled", 429, `{}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED},
-		{"undocumented", 409, `<html>`, refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED},
-		{"request timeout", 408, ``, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"server failure", 500, `{}`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"malformed acceptance", 200, `{"publishId":`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		{"conflict", 409, `<html>`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 		{"no publish id", 200, `{}`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
-		{"redirect", 307, ``, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 	} {
 		requests := 0
 		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {

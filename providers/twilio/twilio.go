@@ -5,8 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/twilio/twilio-go/client"
 )
 
@@ -40,22 +39,18 @@ var (
 )
 
 type Adapter struct {
-	client         http.Client
+	service        *exchange.Service
 	api, messaging string
 }
 
 // New uses Twilio's production endpoints unless a fixture endpoint is supplied.
 func New(client *http.Client, endpoint string) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	cfg := *client
-	cfg.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if endpoint != "" && strings.TrimRight(endpoint, "/") != "https://api.twilio.com" {
+	service := exchange.New(client)
+	if endpoint != "" && strings.TrimRight(endpoint, "/") != DefaultAPIURL {
 		endpoint = strings.TrimRight(endpoint, "/")
-		return &Adapter{client: cfg, api: endpoint, messaging: endpoint}
+		return &Adapter{service: service, api: endpoint, messaging: endpoint}
 	}
-	return &Adapter{client: cfg, api: "https://api.twilio.com", messaging: "https://messaging.twilio.com"}
+	return &Adapter{service: service, api: DefaultAPIURL, messaging: "https://messaging.twilio.com"}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -94,47 +89,29 @@ func auth(credentials map[string]string) (authorization, bool) {
 	return authorization{account, account, secret}, secret != ""
 }
 
-func (a *Adapter) call(ctx context.Context, auth authorization, method, endpoint string, data url.Values, result any) (int, error) {
-	status, _, err := a.callCode(ctx, auth, method, endpoint, data, result)
-	return status, err
+// call sends one request and decodes a successful answer into output. An issue of a refusal carries
+// Twilio's error code.
+func (a *Adapter) call(ctx context.Context, auth authorization, method, endpoint string, data url.Values, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetBasicAuth(auth.user, auth.secret)
+	if data != nil {
+		request.SetFormDataFromValues(data)
+	}
+	answer, err := a.service.Do(request, method, endpoint, output)
+	if answer.Issue != nil && answer.Status >= 400 {
+		answer.Issue.ErrorCode = int32(errorCode(answer.Body))
+	}
+	return answer, err
 }
 
-// callCode is call that also answers the numeric error code Twilio gave with a refusal, zero when
-// the status is not a refusal or Twilio gave none.
-func (a *Adapter) callCode(ctx context.Context, auth authorization, method, endpoint string, data url.Values, result any) (int, int32, error) {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, strings.NewReader(data.Encode()))
-	if err != nil {
-		return 0, 0, err
-	}
-	req.SetBasicAuth(auth.user, auth.secret)
-	req.Header.Set("Accept", "application/json")
-	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	const limit = 512 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(body) > limit {
-		return resp.StatusCode, 0, errors.New("cannot read provider response")
-	}
+// errorCode is the numeric code of a refusal, zero when Twilio gave none.
+func errorCode(body []byte) int {
 	var refusal struct {
 		Code int `json:"code"`
 	}
-	var code int32
-	if resp.StatusCode >= 400 && json.Unmarshal(body, &refusal) == nil && refusal.Code >= 10000 && refusal.Code <= 99999 {
-		code = int32(refusal.Code)
+	if json.Unmarshal(body, &refusal) != nil || refusal.Code < 10000 || refusal.Code > 99999 {
+		return 0
 	}
-	if err := json.Unmarshal(body, result); err != nil {
-		return resp.StatusCode, code, errors.New("cannot decode provider response")
-	}
-	return resp.StatusCode, code, nil
+	return refusal.Code
 }
 
 func (a *Adapter) accountURL(account string) string {
@@ -182,24 +159,24 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		data.Set("From", from)
 	}
 	var response struct {
-		SID  string `json:"sid"`
-		Code int    `json:"code"`
+		SID string `json:"sid"`
 	}
-	status, err := a.call(ctx, credentials, http.MethodPost, a.accountURL(credentials.account)+"/Messages.json", data, &response)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	answer, err := a.call(ctx, credentials, http.MethodPost, a.accountURL(credentials.account)+"/Messages.json", data, &response)
+	if err != nil {
+		return nil, err
 	}
-	if status >= 400 && status < 500 {
-		out := refusal(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, classify(status, response.Code, kind))
-		if response.Code >= 10000 && response.Code <= 99999 {
-			out.ErrorCode = int32(response.Code)
-		}
-		return out, nil
+	if answer.Issue == nil && answer.Status == http.StatusCreated && messageSID.MatchString(response.SID) {
+		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: response.SID}, nil
 	}
-	if err != nil || status != http.StatusCreated || !messageSID.MatchString(response.SID) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}, nil
+	failure, code := answer.Failure(), 0
+	if answer.Refused() {
+		code = errorCode(answer.Body)
+		failure = failure.As(classify(answer.Status, code, kind))
 	}
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: response.SID}, nil
+	return &v1.SendSMSResponse{
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
+	}, nil
 }
 
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {

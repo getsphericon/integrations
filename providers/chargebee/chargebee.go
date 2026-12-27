@@ -5,9 +5,7 @@ package chargebee
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -31,8 +30,6 @@ const (
 	keySetting      = "apiKey"
 	usernameSetting = "username"
 	passwordSetting = "password"
-
-	maxResponseSize = 16 << 20
 )
 
 var (
@@ -42,17 +39,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress())}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -91,25 +82,10 @@ func accountOf(credentials map[string]string) (account, bool) {
 	return out, siteName.MatchString(out.site) && out.key != ""
 }
 
-// get reads path with the key and decodes a successful answer into output. status is 0 when
-// Chargebee gave none.
-func (a *Adapter) get(ctx context.Context, s account, path string, output any) (status int, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+s.site+".chargebee.com/api/v2"+path, nil)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.SetBasicAuth(s.key, "")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
+// get reads path with the key and decodes a successful answer into output.
+func (a *Adapter) get(ctx context.Context, s account, path string, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetBasicAuth(s.key, "")
+	return a.service.Do(request, http.MethodGet, "https://"+s.site+".chargebee.com/api/v2"+path, output)
 }
 
 // CheckConnection names the account by its site, which stays the same when the key is replaced and
@@ -121,20 +97,20 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// The import reads customers and the events read the catalog.
 	for _, path := range []string{"/customers?limit=1", "/items?limit=1"} {
-		status, err := a.get(ctx, s, path, &struct{}{})
+		answer, err := a.get(ctx, s, path, &struct{}{})
 		if err != nil {
 			return nil, err
 		}
 		// There is no site of that name.
-		if status == http.StatusNotFound {
+		if answer.Status == http.StatusNotFound {
 			return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 		}
 		// A site with Product Catalog 1.0 has no items to read.
-		if status == http.StatusBadRequest && strings.HasPrefix(path, "/items") {
-			return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
+		if answer.Status == http.StatusBadRequest && strings.HasPrefix(path, "/items") {
+			answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 		}
-		if issue := billing.StatusIssue(status); issue != nil {
-			return billing.Unavailable(issue), nil
+		if answer.Issue != nil {
+			return billing.Unavailable(answer.Issue), nil
 		}
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: s.site}, nil

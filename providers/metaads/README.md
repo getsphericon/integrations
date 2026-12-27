@@ -6,9 +6,8 @@ v27.0. A Connection is one ad account: its ID (`adAccountId`, with or without `a
 (`accessToken`) of the customer's own Meta app. The account is named by the digits of its ID. There is no
 OAuth.
 
-The adapter takes `catalog.Options.HTTPClient`, sends the token to `graph.facebook.com` only, in the
-`Authorization` header, follows no redirect and reads at most 4 MiB of an answer. It reads the status and the
-codes of a refusal, and nothing of its text.
+The adapter takes `catalog.Options.HTTPClient` and sends the token to `graph.facebook.com` only, in the
+`Authorization` header. It reads the status and the codes of a refusal, and nothing of its text.
 
 ## The token
 

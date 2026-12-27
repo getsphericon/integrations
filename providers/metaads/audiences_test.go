@@ -357,7 +357,6 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		"too long":               {graph(400, 2650, 1870144), unsupported},
 		"an invalid request":     {graph(400, 100, 0), setup},
 		"down":                   {answer{status: 502, body: "<html>"}, down},
-		"redirected":             {answer{status: 307}, down},
 		"no answer":              {answer{}, down},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -2,12 +2,10 @@
 package salesforce
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -31,8 +30,7 @@ const (
 	secretSetting = "consumerSecret"
 	consentField  = "consentField"
 
-	dataPath        = "/services/data/v66.0"
-	maxResponseSize = 16 << 20
+	dataPath = "/services/data/v66.0"
 
 	consentSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"consentField":{"type":"string","title":"Consent checkbox","description":"The API name of your own checkbox that says the person agreed to marketing email, such as Marketing_Consent__c. It must be unchecked by default and not a formula. Clearing it later withdraws nothing: record a refusal as Email Opt Out. Leave it empty to import only who opted out of email.","maxLength":100}}}`
 )
@@ -46,17 +44,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The secret and the token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -98,100 +90,65 @@ func (a *Adapter) open(ctx context.Context, credentials map[string]string) (sess
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {key}, "client_secret": {secret}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/services/oauth2/token", strings.NewReader(form.Encode()))
-	if err != nil {
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var answer struct {
+	var token struct {
 		AccessToken string `json:"access_token"`
-		Description string `json:"error_description"`
-		ID, Error   string
+		ID          string
 	}
-	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&answer)
-	switch {
-	case resp.StatusCode == http.StatusTooManyRequests || strings.Contains(answer.Description, "rate exceeded"):
-		// Salesforce limits the logins of a user by the hour.
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case answer.Error == "invalid_grant":
-		// The app is known, but the flow is off or has no user to run as.
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	case answer.Error == "invalid_client_id" || answer.Error == "invalid_client":
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case resp.StatusCode != http.StatusOK:
-		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
+	request := a.service.Request(ctx).SetFormDataFromValues(form)
+	answer, err := a.service.Do(request, http.MethodPost, "https://"+host+"/services/oauth2/token", &token)
+	if err != nil || answer.Issue != nil {
+		return session{}, answer.Issue, err
 	}
-	organization := organizationID.FindStringSubmatch(answer.ID)
-	if decodeErr != nil || answer.AccessToken == "" || organization == nil {
+	organization := organizationID.FindStringSubmatch(token.ID)
+	if token.AccessToken == "" || organization == nil {
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
-	return session{host: host, token: answer.AccessToken, organization: organization[1]}, nil, nil
+	return session{host: host, token: token.AccessToken, organization: organization[1]}, nil, nil
 }
 
 // read sends one request of the session and decodes a successful answer into output.
 func (a *Adapter) read(ctx context.Context, s session, method, path string, input, output any) (*v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	var body io.Reader
+	request := a.service.Request(ctx).SetAuthToken(s.token)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return unavailable, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+s.host+dataPath+path, body)
-	if err != nil {
-		return unavailable, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	decoder := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	if resp.StatusCode == http.StatusOK {
-		if err := decoder.Decode(output); err != nil {
-			return unavailable, errResponse
-		}
-		return nil, nil
-	}
-	var refusals []struct{ ErrorCode string }
-	if decoder.Decode(&refusals) != nil || len(refusals) == 0 {
-		return statusIssue(resp.StatusCode), nil
-	}
-	switch refusals[0].ErrorCode {
-	case "REQUEST_LIMIT_EXCEEDED":
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case "INVALID_TYPE", "NOT_FOUND", "INSUFFICIENT_ACCESS":
-		// Salesforce answers for an object the user may not read as for one that does not exist.
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case "INVALID_FIELD":
-		// So it does for a field, and the only one named without asking is the opt-out.
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	}
-	return statusIssue(resp.StatusCode), nil
+	answer, err := a.service.Do(request, method, "https://"+s.host+dataPath+path, output)
+	return answer.Issue, err
 }
 
-func statusIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+// explain reads the error code of a refusal: of the data API, a list of them, or of the token endpoint,
+// an OAuth error.
+func explain(answer exchange.Answer) *v1.Issue {
+	if answer.Status < http.StatusMultipleChoices {
+		return nil
 	}
+	var refusals []struct{ ErrorCode string }
+	var token struct {
+		Error       string
+		Description string `json:"error_description"`
+	}
+	// A body of the other shape leaves its values empty.
+	_ = json.Unmarshal(answer.Body, &refusals)
+	_ = json.Unmarshal(answer.Body, &token)
+	var code string
+	if len(refusals) > 0 {
+		code = refusals[0].ErrorCode
+	}
+	switch {
+	// Salesforce limits the logins of a user by the hour.
+	case code == "REQUEST_LIMIT_EXCEEDED" || strings.Contains(token.Description, "rate exceeded"):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	// Salesforce answers for an object the user may not read as for one that does not exist.
+	case code == "INVALID_TYPE" || code == "NOT_FOUND" || code == "INSUFFICIENT_ACCESS":
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+	// So it does for a field, and the only one named without asking is the opt-out. An invalid_grant is
+	// of a known app whose flow is off or has no user to run as.
+	case code == "INVALID_FIELD" || token.Error == "invalid_grant":
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	case token.Error == "invalid_client_id" || token.Error == "invalid_client":
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	}
+	return nil
 }
 
 // CheckConnection names the organization by its ID, which stays the same when the app is replaced,

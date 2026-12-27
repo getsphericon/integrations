@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -32,8 +32,6 @@ const (
 	hostSetting = "account"
 	keySetting  = "apiKey"
 
-	maxResponseSize = 16 << 20
-
 	// The hosts of the service's systems, as its own list of domains names them:
 	// https://infra-data.retailcrm.tech/crm-domains.json
 	hostPattern = `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.(retailcrm\.(ru|pro|es|io)|simla\.(com|io)|rcrm-io\.ru)$`
@@ -46,19 +44,13 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New takes the client that calls the account's API. The optional client supplies the transport for
 // controlled fixtures or operator policy.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -120,53 +112,37 @@ func (a *Adapter) identity(ctx context.Context, acc account) (string, *v1.Issue,
 	return strings.ToLower(address.Host), nil, nil
 }
 
-// get reads one address of the account and decodes a successful answer into output. The error is set
-// only when the context ended. A refusal's message is read only to tell what was refused.
-func (a *Adapter) get(ctx context.Context, acc account, path string, query url.Values, output any) (*v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	target := "https://" + acc.host + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return unavailable, errResponse
-	}
-	if acc.key != "" {
-		req.Header.Set("X-API-KEY", acc.key)
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil || len(content) > maxResponseSize {
-		return unavailable, ctx.Err()
-	}
+// explain reads the service's envelope. A refusal's message is read only to tell what was refused.
+func explain(answer exchange.Answer) *v1.Issue {
 	var envelope struct {
 		Success  bool
 		ErrorMsg string
 	}
 	// A body of another shape is judged by its status.
-	_ = json.Unmarshal(content, &envelope)
-	switch status := resp.StatusCode; {
+	_ = json.Unmarshal(answer.Body, &envelope)
+	switch status := answer.Status; {
 	// The service answers 503 to more than 10 requests a second.
-	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case status == http.StatusOK:
-		if !envelope.Success || json.Unmarshal(content, output) != nil {
-			return unavailable, nil
+	case status == http.StatusServiceUnavailable:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	case status >= 200 && status < 300:
+		if len(answer.Body) != 0 && !envelope.Success {
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
-		return nil, nil
-	case status == http.StatusUnauthorized || strings.Contains(envelope.ErrorMsg, "apiKey"):
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case strings.HasPrefix(envelope.ErrorMsg, "Account does not exist") || status == http.StatusNotFound || (status >= 300 && status < 400):
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	case status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	default:
-		return unavailable, nil
+	case strings.Contains(envelope.ErrorMsg, "apiKey"):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	case strings.HasPrefix(envelope.ErrorMsg, "Account does not exist"):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
+	return nil
+}
+
+// get reads one address of the account and decodes a successful answer into output. The error is set
+// only when the context ended or the request could not be made.
+func (a *Adapter) get(ctx context.Context, acc account, path string, query url.Values, output any) (*v1.Issue, error) {
+	request := a.service.Request(ctx).SetQueryParamsFromValues(query)
+	if acc.key != "" {
+		request.SetHeader("X-API-KEY", acc.key)
+	}
+	answer, err := a.service.Do(request, http.MethodGet, "https://"+acc.host+path, output)
+	return answer.Issue, err
 }

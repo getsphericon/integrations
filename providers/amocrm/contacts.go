@@ -235,12 +235,9 @@ func (a *Adapter) contacts(ctx context.Context, id string, acc account, query ur
 	var page contactPage
 	query.Set("limit", strconv.Itoa(pageSize))
 	query.Set("page", strconv.Itoa(number))
-	status, err := a.call(ctx, acc, http.MethodGet, "/api/v4/contacts?"+query.Encode(), nil, &page)
-	if err != nil {
-		return page, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
-	}
-	if issue := statusIssue(status); issue != nil {
-		return page, issue, nil
+	reply, err := a.call(ctx, acc, http.MethodGet, "/api/v4/contacts", query, nil, &page)
+	if err != nil || reply.Issue != nil {
+		return page, reply.Issue, err
 	}
 	for _, row := range page.Embedded.Contacts {
 		if row.ID <= 0 || row.AccountID <= 0 {

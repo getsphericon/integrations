@@ -2,18 +2,17 @@
 package webflow
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"slices"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed webflow.png
@@ -30,7 +29,6 @@ const (
 	webhookSetting    = "webhookId"
 
 	baseURL         = "https://api.webflow.com/v2"
-	maxResponseSize = 16 << 20
 	signatureHeader = "x-webflow-signature"
 	timestampHeader = "x-webflow-timestamp"
 )
@@ -41,17 +39,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The site token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -85,55 +77,25 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// call sends one request and decodes a successful answer into output. The issue says why Webflow
-// refused it or gave no answer. Of a refusal only its code is read: the message can repeat the request.
+// explain reads the code of a 401, which Webflow answers to a token that lacks a scope too.
+func explain(answer exchange.Answer) *v1.Issue {
+	var refusal struct{ Code string }
+	// An answer without a code is judged by its status alone.
+	_ = json.Unmarshal(answer.Body, &refusal)
+	if answer.Status == http.StatusUnauthorized && (refusal.Code == "missing_scopes" || refusal.Code == "insufficient_permissions") {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+	}
+	return nil
+}
+
+// call sends one request with the site's token and decodes a successful answer into output.
 func (a *Adapter) call(ctx context.Context, token, method, path string, input, output any) (int, *v1.Issue, error) {
-	var body io.Reader
+	request := a.service.Request(ctx).SetAuthToken(token)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, nil, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, body)
-	if err != nil {
-		return 0, nil, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	switch status := resp.StatusCode; {
-	case status >= 200 && status < 300:
-		if output != nil && reader.Decode(output) != nil {
-			return status, nil, errResponse
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized:
-		var refusal struct{ Code string }
-		// An answer without a code is judged by its status alone.
-		_ = reader.Decode(&refusal)
-		if slices.Contains([]string{"missing_scopes", "insufficient_permissions"}, refusal.Code) {
-			return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-		}
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound, status == http.StatusConflict:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
-	}
+	answer, err := a.service.Do(request, method, baseURL+path, output)
+	return answer.Status, answer.Issue, err
 }
 
 // site is call on a path under the connected site. A token of another site does not find it.
@@ -158,7 +120,8 @@ func access(credentials map[string]string, site string) (string, *v1.Issue) {
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}

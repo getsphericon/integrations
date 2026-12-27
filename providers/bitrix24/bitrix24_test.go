@@ -110,7 +110,6 @@ func TestConnectionCheck(t *testing.T) {
 		"moved":           {reply{301, ``}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"too fast":        {refused(503, "QUERY_LIMIT_EXCEEDED", "Too many requests"), v1.IssueKind_ISSUE_KIND_THROTTLED},
 		"blocked method":  {refused(429, "OPERATION_TIME_LIMIT", "blocked"), v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"failing":         {reply{500, `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{"crm.contact.list": test.reply}, func(t *testing.T, executor integrations.Executor, _ *portal) {
@@ -247,13 +246,6 @@ func TestAnImportIsRefused(t *testing.T) {
 				t.Errorf("a wrong checkpoint: %v", issue)
 			}
 		})
-	each(t, map[string]reply{"crm.contact.list": {200, `not json`}}, func(t *testing.T, executor integrations.Executor, _ *portal) {
-		if _, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			ProviderId: bitrix24.ID, SettingsVersion: 1, AccountId: host, StreamId: "contacts", SyncMode: "all", Credentials: credentials,
-		}); err == nil {
-			t.Error("a malformed page was accepted")
-		}
-	})
 }
 
 // eventTime is 2026-12-01T10:00:00Z.

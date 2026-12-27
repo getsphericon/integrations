@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 const (
@@ -69,14 +69,14 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			kept = found[index]
 		} else {
 			var created struct{ Data destination }
-			status, err := a.call(ctx, key, http.MethodPost, "/notification-settings", newDestination{
+			answer, err := a.call(ctx, key, http.MethodPost, "/notification-settings", newDestination{
 				Description: destinationName, Type: destinationType, URL: req.GetUrl(), Events: eventTypes, Traffic: "platform",
 			}, &created)
 			if err != nil {
 				return nil, err
 			}
-			if status != http.StatusCreated {
-				return &v1.TopicSubscriptionResponse{Issue: destinationIssue(status)}, nil
+			if answer.Issue != nil || answer.Status != http.StatusCreated {
+				return &v1.TopicSubscriptionResponse{Issue: destinationIssue(answer)}, nil
 			}
 			kept = created.Data
 		}
@@ -86,13 +86,13 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		// The secret goes with every answer from here on: the destination it signs for may be in use.
 		response.VerificationSettings = map[string]string{secretSetting: kept.Secret}
 		if !kept.Active {
-			status, err := a.call(ctx, key, http.MethodPatch, "/notification-settings/"+kept.ID, map[string]bool{"active": true}, nil)
+			answer, err := a.call(ctx, key, http.MethodPatch, "/notification-settings/"+kept.ID, map[string]bool{"active": true}, nil)
 			if err != nil {
 				response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 				return response, nil
 			}
-			if status != http.StatusOK {
-				response.Issue = destinationIssue(status)
+			if answer.Status != http.StatusOK {
+				response.Issue = destinationIssue(answer)
 				return response, nil
 			}
 		}
@@ -102,12 +102,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if old.ID == kept.ID {
 			continue
 		}
-		status, err := a.call(ctx, key, http.MethodDelete, "/notification-settings/"+old.ID, nil, nil)
+		answer, err := a.call(ctx, key, http.MethodDelete, "/notification-settings/"+old.ID, nil, nil)
 		switch {
 		case err != nil:
 			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-		case status != http.StatusNoContent && status != http.StatusNotFound:
-			response.Issue = destinationIssue(status)
+		case answer.Status != http.StatusNoContent && answer.Status != http.StatusNotFound:
+			response.Issue = destinationIssue(answer)
 		}
 		if response.Issue != nil {
 			break
@@ -125,12 +125,12 @@ func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]de
 			Data []destination
 			Meta struct{ Pagination pagination }
 		}
-		status, err := a.get(ctx, key, "/notification-settings?"+query.Encode(), &page)
+		answer, err := a.get(ctx, key, "/notification-settings?"+query.Encode(), &page)
 		if err != nil {
 			return nil, nil, err
 		}
-		if status != http.StatusOK {
-			return nil, destinationIssue(status), nil
+		if answer.Issue != nil || answer.Status != http.StatusOK {
+			return nil, destinationIssue(answer), nil
 		}
 		for _, entry := range page.Data {
 			if entry.Type != destinationType || entry.URL != address {
@@ -153,13 +153,14 @@ func (a *Adapter) destinationsAt(ctx context.Context, key, address string) ([]de
 
 // destinationIssue reads a refusal of the notification settings: a request Paddle takes for wrong
 // names something of the account to set right, such as too many active destinations.
-func destinationIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusBadRequest:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+func destinationIssue(answer exchange.Answer) *v1.Issue {
+	issue := answer.Issue
 	// Any other answer of success than the documented one is not understood.
-	case http.StatusOK, http.StatusCreated:
+	if issue == nil {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	return billing.StatusIssue(status)
+	if answer.Status == http.StatusBadRequest {
+		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	}
+	return issue
 }

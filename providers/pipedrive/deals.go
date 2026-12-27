@@ -44,9 +44,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}
 	var hooks struct{ Data []webhook }
-	status, err := a.call(ctx, token, http.MethodGet, "/v1/webhooks", nil, &hooks)
-	if issue := statusIssue(status); err != nil || issue != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issue}, err
+	answer, err := a.call(ctx, token, http.MethodGet, "/v1/webhooks", nil, &hooks)
+	if err != nil || answer.Issue != nil {
+		return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, err
 	}
 	var stale []int64
 	present := false
@@ -62,28 +62,28 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		stale = append(stale, hook.ID)
 	}
 	if req.GetActive() && !present {
-		status, err := a.call(ctx, token, http.MethodPost, "/v1/webhooks", map[string]string{
+		answer, err := a.call(ctx, token, http.MethodPost, "/v1/webhooks", map[string]string{
 			"name": "Sphericon", "subscription_url": req.GetUrl(), "event_action": "*", "event_object": "deal",
 			"http_auth_user": webhookUser, "http_auth_password": password, "version": "2.0",
 		}, nil)
 		if err != nil {
 			return nil, err
 		}
-		if status == http.StatusBadRequest {
-			return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
+		if answer.Status == http.StatusBadRequest {
+			answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 		}
-		if issue := statusIssue(status); issue != nil {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
+		if answer.Issue != nil {
+			return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, nil
 		}
 	}
 	// The one it replaces goes last, so that no change of a deal falls between the two.
 	for _, id := range stale {
-		status, err := a.call(ctx, token, http.MethodDelete, "/v1/webhooks/"+strconv.FormatInt(id, 10), nil, nil)
+		answer, err := a.call(ctx, token, http.MethodDelete, "/v1/webhooks/"+strconv.FormatInt(id, 10), nil, nil)
 		if err != nil {
 			return nil, err
 		}
-		if issue := statusIssue(status); issue != nil && status != http.StatusNotFound {
-			return &v1.TopicSubscriptionResponse{Issue: issue}, nil
+		if answer.Issue != nil && answer.Status != http.StatusNotFound {
+			return &v1.TopicSubscriptionResponse{Issue: answer.Issue}, nil
 		}
 	}
 	return &v1.TopicSubscriptionResponse{}, nil
@@ -209,18 +209,17 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	var contact struct{ Data person }
-	status, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons/"+strconv.FormatInt(facts.Person, 10), nil, &contact)
+	answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons/"+strconv.FormatInt(facts.Person, 10), nil, &contact)
 	if err != nil {
 		return nil, err
 	}
-	switch status {
-	case http.StatusOK:
-	case http.StatusNotFound:
+	switch {
+	case answer.Status == http.StatusNotFound:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
-	case http.StatusForbidden:
+	case answer.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
-	default:
-		return &v1.ResolveNotificationResponse{Issue: statusIssue(status)}, nil
+	case answer.Issue != nil:
+		return &v1.ResolveNotificationResponse{Issue: answer.Issue}, nil
 	}
 	email := contact.Data.email()
 	if email == "" {
@@ -273,14 +272,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 // name is what a stage or a pipeline is called, empty when it is gone.
 func (a *Adapter) name(ctx context.Context, token, path string) (string, *v1.Issue, error) {
 	var object struct{ Data struct{ Name string } }
-	status, err := a.call(ctx, token, http.MethodGet, path, nil, &object)
+	answer, err := a.call(ctx, token, http.MethodGet, path, nil, &object)
 	if err != nil {
 		return "", nil, err
 	}
-	if status == http.StatusNotFound || status == http.StatusForbidden {
+	if answer.Status == http.StatusNotFound || answer.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 		return "", nil, nil
 	}
-	return object.Data.Name, statusIssue(status), nil
+	return object.Data.Name, answer.Issue, nil
 }
 
 func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {

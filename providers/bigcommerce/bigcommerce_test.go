@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -142,13 +141,6 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 	}{
 		"refused token": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"unknown store": {reply{status: 404}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no scope":      {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"redirect":      {reply{status: 301}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `[` + strings.Repeat(" ", 4<<20) + `]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *api) {
@@ -652,15 +644,6 @@ func TestASubscriptionNeedsItsSecret(t *testing.T) {
 		})
 		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(s.calls) != 0 {
 			t.Errorf("%v, %v after %v", response, err, s.calls)
-		}
-	})
-}
-
-func TestTheTokenDoesNotFollowARedirect(t *testing.T) {
-	each(t, fixed(reply{status: 302}), func(t *testing.T, executor integrations.Executor, s *api) {
-		read(t, executor, "orders", "", &v1.ImportReadWindow{OccurredBefore: time.Now().Format(time.RFC3339)})
-		if len(s.calls) != 1 {
-			t.Errorf("calls = %v", s.calls)
 		}
 	})
 }

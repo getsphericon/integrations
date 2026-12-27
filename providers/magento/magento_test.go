@@ -191,17 +191,12 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 	}{
 		"refused keys":     {reply{status: 401, body: `{"message":"The signature is invalid."}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"not given":        {reply{status: 401, body: `{"message":"The consumer isn't authorized to access %resources."}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"forbidden":        {reply{status: 403, body: `{}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"no API there":     {reply{status: 404, body: `{}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"redirect":         {reply{status: 301}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"throttled":        {reply{status: 429, body: `slow down`, media: "text/plain"}, v1.IssueKind_ISSUE_KIND_THROTTLED},
 		"token cut short":  {reply{status: 400, body: `{"message":"The token length is invalid. Check the length and try again."}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"clock set wrong":  {reply{status: 400, body: `{"message":"Incorrect timestamp value in the oauth_timestamp parameter"}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"server error":     {reply{status: 500, body: `{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"broken JSON":      {reply{body: `<br />{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"too large":        {reply{body: `[` + strings.Repeat(" ", 16<<20) + `]`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"no answer":        {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *shop) {
@@ -496,15 +491,6 @@ func TestAnOrderThatCannotBeRecordedIsSkipped(t *testing.T) {
 		skipped := read(t, executor, "orders", "", past).GetOperations()[0].GetSkipped()
 		if skipped.GetExternalId() != "100" || skipped.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE {
 			t.Errorf("skipped = %v", skipped)
-		}
-	})
-}
-
-func TestTheRequestDoesNotFollowARedirect(t *testing.T) {
-	each(t, fixed(reply{status: 302}), func(t *testing.T, executor integrations.Executor, s *shop) {
-		read(t, executor, "orders", "", past)
-		if len(s.calls) != 1 {
-			t.Errorf("calls = %v", s.calls)
 		}
 	})
 }

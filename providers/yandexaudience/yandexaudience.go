@@ -6,12 +6,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/peoplefile"
 )
 
@@ -22,27 +22,20 @@ const (
 	ID              = "yandex-audience"
 	SettingsVersion = 1
 
-	authorizeURL    = "https://oauth.yandex.ru/authorize"
-	tokenURL        = "https://oauth.yandex.ru/token"
-	userURL         = "https://login.yandex.ru/info"
-	managementURL   = "https://api-audience.yandex.ru/v1/management/"
-	maxResponseSize = 16 << 20
+	authorizeURL  = "https://oauth.yandex.ru/authorize"
+	tokenURL      = "https://oauth.yandex.ru/token"
+	userURL       = "https://login.yandex.ru/info"
+	managementURL = "https://api-audience.yandex.ru/v1/management/"
 )
 
 var errResponse = errors.New("invalid Yandex response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The secret, the token and the list must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -65,78 +58,35 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// refusal is what Yandex said of a request it did not carry out. The zero refusal is of one it did.
-type refusal struct {
-	status int
-	// kind is the error_type of the Audience API or the error of the OAuth server.
-	kind string
-}
-
-func (r refusal) issue() *v1.Issue {
-	switch r.status {
-	case 0:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
-}
-
-// unreachable is the refusal of a service that gave no answer.
-var unreachable = refusal{status: http.StatusServiceUnavailable}
-
-// send sends one request and decodes a successful answer into output. Its error is the caller's own
-// deadline or an answer that cannot be read.
-func (a *Adapter) send(req *http.Request, output any) (refusal, error) {
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return unreachable, req.Context().Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	if resp.StatusCode == http.StatusOK {
-		if body.Decode(output) != nil {
-			return unreachable, errResponse
-		}
-		return refusal{}, nil
-	}
-	// The text of a refusal can repeat the request, so only its kind is read.
+// kindOf is the error_type of the Audience API or the error of the OAuth server. The text of a refusal can
+// repeat the request, so only its kind is read.
+func kindOf(body []byte) string {
 	var refused struct {
 		Error  string `json:"error"`
 		Errors []struct {
 			Type string `json:"error_type"`
 		} `json:"errors"`
 	}
-	_ = body.Decode(&refused)
-	kind := refused.Error
+	// A body that cannot be read has no kind.
+	_ = json.Unmarshal(body, &refused)
 	if len(refused.Errors) != 0 {
-		kind = refused.Errors[0].Type
+		return refused.Errors[0].Type
 	}
-	return refusal{status: resp.StatusCode, kind: kind}, nil
+	return refused.Error
 }
 
-// manage asks the Audience API at path, which is below managementURL.
-func (a *Adapter) manage(ctx context.Context, token, method, path string, query url.Values, body *peoplefile.Form, output any) (refusal, error) {
-	target := managementURL + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
+// manage asks the Audience API at path, which is below managementURL, with a form of the people as it is
+// and anything else as JSON.
+func (a *Adapter) manage(ctx context.Context, token, method, path string, query url.Values, body, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthScheme("OAuth").SetAuthToken(token).SetQueryParamsFromValues(query)
+	switch form := body.(type) {
+	case nil:
+	case *peoplefile.Form:
+		request.SetBody(form.Content).SetContentLength(form.Length).SetContentType(form.ContentType)
+	default:
+		request.SetBody(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
-	if err != nil {
-		return unreachable, errResponse
-	}
-	if body != nil {
-		req.Body, req.ContentLength = io.NopCloser(body.Content), body.Length
-		req.Header.Set("Content-Type", body.ContentType)
-	}
-	req.Header.Set("Authorization", "OAuth "+token)
-	return a.send(req, output)
+	return a.service.Do(request, method, managementURL+path, output)
 }
 
 // CheckConnection reads whose token it is and one segment, since an authorization may lack the rights
@@ -146,22 +96,24 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if account == "" || token == "" || (req.GetAccountId() != "" && req.GetAccountId() != account) {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	owner, refused, err := a.owner(ctx, token)
-	if err == nil && refused.status == 0 {
+	owner, issue, err := a.owner(ctx, token)
+	if err == nil && issue == nil {
 		if owner.Login != account {
 			return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 		}
 		var list segmentList
-		refused, err = a.manage(ctx, token, http.MethodGet, "segments", url.Values{"limit": {"1"}}, nil, &list)
+		var answer exchange.Answer
+		answer, err = a.manage(ctx, token, http.MethodGet, "segments", url.Values{"limit": {"1"}}, nil, &list)
+		issue = answer.Issue
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		refused = unreachable
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if refused.status != 0 {
-		return unavailable(refused.issue()), nil
+	if issue != nil {
+		return unavailable(issue), nil
 	}
 	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account}, nil
 }

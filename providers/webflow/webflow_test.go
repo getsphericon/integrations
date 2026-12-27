@@ -280,16 +280,10 @@ func TestAResolveThatCannotReadTheFormSaysWhy(t *testing.T) {
 		if reply := resolve(t, executor, "another", ref); reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
 			t.Fatalf("another site: %v", reply)
 		}
-		for status, issue := range map[int]v1.IssueKind{
-			http.StatusUnauthorized:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-			http.StatusNotFound:        v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-			http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
-			http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		} {
-			s.status[formsCall] = status
-			if reply := resolve(t, executor, site, ref); reply.GetIssue().GetKind() != issue {
-				t.Fatalf("%d: %v", status, reply)
-			}
+		// The site's list is not found by a token of another site.
+		s.status[formsCall] = http.StatusNotFound
+		if reply := resolve(t, executor, site, ref); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
+			t.Fatalf("not found: %v", reply)
 		}
 		for status, code := range map[int]string{http.StatusForbidden: "", http.StatusUnauthorized: "missing_scopes"} {
 			s.status[formsCall], s.refusal = status, code
@@ -349,11 +343,7 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 	}{
 		{http.StatusUnauthorized, "not_authorized", v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		{http.StatusUnauthorized, "missing_scopes", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{http.StatusForbidden, "", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{http.StatusNotFound, "", v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		{http.StatusTooManyRequests, "", v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{http.StatusBadGateway, "", v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, "", v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		{http.StatusNotFound, "", v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 	} {
 		each(t, func() *service {
 			s := open(nil)
@@ -365,19 +355,6 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestAnAnswerThatIsNotJSONIsAnErrorThatSaysNothingOfIt(t *testing.T) {
-	each(t, func() *service {
-		return open(map[string]string{sitesCall: "private-value"})
-	}, func(t *testing.T, executor integrations.Executor, _ *service) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Credentials: credentials,
-		})
-		if err == nil || strings.Contains(err.Error(), "private-value") || strings.Contains(err.Error(), token) {
-			t.Fatalf("error = %v", err)
-		}
-	})
 }
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) *v1.TopicSubscriptionResponse {
@@ -425,7 +402,7 @@ func TestASubscriptionMakesOneWebhookAndKeepsItsSecret(t *testing.T) {
 		if got := changes(s); !slices.Equal(got, []string{"DELETE /webhooks/old", makeCall}) {
 			t.Fatalf("changes = %v", got)
 		}
-		if got, want := s.bodies[makeCall], `{"triggerType":"form_submission","url":"`+address+`"}`; got != want {
+		if got, want := strings.TrimSpace(s.bodies[makeCall]), `{"triggerType":"form_submission","url":"`+address+`"}`; got != want {
 			t.Errorf("body = %s", got)
 		}
 		s.sent, s.answers[hooksCall] = nil, hooks(hook("new", address), hook("copy", address))
@@ -550,27 +527,18 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 }
 
 func TestARefusedImportSaysWhy(t *testing.T) {
-	for status, issue := range map[int]v1.IssueKind{
-		http.StatusUnauthorized:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-		http.StatusForbidden:       v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
-		http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		http.StatusFound:           v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-	} {
-		each(t, func() *service {
-			s := open(map[string]string{formsCall: forms})
-			s.status[firstCall] = status
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			page := read(t, executor, nil)
-			if page.GetIssue().GetKind() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
-				t.Fatalf("%d: page = %v after %v", status, page, s.sent)
-			}
-		})
-	}
+	each(t, func() *service {
+		s := open(map[string]string{formsCall: forms})
+		s.status[firstCall] = http.StatusForbidden
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		page := read(t, executor, nil)
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
+			t.Fatalf("page = %v after %v", page, s.sent)
+		}
+	})
 }
 
-// many is a site with that many forms and no submissions.
 type many struct {
 	total int
 	lists atomic.Int32

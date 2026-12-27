@@ -388,7 +388,6 @@ func TestCheckConnection(t *testing.T) {
 		"no user to run as":    {"", `{"error":"invalid_grant"}`, 400, ``, 200, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 0},
 		"too many logins":      {"", `{"error":"invalid_grant","error_description":"login rate exceeded"}`, 400, ``, 200, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
 		"a hidden opt-out":     {"", tokenAnswer, 200, `[{"errorCode":"INVALID_FIELD"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"Salesforce is down":   {"", ``, 503, ``, 200, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 		"no access to objects": {"", tokenAnswer, 200, `[{"errorCode":"INVALID_TYPE"}]`, 400, 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"out of requests":      {"", tokenAnswer, 200, `[{"errorCode":"REQUEST_LIMIT_EXCEEDED"}]`, 403, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {

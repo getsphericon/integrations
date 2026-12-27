@@ -4,9 +4,8 @@
 keeps audiences of the account in step with lists of people. The account has keys of its own, a client ID (`clientId`) and a client secret (`clientSecret`), which VK gives
 on a request under Settings, API access. The account is named by its client ID.
 
-The adapter takes `catalog.Options.HTTPClient`, sends the keys and the token to `ads.vk.ru` only, follows no
-redirect and reads at most 4 MiB of an answer. It reads the status of a refusal and the codes of a refused
-list, and nothing of its text.
+The adapter takes `catalog.Options.HTTPClient` and sends the keys and the token to `ads.vk.ru` only. It reads
+the status of a refusal and the codes of a refused list, and nothing of its text.
 
 ## Tokens
 

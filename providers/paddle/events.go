@@ -295,17 +295,17 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		facts.ID = id
 	}
 	var found struct{ Data customer }
-	status, err := a.get(ctx, key, "/customers/"+url.PathEscape(facts.Read["customer"]), &found)
+	answer, err := a.get(ctx, key, "/customers/"+url.PathEscape(facts.Read["customer"]), &found)
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case status == http.StatusNotFound:
+	case answer.Status == http.StatusNotFound:
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
-	case status != http.StatusOK:
-		return &v1.ResolveNotificationResponse{Issue: billing.StatusIssue(status)}, nil
+	case answer.Issue != nil:
+		return &v1.ResolveNotificationResponse{Issue: answer.Issue}, nil
 	case found.Data.Email == "":
 		return billing.Ignore("the customer has no email address"), nil
 	}
@@ -338,12 +338,12 @@ func (a *Adapter) updated(ctx context.Context, key string, facts billing.Facts) 
 		"per_page":         {"50"},
 	}
 	var page struct{ Data []historyEntry }
-	status, err := a.get(ctx, key, "/subscriptions/"+url.PathEscape(facts.Read["history"])+"/history?"+query.Encode(), &page)
+	answer, err := a.get(ctx, key, "/subscriptions/"+url.PathEscape(facts.Read["history"])+"/history?"+query.Encode(), &page)
 	if err != nil {
 		return "", "", nil, err
 	}
-	if status != http.StatusOK && status != http.StatusNotFound {
-		return "", "", billing.StatusIssue(status), nil
+	if answer.Status != http.StatusNotFound && answer.Issue != nil {
+		return "", "", answer.Issue, nil
 	}
 	written := false
 	// Listed newest first.

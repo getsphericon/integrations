@@ -71,12 +71,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		AfterCursor string `json:"after_cursor"`
 		EndOfStream bool   `json:"end_of_stream"`
 	}
-	status, err := a.send(ctx, s, http.MethodGet, "/api/v2/incremental/users/cursor?"+query.Encode(), nil, &page)
+	answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/incremental/users/cursor", query, nil, &page)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: page.EndOfStream}
 	if !page.EndOfStream {

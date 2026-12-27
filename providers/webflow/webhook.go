@@ -93,6 +93,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	}
+	// Webflow takes no webhook of a site until it is published.
+	if status == http.StatusConflict {
+		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	}
 	if issue != nil {
 		return answer(issue)
 	}

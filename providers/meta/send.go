@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/whatsappcloud"
 	"github.com/getsphericon/sphericon/libs/whatsapp"
 )
@@ -61,17 +62,21 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 	if !ok || token == "" || req.GetSettingsVersion() != settingsVersion {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
-	sent, err := a.client.SendTemplate(ctx, token, from.phoneNumberID, templateMessage(req.GetTo(), req.GetTemplate()))
+	traced, unsent := exchange.Trace(ctx)
+	sent, err := a.client.SendTemplate(traced, token, from.phoneNumberID, templateMessage(req.GetTo(), req.GetTemplate()))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if err != nil {
+		if unsent() {
+			return refusal(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 0), nil
+		}
 		return sendFailure(err), nil
 	}
 	return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.ID}, nil
 }
 
-// sendFailure reads the client's error. Only Meta's own answer outside 5xx is a definite refusal.
+// sendFailure reads the client's error. Only Meta's own answer with a refusing status is a definite refusal.
 // Meta's words stay out of the response: they can quote the message or the recipient.
 func sendFailure(err error) *v1.SendWhatsAppResponse {
 	var refused *whatsapp.APIError
@@ -79,7 +84,7 @@ func sendFailure(err error) *v1.SendWhatsAppResponse {
 	var lost *whatsapp.TransportError
 	switch {
 	case errors.As(err, &refused):
-		if refused.Status < 400 || refused.Status >= 500 || refused.Status == http.StatusRequestTimeout {
+		if !exchange.Refuses(refused.Status) {
 			return unconfirmed(v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS)
 		}
 		failure, known := whatsappcloud.Classify(refused.Code)

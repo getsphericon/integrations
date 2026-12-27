@@ -3,18 +3,17 @@
 package cloudpayments
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed cloudpayments.png
@@ -29,8 +28,7 @@ const (
 	publicIDSetting = "publicId"
 	secretSetting   = "apiSecret"
 
-	baseURL         = "https://api.cloudpayments.ru"
-	maxResponseSize = 16 << 20
+	baseURL = "https://api.cloudpayments.ru"
 )
 
 var (
@@ -39,17 +37,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The secret must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -91,42 +83,22 @@ func siteOf(credentials map[string]string) (site, bool) {
 	return s, publicID.MatchString(s.publicID) && s.secret != ""
 }
 
-// answer is the envelope every method of the API answers in.
-type answer struct {
+// envelope is what every method of the API answers in.
+type envelope struct {
 	Success bool
 	Message string
 	Model   json.RawMessage
 }
 
-// call posts input to a method of the API. status is 0 when CloudPayments gave none.
-func (a *Adapter) call(ctx context.Context, s site, path string, input any) (out answer, status int, err error) {
-	var body io.Reader
+// call posts input to a method of the API.
+func (a *Adapter) call(ctx context.Context, s site, path string, input any) (envelope, *v1.Issue, error) {
+	request := a.service.Request(ctx).SetBasicAuth(s.publicID, s.secret)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return out, 0, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, body)
-	if err != nil {
-		return out, 0, errResponse
-	}
-	req.SetBasicAuth(s.publicID, s.secret)
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return out, 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&out); err != nil {
-			return out, resp.StatusCode, errResponse
-		}
-	}
-	return out, resp.StatusCode, nil
+	var out envelope
+	answer, err := a.service.Do(request, http.MethodPost, baseURL+path, &out)
+	return out, answer.Issue, err
 }
 
 // CheckConnection names the account by the Public ID of the site.
@@ -135,18 +107,18 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !ok {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	tested, status, err := a.call(ctx, s, "/test", nil)
+	tested, issue, err := a.call(ctx, s, "/test", nil)
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
+	if issue != nil {
 		return billing.Unavailable(issue), nil
 	}
 	if !tested.Success {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
 	}
 	topic := &v1.ResourceAccess{Id: paymentsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
-	_, issue, err := a.notification(ctx, s, notificationTypes[0])
+	_, issue, err = a.notification(ctx, s, notificationTypes[0])
 	if err != nil {
 		return nil, err
 	}

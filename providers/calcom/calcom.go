@@ -3,13 +3,11 @@
 package calcom
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed calcom.png
@@ -33,8 +32,7 @@ const (
 
 	// Self-hosted Cal.com serves an older API without the listing the import reads, so only the hosted one
 	// is reached.
-	apiOrigin       = "https://api.cal.com"
-	maxResponseSize = 16 << 20
+	apiOrigin = "https://api.cal.com"
 	// Each version names the form of one endpoint's answers.
 	listVersion       = "2026-05-01"
 	bookingVersion    = "2026-02-25"
@@ -50,17 +48,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -91,59 +83,17 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-func issueOf(status int) *v1.Issue {
-	switch {
-	case status >= 200 && status < 300:
-		return nil
-	case status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	// A conflict, as of a webhook already at the address that the list does not show, takes the Member.
-	case status == http.StatusBadRequest, status == http.StatusConflict:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case status == http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
-}
-
-// call sends one request and decodes the data of a successful answer into output. status is 0 when
-// Cal.com gave none. A refusal's text can repeat the request, so it is not read.
-func (a *Adapter) call(ctx context.Context, key, version, method, path string, input, output any) (int, error) {
-	var body io.Reader
-	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, apiOrigin+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Accept", "application/json")
+// call sends one request with the account's key and decodes a successful answer into output. version
+// is empty for an endpoint that takes none.
+func (a *Adapter) call(ctx context.Context, key, version, method, path string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(key)
 	if version != "" {
-		req.Header.Set("cal-api-version", version)
+		request.SetHeader("cal-api-version", version)
 	}
 	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
+		request.SetBody(input)
 	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || output == nil {
-		return resp.StatusCode, nil
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-		return resp.StatusCode, errResponse
-	}
-	return resp.StatusCode, nil
+	return a.service.Do(request, method, apiOrigin+path, output)
 }
 
 type profile struct {
@@ -153,9 +103,9 @@ type profile struct {
 
 func (a *Adapter) me(ctx context.Context, key string) (profile, *v1.Issue, error) {
 	var answer struct{ Data profile }
-	status, err := a.call(ctx, key, "", http.MethodGet, "/v2/me", nil, &answer)
-	if err != nil || issueOf(status) != nil {
-		return profile{}, issueOf(status), err
+	got, err := a.call(ctx, key, "", http.MethodGet, "/v2/me", nil, &answer)
+	if err != nil || got.Issue != nil {
+		return profile{}, got.Issue, err
 	}
 	if answer.Data.UUID == "" {
 		return profile{}, nil, errResponse
@@ -181,8 +131,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(id, version, path string) *v1.ResourceAccess {
-		status, err := a.call(ctx, key, version, http.MethodGet, path, nil, nil)
-		issue := issueOf(status)
+		answer, err := a.call(ctx, key, version, http.MethodGet, path, nil, nil)
+		issue := answer.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
@@ -199,7 +149,7 @@ func access(issue *v1.Issue) v1.CheckState {
 	switch issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE
@@ -228,9 +178,9 @@ func (a *Adapter) webhooksAt(ctx context.Context, key, address string) ([]webhoo
 	for skip := 0; ; skip += webhookPageLength {
 		var page struct{ Data []webhook }
 		query := url.Values{"take": {strconv.Itoa(webhookPageLength)}, "skip": {strconv.Itoa(skip)}}
-		status, err := a.call(ctx, key, "", http.MethodGet, "/v2/webhooks?"+query.Encode(), nil, &page)
-		if err != nil || issueOf(status) != nil {
-			return nil, issueOf(status), err
+		answer, err := a.call(ctx, key, "", http.MethodGet, "/v2/webhooks?"+query.Encode(), nil, &page)
+		if err != nil || answer.Issue != nil {
+			return nil, answer.Issue, err
 		}
 		for _, hook := range page.Data {
 			if hook.Subscriber != address {
@@ -266,12 +216,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	if !req.GetActive() {
 		for _, hook := range hooks {
-			status, err := a.call(ctx, key, "", http.MethodDelete, "/v2/webhooks/"+hook.name(), nil, nil)
+			answer, err := a.call(ctx, key, "", http.MethodDelete, "/v2/webhooks/"+hook.name(), nil, nil)
 			if err != nil {
 				return nil, err
 			}
-			if status != http.StatusNotFound && issueOf(status) != nil {
-				return answered(issueOf(status))
+			if answer.Status != http.StatusNotFound && answer.Issue != nil {
+				return answered(answer.Issue)
 			}
 		}
 		return answered(nil)
@@ -286,11 +236,15 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	// Written on every call, which also turns a deactivated webhook on and sets a secret changed in Cal.com
 	// back.
-	status, err := a.call(ctx, key, "", method, path, map[string]any{
+	answer, err := a.call(ctx, key, "", method, path, map[string]any{
 		"active": true, "subscriberUrl": req.GetUrl(), "triggers": webhookKinds, "secret": secret, "version": webhookPayload,
 	}, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &v1.TopicSubscriptionResponse{Issue: issueOf(status), VerificationSettings: map[string]string{secretSetting: secret}}, nil
+	// A webhook is at the address that the list does not show, which the Member has to remove.
+	if answer.Status == http.StatusConflict {
+		answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	}
+	return &v1.TopicSubscriptionResponse{Issue: answer.Issue, VerificationSettings: map[string]string{secretSetting: secret}}, nil
 }

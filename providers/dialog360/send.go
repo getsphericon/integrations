@@ -2,7 +2,6 @@ package dialog360
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -13,12 +12,6 @@ import (
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendWhatsAppResponse {
 	return &v1.SendWhatsAppResponse{
 		Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind, ErrorCode: int32(code),
-	}
-}
-
-func unconfirmed(diagnostic v1.Diagnostic) *v1.SendWhatsAppResponse {
-	return &v1.SendWhatsAppResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: diagnostic, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 	}
 }
 
@@ -34,31 +27,31 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 	if err != nil {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
-	status, body, err := a.call(ctx, acct.key, http.MethodPost, "marketing_messages", payload)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	// message_status is not read. A message held for template pacing has its id and is sent later, or
+	// fails in a webhook with 132015 or 135000. "paused" is only listed in the schema, and it too comes
+	// with an id, so neither is a definite refusal.
+	// https://docs.360dialog.com/docs/resources/templates/sending-template-messages
+	var result struct {
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
 	}
-	switch {
-	case status == 0:
-		return unconfirmed(v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT), nil
-	case status >= 200 && status < 300:
-		// message_status is not read. A message held for template pacing has its id and is sent
-		// later, or fails in a webhook with 132015 or 135000. "paused" is only listed in the schema,
-		// and it too comes with an id, so neither is a definite refusal.
-		// https://docs.360dialog.com/docs/resources/templates/sending-template-messages
-		var result struct {
-			Messages []struct {
-				ID string `json:"id"`
-			} `json:"messages"`
-		}
-		if err != nil || json.Unmarshal(body, &result) != nil || len(result.Messages) == 0 || result.Messages[0].ID == "" {
-			return unconfirmed(v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE), nil
-		}
+	answer, err := a.call(ctx, acct.key, http.MethodPost, "marketing_messages", payload, &result)
+	if err != nil {
+		return nil, err
+	}
+	if answer.Issue == nil && len(result.Messages) > 0 && result.Messages[0].ID != "" {
 		return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: result.Messages[0].ID}, nil
-	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
-		f, code := refusalOf(status, body)
-		return refusal(f.Diagnostic, f.Kind, code), nil
-	default:
-		return unconfirmed(v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS), nil
 	}
+	failure, code := answer.Failure(), 0
+	if answer.Refused() {
+		var refused whatsappcloud.Failure
+		refused, code = refusalOf(answer.Status, answer.Body)
+		failure = failure.As(refused.Kind)
+		failure.Diagnostic = refused.Diagnostic
+	}
+	return &v1.SendWhatsAppResponse{
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
+	}, nil
 }

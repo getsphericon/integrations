@@ -462,7 +462,7 @@ func TestNobodyStaysInAnAudienceTheListIsTooShortFor(t *testing.T) {
 			t.Errorf("answers %v, %d audiences and %d lists stand", short, len(vk.segments), len(vk.lists))
 		}
 		vk.refusals["POST "+lists] = answer{http.StatusBadRequest, `{"error":{"fields":{"file":[{"code":"invalid_csv_header"}]}}}`}
-		if refused := replace(t, executor, "", crowd(150)...); refused.GetIssue().GetKind() != down {
+		if refused := replace(t, executor, "", crowd(150)...); refused.GetIssue().GetKind() != rejected {
 			t.Errorf("a refused file answers %v", refused)
 		}
 	})
@@ -771,17 +771,8 @@ func TestAListWithBadLinesIsTaken(t *testing.T) {
 			clear(vk.segments)
 		}
 		vk.refusals["POST "+lists] = answer{http.StatusOK, `{"error":[]}`}
-		_, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-			ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"), Name: audienceName,
-		}, func(yield func(*v1.AdAudienceMember, error) bool) {
-			for _, member := range crowd(100) {
-				if !yield(member, nil) {
-					return
-				}
-			}
-		})
-		if err == nil {
-			t.Error("an upload that names no list is a success")
+		if taken := replace(t, executor, "", crowd(100)...); taken.GetIssue().GetKind() != down || taken.GetExternalId() != "" {
+			t.Errorf("an upload that names no list answers %v", taken)
 		}
 	})
 }

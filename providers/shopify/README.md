@@ -1,7 +1,8 @@
 # Shopify
 
 The OAuth application requests `read_customers` and `read_orders` together. Keep authorization
-state, the store identity, encrypted tokens and import checkpoints in the caller.
+state, the store identity, encrypted tokens and import checkpoints in the caller. A 400 from the token
+endpoint is a refused code or refresh token.
 
 The `orders` stream and the webhooks report each order that was paid, with a financial status of
 `paid`, `partially_refunded` or `refunded`, as it stands now. A `partially_paid` order, a deposit or one

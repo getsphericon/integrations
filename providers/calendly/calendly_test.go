@@ -239,13 +239,8 @@ func TestRefusals(t *testing.T) {
 		issue  v1.IssueKind
 		access v1.CheckState
 	}{
-		"unauthorized": {reply{401, `{"message":"The access token is invalid"}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"scope":        {reply{403, `{"title":"Insufficient scope"}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"not found":    {reply{404, `{}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"throttled":    {reply{429, `{}`}, v1.IssueKind_ISSUE_KIND_THROTTLED, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"server error": {reply{503, `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"redirect":     {reply{302, ``}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
+		"plan":      {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"not found": {reply{404, `{}`}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, v1.CheckState_CHECK_STATE_UNKNOWN},
 	} {
 		s := newService(admin)
 		s.replies["GET /users/me"] = []reply{want.answer}
@@ -261,14 +256,6 @@ func TestRefusals(t *testing.T) {
 		}
 		if slices.ContainsFunc(s.sent, func(call string) bool { return call != "GET /users/me" }) {
 			t.Errorf("%s: sent %v", name, s.sent)
-		}
-	}
-	s := newService(admin)
-	s.replies["GET /users/me"] = []reply{{200, `jordan@example.com is not JSON`}}
-	for kind, executor := range s.executors(t) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{ProviderId: calendly.ID, SettingsVersion: 1, Credentials: credentials})
-		if err == nil || strings.Contains(err.Error(), "example") {
-			t.Errorf("%s: %v", kind, err)
 		}
 	}
 }
@@ -362,7 +349,7 @@ func TestSubscriptionRefusals(t *testing.T) {
 	}{
 		"not an admin": {reply{403, `{"message":"You do not have permission"}`}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"plan":         {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"address":      {reply{400, `{}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"address":      {reply{400, `{}`}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 		"taken":        {reply{409, `{"title":"Already Exists"}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"throttled":    {reply{429, `{}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {

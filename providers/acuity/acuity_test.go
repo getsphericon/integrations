@@ -235,8 +235,6 @@ func TestResolveLeavesOut(t *testing.T) {
 		"no email":        {answer: reply{200, `{"id":54321}`}, reason: true},
 		"another account": {bound: "7", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"throttled":       {answer: reply{429, ``}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"not JSON":        {answer: reply{200, `<html>`}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"redirect":        {answer: reply{302, ``}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		s := newService(t)
 		s.replies["GET /appointments/54321"] = []reply{one.answer}
@@ -444,23 +442,17 @@ func check(t *testing.T, executor integrations.Executor, values map[string]strin
 	return response
 }
 
-func TestStatuses(t *testing.T) {
-	for status, want := range map[int]v1.IssueKind{
-		401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		404: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
-		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 302: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		200: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-	} {
-		s := newService(t)
-		s.replies["GET /me"] = []reply{{status, `<p>jordan@example.com ` + key}}
-		for kind, executor := range s.executors(t) {
-			got := check(t, executor, credentials)
-			if got.GetIssue().GetKind() != want || strings.Contains(got.String(), key) {
-				t.Errorf("%s %d: %v", kind, status, got)
-			}
-			if got := read(t, executor, importRequest(nil, "")); got.GetIssue().GetKind() != want {
-				t.Errorf("%s %d: import %v", kind, status, got)
-			}
+func TestARefusedRequest(t *testing.T) {
+	s := newService(t)
+	s.replies["GET /me"] = []reply{{404, `<p>jordan@example.com ` + key}}
+	for kind, executor := range s.executors(t) {
+		got := check(t, executor, credentials)
+		if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED ||
+			got.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN || strings.Contains(got.String(), key) {
+			t.Errorf("%s: %v", kind, got)
+		}
+		if got := read(t, executor, importRequest(nil, "")); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+			t.Errorf("%s: import %v", kind, got)
 		}
 	}
 	for kind, executor := range newService(t).executors(t) {

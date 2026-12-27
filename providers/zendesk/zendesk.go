@@ -3,19 +3,19 @@
 package zendesk
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -35,8 +35,7 @@ const (
 	// readScope is all the adapter reads with: end users, listed and one at a time.
 	readScope = "users:read"
 	// tokenSeconds is the shortest life Zendesk gives a token: each operation asks for its own.
-	tokenSeconds    = 300
-	maxResponseSize = 16 << 20
+	tokenSeconds = 300
 )
 
 var (
@@ -46,18 +45,12 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
-	now    func() time.Time
+	service *exchange.Service
+	now     func() time.Time
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The client secret and the token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy, now: time.Now}
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress()), now: time.Now}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -104,83 +97,45 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, 
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	s := session{origin: "https://" + subdomain + ".zendesk.com"}
-	var answer struct {
+	var granted struct {
 		Token string `json:"access_token"`
-		Error string
 	}
-	status, err := a.send(ctx, s, http.MethodPost, "/oauth/tokens", map[string]any{
+	answer, err := a.send(ctx, s, http.MethodPost, "/oauth/tokens", nil, map[string]any{
 		"grant_type": "client_credentials", "client_id": id, "client_secret": secret, "scope": scope, "expires_in": tokenSeconds,
-	}, &answer)
-	if err != nil {
+	}, &granted)
+	switch {
+	case err != nil:
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
-	}
-	switch status {
-	case http.StatusOK, http.StatusCreated:
-		if answer.Token == "" {
-			return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
-		}
-		s.token = answer.Token
-		return s, nil, nil
-	case http.StatusBadRequest:
-		if answer.Error == "invalid_scope" {
+	case answer.Status == http.StatusBadRequest:
+		var refused struct{ Error string }
+		// A body that cannot be read names no error.
+		_ = json.Unmarshal(answer.Body, &refused)
+		if refused.Error == "invalid_scope" {
 			return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
 		}
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case http.StatusNotFound:
+	case answer.Status == http.StatusNotFound:
 		// No account has the subdomain.
 		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	default:
-		return session{}, statusIssue(status), nil
+	case answer.Issue != nil:
+		return session{}, answer.Issue, nil
+	case granted.Token == "":
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
+	s.token = granted.Token
+	return s, nil, nil
 }
 
-// send sends one request and decodes the answer into output. status is 0 when Zendesk gave none. A
-// refusal is decoded as far as it goes.
-func (a *Adapter) send(ctx context.Context, s session, method, path string, input, output any) (status int, err error) {
-	var body io.Reader
-	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, s.origin+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
+// send sends one request and decodes a successful answer into output, unless it is nil.
+func (a *Adapter) send(ctx context.Context, s session, method, path string, query url.Values, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetQueryParamsFromValues(query)
 	if s.token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.token)
+		request.SetAuthToken(s.token)
 	}
 	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
+		request.SetBody(input)
 	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output)
-	succeeded := resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated
-	if decodeErr != nil && succeeded {
-		return resp.StatusCode, errResponse
-	}
-	return resp.StatusCode, nil
-}
-
-func statusIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusOK:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
+	return a.service.Do(request, method, s.origin+path, output)
 }
 
 // CheckConnection names the account by its subdomain, which stays the same when the client is
@@ -199,13 +154,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			Role string
 		}
 	}
-	status, err := a.send(ctx, s, http.MethodGet, "/api/v2/users/me", nil, &me)
+	answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/users/me", nil, nil, &me)
 	if err != nil {
 		return nil, err
 	}
-	switch issue := statusIssue(status); {
-	case issue != nil:
-		return unavailable(issue), nil
+	switch {
+	case answer.Issue != nil:
+		return unavailable(answer.Issue), nil
 	// Zendesk answers a request it takes for nobody's with a user without an id.
 	case me.User.ID <= 0:
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil

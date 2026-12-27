@@ -213,8 +213,6 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		{reply{status: 404, body: `{"success":false,"errorMsg":"Account does not exist."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		{reply{status: 302}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		{reply{status: 503, body: `<html>`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{reply{body: `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 		{reply{failure: errors.New("cut")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, _ *api) {

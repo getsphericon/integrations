@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -31,34 +31,28 @@ const (
 	accountSetting = "account"
 	keySetting     = "apiKey"
 	domain         = ".getcourse.ru"
-	// An export comes whole in one answer. One past this, or past the time to download it, is asked for
-	// again in halves of its dates. A caller gives a page 15 seconds.
-	maxResponseSize = 12 << 20
-	downloadTime    = 10 * time.Second
+	// An export comes whole in one answer. One too large to read, or past the time to download it, is
+	// asked for again in halves of its dates. A caller gives a page 15 seconds.
+	downloadTime = 10 * time.Second
 )
 
 var (
 	errResponse = errors.New("invalid GetCourse response")
-	errTooLarge = errors.New("the GetCourse export is too large")
 	// The account's name is the label of its host, so it can name nothing outside the service.
 	accountName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 type Adapter struct {
-	client   http.Client
+	service  *exchange.Service
 	download time.Duration
 	// look says whether a call asks after an export that has been building for long.
 	look func() bool
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The secret key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy, download: downloadTime, look: func() bool { return rand.IntN(slowLooks) == 0 }}
+	// An account can send its address on to a domain of its own.
+	service := exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))
+	return &Adapter{service: service, download: downloadTime, look: func() bool { return rand.IntN(slowLooks) == 0 }}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -175,59 +169,39 @@ func (a answer) issue() *v1.Issue {
 	}
 }
 
-// call sends one request to the account's API and decodes its envelope. The key travels in the query
-// or the body, so a transport error, which quotes the address, is not passed on.
-func (a *Adapter) call(ctx context.Context, to account, method, path string, query url.Values) (answer, *v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+// explain reads the refusal in a successful answer's envelope.
+func explain(got exchange.Answer) *v1.Issue {
+	var reply answer
+	switch {
+	// An account that is not there.
+	case got.Status == http.StatusNotFound:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	// A body that is not the envelope is judged by the common rules.
+	case got.Status/100 != 2 || json.Unmarshal(got.Body, &reply) != nil:
+		return nil
+	}
+	return reply.issue()
+}
+
+// call sends one request to the account's API and decodes the envelope of a successful answer. The key
+// travels in the query or the body.
+func (a *Adapter) call(ctx context.Context, to account, method, path string, query url.Values) (answer, exchange.Answer, error) {
 	if query == nil {
 		query = url.Values{}
 	}
 	query.Set("key", to.key)
-	address, body := "https://"+to.name+domain+"/pl/api/account/"+path, ""
+	request := a.service.Request(ctx)
 	if method == http.MethodGet {
-		address += "?" + query.Encode()
+		request.SetQueryParamsFromValues(query)
 	} else {
-		body = query.Encode()
+		request.SetFormDataFromValues(query)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, address, strings.NewReader(body))
-	if err != nil {
-		return answer{}, unavailable, errResponse
+	got, err := a.service.Do(request, method, "https://"+to.name+domain+"/pl/api/account/"+path, nil)
+	var reply answer
+	if err == nil && got.Status/100 == 2 && json.Unmarshal(got.Body, &reply) != nil && got.Issue == nil {
+		got.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if body != "" {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return answer{}, unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status == http.StatusOK:
-	case status == http.StatusUnauthorized:
-		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	// An address sent on to the account's own domain, or an account that is not there.
-	case status == http.StatusNotFound || status >= 300 && status < 400:
-		return answer{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return answer{}, unavailable, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil {
-		return answer{}, unavailable, ctx.Err()
-	}
-	if len(raw) > maxResponseSize {
-		return answer{}, unavailable, errTooLarge
-	}
-	var out answer
-	if json.Unmarshal(raw, &out) != nil {
-		return answer{}, unavailable, errResponse
-	}
-	return out, nil, nil
+	return reply, got, err
 }
 
 // CheckConnection reads the list of the account's additional fields, which builds no export. The
@@ -240,18 +214,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if req.GetAccountId() != "" && req.GetAccountId() != to.name {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
-	reply, issue, err := a.call(ctx, to, http.MethodPost, "fields", url.Values{"action": {"get"}})
+	_, got, err := a.call(ctx, to, http.MethodPost, "fields", url.Values{"action": {"get"}})
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}), nil
+		return nil, err
 	}
-	if issue == nil {
-		issue = reply.issue()
-	}
-	if issue != nil {
-		return unavailable(issue), nil
+	if got.Issue != nil {
+		return unavailable(got.Issue), nil
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: to.name}
 	for _, stream := range a.Manifest().GetDataSource().GetImportStreams() {

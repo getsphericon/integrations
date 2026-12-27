@@ -3,12 +3,10 @@
 package bitrix24
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -29,8 +28,6 @@ const (
 	contactsStream = "contacts"
 	webhookSetting = "webhookUrl"
 	tokenSetting   = "applicationToken"
-
-	maxResponseSize = 16 << 20
 )
 
 var (
@@ -42,17 +39,12 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The secret of the webhook's address must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	// An account that was renamed or moved answers from another address.
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -100,19 +92,25 @@ func accountOf(credentials map[string]string) (account, bool) {
 	return account{host: parts[1], base: "https://" + parts[1] + "/rest/" + parts[2] + "/" + parts[3] + "/"}, true
 }
 
-// answer is what Bitrix24 said. status is 0 when it gave none.
-type answer struct {
-	status      int
-	code        string
-	description string
-	issue       *v1.Issue
+// envelope is the body around the result of a method and around its refusal.
+type envelope struct {
+	Result      json.RawMessage
+	Error       json.RawMessage
+	Description string `json:"error_description"`
 }
 
-func (a answer) ok() bool { return a.issue == nil }
+func (e envelope) code() string {
+	var code string
+	_ = json.Unmarshal(e.Error, &code)
+	return code
+}
 
-// refusal reads the answer's status and error code.
-func refusal(status int, failed bool, code, description string) *v1.Issue {
-	switch code {
+// explain reads the error code and its text.
+func explain(answer exchange.Answer) *v1.Issue {
+	var said envelope
+	// A body of another shape names no error.
+	_ = json.Unmarshal(answer.Body, &said)
+	switch said.code() {
 	case "QUERY_LIMIT_EXCEEDED", "OPERATION_TIME_LIMIT":
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
 	case "INVALID_CREDENTIALS", "NO_AUTH_FOUND", "expired_token":
@@ -124,57 +122,28 @@ func refusal(status int, failed bool, code, description string) *v1.Issue {
 	case "ACCESS_DENIED", "FEATURE_NOT_AVAILABLE_ON_CURRENT_PLAN", "ERROR_METHOD_NOT_FOUND", "OVERLOAD_LIMIT":
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
-	switch {
-	case status == http.StatusOK && !failed:
-		return nil
-	case status == http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	// An account that was renamed or moved answers from another address.
-	case status >= 300 && status < 400:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	switch status := answer.Status; {
+	case status >= 200 && status < 300:
+		if said.Error != nil {
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+		}
 	// A method refuses its user's rights with an empty code and this text.
-	case status == http.StatusForbidden, strings.Contains(description, "Access denied"):
+	case status >= 400 && status != http.StatusUnauthorized && status != http.StatusTooManyRequests &&
+		strings.Contains(said.Description, "Access denied"):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
+	return nil
 }
 
-// call runs one method of the REST API and decodes the result of a successful one into output.
-func (a *Adapter) call(ctx context.Context, acc account, method string, input, output any) (answer, error) {
-	unavailable := answer{issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
-	payload, err := json.Marshal(input)
-	if err != nil {
-		return unavailable, errResponse
+// call runs one method of the REST API and decodes the result of a successful one into output. The
+// webhook's address carries the secret, and no error names it.
+func (a *Adapter) call(ctx context.Context, acc account, method string, input, output any) (exchange.Answer, error) {
+	var reply envelope
+	answer, err := a.service.Do(a.service.Request(ctx).SetBody(input), http.MethodPost, acc.base+method+".json", &reply)
+	if err == nil && answer.Issue == nil && json.Unmarshal(reply.Result, output) != nil {
+		return answer, errResponse
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, acc.base+method+".json", bytes.NewReader(payload))
-	if err != nil {
-		return unavailable, errResponse
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	// The transport's error names the address, secret and all, so it is dropped.
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var reply struct {
-		Result      json.RawMessage
-		Error       json.RawMessage
-		Description string `json:"error_description"`
-	}
-	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&reply)
-	var code string
-	_ = json.Unmarshal(reply.Error, &code)
-	said := answer{status: resp.StatusCode, code: code, description: reply.Description}
-	said.issue = refusal(resp.StatusCode, reply.Error != nil, code, reply.Description)
-	if said.ok() && (decodeErr != nil || json.Unmarshal(reply.Result, output) != nil) {
-		return unavailable, errResponse
-	}
-	return said, nil
+	return answer, err
 }
 
 // CheckConnection names the account by its host and reads one contact with the webhook.
@@ -188,15 +157,15 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
-	switch said.issue.GetKind() {
+	switch said.Issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: acc.host,
 			ImportStreams: []*v1.ResourceAccess{{Id: contactsStream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
 		}, nil
 	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: said.issue}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: said.Issue}, nil
 	default:
-		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: said.issue}, nil
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: said.Issue}, nil
 	}
 }

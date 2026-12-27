@@ -6,14 +6,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed metaleads.png
@@ -29,8 +28,7 @@ const (
 	appSetting       = "appId"
 	appSecretSetting = "appSecret"
 
-	baseURL         = "https://graph.facebook.com/v27.0"
-	maxResponseSize = 4 << 20
+	baseURL = "https://graph.facebook.com/v27.0"
 )
 
 var (
@@ -39,17 +37,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -81,65 +73,65 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// failure is what Meta answered to a refused request. The zero value is no answer at all.
-type failure struct{ status, code int }
-
-func (f failure) issue() *v1.Issue {
-	switch code := f.code; {
-	case f.status >= 200 && f.status < 300:
-		return nil
-	case f.status == http.StatusTooManyRequests, code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	case code == 190, code == 102, code == 0 && f.status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case code == 10, code >= 200 && code < 300, code == 0 && f.status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case code == 100, code == 803, code == 0 && f.status == http.StatusNotFound:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
+// failure is why Meta did not carry out a request. The zero value is a request carried out.
+type failure struct {
+	cause *v1.Issue
+	code  int
 }
 
-func (f failure) ok() bool { return f.issue() == nil }
+func (f failure) issue() *v1.Issue { return f.cause }
 
-// call sends one request and decodes a successful answer into output. An error means no answer to
-// judge; a refusal of Meta's is the failure. Meta's error text can repeat the request, so only its
-// codes are read.
+func (f failure) ok() bool { return f.cause == nil }
+
+// codeOf is the code of an answer, zero when it has no envelope of an error.
+func codeOf(body []byte) int {
+	var refusal struct{ Error struct{ Code int } }
+	// An answer without the envelope is judged by its status alone.
+	_ = json.Unmarshal(body, &refusal)
+	return refusal.Error.Code
+}
+
+// explain reads what Meta's codes say beside the status.
+func explain(answer exchange.Answer) *v1.Issue {
+	if answer.Status >= 200 && answer.Status < 300 {
+		return nil
+	}
+	var kind v1.IssueKind
+	switch code := codeOf(answer.Body); {
+	case code == 4, code == 17, code == 32, code == 613, code >= 80000 && code < 80100:
+		kind = v1.IssueKind_ISSUE_KIND_THROTTLED
+	case code == 190, code == 102:
+		kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	case code == 10, code >= 200 && code < 300:
+		kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	case code == 100, code == 803:
+		kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	// An unknown error and a service that is down pass whatever the status
+	// (https://developers.facebook.com/docs/graph-api/guides/error-handling).
+	case code == 1, code == 2:
+		kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	default:
+		return nil
+	}
+	return &v1.Issue{Kind: kind}
+}
+
+// call sends one request and decodes a successful answer into output. What Meta did not carry out is
+// the failure. Meta's error text can repeat the request, so only its codes are read.
 func (a *Adapter) call(ctx context.Context, token, method, path string, params url.Values, output any) (failure, error) {
-	target, body := baseURL+path, io.Reader(nil)
+	request := a.service.Request(ctx).SetAuthToken(token)
 	if method == http.MethodPost {
-		body = strings.NewReader(params.Encode())
-	} else if len(params) != 0 {
-		target += "?" + params.Encode()
+		request.SetFormDataFromValues(params)
+	} else {
+		request.SetQueryParamsFromValues(params)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return failure{}, errResponse
+	answer, err := a.service.Do(request, method, baseURL+path, output)
+	if answer.Issue == nil {
+		return failure{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return failure{}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	answer := failure{status: resp.StatusCode}
-	if !answer.ok() {
-		var refusal struct{ Error struct{ Code int } }
-		// An answer without the envelope is judged by its status alone.
-		_ = reader.Decode(&refusal)
-		answer.code = refusal.Error.Code
-		return answer, nil
-	}
-	if output != nil && reader.Decode(output) != nil {
-		return answer, errResponse
-	}
-	return answer, nil
+	code := codeOf(answer.Body)
+	answer.Issue.ErrorCode = int32(code) //nolint:gosec // Meta's codes are small
+	return failure{cause: answer.Issue, code: code}, err
 }
 
 type page struct {
@@ -152,7 +144,7 @@ type page struct {
 func (a *Adapter) page(ctx context.Context, id, token string) (page, failure, error) {
 	var p page
 	if !objectID.MatchString(id) || token == "" {
-		return p, failure{status: http.StatusUnauthorized}, nil
+		return p, failure{cause: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	answer, err := a.call(ctx, token, http.MethodGet, "/"+id, url.Values{"fields": {"id,name,access_token"}}, &p)
 	if err != nil || !answer.ok() {
@@ -177,7 +169,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	switch issue := answer.issue(); issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, nil
 	default:
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: issue}, nil
@@ -185,12 +177,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	// The Page itself has answered: a slow read of its leads leaves only them unknown.
 	answer, err = a.readsLeads(ctx, p)
 	if err != nil {
-		answer = failure{}
+		answer = failure{cause: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 	}
 	access := &v1.ResourceAccess{Id: leadsTopic, Availability: v1.CheckState_CHECK_STATE_AVAILABLE, Issue: answer.issue()}
 	switch access.Issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		access.Availability = v1.CheckState_CHECK_STATE_UNKNOWN
 	default:
 		access.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE

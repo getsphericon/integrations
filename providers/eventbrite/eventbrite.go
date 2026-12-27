@@ -3,12 +3,10 @@
 package eventbrite
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -34,8 +33,7 @@ const (
 	organizationSetting = "organizationId"
 	secretSetting       = "webhookToken"
 
-	apiOrigin       = "https://www.eventbriteapi.com/v3"
-	maxResponseSize = 16 << 20
+	apiOrigin = "https://www.eventbriteapi.com/v3"
 
 	badContinuation = "BAD_CONTINUATION_TOKEN"
 )
@@ -46,17 +44,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The private token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -89,74 +81,29 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// issueOf reads an answer's status and the name of its error. Eventbrite answers 400 for a bad token too.
-func issueOf(status int, name string) *v1.Issue {
-	switch {
-	case status >= 200 && status < 300:
-		return nil
-	case status == http.StatusUnauthorized, name == "INVALID_AUTH", name == "INVALID_AUTH_HEADER":
+// errorName is the name of the error an answer gives. Its text is not read: it can repeat the request.
+func errorName(answer exchange.Answer) string {
+	var refusal struct{ Error string }
+	// An answer without a name is judged by its status alone.
+	_ = json.Unmarshal(answer.Body, &refusal)
+	return refusal.Error
+}
+
+// explain reads a bad token, which Eventbrite answers with 400 too.
+func explain(answer exchange.Answer) *v1.Issue {
+	if name := errorName(answer); answer.Status >= 400 && (name == "INVALID_AUTH" || name == "INVALID_AUTH_HEADER") {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case status == http.StatusBadRequest, status == http.StatusNotFound, status == http.StatusConflict:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case status == http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
+	return nil
 }
 
-// answer is what Eventbrite said to one request. status is 0 when it gave no answer the API would.
-type answer struct {
-	status int
-	name   string // The error's.
-}
-
-func (a answer) issue() *v1.Issue { return issueOf(a.status, a.name) }
-
-// call sends one request and decodes a successful answer into output. Only the name of an error is
-// read, as its text can repeat the request.
-func (a *Adapter) call(ctx context.Context, token, method, path string, query url.Values, input, output any) (answer, error) {
-	var body io.Reader
+// call sends one request with the token and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, token, method, path string, query url.Values, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(token).SetQueryParamsFromValues(query)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return answer{}, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	target := apiOrigin + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return answer{}, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return answer{}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	result := answer{status: resp.StatusCode}
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var refusal struct{ Error string }
-		// A refusal without a name is judged by its status alone.
-		_ = reader.Decode(&refusal)
-		result.name = refusal.Error
-		return result, nil
-	}
-	if output != nil && reader.Decode(output) != nil {
-		return answer{}, nil
-	}
-	return result, nil
+	return a.service.Do(request, method, apiOrigin+path, output)
 }
 
 type pagination struct {
@@ -192,8 +139,8 @@ func (a *Adapter) organizations(ctx context.Context, token string) ([]string, *v
 			Pagination    pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/users/me/organizations/", continued(at), nil, &page)
-		if err != nil || got.issue() != nil {
-			return nil, got.issue(), err
+		if err != nil || got.Issue != nil {
+			return nil, got.Issue, err
 		}
 		for _, one := range page.Organizations {
 			if !objectID.MatchString(one.ID) {
@@ -259,7 +206,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(resource, path string) *v1.ResourceAccess {
 		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+id+path, nil, nil, nil)
-		issue := got.issue()
+		issue := got.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
@@ -278,7 +225,7 @@ func access(issue *v1.Issue) v1.CheckState {
 	switch issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE

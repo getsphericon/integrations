@@ -1,7 +1,8 @@
 # Judge.me
 
 `providers/judgeme` is a Data source that uses a store's shop domain and private API token. The
-account is the shop domain, in lower case.
+account is the shop domain, in lower case. A 400, 402, 404 or 422 from Judge.me is read as a shop that
+needs setup.
 
 The `reviews` topic keeps one `review/created` webhook to the address; a repeated call replaces one
 that has failed, or whose `signingKey` it is not handed or differs from the token. Judge.me sends no

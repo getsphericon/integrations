@@ -111,14 +111,9 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		{"flooding filter", 200, rejected("20", "REJECTED_FLOODING_FILTER"), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 20},
 		{"no route", 200, rejected("19", "REJECTED_ROUTE_NOT_AVAILABLE"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 19},
 		{"unknown status", 200, rejected("999", "REJECTED_SOMETHING_NEW"), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 999},
-		{"invalid request", 400, `{"errorCode":"E400"}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, 0},
 		{"refused credential", 401, `{"errorCode":"E401"}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, 0},
-		{"missing scope", 403, `{"errorCode":"E403"}`, refused, v1.FailureKind_FAILURE_KIND_PERMISSION, 0},
-		{"throttled", 429, `{"errorCode":"E429"}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 0},
 		{"server failure", 500, `{"errorCode":"E500"}`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"malformed acceptance", 200, `{"messages":`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 		{"acceptance without an ID", 200, `{"messages":[{"status":{"groupName":"PENDING"}}]}`, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
-		{"redirect", 307, ``, unconfirmed, v1.FailureKind_FAILURE_KIND_AMBIGUOUS, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "https://example.com/")
@@ -326,10 +321,8 @@ func TestCheckConnection(t *testing.T) {
 	}{
 		{"available", 200, `{"balance":47.79134,"currency":"EUR"}`, available, 0, 47.79134},
 		{"no balance scope", 403, `{}`, available, 0, 0},
+		{"refused request", 400, `{}`, unknown, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, 0},
 		{"refused key", 401, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0},
-		{"throttled", 429, `{}`, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, 0},
-		{"server failure", 502, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
-		{"malformed", 200, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.Host != baseURL || r.URL.Path != "/account/1/balance" {

@@ -114,40 +114,15 @@ func TestConnectionIsNamedByTheOrganization(t *testing.T) {
 }
 
 func TestARefusedCheckSaysWhy(t *testing.T) {
-	for _, tc := range []struct {
-		status int
-		state  v1.CheckState
-		issue  v1.IssueKind
-	}{
-		{http.StatusUnauthorized, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{http.StatusForbidden, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{http.StatusNotFound, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		{http.StatusTooManyRequests, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{http.StatusBadGateway, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-	} {
-		each(t, func() *service {
-			s := open(nil)
-			s.status["GET /users/me"] = tc.status
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			report := check(t, executor)
-			if report.GetAccess() != tc.state || report.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
-				t.Fatalf("%d: report = %v after %v", tc.status, report, s.sent)
-			}
-		})
-	}
-}
-
-func TestAnAnswerThatIsNotJSONIsAnErrorThatSaysNothingOfIt(t *testing.T) {
 	each(t, func() *service {
-		return open(map[string]string{"GET /users/me": "private-value"})
-	}, func(t *testing.T, executor integrations.Executor, _ *service) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Credentials: credentials,
-		})
-		if err == nil || strings.Contains(err.Error(), "private-value") || strings.Contains(err.Error(), "tly-") {
-			t.Fatalf("error = %v", err)
+		s := open(nil)
+		s.status["GET /users/me"] = http.StatusNotFound
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		report := check(t, executor)
+		if report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN ||
+			report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || len(s.sent) != 1 {
+			t.Fatalf("report = %v after %v", report, s.sent)
 		}
 	})
 }
@@ -369,7 +344,7 @@ func TestASubscriptionCreatesAWebhookWithTheSecret(t *testing.T) {
 			t.Fatalf("changes = %v", got)
 		}
 		want := `{"eventTypes":["FORM_RESPONSE"],"formId":"aaa","signingSecret":"` + secret + `","url":"` + address + `"}`
-		if got := s.bodies["POST /webhooks"]; got != want {
+		if got := strings.TrimSpace(s.bodies["POST /webhooks"]); got != want {
 			t.Errorf("body = %s", got)
 		}
 	})
@@ -389,7 +364,7 @@ func TestARepeatedSubscriptionUpdatesTheWebhookAndKeepsOne(t *testing.T) {
 			t.Fatalf("changes = %v", got)
 		}
 		want := `{"eventTypes":["FORM_RESPONSE"],"isEnabled":true,"signingSecret":"` + secret + `","url":"` + address + `"}`
-		if got := s.bodies["PATCH /webhooks/first"]; got != want {
+		if got := strings.TrimSpace(s.bodies["PATCH /webhooks/first"]); got != want {
 			t.Errorf("body = %s", got)
 		}
 	})
@@ -421,22 +396,16 @@ func TestDroppedFormsAndAnInactiveTopicLoseTheirWebhooks(t *testing.T) {
 }
 
 func TestAListThatCannotBeReadIsNoRemoval(t *testing.T) {
-	for status, issue := range map[int]v1.IssueKind{
-		http.StatusBadRequest:      v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		http.StatusPaymentRequired: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		http.StatusNotFound:        v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-	} {
-		each(t, func() *service {
-			s := open(nil)
-			s.status["GET /webhooks"] = status
-			return s
-		}, func(t *testing.T, executor integrations.Executor, _ *service) {
-			if reply := subscribe(t, executor, false, "bbb"); reply.GetIssue().GetKind() != issue {
-				t.Fatalf("%d: reply = %v", status, reply)
-			}
-		})
-	}
+	each(t, func() *service {
+		s := open(nil)
+		s.status["GET /webhooks"] = http.StatusNotFound
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
+		// The list of every form's webhooks names no form that could be gone.
+		if reply := subscribe(t, executor, false, "bbb"); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+			t.Fatalf("reply = %v", reply)
+		}
+	})
 }
 
 func TestAListWithoutAnEndIsNoFullRemoval(t *testing.T) {
@@ -629,25 +598,17 @@ func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
 }
 
 func TestARefusedImportSaysWhy(t *testing.T) {
-	for status, issue := range map[int]v1.IssueKind{
-		http.StatusUnauthorized:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-		http.StatusForbidden:       v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		http.StatusNotFound:        v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		http.StatusTooManyRequests: v1.IssueKind_ISSUE_KIND_THROTTLED,
-		http.StatusBadGateway:      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		http.StatusFound:           v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-	} {
-		each(t, func() *service {
-			s := open(map[string]string{"GET /forms/VwbNEw": form})
-			s.status["GET /forms/VwbNEw/submissions"] = status
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			page := read(t, executor, "", nil)
-			if page.GetIssue().GetKind() != issue || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
-				t.Fatalf("%d: page = %v after %v", status, page, s.sent)
-			}
-		})
-	}
+	// A form that is gone is one the Member named.
+	each(t, func() *service {
+		s := open(map[string]string{"GET /forms/VwbNEw": form})
+		s.status["GET /forms/VwbNEw/submissions"] = http.StatusNotFound
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
+		page := read(t, executor, "", nil)
+		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
+			t.Fatalf("page = %v after %v", page, s.sent)
+		}
+	})
 }
 
 func TestSavedSettingsVersions(t *testing.T) {

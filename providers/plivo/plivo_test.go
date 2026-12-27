@@ -75,6 +75,28 @@ func TestPlivoSendContract(t *testing.T) {
 	}
 }
 
+// A request that found no connection has sent nothing.
+func TestPlivoRefusesASendThatFoundNoConnection(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	registry := integrations.NewRegistry()
+	if err := registry.Register(plivo.New(nil, closed.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+		t.Run(mode, func(t *testing.T) {
+			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
+				ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),
+				Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101", Body: "Example",
+			})
+			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+				t.Fatalf("unexpected result: %v, %v", response, err)
+			}
+		})
+	}
+}
+
 func TestPlivoDeliveryCallbackContract(t *testing.T) {
 	registry := integrations.NewRegistry()
 	if err := registry.Register(plivo.New(nil, "")); err != nil {

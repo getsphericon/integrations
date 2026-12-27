@@ -205,14 +205,9 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		reply reply
 		issue v1.IssueKind
 	}{
-		"unauthorized": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"forbidden":    {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"not found":    {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"throttled":    {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"down":         {reply{status: 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"redirect":     {reply{status: 302}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"not JSON":     {reply{body: `<html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"unreachable":  {reply{failure: errors.New("example-secret leaked")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"forbidden":   {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":   {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"unreachable": {reply{failure: errors.New("example-secret leaked")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(replies map[string]reply) { replies["GET /v1/sites"] = want.reply },

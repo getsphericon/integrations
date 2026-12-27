@@ -3,12 +3,10 @@
 package kajabi
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,6 +16,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"resty.dev/v3"
 )
 
 //go:embed kajabi.png
@@ -27,15 +27,14 @@ const (
 	ID              = "kajabi"
 	SettingsVersion = 1
 
-	contactsStream  = "contacts"
-	clientSetting   = "clientId"
-	secretSetting   = "clientSecret"
-	siteSetting     = "siteId"
-	webhookToken    = "webhookToken"
-	activityTopic   = "activity"
-	tokenParameter  = "token"
-	origin          = "https://api.kajabi.com"
-	maxResponseSize = 8 << 20
+	contactsStream = "contacts"
+	clientSetting  = "clientId"
+	secretSetting  = "clientSecret"
+	siteSetting    = "siteId"
+	webhookToken   = "webhookToken"
+	activityTopic  = "activity"
+	tokenParameter = "token"
+	origin         = "https://api.kajabi.com"
 	// A listing is read this many pages at most, so an answer that never ends does not hold a call.
 	maxPages = 40
 )
@@ -47,17 +46,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The client secret and the token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -92,23 +85,18 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// statusIssue reads the status of an answer. A 400, a 404 and a 422 repeat until something of the
-// account is set right.
-func statusIssue(status int) *v1.Issue {
-	switch status {
-	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+// explain reads a 400, a 404 and a 422, which repeat until something of the account is set right.
+func explain(answer exchange.Answer) *v1.Issue {
+	switch answer.Status {
 	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
+	return nil
+}
+
+// call sends one request, with the token when there is one, and decodes a successful answer into output.
+func (a *Adapter) call(request *resty.Request, token, method, path string, output any) (exchange.Answer, error) {
+	return a.service.Do(request.SetAuthToken(token), method, origin+path, output)
 }
 
 // authorize exchanges the key for a token by the client credentials grant.
@@ -118,77 +106,28 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string) 
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {id}, "client_secret": {secret}}
-	var answer struct {
+	var granted struct {
 		Token string `json:"access_token"`
 	}
-	status, err := a.do(ctx, "", http.MethodPost, "/v1/oauth/token", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), &answer)
+	answer, err := a.call(a.service.Request(ctx).SetFormDataFromValues(form), "", http.MethodPost, "/v1/oauth/token", &granted)
 	switch {
 	case err != nil:
-		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
+		return "", nil, err
 	// A refusal of the grant is one of the key.
-	case status == http.StatusBadRequest:
+	case answer.Status == http.StatusBadRequest:
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == 0:
-		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
-	case status != http.StatusOK:
-		return "", statusIssue(status), nil
-	case answer.Token == "":
+	case answer.Issue != nil:
+		return "", answer.Issue, nil
+	case granted.Token == "":
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
-	return answer.Token, nil, nil
+	return granted.Token, nil, nil
 }
 
-func (a *Adapter) get(ctx context.Context, token, path string, query url.Values, output any) (int, error) {
-	if len(query) != 0 {
-		path += "?" + query.Encode()
-	}
-	return a.do(ctx, token, http.MethodGet, path, "", nil, output)
-}
-
-func (a *Adapter) send(ctx context.Context, token, method, path string, input any) (int, error) {
-	if input == nil {
-		return a.do(ctx, token, method, path, "", nil, nil)
-	}
-	payload, err := json.Marshal(input)
-	if err != nil {
-		return 0, errResponse
-	}
-	return a.do(ctx, token, method, path, "application/vnd.api+json", bytes.NewReader(payload), nil)
-}
-
-// do sends one request and decodes a 200 answer into output. status is 0 when Kajabi gave none.
-func (a *Adapter) do(ctx context.Context, token, method, path, contentType string, body io.Reader, output any) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, method, origin+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK && output != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			// What is not JSON may pass, so it is not an answer to keep.
-			return 0, ctx.Err()
-		}
-	}
-	return resp.StatusCode, nil
-}
-
-// read gets a JSON:API document. An answer that did not arrive whole is a temporary issue.
+// read gets a JSON:API document.
 func (a *Adapter) read(ctx context.Context, token, path string, query url.Values, output any) (int, *v1.Issue, error) {
-	status, err := a.get(ctx, token, path, query, output)
-	if err != nil {
-		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
-	}
-	return status, statusIssue(status), nil
+	answer, err := a.call(a.service.Request(ctx).SetQueryParamsFromValues(query), token, http.MethodGet, path, output)
+	return answer.Status, answer.Issue, err
 }
 
 type resource struct {

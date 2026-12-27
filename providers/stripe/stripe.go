@@ -5,15 +5,15 @@ package stripe
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed stripe.png
@@ -32,24 +32,17 @@ const (
 
 	baseURL = "https://api.stripe.com"
 	// apiVersion fixes the shapes of what is read back, whatever the account's default version is.
-	apiVersion      = "2026-12-16.endive"
-	maxResponseSize = 16 << 20
+	apiVersion = "2026-12-16.endive"
 )
 
 var errResponse = errors.New("invalid Stripe response")
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -86,26 +79,10 @@ func restricted(key string) bool {
 	return strings.HasPrefix(key, liveKeyPrefix) || strings.HasPrefix(key, testKeyPrefix)
 }
 
-// get reads path with the key and decodes a successful answer into output. status is 0 when Stripe
-// gave none.
-func (a *Adapter) get(ctx context.Context, key, path string, output any) (status int, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Stripe-Version", apiVersion)
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
+// get reads path with the key and decodes a successful answer into output.
+func (a *Adapter) get(ctx context.Context, key, path string, query url.Values, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(key).SetHeader("Stripe-Version", apiVersion).SetQueryParamsFromValues(query)
+	return a.service.Do(request, http.MethodGet, baseURL+path, output)
 }
 
 // CheckConnection names the account by its id, which stays the same when the key is replaced. Test
@@ -117,16 +94,18 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	var account struct{ ID string }
 	// The import and the events need each of these reads, so a key that lacks one is not connected.
+	one := url.Values{"limit": {"1"}}
 	for _, read := range []struct {
 		path   string
+		query  url.Values
 		output any
-	}{{"/v1/account", &account}, {"/v1/customers?limit=1", &struct{}{}}, {"/v1/products?limit=1", &struct{}{}}} {
-		status, err := a.get(ctx, key, read.path, read.output)
+	}{{"/v1/account", nil, &account}, {"/v1/customers", one, &struct{}{}}, {"/v1/products", one, &struct{}{}}} {
+		answer, err := a.get(ctx, key, read.path, read.query, read.output)
 		if err != nil {
 			return nil, err
 		}
-		if issue := billing.StatusIssue(status); issue != nil {
-			return billing.Unavailable(issue), nil
+		if answer.Issue != nil {
+			return billing.Unavailable(answer.Issue), nil
 		}
 	}
 	if !strings.HasPrefix(account.ID, "acct_") {

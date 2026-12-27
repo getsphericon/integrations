@@ -3,12 +3,10 @@
 package calendly
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed calendly.png
@@ -31,8 +30,7 @@ const (
 	tokenSetting   = "accessToken"
 	signingSetting = "signingKey"
 
-	apiOrigin       = "https://api.calendly.com"
-	maxResponseSize = 16 << 20
+	apiOrigin = "https://api.calendly.com"
 	// upgradeRefusal is what Calendly answers when the organization's plan lacks a feature.
 	upgradeRefusal = "Please upgrade to a paid Calendly account."
 )
@@ -43,18 +41,12 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
-	now    func() time.Time
+	service *exchange.Service
+	now     func() time.Time
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy, now: time.Now}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain)), now: time.Now}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -85,69 +77,24 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// answer is what Calendly said to one request. status is 0 when it gave no answer.
-type answer struct {
-	status  int
-	message string
-}
-
-func (a answer) issue() *v1.Issue {
-	switch {
-	case a.status >= 200 && a.status < 300:
-		return nil
-	case a.status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case a.status == http.StatusForbidden && a.message == upgradeRefusal, a.status == http.StatusBadRequest,
-		// A webhook is already at the address, which the Member has to remove.
-		a.status == http.StatusConflict:
+// explain reads a plan that lacks a feature, which Calendly answers with 403 and a message of its own.
+func explain(answer exchange.Answer) *v1.Issue {
+	var refusal struct{ Message string }
+	// An answer without a message is judged by its status alone.
+	_ = json.Unmarshal(answer.Body, &refusal)
+	if answer.Status == http.StatusForbidden && refusal.Message == upgradeRefusal {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case a.status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case a.status == http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
+	return nil
 }
 
-// call sends one request and decodes a successful answer into output. Calendly's error texts can
-// repeat the request, so only the message of a refusal is compared and none is passed on.
-func (a *Adapter) call(ctx context.Context, token, method, path string, input, output any) (answer, error) {
-	var body io.Reader
+// call sends one request with the token and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, token, method, path string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(token)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return answer{}, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, apiOrigin+path, body)
-	if err != nil {
-		return answer{}, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return answer{}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	result := answer{status: resp.StatusCode}
-	reader := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var refusal struct{ Message string }
-		// An answer without a message is judged by its status alone.
-		_ = reader.Decode(&refusal)
-		result.message = refusal.Message
-		return result, nil
-	}
-	if output != nil && reader.Decode(output) != nil {
-		return result, errResponse
-	}
-	return result, nil
+	return a.service.Do(request, method, apiOrigin+path, output)
 }
 
 // last is the id a resource's URI ends with.
@@ -194,8 +141,8 @@ func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, *v1.Is
 		}
 	}
 	got, err := a.call(ctx, token, http.MethodGet, "/users/me", nil, &me)
-	if err != nil || got.issue() != nil {
-		return owner{}, got.issue(), err
+	if err != nil || got.Issue != nil {
+		return owner{}, got.Issue, err
 	}
 	o := owner{user: me.Resource.URI, organization: me.Resource.Organization}
 	if last(o.user) == "" || last(o.organization) == "" {
@@ -206,8 +153,8 @@ func (a *Adapter) owner(ctx context.Context, token, bound string) (owner, *v1.Is
 	}
 	query := url.Values{"user": {o.user}, "organization": {o.organization}}
 	got, err = a.call(ctx, token, http.MethodGet, "/organization_memberships?"+query.Encode(), nil, &memberships)
-	if err != nil || got.issue() != nil {
-		return owner{}, got.issue(), err
+	if err != nil || got.Issue != nil {
+		return owner{}, got.Issue, err
 	}
 	for _, membership := range memberships.Collection {
 		if membership.Organization == o.organization {
@@ -242,7 +189,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	// Access is proven by now, so a failure of these requests is one resource's alone.
 	probe := func(id, path string) *v1.ResourceAccess {
 		got, err := a.call(ctx, token, http.MethodGet, path, nil, nil)
-		issue := got.issue()
+		issue := got.Issue
 		if err != nil {
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
@@ -261,7 +208,7 @@ func access(issue *v1.Issue) v1.CheckState {
 	switch issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
 		return v1.CheckState_CHECK_STATE_AVAILABLE
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		return v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return v1.CheckState_CHECK_STATE_UNAVAILABLE

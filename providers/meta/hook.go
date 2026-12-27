@@ -1,12 +1,11 @@
 package meta
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"net/url"
 	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -163,33 +162,29 @@ func (a *Adapter) configureApp(ctx context.Context, req *v1.ConfigureHookRequest
 // does, so this one request is made here. Its failures are the library's, so they read as the
 // library's calls do.
 func (a *Adapter) unsubscribeApp(ctx context.Context, appToken, appID string) error {
-	target := a.graphURL + "/" + appID + "/subscriptions?" + url.Values{"object": {whatsapp.ObjectBusinessAccount}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
-	if err != nil {
-		return &whatsapp.TransportError{Err: err}
-	}
-	req.Header.Set("Authorization", "Bearer "+appToken)
-	resp, err := a.appClient.Do(req)
-	if err != nil {
-		return &whatsapp.TransportError{Err: err}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var answer struct {
+	request := a.service.Request(ctx).SetAuthToken(appToken).SetQueryParam("object", whatsapp.ObjectBusinessAccount)
+	var done struct {
 		Success bool `json:"success"`
-		Error   struct {
+	}
+	answer, err := a.service.Do(request, http.MethodDelete, a.graphURL+"/"+appID+"/subscriptions", &done)
+	if err != nil || answer.Status == 0 {
+		return &whatsapp.TransportError{Err: cmp.Or(err, errUnconfirmed)}
+	}
+	if answer.Issue == nil && done.Success {
+		return nil
+	}
+	var refusal struct {
+		Error struct {
 			Code *int `json:"code"`
 		} `json:"error"`
 	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer)
-	switch {
-	case err == nil && resp.StatusCode == http.StatusOK && answer.Success:
-		return nil
-	case err == nil && answer.Error.Code != nil:
-		return &whatsapp.APIError{Status: resp.StatusCode, Code: *answer.Error.Code}
-	default:
-		return &whatsapp.ResponseError{Status: resp.StatusCode, Err: errors.New("the answer does not confirm the change")}
+	if json.Unmarshal(answer.Body, &refusal) == nil && refusal.Error.Code != nil {
+		return &whatsapp.APIError{Status: answer.Status, Code: *refusal.Error.Code}
 	}
+	return &whatsapp.ResponseError{Status: answer.Status, Err: errUnconfirmed}
 }
+
+var errUnconfirmed = errors.New("the answer does not confirm the change")
 
 // registration answers a write of an address. A refusal that is neither the credentials' nor passing
 // is the request's: the caller shows the address and verify token to paste instead.

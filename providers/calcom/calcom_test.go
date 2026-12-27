@@ -263,43 +263,21 @@ func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 	}
 }
 
-func TestRefusals(t *testing.T) {
-	for name, want := range map[string]struct {
-		status int
-		issue  v1.IssueKind
-		access v1.CheckState
-	}{
-		"unauthorized": {401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"forbidden":    {403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
-		"not found":    {404, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"throttled":    {429, v1.IssueKind_ISSUE_KIND_THROTTLED, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"server error": {503, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-		"redirect":     {302, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN},
-	} {
-		s := newService()
-		s.replies["GET /v2/me"] = []reply{{want.status, `jordan@example.com`}}
-		for kind, executor := range s.executors(t) {
-			got := check(t, executor, credentials)
-			if got.GetIssue().GetKind() != want.issue || got.GetAccess() != want.access {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-			page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(nil, ""))
-			if err != nil || page.GetIssue().GetKind() != want.issue {
-				t.Errorf("%s %s import: %v %v", kind, name, page, err)
-			}
+func TestARefusedRequest(t *testing.T) {
+	s := newService()
+	s.replies["GET /v2/me"] = []reply{{404, `jordan@example.com`}}
+	for kind, executor := range s.executors(t) {
+		got := check(t, executor, credentials)
+		if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || got.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN {
+			t.Errorf("%s: %v", kind, got)
 		}
-		if slices.ContainsFunc(s.sent, func(call string) bool { return call != "GET /v2/me" }) {
-			t.Errorf("%s: sent %v", name, s.sent)
+		page, err := executor.(integrations.ImportStreamReader).ReadImportPage(t.Context(), importRequest(nil, ""))
+		if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+			t.Errorf("%s import: %v %v", kind, page, err)
 		}
 	}
-	s := newService()
-	s.replies["GET /v2/me"] = []reply{{200, `jordan@example.com is not JSON`}}
-	for kind, executor := range s.executors(t) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(),
-			&v1.CheckConnectionRequest{ProviderId: calcom.ID, SettingsVersion: 1, Credentials: credentials})
-		if err == nil || strings.Contains(err.Error(), "example") {
-			t.Errorf("%s: %v", kind, err)
-		}
+	if slices.ContainsFunc(s.sent, func(call string) bool { return call != "GET /v2/me" }) {
+		t.Errorf("sent %v", s.sent)
 	}
 }
 

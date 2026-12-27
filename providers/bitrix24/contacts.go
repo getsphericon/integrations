@@ -87,8 +87,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		"order": map[string]string{"ID": "ASC"}, "filter": filter, "start": -1,
 		"select": []string{"ID", "NAME", "LAST_NAME", "EMAIL", "PHONE", "ASSIGNED_BY_ID", "SOURCE_ID", "TYPE_ID", "UF_*"},
 	}, &rows)
-	if err != nil || !said.ok() {
-		return &v1.ReadImportPageResponse{Issue: said.issue}, err
+	if err != nil || said.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: said.Issue}, err
+	}
+	// A null list is not an empty one.
+	if rows == nil {
+		return nil, errResponse
 	}
 	out := &v1.ReadImportPageResponse{Complete: len(rows) < pageSize}
 	if len(rows) == 0 {
@@ -96,8 +100,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	var description map[string]userField
 	said, err = a.call(ctx, acc, "crm.contact.fields", map[string]any{}, &description)
-	if err != nil || !said.ok() {
-		return &v1.ReadImportPageResponse{Issue: said.issue}, err
+	if err != nil || said.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: said.Issue}, err
 	}
 	for _, row := range rows {
 		id, err := strconv.ParseInt(row.text("ID"), 10, 64)

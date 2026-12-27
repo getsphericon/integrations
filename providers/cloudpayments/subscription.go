@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
 )
 
 // notificationTypes are the notifications VerifyCallback reads. Check decides whether a payment is
@@ -22,11 +21,11 @@ type notification struct {
 
 func (a *Adapter) notification(ctx context.Context, s site, kind string) (notification, *v1.Issue, error) {
 	var out notification
-	reply, status, err := a.call(ctx, s, "/site/notifications/"+kind+"/get", nil)
+	reply, issue, err := a.call(ctx, s, "/site/notifications/"+kind+"/get", nil)
 	if err != nil {
 		return out, nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
+	if issue != nil {
 		return out, issue, nil
 	}
 	if !reply.Success {
@@ -39,11 +38,11 @@ func (a *Adapter) notification(ctx context.Context, s site, kind string) (notifi
 }
 
 func (a *Adapter) setNotification(ctx context.Context, s site, kind string, wanted notification) (*v1.Issue, error) {
-	reply, status, err := a.call(ctx, s, "/site/notifications/"+kind+"/update", wanted)
+	reply, issue, err := a.call(ctx, s, "/site/notifications/"+kind+"/update", wanted)
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
+	if issue != nil {
 		return issue, nil
 	}
 	if !reply.Success {

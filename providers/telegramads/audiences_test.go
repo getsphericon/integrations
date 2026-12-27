@@ -257,7 +257,7 @@ func TestAnAudienceIsMadeOfTheFirstBatch(t *testing.T) {
 		}
 		clear(m.audiences)
 		m.refusals[createCall] = code("ADD_PHONES_REQUIRED")
-		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != unsupported || refused.GetExternalId() != "" {
+		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != rejected || refused.GetExternalId() != "" {
 			t.Errorf("answers %v", refused)
 		}
 	})
@@ -332,7 +332,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 		"a flood of no length":      {new(code("FLOOD_WAIT_soon")), false, 1, 1, throttled},
 		"a refusal":                 {new(code("ACCESS_DENIED")), false, 1, 1, denied},
 		"an unknown code":           {new(code("SOMETHING_ODD")), false, 1, 1, down},
-		"too many numbers":          {new(code("ADD_PHONES_TOO_MANY")), false, 1, 1, unsupported},
+		"too many numbers":          {new(code("ADD_PHONES_TOO_MANY")), false, 1, 1, rejected},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
@@ -484,7 +484,7 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 			t.Errorf("a deletion answers %v", issue)
 		}
 		// But never the code alone.
-		if reading := read(t, executor, id); reading.GetState() != 0 || reading.GetIssue().GetKind() != unsupported {
+		if reading := read(t, executor, id); reading.GetState() != 0 || reading.GetIssue().GetKind() != rejected {
 			t.Errorf("reads %v", reading)
 		}
 		m.refusals[readCall] = code("SOMETHING_ODD")
@@ -536,7 +536,7 @@ func TestAnAudienceInUseIsEmptied(t *testing.T) {
 			t.Errorf("answers %v", issue)
 		}
 		m.refusals[editCall] = code("RESET_PHONES_REQUIRED")
-		if issue := remove(t, executor, id); issue != unsupported || len(m.only().phones) != 2 {
+		if issue := remove(t, executor, id); issue != rejected || len(m.only().phones) != 2 {
 			t.Errorf("a refused emptying answers %v", issue)
 		}
 	})
@@ -585,7 +585,7 @@ func TestARefusedDeletionIsReadAgainByItsCode(t *testing.T) {
 		"a missing parameter":      {code("AUDIENCE_ID_REQUIRED"), setup, 2},
 		"a status of the request":  {coded(400, "SOMETHING_ODD"), setup, 2},
 		"a failure of the service": {coded(500, "SOMETHING_ODD"), down, 1},
-		"a status without a code":  {answer{400, `{"ok":false}`}, down, 1},
+		"a status without a code":  {answer{400, `{"ok":false}`}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, 1},
 		"still running":            {code("IDEMPOTENT_REQUEST_IN_PROGRESS"), down, 1},
 		"too many requests":        {coded(429, "SOMETHING_ODD"), throttled, 1},
 		"not a main account":       {code("MAIN_ACCOUNT_REQUIRED"), denied, 1},

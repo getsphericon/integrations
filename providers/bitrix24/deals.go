@@ -14,6 +14,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -133,14 +134,17 @@ func skip(reason string) *v1.ResolveNotificationResponse {
 }
 
 // unread answers a record Bitrix24 did not give.
-func unread(said answer) *v1.ResolveNotificationResponse {
+func unread(said exchange.Answer) *v1.ResolveNotificationResponse {
+	var refusal envelope
+	// A body of another shape names no error.
+	_ = json.Unmarshal(said.Body, &refusal)
 	switch {
-	case said.status == http.StatusBadRequest && (said.code == "NOT_FOUND" || strings.Contains(said.description, "Not found")):
+	case said.Status == http.StatusBadRequest && (refusal.code() == "NOT_FOUND" || strings.Contains(refusal.Description, "Not found")):
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)
-	case said.status == http.StatusBadRequest && said.issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+	case said.Status == http.StatusBadRequest && said.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED)
 	default:
-		return &v1.ResolveNotificationResponse{Issue: said.issue}
+		return &v1.ResolveNotificationResponse{Issue: said.Issue}
 	}
 }
 
@@ -164,7 +168,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil {
 		return nil, err
 	}
-	if !said.ok() {
+	if said.Issue != nil {
 		return unread(said), nil
 	}
 	if found.ID != reference.GetId() {
@@ -183,7 +187,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil {
 		return nil, err
 	}
-	if !said.ok() {
+	if said.Issue != nil {
 		return unread(said), nil
 	}
 	email := cmp.Or(row.values("EMAIL")...)
@@ -245,24 +249,27 @@ func (a *Adapter) names(ctx context.Context, acc account, d deal) (stage, pipeli
 	var stages []struct{ NAME string }
 	said, err := a.call(ctx, acc, "crm.status.list", map[string]any{"filter": map[string]string{"ENTITY_ID": directory, "STATUS_ID": d.StageID}}, &stages)
 	if err != nil || passing(said) {
-		return "", "", said.issue, err
+		return "", "", said.Issue, err
 	}
-	if said.ok() && len(stages) == 1 {
+	if said.Issue == nil && len(stages) == 1 {
 		stage = stages[0].NAME
 	}
 	var found struct{ Category struct{ Name string } }
 	said, err = a.call(ctx, acc, "crm.category.get", map[string]any{"entityTypeId": 2, "id": category}, &found)
 	if err != nil || passing(said) {
-		return "", "", said.issue, err
+		return "", "", said.Issue, err
 	}
-	if said.ok() {
+	if said.Issue == nil {
 		pipeline = found.Category.Name
 	}
 	return stage, pipeline, nil, nil
 }
 
 // passing is a failure that a later attempt may not meet, so the event waits for it.
-func passing(said answer) bool {
-	return said.status == 0 || said.status >= http.StatusInternalServerError ||
-		said.issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || said.issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+func passing(said exchange.Answer) bool {
+	switch said.Issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS:
+		return true
+	}
+	return false
 }

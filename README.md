@@ -228,7 +228,8 @@ A provider that keeps an address for the whole account beside each sender's read
 
 The registry requires both operations from each adapter advertising the capability. An adapter
 without it leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
-or sender that has no callback to set. Refusals can include the provider's numeric `error_code`.
+or sender that has no callback to set. A registration answered with `REQUEST_REFUSED`, or with no `issue` and
+`registered: false`, leaves setup to the operator too.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
 
@@ -356,7 +357,7 @@ values in the order of their numbers, with no names. The executor refuses a body
 `WhatsAppTemplateLister.ListWhatsAppTemplates` returns every template of the Messaging account behind a sender,
 of every status and category, with the variables each needs and whether a send can fill them all (`fillable`).
 It is advertised as `CAPABILITY_WHATSAPP_TEMPLATES`. A list that cannot be read to its end comes back empty with
-a diagnostic.
+an `issue`.
 
 A webhook of Meta's envelope of which a part cannot be read is `VERIFIED` with what could be, and
 `incomplete`: accept it, since the Provider would send the same body again, and record the loss. Telemetry

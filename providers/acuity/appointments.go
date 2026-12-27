@@ -141,11 +141,11 @@ type importer struct {
 
 // get reads one of Acuity's lists, and notes on the page why it could not.
 func (i *importer) get(ctx context.Context, path string, output any) (bool, error) {
-	status, err := i.a.call(ctx, i.c, http.MethodGet, path, nil, output)
+	answer, err := i.a.call(ctx, i.c, http.MethodGet, path, nil, output)
 	if err != nil {
 		return false, err
 	}
-	i.reply.Issue = issueOf(status)
+	i.reply.Issue = answer.Issue
 	return i.reply.Issue == nil, nil
 }
 

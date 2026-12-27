@@ -53,22 +53,18 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	path := "/v3/customers"
-	if len(query) != 0 {
-		path += "?" + query.Encode()
-	}
 	var page struct {
 		Embedded struct{ Customers []customer } `json:"_embedded"`
 		Links    struct {
 			Next struct{ Href string }
 		} `json:"_links"`
 	}
-	status, err := a.send(ctx, token, http.MethodGet, path, nil, &page)
+	answer, err := a.call(ctx, token, http.MethodGet, "/v3/customers", query, nil, &page)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	// Only the cursor is taken from the link, so the token goes to no address an answer names.
 	var next string

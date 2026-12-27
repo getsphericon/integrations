@@ -89,12 +89,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		Data           []person
 		AdditionalData nextPage `json:"additional_data"`
 	}
-	status, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons?"+query.Encode(), nil, &page)
+	answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons?"+query.Encode(), nil, &page)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	next := page.AdditionalData.NextCursor
 	if next != "" && next == cursor {
@@ -149,12 +149,9 @@ func (a *Adapter) fieldNames(ctx context.Context, token string) (map[string]stri
 			}
 			AdditionalData nextPage `json:"additional_data"`
 		}
-		status, err := a.call(ctx, token, http.MethodGet, "/api/v2/personFields?"+query.Encode(), nil, &page)
-		if err != nil {
-			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
-		}
-		if issue := statusIssue(status); issue != nil {
-			return nil, issue, nil
+		answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/personFields?"+query.Encode(), nil, &page)
+		if err != nil || answer.Issue != nil {
+			return nil, answer.Issue, err
 		}
 		for _, field := range page.Data {
 			if field.Custom || field.Code == consentField {

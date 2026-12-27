@@ -47,12 +47,12 @@ func (a *Provider) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReq
 			verdict
 			SMS map[string]verdict `json:"sms"`
 		}
-		_, err := a.call(ctx, key, "/sms/status", url.Values{"sms_id": {strings.Join(chunk, ",")}}, &response)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		answer, err := a.call(ctx, key, "/sms/status", url.Values{"sms_id": {strings.Join(chunk, ",")}}, &response)
+		if err != nil {
+			return nil, err
 		}
 		// Without the statuses the callback is not acknowledged, so that SMS.ru sends it again.
-		if err != nil || response.Status != "OK" || response.SMS == nil {
+		if answer.Issue != nil || response.Status != "OK" || response.SMS == nil {
 			return nil, errResponse
 		}
 		for _, id := range chunk {

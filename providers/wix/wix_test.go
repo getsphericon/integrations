@@ -63,7 +63,7 @@ func (s *api) RoundTrip(req *http.Request) (*http.Response, error) {
 		body, _ = io.ReadAll(req.Body)
 	}
 	s.calls = append(s.calls, req.Method+" "+req.URL.Path)
-	s.bodies = append(s.bodies, string(body))
+	s.bodies = append(s.bodies, strings.TrimSpace(string(body)))
 	r := s.answer(req.URL.Path, string(body))
 	if r.failure != nil {
 		return nil, r.failure
@@ -163,16 +163,11 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		reply reply
 		want  v1.IssueKind
 	}{
-		"refused key":   {reply{status: 401, body: `{"message":"example-key jane@example.com"}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no permission": {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"unknown site":  {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"bad request":   {reply{status: 400}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"redirect":      {reply{status: 301}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `{` + strings.Repeat(" ", 16<<20) + `}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"refused key":  {reply{status: 401, body: `{"message":"example-key jane@example.com"}`}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"unknown site": {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"bad request":  {reply{status: 400}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"redirect":     {reply{status: 301}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"no app":       {reply{status: 428}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *api) {

@@ -26,6 +26,7 @@ const (
 	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 )
 
 // service is VK Ads: it answers the token requests with one reply and lists the leads as documented.
@@ -155,7 +156,7 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 		"a refresh that is forbidden":           {refresh, 403, "", denied, "refresh_token", ""},
 		"a refresh that is malformed":           {refresh, 400, "", invalid, "refresh_token", ""},
 		"throttled":                             {issue, 429, "", throttled, "client_credentials", ""},
-		"an address that is not there":          {refresh, 404, "", down, "refresh_token", ""},
+		"an address that is not there":          {refresh, 404, "", rejected, "refresh_token", ""},
 		"down":                                  {refresh, 502, "<html>", down, "refresh_token", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -184,7 +185,7 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 }
 
 func TestAMalformedTokenAnswerIsNoToken(t *testing.T) {
-	for _, body := range []string{`{}`, `<html>`, `{"access_token":"new-token"}`, `{"access_token":"new-token","expires_in":0}`} {
+	for _, body := range []string{`{}`, `{"access_token":"new-token"}`, `{"access_token":"new-token","expires_in":0}`} {
 		each(t, func() *service { return &service{status: 200, body: body} }, func(t *testing.T, executor integrations.Executor, _ *service) {
 			t.Helper()
 			_, err := executor.(integrations.OAuthExecutor).OAuth(t.Context(), &v1.OAuthRequest{
@@ -214,7 +215,6 @@ func TestTheCheckReadsALead(t *testing.T) {
 		"no token":             {service{}, "", "", refused, invalid},
 		"no right to leads":    {service{status: 403}, "example-token", "", refused, denied},
 		"throttled":            {service{status: 429}, "example-token", "", unknown, throttled},
-		"redirected":           {service{status: 302}, "example-token", "", unknown, down},
 		"no answer":            {service{failure: errors.New("reset")}, "example-token", "", unknown, down},
 		"an answer of no list": {service{status: 200, body: `{}`}, "example-token", "", unknown, down},
 	} {
@@ -375,7 +375,7 @@ func TestAReconciliationReadsTheLeadsOfItsPeriod(t *testing.T) {
 }
 
 func TestARefusedPageNamesItsReason(t *testing.T) {
-	for status, want := range map[int]v1.IssueKind{401: invalid, 403: denied, 429: throttled, 500: down, 302: down} {
+	for status, want := range map[int]v1.IssueKind{401: invalid, 403: denied, 429: throttled, 500: down} {
 		each(t, func() *service { return &service{status: status} }, func(t *testing.T, executor integrations.Executor, _ *service) {
 			t.Helper()
 			if page := pageOf(t, executor, nil, nil); page.GetIssue().GetKind() != want || page.GetComplete() {
@@ -385,7 +385,7 @@ func TestARefusedPageNamesItsReason(t *testing.T) {
 	}
 }
 
-func TestAPageThatCannotBeReadIsAnError(t *testing.T) {
+func TestAPageThatSaysNoLeadsIsAnError(t *testing.T) {
 	read := func(vk *service, checkpoint string) error {
 		_, err := vkads.New(&http.Client{Transport: vk}).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			AccountId: "example-client", Oauth: oauth("example-token"), StreamId: "leads", Checkpoint: []byte(checkpoint),
@@ -393,7 +393,7 @@ func TestAPageThatCannotBeReadIsAnError(t *testing.T) {
 		return err
 	}
 	for _, body := range []string{
-		`<html>`, `{}`, `{"items":[{"id":"1","created_at":"yesterday"}]}`, `{"items":[{"created_at":"2026-03-01 12:00:00"}]}`,
+		`{}`, `{"items":[{"id":"1","created_at":"yesterday"}]}`, `{"items":[{"created_at":"2026-03-01 12:00:00"}]}`,
 		`{"items":[{"id":"2","created_at":"2026-03-01 12:00:01"},{"id":"1","created_at":"2026-03-01 12:00:00"}]}`,
 	} {
 		if err := read(&service{status: 200, body: body}, ""); err == nil {

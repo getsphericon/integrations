@@ -77,8 +77,13 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		options []exchange.Option
 		want    v1.IssueKind
 	}{
-		"success":                 {status(200, `{"id":"1"}`), nil, done},
-		"created":                 {status(201, `{"id":"1"}`), nil, done},
+		"success": {status(200, `{"id":"1"}`), nil, done},
+		"created": {status(201, `{"id":"1"}`), nil, done},
+		"over the limit, explained": {
+			status(200, large), []exchange.Option{tiny, exchange.Explain(func(exchange.Answer) *v1.Issue {
+				return &v1.Issue{Kind: later}
+			})}, refused,
+		},
 		"byte order mark":         {status(200, "\xef\xbb\xbf"+`{"id":"1"}`), nil, done},
 		"exactly the limit":       {status(200, large), []exchange.Option{exchange.Limit(int64(len(large)))}, done},
 		"over the limit":          {status(200, large), []exchange.Option{tiny}, refused},
@@ -257,5 +262,26 @@ func TestOnlyTheCallersOwnFailureIsAnError(t *testing.T) {
 	request := service.Request(t.Context()).SetBody(map[string]any{secret: func() {}})
 	if _, err := service.Do(request, http.MethodPost, hang, nil); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("body: error = %v", err)
+	}
+}
+
+func TestAnAnswerWithNoContentIsASuccess(t *testing.T) {
+	output := []string{"kept"}
+	if answer := do(t, serve(t, status(http.StatusNoContent, "")), &output); answer.Issue != nil || len(output) != 1 {
+		t.Fatalf("answer = %v, output = %v", answer.Issue, output)
+	}
+}
+
+func TestADeleteCarriesItsBody(t *testing.T) {
+	address := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if body, _ := io.ReadAll(r.Body); !strings.Contains(string(body), `"id":"1"`) {
+			t.Errorf("body = %q", body)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	service := exchange.New(nil)
+	request := service.Request(t.Context()).SetBody(map[string]string{"id": "1"})
+	if answer, err := service.Do(request, http.MethodDelete, address, nil); err != nil || answer.Issue != nil {
+		t.Fatalf("answer = %v, %v", answer.Issue, err)
 	}
 }

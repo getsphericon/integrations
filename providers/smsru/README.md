@@ -7,7 +7,7 @@ A send goes to one number. SMS.ru answers per number, so a refusal of the number
 refusal even though the request succeeded. Only code 215 (SMS.ru's own list, after a spam complaint)
 is reported as opted out: the account's stop list (209) takes any reason, so it refuses the number
 and records no opt-out. A limit of one number (230, 232) and a sender not connected at the number's
-operator (204) also refuse that number alone, and the account's daily limit (206) is a quota. A server error (500), a transport error, a
+operator (204) also refuse that number alone, and the account's daily limit (206) is a quota. A server error (500), a lost answer, a
 timeout or an unreadable answer leaves the send unconfirmed. The adapter never sets the `test`
 parameter. A sender name is at most 11 characters and a message at most 8 parts.
 

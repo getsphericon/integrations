@@ -28,6 +28,7 @@ const (
 	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
@@ -345,18 +346,17 @@ func TestTheCheckReadsTheAccountAndItsAudiences(t *testing.T) {
 		"no access":           {listCall, new(code("ACCESS_DENIED")), "", refused, denied},
 		"a flood wait":        {checkCall, new(code("FLOOD_WAIT_3")), "", unknown, throttled},
 		"too many":            {listCall, &answer{status: 429}, "", unknown, throttled},
-		"redirected":          {checkCall, &answer{status: 302}, "", unknown, down},
 		"down":                {listCall, &answer{502, "<html>"}, "", unknown, down},
 		"no answer":           {checkCall, &answer{}, "", unknown, down},
 		"not JSON":            {checkCall, &answer{200, "<html>"}, "", unknown, down},
 		"no account":          {checkCall, new(ok(map[string]any{})), "", unknown, down},
 		"no list":             {listCall, new(ok(map[string]any{})), "", unknown, down},
 		"an unknown code":     {checkCall, new(code("SOMETHING_ODD")), "", unknown, down},
-		"a code of a request": {listCall, new(code("LIMIT_INVALID")), "", refused, unsupported},
-		"a missing parameter": {listCall, new(code("LIMIT_REQUIRED")), "", refused, unsupported},
-		"too long":            {listCall, new(code("LIMIT_TOO_LONG")), "", refused, unsupported},
-		"too short":           {listCall, new(code("LIMIT_TOO_SHORT")), "", refused, unsupported},
-		"empty":               {listCall, new(code("LIMIT_EMPTY")), "", refused, unsupported},
+		"a code of a request": {listCall, new(code("LIMIT_INVALID")), "", unknown, rejected},
+		"a missing parameter": {listCall, new(code("LIMIT_REQUIRED")), "", unknown, rejected},
+		"too long":            {listCall, new(code("LIMIT_TOO_LONG")), "", unknown, rejected},
+		"too short":           {listCall, new(code("LIMIT_TOO_SHORT")), "", unknown, rejected},
+		"empty":               {listCall, new(code("LIMIT_EMPTY")), "", unknown, rejected},
 		"not a main account":  {checkCall, new(code("MAIN_ACCOUNT_REQUIRED")), "", refused, denied},
 		"forbidden":           {checkCall, &answer{status: 403}, "", refused, denied},
 		"no total":            {listCall, new(ok(map[string]any{"audiences": []any{}})), "", unknown, down},
@@ -411,14 +411,14 @@ func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
 	})
 }
 
-func TestNoErrorRepeatsWhatWasSentOrAnswered(t *testing.T) {
+func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	secret := token + " +14155550100 " + strings.Repeat("A", 1000)
 	for _, reply := range []answer{{200, `{"ok":true,"result":"` + secret + `"}`}, {200, `<html>` + secret}} {
 		m := newTelegram(t)
 		m.refusals[createCall] = reply
-		_, err := telegramads.New(&http.Client{Transport: m}).ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
-		if err == nil || len(err.Error()) > 200 || strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "4155550100") {
-			t.Errorf("error = %v", err)
+		response, err := telegramads.New(&http.Client{Transport: m}).ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
+		if said := response.String(); err != nil || response.GetIssue().GetKind() != down || strings.Contains(said, token) || strings.Contains(said, "4155550100") {
+			t.Errorf("answers %v, %v", response, err)
 		}
 	}
 }

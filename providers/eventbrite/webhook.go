@@ -116,15 +116,16 @@ func (a *Adapter) read(ctx context.Context, token, path, expand string, into any
 	switch {
 	case err != nil:
 		return nil, err
-	case got.issue() == nil:
+	case got.Issue == nil:
 		return nil, nil
 	// A record of another account, or a deleted one, is refused each time it is asked for.
-	case got.issue().GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
+	case got.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS &&
+		(got.Status == http.StatusBadRequest || got.Status == http.StatusNotFound):
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
 	}
-	return &v1.ResolveNotificationResponse{Issue: got.issue()}, nil
+	return &v1.ResolveNotificationResponse{Issue: got.Issue}, nil
 }
 
 // order reads an order and its tickets, each with the order and its event.
@@ -281,8 +282,8 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, organization, prefix st
 			Pagination pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+organization+"/webhooks/", continued(at), nil, &page)
-		if err != nil || got.issue() != nil {
-			return nil, got.issue(), err
+		if err != nil || got.Issue != nil {
+			return nil, got.Issue, err
 		}
 		for _, hook := range page.Webhooks {
 			secret, ours := strings.CutPrefix(hook.Endpoint, prefix)
@@ -337,8 +338,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if err != nil {
 			return nil, err
 		}
-		if got.status != http.StatusNotFound && got.issue() != nil {
-			return answered(got.issue())
+		if got.Status != http.StatusNotFound && got.Issue != nil {
+			return answered(got.Issue)
 		}
 	}
 	if !req.GetActive() {
@@ -353,6 +354,6 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil {
 		return nil, err
 	}
-	response.Issue = got.issue()
+	response.Issue = got.Issue
 	return response, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/sphericon/libs/whatsapp"
 )
 
@@ -32,9 +33,9 @@ var objectID = regexp.MustCompile(`^[0-9]{1,32}$`)
 
 type Adapter struct {
 	client *whatsapp.Client
-	// appClient and graphURL serve the one request the client library has no call for.
-	appClient http.Client
-	graphURL  string
+	// service and graphURL serve the one request the client library has no call for.
+	service  *exchange.Service
+	graphURL string
 }
 
 // New uses Meta's production Graph API unless a fixture endpoint, without the API version, is
@@ -46,12 +47,10 @@ func New(client *http.Client, baseURL string) *Adapter {
 	if baseURL == "" {
 		baseURL = whatsapp.DefaultBaseURL
 	}
-	app := *client
-	app.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Adapter{
-		client:    whatsapp.New(client, baseURL),
-		appClient: app,
-		graphURL:  strings.TrimRight(baseURL, "/") + "/" + whatsapp.APIVersion,
+		client:   whatsapp.New(client, baseURL),
+		service:  exchange.New(client),
+		graphURL: strings.TrimRight(baseURL, "/") + "/" + whatsapp.APIVersion,
 	}
 }
 

@@ -306,8 +306,8 @@ func aboutTheRequest(err error) bool {
 	if refused.code == "" || refused.status >= http.StatusInternalServerError || refused.code == inProgress {
 		return false
 	}
-	switch refused.issue().GetKind() {
-	case v1.IssueKind_ISSUE_KIND_UNSUPPORTED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	switch refused.issue.GetKind() {
+	case v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
 		return true
 	}
 	return false
@@ -417,8 +417,9 @@ func (a *account) send(ctx context.Context, method string, params map[string]any
 		}
 		var pause time.Duration
 		refused, ok := errors.AsType[refusal](err)
+		throttled := refused.issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED
 		switch {
-		case ok && refused.throttled() && refused.wait > 0 && refused.wait <= maxFloodWait && flooded < floodWaits:
+		case ok && throttled && refused.wait > 0 && refused.wait <= maxFloodWait && flooded < floodWaits:
 			pause = time.Duration(refused.wait) * floodSecond
 			flooded++
 		case passing(err) && lost < batchRepeats:
@@ -442,7 +443,7 @@ func (a *account) send(ctx context.Context, method string, params map[string]any
 // passing is whether the answer to a request was lost or cut, or Telegram could not give one yet.
 func passing(err error) bool {
 	if refused, ok := errors.AsType[refusal](err); ok {
-		return refused.status == 0 || refused.status >= http.StatusInternalServerError || refused.code == inProgress
+		return refused.status == 0 || refused.status >= http.StatusInternalServerError || refused.code == inProgress || refused.unread
 	}
 	return errors.Is(err, errResponse)
 }

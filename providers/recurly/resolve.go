@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 const (
@@ -83,24 +84,24 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	var (
 		result found
-		status int
+		answer exchange.Answer
 		err    error
 	)
 	switch facts.Read["type"] {
 	case subscriptionObject:
 		var read subscription
-		if status, err = a.get(ctx, s, "/subscriptions/uuid-"+object, &read); status == http.StatusOK && err == nil {
+		if answer, err = a.get(ctx, s, "/subscriptions/uuid-"+object, &read); answer.Issue == nil && err == nil {
 			result = read.fact(req.GetReference().GetKind(), facts.At)
 		}
 	case invoiceObject:
 		var read invoice
-		if status, err = a.get(ctx, s, "/invoices/number-"+object, &read); status == http.StatusOK && err == nil {
+		if answer, err = a.get(ctx, s, "/invoices/number-"+object, &read); answer.Issue == nil && err == nil {
 			result = read.paid()
 		}
 	case paymentObject:
 		var read transaction
-		if status, err = a.get(ctx, s, "/transactions/uuid-"+object, &read); status == http.StatusOK && err == nil {
-			result, status, err = a.failed(ctx, s, read)
+		if answer, err = a.get(ctx, s, "/transactions/uuid-"+object, &read); answer.Issue == nil && err == nil {
+			result, answer, err = a.failed(ctx, s, read)
 		}
 	default:
 		return nil, errResponse
@@ -108,12 +109,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	switch {
 	case err != nil:
 		return nil, err
-	case status == http.StatusNotFound:
+	case answer.Status == http.StatusNotFound:
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
-	case status != http.StatusOK:
-		return &v1.ResolveNotificationResponse{Issue: billing.StatusIssue(status)}, nil
+	case answer.Issue != nil:
+		return &v1.ResolveNotificationResponse{Issue: answer.Issue}, nil
 	case result.ignored != "":
 		return billing.Ignore(result.ignored), nil
 	case result.person.Email == "":
@@ -209,19 +210,19 @@ func (i invoice) paid() found {
 }
 
 // failed is what a failed payment says of the invoice it was to pay.
-func (a *Adapter) failed(ctx context.Context, s account, t transaction) (found, int, error) {
+func (a *Adapter) failed(ctx context.Context, s account, t transaction) (found, exchange.Answer, error) {
 	if t.Invoice == nil || t.Type == "verify" || t.Type == "refund" || !positive(t.Amount) {
-		return found{ignored: "the payment was for no invoice"}, http.StatusOK, nil
+		return found{ignored: "the payment was for no invoice"}, exchange.Answer{}, nil
 	}
 	if !identifier.MatchString(t.Invoice.ID) {
-		return found{}, http.StatusOK, errResponse
+		return found{}, exchange.Answer{}, errResponse
 	}
 	properties := invoiceProperties(t.Currency, t.Invoice.ID, t.Invoice.Number, t.Subscriptions)
 	properties["amountDue"] = t.Amount
 	var read invoice
-	status, err := a.get(ctx, s, "/invoices/"+t.Invoice.ID, &read)
-	if err != nil || (status != http.StatusOK && status != http.StatusNotFound) {
-		return found{}, status, err
+	answer, err := a.get(ctx, s, "/invoices/"+t.Invoice.ID, &read)
+	if err != nil || (answer.Status != http.StatusNotFound && answer.Issue != nil) {
+		return found{}, answer, err
 	}
 	if read.Total != "" {
 		properties["total"] = read.Total
@@ -229,5 +230,5 @@ func (a *Adapter) failed(ctx context.Context, s account, t transaction) (found, 
 	if reason := billingReasons[read.Origin]; reason != "" {
 		properties["billingReason"] = reason
 	}
-	return found{person: t.Account, properties: properties}, http.StatusOK, nil
+	return found{person: t.Account, properties: properties}, exchange.Answer{}, nil
 }

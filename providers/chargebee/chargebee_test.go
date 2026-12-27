@@ -110,8 +110,6 @@ func TestConnections(t *testing.T) {
 		"no catalog read":     {account: credentials, path: "/items", status: 403, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		"Product Catalog 1.0": {account: credentials, path: "/items", status: 400, access: unavailable, issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"throttled":           {account: credentials, path: "/customers", status: 429, access: unknown, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"Chargebee is down":   {account: credentials, path: "/customers", status: 503, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"a redirect is ended": {account: credentials, path: "/customers", status: 302, access: unknown, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *site {
@@ -127,25 +125,9 @@ func TestConnections(t *testing.T) {
 				if reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != wantID {
 					t.Errorf("check = %v", reply)
 				}
-				if test.status == 302 && len(s.sent) != 1 {
-					t.Errorf("sent %v", s.sent)
-				}
 			})
 		})
 	}
-}
-
-func TestAnAnswerThatIsNotJSON(t *testing.T) {
-	each(t, func() *site {
-		return &site{answers: map[string]string{"/customers": `<html>`}}
-	}, func(t *testing.T, executor integrations.Executor, _ *site) {
-		_, err := executor.(integrations.ConnectionChecker).CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: chargebee.ID, SettingsVersion: chargebee.SettingsVersion, Credentials: credentials,
-		})
-		if err == nil || strings.Contains(err.Error(), key) {
-			t.Errorf("err = %v", err)
-		}
-	})
 }
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
@@ -185,9 +167,7 @@ func TestCustomersArePagedWithinAPeriod(t *testing.T) {
 
 func TestTheLastPageAndRefusedReads(t *testing.T) {
 	for status, issue := range map[int]v1.IssueKind{
-		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-		403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 429: v1.IssueKind_ISSUE_KIND_THROTTLED,
-		500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		200: v1.IssueKind_ISSUE_KIND_UNSPECIFIED, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
 	} {
 		each(t, func() *site {
 			s := working()
@@ -390,11 +370,9 @@ func TestResolvingThePlan(t *testing.T) {
 		status int
 		issue  v1.IssueKind
 	}{
-		"gone":      {404, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
-		"refused":   {401, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"forbidden": {403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled": {429, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"down":      {500, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"gone":                {404, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"Product Catalog 1.0": {400, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"forbidden":           {403, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *site {

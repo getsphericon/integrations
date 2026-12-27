@@ -84,12 +84,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	var list struct {
 		Embedded struct{ Webhooks []webhook } `json:"_embedded"`
 	}
-	status, err := a.call(ctx, acc, http.MethodGet, "/api/v4/webhooks", nil, &list)
+	listed, err := a.call(ctx, acc, http.MethodGet, "/api/v4/webhooks", nil, nil, &list)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
-		return answer(issue)
+	if listed.Issue != nil {
+		return answer(listed.Issue)
 	}
 	response := &v1.TopicSubscriptionResponse{}
 	var wanted string
@@ -127,16 +127,16 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		stale = append(stale, hook.Destination)
 	}
 	remove := func(destination string) (*v1.Issue, error) {
-		status, err := a.call(ctx, acc, http.MethodDelete, "/api/v4/webhooks", map[string]string{"destination": destination}, nil)
-		if err != nil || status == http.StatusNotFound {
+		reply, err := a.call(ctx, acc, http.MethodDelete, "/api/v4/webhooks", nil, map[string]string{"destination": destination}, nil)
+		if err != nil || reply.Status == http.StatusNotFound {
 			return nil, err
 		}
-		return statusIssue(status), nil
+		return reply.Issue, nil
 	}
 	// A failed write is answered with an issue, as the token beside it must be kept.
 	failed := func(issue *v1.Issue, err error) bool {
 		if err != nil {
-			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+			issue = unavailable()
 		}
 		response.Issue = issue
 		return issue != nil
@@ -149,17 +149,17 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		stale = slices.Delete(stale, at, at+1)
 	}
 	if req.GetActive() && !present {
-		status, err := a.call(ctx, acc, http.MethodPost, "/api/v4/webhooks", map[string]any{"destination": wanted, "settings": webhookEvents}, nil)
+		made, err := a.call(ctx, acc, http.MethodPost, "/api/v4/webhooks", nil, map[string]any{"destination": wanted, "settings": webhookEvents}, nil)
 		if err != nil {
-			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+			response.Issue = unavailable()
 			return response, nil
 		}
-		if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
+		if made.Status == http.StatusBadRequest || made.Status == http.StatusUnprocessableEntity {
 			response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 			return response, nil
 		}
-		if status != http.StatusCreated && status != http.StatusOK {
-			response.Issue = cmp.Or(statusIssue(status), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
+		if made.Status != http.StatusCreated && made.Status != http.StatusOK {
+			response.Issue = cmp.Or(made.Issue, unavailable())
 			return response, nil
 		}
 	}
@@ -288,21 +288,21 @@ func skip(reason string) *v1.ResolveNotificationResponse {
 }
 
 // read reads one record. The answer is set when there is nothing to go on with.
-func (a *Adapter) read(ctx context.Context, acc account, path string, output any) (*v1.ResolveNotificationResponse, error) {
-	status, err := a.call(ctx, acc, http.MethodGet, path, nil, output)
+func (a *Adapter) read(ctx context.Context, acc account, path string, query url.Values, output any) (*v1.ResolveNotificationResponse, error) {
+	reply, err := a.call(ctx, acc, http.MethodGet, path, query, nil, output)
 	switch {
 	case err != nil:
 		return nil, err
-	case status == http.StatusOK:
-		return nil, nil
 	// amoCRM answers 204 for a record that does not exist.
-	case status == http.StatusNoContent || status == http.StatusNotFound:
+	case reply.Status == http.StatusNoContent || reply.Status == http.StatusNotFound:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	// The account was read just before, so this is the user's rights and not a blocked address.
-	case status == http.StatusForbidden:
+	case reply.Status == http.StatusForbidden:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
+	case reply.Issue != nil:
+		return &v1.ResolveNotificationResponse{Issue: reply.Issue}, nil
 	default:
-		return &v1.ResolveNotificationResponse{Issue: cmp.Or(statusIssue(status), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})}, nil
+		return nil, nil
 	}
 }
 
@@ -322,7 +322,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	var deal lead
-	if stop, err := a.read(ctx, acc, "/api/v4/leads/"+reference.GetId()+"?with=contacts", &deal); stop != nil || err != nil {
+	if stop, err := a.read(ctx, acc, "/api/v4/leads/"+reference.GetId(), url.Values{"with": {"contacts"}}, &deal); stop != nil || err != nil {
 		return stop, err
 	}
 	if deal.ID != id {
@@ -340,7 +340,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return skip("the deal has no main contact"), nil
 	}
 	var row contact
-	if stop, err := a.read(ctx, acc, "/api/v4/contacts/"+strconv.FormatInt(person, 10), &row); stop != nil || err != nil {
+	if stop, err := a.read(ctx, acc, "/api/v4/contacts/"+strconv.FormatInt(person, 10), nil, &row); stop != nil || err != nil {
 		return stop, err
 	}
 	email := row.email()
@@ -371,7 +371,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			}
 		} `json:"_embedded"`
 	}
-	stop, err := a.read(ctx, acc, "/api/v4/leads/pipelines/"+strconv.FormatInt(deal.PipelineID, 10), &pipeline)
+	stop, err := a.read(ctx, acc, "/api/v4/leads/pipelines/"+strconv.FormatInt(deal.PipelineID, 10), nil, &pipeline)
 	if err != nil {
 		return nil, err
 	}

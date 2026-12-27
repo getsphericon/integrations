@@ -6,7 +6,7 @@ import (
 	"net/url"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -29,13 +29,13 @@ type customerPage struct {
 
 // customers is the page after the customer cursor names, the first one without it, in the order of
 // creation.
-func (a *Adapter) customers(ctx context.Context, key, cursor string) (page customerPage, status int, err error) {
+func (a *Adapter) customers(ctx context.Context, key, cursor string) (page customerPage, answer exchange.Answer, err error) {
 	query := url.Values{"per_page": {"200"}, "order_by": {"id[ASC]"}}
 	if cursor != "" {
 		query.Set("after", cursor)
 	}
-	status, err = a.get(ctx, key, "/customers?"+query.Encode(), &page)
-	return page, status, err
+	answer, err = a.get(ctx, key, "/customers?"+query.Encode(), &page)
+	return page, answer, err
 }
 
 // ReadImportPage lists the active customers. Paddle does not filter them by their change, so the
@@ -46,16 +46,16 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	cursor := string(req.GetCheckpoint())
-	page, status, err := a.customers(ctx, key, cursor)
+	page, answer, err := a.customers(ctx, key, cursor)
 	// A refused cursor would be refused for ever, so the listing starts over.
-	if err == nil && cursor != "" && (status == http.StatusBadRequest || status == http.StatusNotFound) {
-		page, status, err = a.customers(ctx, key, "")
+	if err == nil && cursor != "" && (answer.Status == http.StatusBadRequest || answer.Status == http.StatusNotFound) {
+		page, answer, err = a.customers(ctx, key, "")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	more := page.Meta.Pagination.HasMore
 	out := &v1.ReadImportPageResponse{Complete: !more}

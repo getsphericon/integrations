@@ -2,17 +2,16 @@
 package pusherbeams
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed pusherbeams.png
@@ -42,17 +41,12 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for Pusher Beams.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: c}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -129,56 +123,35 @@ func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequ
 	if req.GetTo() == "" || len(req.GetTo()) > maxUserID {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_DESTINATION), nil
 	}
-	payload, err := json.Marshal(newPublication(req))
-	if err != nil {
-		return nil, err
-	}
-	status, body, err := a.publish(ctx, instance, key, payload)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
-		kind := refusalKind(status, body)
-		return refused(diagnostic(kind), kind), nil
-	}
 	var accepted struct {
 		PublishID string `json:"publishId"`
 	}
-	if err != nil || status != http.StatusOK || json.Unmarshal(body, &accepted) != nil || !publishID.MatchString(accepted.PublishID) {
-		return &v1.SendMobilePushResponse{
-			Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}, nil
+	answer, err := a.publish(ctx, instance, key, newPublication(req), &accepted)
+	if err != nil {
+		return nil, err
 	}
-	return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.PublishID}, nil
+	if answer.Issue == nil && answer.Status == http.StatusOK && publishID.MatchString(accepted.PublishID) {
+		return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.PublishID}, nil
+	}
+	failure := answer.Failure()
+	if answer.Refused() {
+		if kind := refusalKind(answer.Status, answer.Body); kind != v1.FailureKind_FAILURE_KIND_UNSPECIFIED {
+			failure = failure.As(kind)
+		}
+	}
+	return &v1.SendMobilePushResponse{
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
+	}, nil
 }
 
-// publish posts to the users endpoint of the instance's own host. A status is returned even when
-// the body cannot be read.
-func (a *Adapter) publish(ctx context.Context, instance, key string, payload []byte) (int, []byte, error) {
+// publish posts to the users endpoint of the instance's own host.
+func (a *Adapter) publish(ctx context.Context, instance, key string, input, output any) (exchange.Answer, error) {
 	address := "https://" + instance + ".pushnotifications.pusher.com/publish_api/v1/instances/" + instance + "/publishes/users"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(payload))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	// A longer body is cut off and then does not parse.
-	const maxResponse = 64 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
-	return resp.StatusCode, body, err
+	return a.service.Do(a.service.Request(ctx).SetAuthToken(key).SetBody(input), http.MethodPost, address, output)
 }
 
-// refusalKind classifies a refused publish by its status, the only code Beams gives. None of them
-// speaks of the recipient. https://pusher.com/docs/beams/reference/publish-api/
+// refusalKind is what a refused publish means where the status alone does not tell it, the only code
+// Beams gives. None of them speaks of the recipient. https://pusher.com/docs/beams/reference/publish-api/
 func refusalKind(status int, body []byte) v1.FailureKind {
 	switch status {
 	case http.StatusBadRequest:
@@ -188,32 +161,11 @@ func refusalKind(status int, body []byte) v1.FailureKind {
 		if json.Unmarshal(body, &refusal) == nil && strings.Contains(refusal.Description, "too large") {
 			return v1.FailureKind_FAILURE_KIND_CONTENT
 		}
-		return v1.FailureKind_FAILURE_KIND_VALIDATION
-	case http.StatusUnprocessableEntity:
-		return v1.FailureKind_FAILURE_KIND_VALIDATION
 	// 404 is an instance that does not exist: no send of the account can succeed.
-	case http.StatusUnauthorized, http.StatusNotFound:
+	case http.StatusNotFound:
 		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
-	case http.StatusPaymentRequired:
-		return v1.FailureKind_FAILURE_KIND_QUOTA
-	case http.StatusTooManyRequests:
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
-	default:
-		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
 	}
-}
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
-	}
+	return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendMobilePushResponse {

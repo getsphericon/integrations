@@ -20,20 +20,22 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	var account struct {
 		AuthID string `json:"auth_id"`
 	}
-	status, err := a.request(ctx, credentials, http.MethodGet, "", nil, &account)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	answer, err := a.call(ctx, credentials, http.MethodGet, "", nil, &account)
+	if err != nil {
+		return nil, err
 	}
 	switch {
-	case status == http.StatusUnauthorized, status == http.StatusNotFound:
+	// The account is the one the Auth ID names.
+	case answer.Status == http.StatusNotFound:
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	case status == http.StatusForbidden:
-		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case status == http.StatusTooManyRequests:
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	case status != http.StatusOK, err != nil, account.AuthID != credentials["authId"]:
+	case answer.Issue != nil:
+		report.Issue = answer.Issue
+		switch report.Issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+			report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		}
+	case account.AuthID != credentials["authId"]:
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	default:
 		report.Access = v1.CheckState_CHECK_STATE_AVAILABLE

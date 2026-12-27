@@ -55,8 +55,8 @@ func (a *Adapter) webhooksAt(ctx context.Context, token string, o owner, address
 			Pagination pagination
 		}
 		got, err := a.call(ctx, token, http.MethodGet, "/webhook_subscriptions?"+query.Encode(), nil, &page)
-		if err != nil || got.issue() != nil {
-			return nil, got.issue(), err
+		if err != nil || got.Issue != nil {
+			return nil, got.Issue, err
 		}
 		for _, hook := range page.Collection {
 			if hook.Callback != address {
@@ -165,7 +165,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil {
 		return nil, err
 	}
-	response.Issue = got.issue()
+	// A webhook is already at the address, which the Member has to remove.
+	if got.Status == http.StatusConflict {
+		got.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	}
+	response.Issue = got.Issue
 	return response, nil
 }
 
@@ -201,10 +205,10 @@ func (a *Adapter) unsubscribe(ctx context.Context, token string, o owner, addres
 // remove deletes a webhook, which may be gone already.
 func (a *Adapter) remove(ctx context.Context, token string, hook webhook) (*v1.Issue, error) {
 	got, err := a.call(ctx, token, http.MethodDelete, "/webhook_subscriptions/"+last(hook.URI), nil, nil)
-	if err != nil || got.status == http.StatusNotFound {
+	if err != nil || got.Status == http.StatusNotFound {
 		return nil, err
 	}
-	return got.issue(), nil
+	return got.Issue, nil
 }
 
 func outcome(value v1.CallbackOutcome) *v1.VerifyCallbackResponse {

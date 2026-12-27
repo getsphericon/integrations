@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 )
 
@@ -286,9 +287,9 @@ func (a *Adapter) plan(ctx context.Context, s account, price string, properties 
 			Item string `json:"item_id"`
 		} `json:"item_price"`
 	}
-	status, err := a.get(ctx, s, "/item_prices/"+url.PathEscape(price), &found)
-	if err != nil || status == http.StatusNotFound || found.ItemPrice.Item == "" {
-		return missing(status), err
+	answer, err := a.get(ctx, s, "/item_prices/"+url.PathEscape(price), &found)
+	if err != nil || answer.Issue != nil || found.ItemPrice.Item == "" {
+		return missing(answer), err
 	}
 	properties["productId"] = found.ItemPrice.Item
 	var item struct {
@@ -297,22 +298,22 @@ func (a *Adapter) plan(ctx context.Context, s account, price string, properties 
 			ExternalName string `json:"external_name"`
 		}
 	}
-	status, err = a.get(ctx, s, "/items/"+url.PathEscape(found.ItemPrice.Item), &item)
+	answer, err = a.get(ctx, s, "/items/"+url.PathEscape(found.ItemPrice.Item), &item)
 	if name := item.Item.ExternalName; name != "" {
 		properties["plan"] = name
 	} else if item.Item.Name != "" {
 		properties["plan"] = item.Item.Name
 	}
-	return missing(status), err
+	return missing(answer), err
 }
 
-func missing(status int) *v1.Issue {
-	switch status {
+func missing(answer exchange.Answer) *v1.Issue {
+	switch answer.Status {
 	case http.StatusNotFound:
 		return nil
 	// A site with Product Catalog 1.0 has no item prices to read.
 	case http.StatusBadRequest:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+		answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
-	return billing.StatusIssue(status)
+	return answer.Issue
 }

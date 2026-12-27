@@ -54,14 +54,14 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		// The bound is applied to what is read: Typeform's until is inclusive, and the caller's bound is not.
 		end = parsed
 	}
-	form, _, issue, err := a.form(ctx, acc, at.Form)
+	form, status, issue, err := a.form(ctx, acc, at.Form)
 	if err != nil || issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: ofForm(status, issue)}, err
 	}
 	var page struct{ Items []response }
-	_, issue, err = a.call(ctx, acc, http.MethodGet, "/forms/"+at.Form+"/responses?"+query.Encode(), nil, &page)
+	status, issue, err = a.call(ctx, acc, http.MethodGet, "/forms/"+at.Form+"/responses?"+query.Encode(), nil, &page)
 	if err != nil || issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: ofForm(status, issue)}, err
 	}
 	reply := &v1.ReadImportPageResponse{}
 	for _, item := range page.Items {

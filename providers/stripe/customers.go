@@ -7,7 +7,7 @@ import (
 	"net/url"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -27,13 +27,13 @@ type customerPage struct {
 }
 
 // customers is the page of the list after the customer cursor names, the first one without it.
-func (a *Adapter) customers(ctx context.Context, key, cursor string) (page customerPage, status int, err error) {
+func (a *Adapter) customers(ctx context.Context, key, cursor string) (page customerPage, answer exchange.Answer, err error) {
 	query := url.Values{"limit": {"100"}}
 	if cursor != "" {
 		query.Set("starting_after", cursor)
 	}
-	status, err = a.get(ctx, key, "/v1/customers?"+query.Encode(), &page)
-	return page, status, err
+	answer, err = a.get(ctx, key, "/v1/customers", query, &page)
+	return page, answer, err
 }
 
 // ReadImportPage lists the customers, newest first. Stripe filters them by their creation and not by
@@ -47,17 +47,17 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	cursor := string(req.GetCheckpoint())
-	page, status, err := a.customers(ctx, key, cursor)
+	page, answer, err := a.customers(ctx, key, cursor)
 	// Stripe does not say that a cursor outlives its customer. A refused one would be refused for
 	// ever, so the listing starts over: the customers read again are the same ones by their ids.
-	if err == nil && cursor != "" && (status == http.StatusBadRequest || status == http.StatusNotFound) {
-		page, status, err = a.customers(ctx, key, "")
+	if err == nil && cursor != "" && (answer.Status == http.StatusBadRequest || answer.Status == http.StatusNotFound) {
+		page, answer, err = a.customers(ctx, key, "")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: !page.HasMore}
 	for _, row := range page.Data {

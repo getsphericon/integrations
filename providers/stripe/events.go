@@ -332,32 +332,30 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return billing.Ignore("the event and the key are of different modes, test and live"), nil
 	}
 	var person customer
-	status, err := a.get(ctx, key, "/v1/customers/"+url.PathEscape(found.Customer), &person)
+	answer, err := a.get(ctx, key, "/v1/customers/"+url.PathEscape(found.Customer), nil, &person)
 	if err != nil {
 		return nil, err
 	}
 	// A key without the permission is mended by its owner, so the event waits instead of being dropped.
 	switch {
-	case status == http.StatusNotFound || (status == http.StatusOK && person.Deleted):
+	case answer.Status == http.StatusNotFound || (answer.Issue == nil && person.Deleted):
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
-	case status != http.StatusOK:
-		return &v1.ResolveNotificationResponse{Issue: billing.StatusIssue(status)}, nil
+	case answer.Issue != nil:
+		return &v1.ResolveNotificationResponse{Issue: answer.Issue}, nil
 	case person.Email == "":
 		return billing.Ignore("the customer has no email address"), nil
 	}
 	properties := found.properties()
 	if found.Product != "" {
 		var product struct{ Name string }
-		status, err := a.get(ctx, key, "/v1/products/"+url.PathEscape(found.Product), &product)
+		answer, err := a.get(ctx, key, "/v1/products/"+url.PathEscape(found.Product), nil, &product)
 		if err != nil {
 			return nil, err
 		}
-		if status != http.StatusNotFound {
-			if issue := billing.StatusIssue(status); issue != nil {
-				return &v1.ResolveNotificationResponse{Issue: issue}, nil
-			}
+		if answer.Status != http.StatusNotFound && answer.Issue != nil {
+			return &v1.ResolveNotificationResponse{Issue: answer.Issue}, nil
 		}
 		if product.Name != "" {
 			properties["plan"] = product.Name

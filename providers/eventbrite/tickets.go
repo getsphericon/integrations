@@ -240,7 +240,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	// The bound account is one of the token's organizations, so it is safe in a path.
 	got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+req.GetAccountId()+"/attendees/", query, nil, &page)
-	if err == nil && got.name == badContinuation {
+	if err == nil && got.Issue != nil && errorName(got) == badContinuation {
 		// Once: a continuation refused again would start the read over for ever.
 		if at.Restarted {
 			return nil, errResponse
@@ -251,8 +251,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		return &v1.ReadImportPageResponse{Checkpoint: checkpoint}, nil
 	}
-	if err != nil || got.issue() != nil {
-		return &v1.ReadImportPageResponse{Issue: got.issue()}, err
+	if err != nil || got.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: got.Issue}, err
 	}
 	reply := &v1.ReadImportPageResponse{}
 	seen := map[string]bool{}

@@ -3,18 +3,16 @@
 package dialog360
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/whatsappcloud"
 )
 
@@ -36,17 +34,39 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for 360dialog's API.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+}
+
+// explain reads what a refusal's body says of the key, the permission, the balance or the rate.
+func explain(answer exchange.Answer) *v1.Issue {
+	if !exchange.Refuses(answer.Status) {
+		return nil
 	}
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: c}
+	failure, code := refusalOf(answer.Status, answer.Body)
+	issue := &v1.Issue{ErrorCode: int32(code)}
+	switch failure.Kind {
+	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	case v1.FailureKind_FAILURE_KIND_PERMISSION:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	case v1.FailureKind_FAILURE_KIND_THROTTLED:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
+	// An empty balance comes with 403 and says nothing of the key's permissions.
+	case v1.FailureKind_FAILURE_KIND_QUOTA:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
+	default:
+		// The common kind stands; only Meta's code would be lost with it.
+		if code == 0 {
+			return nil
+		}
+		issue.Kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
+	}
+	return issue
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -78,29 +98,13 @@ func accountOf(credentials map[string]string) (account, bool) {
 	return a, len(a.key) <= 4096 && apiKey.MatchString(a.key) && phoneNumber.MatchString(a.phoneNumber)
 }
 
-// call performs one authorized request and returns the status and the bounded body.
-// A non-nil error means no usable response arrived.
-func (a *Adapter) call(ctx context.Context, key, method, path string, payload []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint+path, bytes.NewReader(payload))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("D360-API-KEY", key)
-	req.Header.Set("Accept", "application/json")
+// call sends one request with the number's key and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, key, method, path string, payload []byte, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetHeader("D360-API-KEY", key)
 	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+		request.SetHeader("Content-Type", "application/json").SetBody(payload)
 	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, errors.New("provider transport failure")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit {
-		return resp.StatusCode, nil, errors.New("cannot read provider response")
-	}
-	return resp.StatusCode, data, nil
+	return a.service.Do(request, method, endpoint+path, output)
 }
 
 // refusalBody is what the error envelopes of 360dialog say. Meta's error object comes bare or under

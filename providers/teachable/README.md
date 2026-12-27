@@ -4,8 +4,8 @@ The credential is an API key (`apiKey`) of the school. Teachable's API tells no 
 `CheckConnection` returns as `account_id` the id of a user of it: the one whose role is `owner`, when
 among the first users, or else the first user. Every operation reads that user to see that the key is
 still of the same school. When that user is gone, or the key is of another school, the answer is
-`SETUP_REQUIRED` and the connection is made again. The adapter takes `catalog.Options.HTTPClient`, sends
-the key to `developers.teachable.com` only, follows no redirect and reads at most 4 MiB of an answer.
+`SETUP_REQUIRED` and the connection is made again. The adapter takes `catalog.Options.HTTPClient` and sends
+the key to `developers.teachable.com` only.
 
 The `users` stream reads the users, without marketing consent: the API tells none. The `transactions`
 stream reads the paid transactions made before the backfill's end as orders, ten a page, each with the

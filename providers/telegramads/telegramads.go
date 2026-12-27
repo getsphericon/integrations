@@ -3,12 +3,10 @@
 package telegramads
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +14,8 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 //go:embed telegramads.png
@@ -27,9 +27,8 @@ const (
 
 	tokenSetting = "accessToken"
 
-	baseURL         = "https://promoteapi.telegram.org/"
-	maxResponseSize = 4 << 20
-	maxAccountID    = 128
+	baseURL      = "https://promoteapi.telegram.org/"
+	maxAccountID = 128
 )
 
 var (
@@ -41,17 +40,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The access token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -94,114 +87,122 @@ func (a *Adapter) account(credentials map[string]string) (*account, bool) {
 
 // refusal is a request Telegram did not carry out. A status of zero is no answer at all.
 type refusal struct {
+	issue  *v1.Issue
 	status int
 	// code is Telegram's. It is only compared, and never written to an error or a log.
 	code string
 	// wait is how many seconds Telegram asks to wait, 0 when it names none.
 	wait int
+	// unread is a success whose answer cannot be read.
+	unread bool
 }
 
 const inProgress = "IDEMPOTENT_REQUEST_IN_PROGRESS"
 
-func (r refusal) Error() string { return "Telegram Ads refused: " + r.issue().GetKind().String() }
+func (r refusal) Error() string { return "Telegram Ads refused: " + r.issue.GetKind().String() }
 
-func (r refusal) throttled() bool {
-	return r.status == http.StatusTooManyRequests || strings.HasPrefix(r.code, "FLOOD_WAIT_")
+// busy is a request that may succeed later.
+func busy() *v1.Issue { return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE} }
+
+// reply is the envelope of every answer.
+type reply struct {
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result"`
+	Error  string          `json:"error"`
 }
 
-func (r refusal) issue() *v1.Issue {
+// explain reads Telegram's code. Telegram answers most failures with the status 200.
+func explain(answer exchange.Answer) *v1.Issue {
+	var said reply
+	// An answer that cannot be read is judged by its status alone.
+	if json.Unmarshal(answer.Body, &said) != nil || (said.OK && answer.Status >= 200 && answer.Status < 300) {
+		return nil
+	}
+	code := said.Error
 	ends := func(suffixes ...string) bool {
 		for _, suffix := range suffixes {
-			if strings.HasSuffix(r.code, suffix) {
+			if strings.HasSuffix(code, suffix) {
 				return true
 			}
 		}
 		return false
 	}
-	switch {
-	case r.throttled():
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	case strings.HasPrefix(r.code, "ACCESS_TOKEN_"), r.code == "" && r.status == http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	var kind v1.IssueKind
+	switch seconds, flood := strings.CutPrefix(code, "FLOOD_WAIT_"); {
+	case flood:
+		issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+		if wait, err := strconv.Atoi(seconds); err == nil && wait > 0 {
+			issue.RetryAfter = &durationpb.Duration{Seconds: int64(wait)}
+		}
+		return issue
+	case answer.Status == http.StatusTooManyRequests:
+		return nil
+	case strings.HasPrefix(code, "ACCESS_TOKEN_"):
+		kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	// Audiences, or something else, is not enabled for the account.
 	case ends("_DISABLED"):
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case r.code == "MAIN_ACCOUNT_REQUIRED", ends("_DENIED", "_FORBIDDEN"), r.code == "" && r.status == http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+		kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	case code == "MAIN_ACCOUNT_REQUIRED", ends("_DENIED", "_FORBIDDEN"):
+		kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 	case ends("_REQUIRED", "_INVALID", "_TOO_LONG", "_TOO_SHORT", "_TOO_MANY", "_EMPTY"):
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}
+		kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
+	// A code that is not known may pass, and so may a success that is none without one.
+	case code != "", answer.Status >= 200 && answer.Status < 300:
+		return busy()
 	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+		return nil
 	}
+	return &v1.Issue{Kind: kind}
 }
 
 // issueIn takes a refusal out of err.
 func issueIn(err error) (*v1.Issue, error) {
 	if refused, ok := errors.AsType[refusal](err); ok {
-		return refused.issue(), nil
+		return refused.issue, nil
 	}
 	return nil, err
 }
 
 // call sends one request and decodes the result of a success into output. What Telegram did not carry out is
-// a refusal. Telegram answers most failures with the status 200.
+// a refusal.
 func (a *account) call(ctx context.Context, method string, params map[string]any, output any) error {
-	body, err := json.Marshal(params)
-	if err != nil {
-		return errResponse
-	}
-	request, cancel := context.WithTimeout(ctx, requestTimeout)
+	timed, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(request, http.MethodPost, baseURL+method, bytes.NewReader(body))
-	if err != nil {
-		return errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+a.token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return refusal{}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var answer struct {
-		OK     bool            `json:"ok"`
-		Result json.RawMessage `json:"result"`
-		Error  string          `json:"error"`
-	}
-	decoded := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&answer)
-	succeeded := resp.StatusCode >= 200 && resp.StatusCode < 300
-	if decoded != nil && succeeded {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errResponse
-	}
-	if !succeeded || !answer.OK {
-		refused := refusal{status: resp.StatusCode, code: answer.Error}
-		if seconds, ok := strings.CutPrefix(answer.Error, "FLOOD_WAIT_"); ok {
-			refused.wait = wait(seconds)
-		} else if resp.StatusCode == http.StatusTooManyRequests {
-			refused.wait = wait(resp.Header.Get("Retry-After"))
-		}
-		return refused
-	}
-	if json.Unmarshal(answer.Result, output) != nil {
-		return errResponse
+	var said reply
+	answer, err := a.service.Do(a.service.Request(timed).SetAuthToken(a.token).SetBody(params), http.MethodPost, baseURL+method, &said)
+	switch succeeded := answer.Status >= 200 && answer.Status < 300; {
+	case ctx.Err() != nil && (err != nil || answer.Issue != nil):
+		return ctx.Err()
+	case err != nil && timed.Err() != nil:
+		return refusal{issue: busy()}
+	case err != nil:
+		return err
+	case answer.Issue != nil:
+		var refused reply
+		unread := succeeded && answer.Issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE &&
+			json.Unmarshal(answer.Body, &refused) != nil
+		// A body that cannot be read leaves the code empty.
+		_ = json.Unmarshal(answer.Body, &refused)
+		return refusal{issue: answer.Issue, status: answer.Status, code: refused.Error, wait: waitOf(refused.Error, answer), unread: unread}
+	case json.Unmarshal(said.Result, output) != nil:
+		return refusal{issue: busy(), status: answer.Status, unread: true}
 	}
 	return nil
 }
 
-// wait reads a number of seconds, 0 when it is none.
-func wait(value string) int {
-	seconds, err := strconv.Atoi(value)
-	if err != nil || seconds < 0 {
-		return 0
+// waitOf is the wait Telegram names in a flood code, or else with a 429.
+func waitOf(code string, answer exchange.Answer) int {
+	if seconds, ok := strings.CutPrefix(code, "FLOOD_WAIT_"); ok {
+		wait, err := strconv.Atoi(seconds)
+		if err != nil || wait < 0 {
+			return 0
+		}
+		return wait
 	}
-	return seconds
+	if answer.Status == http.StatusTooManyRequests {
+		return int(answer.Issue.GetRetryAfter().GetSeconds())
+	}
+	return 0
 }
 
 // CheckConnection reads the account of the token, and asks for one audience: an account may have no
@@ -241,7 +242,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 func unavailable(issue *v1.Issue) *v1.CheckConnectionResponse {
 	access := v1.CheckState_CHECK_STATE_UNAVAILABLE
 	switch issue.GetKind() {
-	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE:
+	case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 		access = v1.CheckState_CHECK_STATE_UNKNOWN
 	}
 	return &v1.CheckConnectionResponse{Access: access, Issue: issue}

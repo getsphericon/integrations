@@ -2,12 +2,14 @@ package zendesk
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 const (
@@ -92,64 +94,65 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 // ones replaced go last, so that no event falls between the two.
 func (a *Adapter) settle(ctx context.Context, s session, hooks []webhook, kept, inactive string) *v1.Issue {
 	if inactive != "" {
-		status, err := a.send(ctx, s, http.MethodPatch, "/api/v2/webhooks/"+inactive, map[string]webhook{"webhook": {Status: active}}, &struct{}{})
+		answer, err := a.send(ctx, s, http.MethodPatch, "/api/v2/webhooks/"+inactive, nil, map[string]webhook{"webhook": {Status: active}}, nil)
 		if err != nil {
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
-		if status != http.StatusNoContent {
-			return webhookIssue(status)
+		if answer.Status != http.StatusNoContent {
+			return webhookIssue(answer)
 		}
 	}
 	for _, hook := range hooks {
 		if hook.ID == kept {
 			continue
 		}
-		status, err := a.send(ctx, s, http.MethodDelete, "/api/v2/webhooks/"+hook.ID, nil, &struct{}{})
+		answer, err := a.send(ctx, s, http.MethodDelete, "/api/v2/webhooks/"+hook.ID, nil, nil, nil)
 		if err != nil {
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		}
-		if status != http.StatusNoContent && status != http.StatusNotFound {
-			return webhookIssue(status)
+		if answer.Status != http.StatusNoContent && answer.Status != http.StatusNotFound {
+			return webhookIssue(answer)
 		}
 	}
 	return nil
 }
 
 func (a *Adapter) createWebhook(ctx context.Context, s session, address string) (string, *v1.Issue, error) {
-	var answer struct {
-		Webhook webhook
-		Errors  []struct{ Code string }
-	}
-	status, err := a.send(ctx, s, http.MethodPost, "/api/v2/webhooks", map[string]webhook{"webhook": {
+	var made struct{ Webhook webhook }
+	answer, err := a.send(ctx, s, http.MethodPost, "/api/v2/webhooks", nil, map[string]webhook{"webhook": {
 		Name: webhookName, Status: active, Endpoint: address, HTTPMethod: http.MethodPost,
 		RequestFormat: "json", Subscriptions: ticketEventTypes,
-	}}, &answer)
-	switch {
-	case err != nil:
+	}}, &made)
+	if err != nil {
 		return "", nil, err
+	}
+	var refused struct{ Errors []struct{ Code string } }
+	// A body that cannot be read names no error.
+	_ = json.Unmarshal(answer.Body, &refused)
+	switch {
 	// The account has as many webhooks as it may: one has to be removed, and no permission helps.
-	case status == http.StatusForbidden && len(answer.Errors) > 0 && answer.Errors[0].Code == "WebhookLimitExceeded":
+	case answer.Status == http.StatusForbidden && len(refused.Errors) > 0 && refused.Errors[0].Code == "WebhookLimitExceeded":
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	case status != http.StatusCreated:
-		return "", webhookIssue(status), nil
-	case !webhookID.MatchString(answer.Webhook.ID):
+	case answer.Status != http.StatusCreated || answer.Issue != nil:
+		return "", webhookIssue(answer), nil
+	case !webhookID.MatchString(made.Webhook.ID):
 		return "", nil, errResponse
 	}
-	return answer.Webhook.ID, nil, nil
+	return made.Webhook.ID, nil, nil
 }
 
 // signingSecret reads the secret Zendesk signs the webhook with. One it does not show yet, as of a
-// webhook just made, is an issue: asked again, the subscription finds the webhook and reads it.
+// webhook just made and answers 404 for, is an issue: asked again, the subscription finds it and reads it.
 func (a *Adapter) signingSecret(ctx context.Context, s session, id string) (string, *v1.Issue, error) {
 	var shown struct {
 		Secret struct{ Secret string } `json:"signing_secret"`
 	}
-	status, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks/"+id+"/signing_secret", nil, &shown)
+	answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks/"+id+"/signing_secret", nil, nil, &shown)
 	switch {
 	case err != nil:
 		return "", nil, err
-	case status != http.StatusOK:
-		return "", webhookIssue(status), nil
+	case answer.Status != http.StatusNotFound && (answer.Status != http.StatusOK || answer.Issue != nil):
+		return "", webhookIssue(answer), nil
 	case shown.Secret.Secret == "":
 		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
@@ -169,12 +172,12 @@ func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]
 				AfterCursor string `json:"after_cursor"`
 			}
 		}
-		status, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks?"+query.Encode(), nil, &page)
+		answer, err := a.send(ctx, s, http.MethodGet, "/api/v2/webhooks", query, nil, &page)
 		if err != nil {
 			return nil, nil, err
 		}
-		if status != http.StatusOK {
-			return nil, webhookIssue(status), nil
+		if answer.Status != http.StatusOK || answer.Issue != nil {
+			return nil, webhookIssue(answer), nil
 		}
 		for _, hook := range page.Webhooks {
 			if hook.Endpoint != address {
@@ -197,13 +200,13 @@ func (a *Adapter) webhooksAt(ctx context.Context, s session, address string) ([]
 
 // webhookIssue reads a refusal of the Webhooks API: a request it takes for wrong names something of
 // the account to set right, such as an address it does not accept.
-func webhookIssue(status int) *v1.Issue {
-	if status == http.StatusBadRequest {
+func webhookIssue(answer exchange.Answer) *v1.Issue {
+	switch {
+	case answer.Status == http.StatusBadRequest:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
 	// Any other answer of success than the documented one is not understood.
-	if status == http.StatusOK || status == http.StatusCreated {
+	case answer.Issue == nil:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	return statusIssue(status)
+	return answer.Issue
 }

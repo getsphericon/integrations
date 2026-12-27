@@ -3,13 +3,11 @@
 package googleads
 
 import (
-	"bytes"
 	"context"
 	"crypto/rsa"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,7 +17,9 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/golang-jwt/jwt/v5"
+	"resty.dev/v3"
 )
 
 //go:embed googleads.png
@@ -31,10 +31,9 @@ const (
 
 	// tokenURL is Google's own. The token_uri of a pasted key is never used: whoever pastes a key would
 	// choose the address the server calls.
-	tokenURL        = "https://oauth2.googleapis.com/token" //nolint:gosec // an address, no credential
-	apiURL          = "https://datamanager.googleapis.com/v1/"
-	scope           = "https://www.googleapis.com/auth/datamanager"
-	maxResponseSize = 4 << 20
+	tokenURL = "https://oauth2.googleapis.com/token" //nolint:gosec // an address, no credential
+	apiURL   = "https://datamanager.googleapis.com/v1/"
+	scope    = "https://www.googleapis.com/auth/datamanager"
 
 	customerSetting = "customerId"
 	managerSetting  = "managerId"
@@ -52,17 +51,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The key's signature, the token and the hashes must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -98,11 +91,16 @@ type refusal struct{ issue *v1.Issue }
 
 func (r *refusal) Error() string { return "google Ads refused: " + r.issue.GetKind().String() }
 
+// Is takes refusals of one kind for the same.
+func (r *refusal) Is(target error) bool {
+	other, ok := target.(*refusal)
+	return ok && other.issue.GetKind() == r.issue.GetKind()
+}
+
 var (
 	invalidCredentials = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}
 	permissionDenied   = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}
 	setupRequired      = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}
-	throttled          = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}}
 	unavailable        = &refusal{&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 )
 
@@ -183,137 +181,112 @@ func (a *Adapter) open(ctx context.Context, held *account) (*session, error) {
 		return nil, invalidCredentials
 	}
 	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {signed}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, errResponse
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	var answer struct {
+	var token struct {
 		AccessToken string `json:"access_token"`
 	}
-	status, header, _, err := a.send(req, &answer)
+	answer, err := a.send(a.service.Request(ctx).SetFormDataFromValues(form), http.MethodPost, tokenURL, &token)
 	switch {
+	// The token address answers 400 to a key or statement it does not take.
+	case answer.Status == http.StatusBadRequest:
+		return nil, invalidCredentials
 	case err != nil:
 		return nil, err
-	case status == http.StatusBadRequest || status == http.StatusUnauthorized:
-		return nil, invalidCredentials
-	case status == http.StatusForbidden:
-		return nil, permissionDenied
-	case status == http.StatusTooManyRequests:
-		return nil, throttled
-	case status != http.StatusOK:
-		return nil, unavailable
-	case answer.AccessToken == "":
+	case token.AccessToken == "":
 		return nil, errResponse
 	}
-	at, err := http.ParseTime(header.Get("Date"))
+	at, err := http.ParseTime(answer.Header.Get("Date"))
 	if err != nil {
 		at = time.Time{}
 	}
-	return &session{Adapter: a, account: held, token: answer.AccessToken, now: at.UTC()}, nil
+	return &session{Adapter: a, account: held, token: token.AccessToken, now: at.UTC()}, nil
 }
 
-// send sends one request and decodes a successful answer into output. Of a refusal it reads the reasons
-// only, since its text can repeat the request.
-func (a *Adapter) send(req *http.Request, output any) (status int, header http.Header, reasons []string, err error) {
-	req.Header.Set("Accept", "application/json")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		if ended := req.Context().Err(); ended != nil {
-			return 0, nil, nil, ended
-		}
-		return 0, nil, nil, unavailable
+var (
+	// setupReasons say that something is to be done at Google Ads first.
+	setupReasons = []string{
+		"SERVICE_DISABLED", "TERMS_AND_CONDITIONS_NOT_SIGNED", "ADVERTISER_NOT_ALLOWLISTED_FOR_UPLOADED_DATA",
+		"USER_LIST_TYPE_NOT_SUPPORTED_FOR_ACCOUNT", "DISPLAY_NAME_ALREADY_USED",
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-	if resp.StatusCode == http.StatusOK {
-		if body.Decode(output) != nil {
-			return resp.StatusCode, resp.Header, nil, errResponse
-		}
-		return resp.StatusCode, resp.Header, nil, nil
-	}
+	// missingReasons say that what was named is gone. A status of 404 alone does not: an address that is
+	// wrong answers it too.
+	missingReasons = []string{"NOT_FOUND", "INVALID_USER_LIST_ID", "REQUEST_TOO_OLD"}
+)
+
+// reasonsOf reads the reasons of a refusal only, since its text can repeat the request. The token address
+// names its error by a string, which leaves none.
+func reasonsOf(body []byte) []string {
 	var refused struct {
-		Error json.RawMessage `json:"error"`
+		Error struct {
+			Status  string `json:"status"`
+			Details []struct {
+				Reason     string `json:"reason"`
+				Violations []struct {
+					Reason string `json:"reason"`
+				} `json:"fieldViolations"`
+			} `json:"details"`
+		} `json:"error"`
 	}
-	var detailed struct {
-		Status  string `json:"status"`
-		Details []struct {
-			Reason     string `json:"reason"`
-			Violations []struct {
-				Reason string `json:"reason"`
-			} `json:"fieldViolations"`
-		} `json:"details"`
+	if json.Unmarshal(body, &refused) != nil {
+		return nil
 	}
-	// The token address names its error by a string, which leaves no reasons.
-	if body.Decode(&refused) == nil && json.Unmarshal(refused.Error, &detailed) == nil {
-		reasons = append(reasons, detailed.Status)
-		for _, detail := range detailed.Details {
-			reasons = append(reasons, detail.Reason)
-			for _, violation := range detail.Violations {
-				reasons = append(reasons, violation.Reason)
-			}
+	reasons := []string{refused.Error.Status}
+	for _, detail := range refused.Error.Details {
+		reasons = append(reasons, detail.Reason)
+		for _, violation := range detail.Violations {
+			reasons = append(reasons, violation.Reason)
 		}
 	}
-	return resp.StatusCode, resp.Header, reasons, nil
+	return reasons
 }
 
-// refusalOf is why Google did not carry out a call of its API. A status of 404 alone does not say that
-// something is gone: an address that is wrong answers it too.
-func refusalOf(status int, reasons []string) error {
-	named := func(wanted ...string) bool {
-		return slices.ContainsFunc(reasons, func(reason string) bool { return slices.Contains(wanted, reason) })
+func named(reasons []string, wanted ...string) bool {
+	return slices.ContainsFunc(reasons, func(reason string) bool { return slices.Contains(wanted, reason) })
+}
+
+// explain reads what Google says beside the status.
+func explain(answer exchange.Answer) *v1.Issue {
+	if answer.Status >= 200 && answer.Status < 300 {
+		return nil
 	}
+	reasons := reasonsOf(answer.Body)
 	switch {
-	case named("SERVICE_DISABLED", "TERMS_AND_CONDITIONS_NOT_SIGNED", "ADVERTISER_NOT_ALLOWLISTED_FOR_UPLOADED_DATA",
-		"USER_LIST_TYPE_NOT_SUPPORTED_FOR_ACCOUNT", "DISPLAY_NAME_ALREADY_USED"):
-		return setupRequired
-	case named("NOT_FOUND", "INVALID_USER_LIST_ID", "REQUEST_TOO_OLD"):
-		return errMissing
-	case status == http.StatusUnauthorized:
-		return invalidCredentials
-	case status == http.StatusForbidden:
-		return permissionDenied
-	case status == http.StatusTooManyRequests:
-		return throttled
+	case named(reasons, setupReasons...):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	// Our clock plays no part in the time of a removal, so Google's refusal of it passes.
-	case status == http.StatusBadRequest && !named("INVALID_REMOVE_AS_OF_TIME"):
-		// What Google refuses for no reason known here, it refuses until someone changes something.
-		return setupRequired
-	default:
-		return unavailable
+	case answer.Status == http.StatusBadRequest && named(reasons, "INVALID_REMOVE_AS_OF_TIME"):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	// What Google refuses for no reason known here, such as the deletion of a list in use, it refuses until
+	// someone changes something.
+	case answer.Status == http.StatusBadRequest:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
+	return nil
+}
+
+// send sends one request and decodes a successful answer into output. What Google did not do is a
+// refusal, or errMissing.
+func (a *Adapter) send(request *resty.Request, method, address string, output any) (exchange.Answer, error) {
+	answer, err := a.service.Do(request, method, address, output)
+	if err != nil || answer.Issue == nil {
+		return answer, err
+	}
+	if reasons := reasonsOf(answer.Body); named(reasons, missingReasons...) && !named(reasons, setupReasons...) {
+		return answer, errMissing
+	}
+	return answer, &refusal{answer.Issue}
 }
 
 // call sends one request to the Data Manager API, at path below apiURL.
 func (s *session) call(ctx context.Context, method, path string, query url.Values, body, output any) error {
-	target := apiURL + path
-	if len(query) != 0 {
-		target += "?" + query.Encode()
-	}
-	var content io.Reader
+	request := s.service.Request(ctx).SetAuthToken(s.token).SetQueryParamsFromValues(query)
 	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return errResponse
-		}
-		content = bytes.NewReader(encoded)
+		request.SetBody(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, content)
-	if err != nil {
-		return errResponse
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
 	if s.manager != "" && strings.HasPrefix(path, "accountTypes/") {
-		req.Header.Set("Login-Account", accountName(s.manager))
+		request.SetHeader("Login-Account", accountName(s.manager))
 	}
-	status, _, reasons, err := s.send(req, output)
-	if err != nil || status == http.StatusOK {
-		return err
-	}
-	return refusalOf(status, reasons)
+	_, err := s.send(request, method, apiURL+path, output)
+	return err
 }
 
 func accountName(id string) string { return "accountTypes/GOOGLE_ADS/accounts/" + id }

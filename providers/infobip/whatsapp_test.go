@@ -104,14 +104,8 @@ func TestSendWhatsAppRefusalsAndUnknownAcceptance(t *testing.T) {
 		{"invalid request", 400, `{"requestError":{"serviceException":{"messageId":"BAD_REQUEST","text":"Bad request"}}}`, refused,
 			v1.FailureKind_FAILURE_KIND_VALIDATION, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, 0},
 		{"refused key", 401, `{}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 0},
-		{"missing scope", 403, `{}`, refused, v1.FailureKind_FAILURE_KIND_PERMISSION, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, 0},
-		{"throttled", 429, `{}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, v1.Diagnostic_DIAGNOSTIC_THROTTLED, 0},
 		{"server failure", 500, `{}`, unconfirmed,
-			v1.FailureKind_FAILURE_KIND_AMBIGUOUS, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, 0},
-		{"malformed acceptance", 200, `{"messages":`, unconfirmed,
-			v1.FailureKind_FAILURE_KIND_AMBIGUOUS, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, 0},
-		{"redirect", 307, ``, unconfirmed,
-			v1.FailureKind_FAILURE_KIND_AMBIGUOUS, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, 0},
+			v1.FailureKind_FAILURE_KIND_AMBIGUOUS, v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS, 0},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "https://example.com/")

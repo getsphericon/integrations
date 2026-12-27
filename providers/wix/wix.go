@@ -3,12 +3,9 @@
 package wix
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -16,6 +13,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -33,11 +31,10 @@ const (
 	siteSetting      = "siteId"
 	publicKeySetting = "publicKey"
 
-	apiURL = "https://www.wixapis.com"
-	// An order with many lines takes more than a megabyte, so a page of orders is small.
-	maxResponseSize = 16 << 20
+	apiURL          = "https://www.wixapis.com"
 	contactPageSize = 100
-	orderPageSize   = 10
+	// An order with many lines takes more than a megabyte, so a page of orders is small.
+	orderPageSize = 10
 	// A longer cursor than a checkpoint holds cannot be taken up again.
 	maxCheckpoint = 8192
 )
@@ -48,19 +45,13 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New takes the client that calls Wix's API. The optional client supplies the transport for controlled
 // fixtures or operator policy.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -107,50 +98,23 @@ func siteOf(credentials map[string]string) (site, bool) {
 	return s, guid.MatchString(s.id) && s.key != ""
 }
 
-// call sends one request about the site and decodes a successful answer into output. The error is set
-// only when the context ended.
+// explain reads what the status alone does not tell.
+func explain(answer exchange.Answer) *v1.Issue {
+	switch answer.Status {
+	// The same request gets the same answer: the site ID is wrong, or the site lacks what is read.
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusPreconditionRequired:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	}
+	return nil
+}
+
+// call sends one request about the site and decodes a successful answer into output.
 func (a *Adapter) call(ctx context.Context, s site, method, path string, input, output any) (int, *v1.Issue, error) {
-	unavailable := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	var body io.Reader
+	// Wix takes the key with no scheme before it.
+	request := a.service.Request(ctx).SetHeader("Authorization", s.key).SetHeader("wix-site-id", s.id)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, unavailable, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, apiURL+path, body)
-	if err != nil {
-		return 0, unavailable, errResponse
-	}
-	req.Header.Set("Authorization", s.key)
-	req.Header.Set("wix-site-id", s.id)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, unavailable, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status >= 200 && status < 300:
-		content, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-		if err != nil || len(content) > maxResponseSize || json.Unmarshal(content, output) != nil {
-			return status, unavailable, ctx.Err()
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case status == http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusPreconditionRequired:
-		// The same request gets the same answer: the site ID is wrong, or the site lacks what is read.
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return status, unavailable, nil
-	}
+	answer, err := a.service.Do(request, method, apiURL+path, output)
+	return answer.Status, answer.Issue, err
 }

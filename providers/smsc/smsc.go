@@ -7,16 +7,14 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed smsc.png
@@ -46,21 +44,39 @@ var (
 	command = regexp.MustCompile(`(^|[\r\n])[ \t]*~~~[ \t]*([\r\n]|$)|^\s*__[A-Za-z]+__`)
 )
 
-var errResponse = errors.New("smsc: cannot read the response")
-
 type Provider struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for SMSC.
 func New(client *http.Client) *Provider {
-	if client == nil {
-		client = http.DefaultClient
+	return &Provider{service: exchange.New(client, exchange.Explain(explain))}
+}
+
+// responseCode is the error_code of an answer, zero when it has none. SMSC answers an error with status
+// 200. https://smsc.ru/api/http/
+func responseCode(answer exchange.Answer) int {
+	var body struct {
+		Code int `json:"error_code"`
 	}
-	c := *client
-	// A redirect could replay a send or carry the key to another host.
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Provider{client: c}
+	if answer.Status != http.StatusOK || json.Unmarshal(answer.Body, &body) != nil {
+		return 0
+	}
+	return body.Code
+}
+
+func explain(answer exchange.Answer) *v1.Issue {
+	code := responseCode(answer)
+	issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: int32(code)}
+	switch code {
+	case 0:
+		return nil
+	case 2:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+	case 4, 9:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
+	}
+	return issue
 }
 
 func (*Provider) Manifest() *v1.ProviderManifest {
@@ -84,35 +100,13 @@ func (*Provider) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// call posts a form to a method of the API and reads the JSON answer. The HTTP status is 0 when
-// nothing answered.
-func (a *Provider) call(ctx context.Context, key, path string, form url.Values, result any) (int, error) {
+// call posts a form to a method of the API and decodes a successful answer into output.
+func (a *Provider) call(ctx context.Context, key, path string, form url.Values, output any) (exchange.Answer, error) {
 	// The key goes in the body, so that it stays out of addresses and their logs.
 	form.Set("apikey", key)
 	form.Set("fmt", "3")
 	form.Set("charset", "utf-8")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+path, strings.NewReader(form.Encode()))
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, errResponse
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, errResponse
-	}
-	const maxResponse = 64 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse || json.Unmarshal(body, result) != nil {
-		return resp.StatusCode, errResponse
-	}
-	return resp.StatusCode, nil
+	return a.service.Do(a.service.Request(ctx).SetFormDataFromValues(form), http.MethodPost, endpoint+path, output)
 }
 
 // text is a value SMSC writes as a string or as a number.
@@ -134,13 +128,13 @@ func (t *text) UnmarshalJSON(raw []byte) error {
 func (a *Provider) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	key, from := req.GetCredentials()["apiKey"], req.GetSettings()["from"]
 	if !apiKey.MatchString(key) || req.GetSettingsVersion() != 1 || !sender.MatchString(from) {
-		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if !number.MatchString(req.GetTo()) || req.GetBody() == "" {
-		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if utf8.RuneCountInString(req.GetBody()) > maxText || command.MatchString(req.GetBody()) {
-		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_CONTENT, 0), nil
+		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE, v1.FailureKind_FAILURE_KIND_CONTENT), nil
 	}
 	// SMSC's own ids are not unique, so each message gets a random one, which its reports carry.
 	random := make([]byte, 16)
@@ -151,35 +145,29 @@ func (a *Provider) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Sen
 		ID    text   `json:"id"`
 		Count int    `json:"cnt"`
 		Error string `json:"error"`
-		Code  int    `json:"error_code"`
 	}
-	status, err := a.call(ctx, key, "/sys/send.php", form, &response)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	answer, err := a.call(ctx, key, "/sys/send.php", form, &response)
+	if err != nil {
+		return nil, err
 	}
-	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
-		kind := httpFailure(status)
-		return refused(diagnostic(kind), kind, 0), nil
+	code := responseCode(answer)
+	if code == 0 && answer.Issue == nil && answer.Status == http.StatusOK && response.Error == "" &&
+		response.Count > 0 && messageID.MatchString(string(response.ID)) {
+		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: string(response.ID)}, nil
 	}
-	if err == nil {
-		if response.Code != 0 {
-			kind := sendFailure(response.Code)
-			return refused(diagnostic(kind), kind, response.Code), nil
-		}
-		if response.Error == "" && response.Count > 0 && messageID.MatchString(string(response.ID)) {
-			return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: string(response.ID)}, nil
-		}
+	failure := answer.Failure()
+	if code != 0 {
+		failure = exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: answer.Issue.GetRetryAfter()}.
+			As(sendFailure(code))
 	}
 	return &v1.SendSMSResponse{
-		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
+		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
 	}, nil
 }
 
-func refused(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind, ErrorCode: int32(code),
-	}
+func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
+	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
 }
 
 // sendFailure classifies the error_code of a send. 6 forbids by the text or by the sender name and
@@ -199,33 +187,5 @@ func sendFailure(code int) v1.FailureKind {
 		return v1.FailureKind_FAILURE_KIND_DESTINATION
 	default:
 		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
-	}
-}
-
-func httpFailure(status int) v1.FailureKind {
-	switch status {
-	case http.StatusUnauthorized:
-		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
-	case http.StatusForbidden:
-		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	case http.StatusTooManyRequests:
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
-	default:
-		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
-	}
-}
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
 	}
 }

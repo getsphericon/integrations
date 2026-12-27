@@ -3,19 +3,14 @@
 package sinch
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
-	"net/url"
 	"regexp"
-	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed sinch.png
@@ -46,18 +41,12 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 // New creates an adapter for Sinch's Conversation API.
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	c := *client
-	// The key and the token must never be forwarded to a redirect destination.
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: c}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -105,60 +94,29 @@ func validSecret(value string) bool {
 	return len(value) <= 4096 && secret.MatchString(value)
 }
 
-// do sends the request. status is zero when Sinch gave no answer.
-func (a *Adapter) do(req *http.Request) (int, []byte, error) {
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() {
-		// The body is read-only; a failed Close loses nothing.
-		_ = resp.Body.Close()
-	}()
-	const maxResponse = 512 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse {
-		return resp.StatusCode, nil, errors.New("cannot read provider response")
-	}
-	return resp.StatusCode, body, nil
-}
-
-// token exchanges the access key for a short-lived token by the client credentials grant. status is
-// http.StatusOK only when a token came.
+// token exchanges the access key for a short-lived token by the client credentials grant. The token
+// is empty when none came.
 // https://developers.sinch.com/docs/identity-access-management/authenticate/oauth2
-func (a *Adapter) token(ctx context.Context, account account) (string, int) {
-	form := url.Values{"grant_type": {"client_credentials"}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form))
-	if err != nil {
-		return "", 0
-	}
-	req.SetBasicAuth(account.keyID, account.keySecret)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	status, body, err := a.do(req)
-	if status != http.StatusOK {
-		return "", status
-	}
-	var answer struct {
+func (a *Adapter) token(ctx context.Context, account account) (string, exchange.Answer, error) {
+	request := a.service.Request(ctx).SetBasicAuth(account.keyID, account.keySecret).
+		SetFormData(map[string]string{"grant_type": "client_credentials"})
+	var granted struct {
 		Token string `json:"access_token"`
 	}
-	if err != nil || json.Unmarshal(body, &answer) != nil || !validSecret(answer.Token) {
-		return "", 0
+	answer, err := a.service.Do(request, http.MethodPost, tokenEndpoint, &granted)
+	if err != nil || answer.Issue != nil || answer.Status != http.StatusOK || !validSecret(granted.Token) {
+		return "", answer, err
 	}
-	return answer.Token, status
+	return granted.Token, answer, nil
 }
 
-// call calls the Conversation API with the token.
-func (a *Adapter) call(ctx context.Context, token, method, address string, payload []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(payload))
-	if err != nil {
-		return 0, nil, err
+// call calls the Conversation API with the token and decodes a successful answer into output.
+func (a *Adapter) call(ctx context.Context, token, method, address string, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(token)
+	if input != nil {
+		request.SetBody(input)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	return a.do(req)
+	return a.service.Do(request, method, address, output)
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
@@ -168,18 +126,18 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		!phone.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-	token, status := a.token(ctx, account)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	token, answer, err := a.token(ctx, account)
+	if err != nil {
+		return nil, err
 	}
-	if status != http.StatusOK {
-		return tokenRefusal(status), nil
+	if token == "" {
+		return tokenRefusal(answer), nil
 	}
 	// The request's delivery_callback_url is left out: Sinch signs a callback to a message's own
 	// callback_url with another secret of the app, which only its API can set. The app's one webhook
 	// carries the delivery reports.
 	// https://developers.sinch.com/docs/conversation/callbacks
-	payload, _ := json.Marshal(map[string]any{
+	message := map[string]any{
 		"app_id": account.app,
 		"recipient": map[string]any{"identified_by": map[string]any{"channel_identities": []map[string]string{
 			// The send examples of Sinch's SDKs write the number in E.164 with the plus sign, though
@@ -190,27 +148,23 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		"channel_priority_order": []string{channel},
 		// https://developers.sinch.com/docs/conversation/channel-support/sms/properties
 		"channel_properties": map[string]string{"SMS_SENDER": from},
-	})
-	status, body, err := a.call(ctx, token, http.MethodPost,
-		account.origin+"/v1/projects/"+account.project+"/messages:send", payload)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	// A refusal names no code beyond the status, so nothing tells a recipient apart from the rest.
-	if status >= 400 && status < 500 && status != http.StatusRequestTimeout {
-		kind := refusalKind(status)
-		return refused(diagnostic(kind), kind), nil
 	}
 	var accepted struct {
 		MessageID string `json:"message_id"`
 	}
-	if err != nil || status != http.StatusOK || json.Unmarshal(body, &accepted) != nil || !messageID.MatchString(accepted.MessageID) {
-		return &v1.SendSMSResponse{
-			Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-		}, nil
+	answer, err = a.call(ctx, token, http.MethodPost,
+		account.origin+"/v1/projects/"+account.project+"/messages:send", message, &accepted)
+	if err != nil {
+		return nil, err
 	}
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.MessageID}, nil
+	if answer.Issue == nil && answer.Status == http.StatusOK && messageID.MatchString(accepted.MessageID) {
+		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.MessageID}, nil
+	}
+	// A refusal names no code beyond the status, so nothing tells a recipient apart from the rest.
+	failure := answer.Failure()
+	return &v1.SendSMSResponse{
+		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
+	}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
@@ -219,47 +173,18 @@ func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse 
 
 // tokenRefusal answers a send that got no token. The message endpoint was never reached, so the
 // refusal is definite whatever happened.
-func tokenRefusal(status int) *v1.SendSMSResponse {
-	switch status {
+func tokenRefusal(answer exchange.Answer) *v1.SendSMSResponse {
+	switch answer.Status {
+	// The token endpoint refuses a wrong key with 400 too.
 	case http.StatusBadRequest, http.StatusUnauthorized:
 		return refused(v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
 	case http.StatusForbidden:
 		return refused(v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	case http.StatusTooManyRequests:
-		return refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
+		out := refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
+		out.RetryAfter = answer.Issue.GetRetryAfter()
+		return out
 	default:
 		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
-	}
-}
-
-func refusalKind(status int) v1.FailureKind {
-	switch status {
-	case http.StatusBadRequest:
-		return v1.FailureKind_FAILURE_KIND_VALIDATION
-	case http.StatusUnauthorized:
-		return v1.FailureKind_FAILURE_KIND_AUTHENTICATION
-	case http.StatusPaymentRequired:
-		return v1.FailureKind_FAILURE_KIND_QUOTA
-	case http.StatusForbidden:
-		return v1.FailureKind_FAILURE_KIND_PERMISSION
-	case http.StatusTooManyRequests:
-		return v1.FailureKind_FAILURE_KIND_THROTTLED
-	default:
-		return v1.FailureKind_FAILURE_KIND_UNSPECIFIED
-	}
-}
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
 	}
 }

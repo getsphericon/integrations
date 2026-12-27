@@ -103,8 +103,6 @@ func TestSend(t *testing.T) {
 		{"server error", 200, `{"status":"ERROR","status_code":500}`, unconfirmed, ambiguous, 0},
 		{"server error of the number", 200, number(500), unconfirmed, ambiguous, 0},
 		{"gateway", 502, `no`, unconfirmed, ambiguous, 0},
-		{"redirect", 302, ``, unconfirmed, ambiguous, 0},
-		{"malformed", 200, `100`, unconfirmed, ambiguous, 0},
 		{"no id", 200, `{"status":"OK","status_code":100,"sms":{"12025550101":{"status":"OK","status_code":100}}}`, unconfirmed, ambiguous, 0},
 		{"no number", 200, `{"status":"OK","status_code":100}`, unconfirmed, ambiguous, 0},
 		{"too many requests", 429, ``, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 0},
@@ -314,9 +312,9 @@ func TestCheckConnection(t *testing.T) {
 		"available":   {200, `{"status":"OK","status_code":100,"balance":4762.58}`, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
 		"wrong key":   {200, `{"status":"ERROR","status_code":301}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"unconfirmed": {200, `{"status":"ERROR","status_code":302}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"refused":     {200, `{"status":"ERROR","status_code":210}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 		"rate limit":  {429, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
 		"failure":     {200, `{"status":"ERROR","status_code":500}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"malformed":   {200, `no`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost || r.URL.Path != "/my/balance" || r.PostFormValue("api_id") != apiID {

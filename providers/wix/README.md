@@ -2,8 +2,8 @@
 
 The account is an API key of the Wix account that owns the site (`apiKey`) with the Read Contacts and
 Read Orders permissions, and the site's ID (`siteId`), which `CheckConnection` returns as `account_id`.
-The adapter takes `catalog.Options.HTTPClient`, sends the key to `www.wixapis.com` only, follows no
-redirect and reads at most 16 MiB of an answer.
+The adapter takes `catalog.Options.HTTPClient` and sends the key to `www.wixapis.com` only. A 400, 404 or
+428 means a wrong site ID or a site that lacks what is read, which needs setup.
 
 The `contacts` stream reads the site's contacts that have an email or a phone. A contact whose
 subscription status Wix keeps as `SUBSCRIBED` or `UNSUBSCRIBED` is reported so, with the time of the

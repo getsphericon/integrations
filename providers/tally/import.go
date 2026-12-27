@@ -119,18 +119,18 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return nil, errResponse
 	}
 	var form definition
-	_, issue, err := a.call(ctx, key, http.MethodGet, "/forms/"+at.Form, nil, &form)
+	status, issue, err := a.call(ctx, key, http.MethodGet, "/forms/"+at.Form, nil, &form)
 	if err != nil || issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: ofForm(status, issue)}, err
 	}
 	query := url.Values{
 		"filter": {"completed"}, "limit": {strconv.Itoa(responsesPageSize)}, "page": {strconv.Itoa(at.Page)},
 		"endDate": {wholeSecond(end).Format(time.RFC3339)},
 	}
 	var page submissions
-	_, issue, err = a.call(ctx, key, http.MethodGet, "/forms/"+at.Form+"/submissions?"+query.Encode(), nil, &page)
+	status, issue, err = a.call(ctx, key, http.MethodGet, "/forms/"+at.Form+"/submissions?"+query.Encode(), nil, &page)
 	if err != nil || issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, err
+		return &v1.ReadImportPageResponse{Issue: ofForm(status, issue)}, err
 	}
 	options := form.options()
 	reply := &v1.ReadImportPageResponse{}

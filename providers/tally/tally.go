@@ -3,17 +3,15 @@
 package tally
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed tally.png
@@ -29,8 +27,7 @@ const (
 	secretSetting   = "webhookSecret"
 	formsParameter  = "formIds"
 
-	baseURL         = "https://api.tally.so"
-	maxResponseSize = 16 << 20
+	baseURL = "https://api.tally.so"
 )
 
 var (
@@ -44,17 +41,11 @@ const formsSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","
 const topicSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["formIds"],"properties":{"formIds":{"type":"string","title":"Form IDs","description":"The forms to receive, separated by commas, at most 10. A form's ID is the last part of its link, after /r/.","pattern":"^[A-Za-z0-9]{1,32}( *, *[A-Za-z0-9]{1,32}){0,9}$"}}}`
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -87,48 +78,22 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 	}
 }
 
-// call sends one request and decodes a successful answer into output. The issue says why Tally
-// refused it or gave no answer. The body of a refusal is not read: it can repeat the request.
+// call sends one request with the account's key and decodes a successful answer into output.
 func (a *Adapter) call(ctx context.Context, key, method, path string, input, output any) (int, *v1.Issue, error) {
-	var body io.Reader
+	request := a.service.Request(ctx).SetAuthToken(key)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, nil, errResponse
-		}
-		body = bytes.NewReader(payload)
+		request.SetBody(input)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, body)
-	if err != nil {
-		return 0, nil, errResponse
+	answer, err := a.service.Do(request, method, baseURL+path, output)
+	return answer.Status, answer.Issue, err
+}
+
+// ofForm reads the answer about a form the Member named: one that is not there is theirs to set right.
+func ofForm(status int, issue *v1.Issue) *v1.Issue {
+	if status == http.StatusNotFound {
+		issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status >= 200 && status < 300:
-		if output != nil && json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-			return status, nil, errResponse
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
-	}
+	return issue
 }
 
 // CheckConnection names the organization of the key's user, which stays the same when the key is
@@ -136,7 +101,8 @@ func (a *Adapter) call(ctx context.Context, key, method, path string, input, out
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED:
 			state = v1.CheckState_CHECK_STATE_UNKNOWN
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}

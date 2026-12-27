@@ -4,8 +4,8 @@ The account is an API key of the site (`apiKey`) with the Orders, Transactions a
 each Read Only. Squarespace gives such keys on some site plans only: its developer documentation names
 Commerce Advanced for a custom application, and its Help Center also lists the Orders and Transactions
 APIs for Core, Plus and Advanced. `CheckConnection` returns the website id as `account_id`, and every
-read refuses a key of another site. The adapter takes `catalog.Options.HTTPClient`, sends the key to
-`api.squarespace.com` only, follows no redirect and reads at most 8 MiB of an answer.
+read refuses a key of another site. The adapter takes `catalog.Options.HTTPClient` and sends the key to
+`api.squarespace.com` only.
 
 The `contacts` stream reads every contact; the list has no filter by change time, so import it again
 for later changes. A contact who accepts marketing with a date of joining is `SUBSCRIBED` and one who does

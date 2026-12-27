@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	_ "embed"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -23,6 +22,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/publichttp"
 	"github.com/getsphericon/integrations/internal/sns"
 	"go.opentelemetry.io/otel"
@@ -181,13 +181,14 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	}
 	ctx, span := otel.Tracer("github.com/getsphericon/integrations/providers/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
-	out, err := client.SendEmail(ctx, input, func(options *sesv2.Options) {
+	traced, unsent := exchange.Trace(ctx)
+	out, err := client.SendEmail(traced, input, func(options *sesv2.Options) {
 		options.HTTPClient = tracedSend{client: options.HTTPClient}
 		// Only the caller decides whether a definite refusal may be retried.
 		options.Retryer = aws.NopRetryer{}
 	})
 	if err != nil {
-		return classify(err), nil
+		return classify(err, unsent()), nil
 	}
 	if out == nil || aws.ToString(out.MessageId) == "" {
 		return unconfirmed(), nil
@@ -207,7 +208,7 @@ func unconfirmed() *v1.SendEmailResponse {
 
 var throttles = retry.IsErrorThrottles(retry.DefaultThrottles)
 
-func classify(err error) *v1.SendEmailResponse {
+func classify(err error, unsent bool) *v1.SendEmailResponse {
 	// Account-level refusals have generated types; every other code stays a string match below.
 	if _, ok := errors.AsType[*types.AccountSuspendedException](err); ok {
 		return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION)
@@ -241,15 +242,15 @@ func classify(err error) *v1.SendEmailResponse {
 	// A client refusal is definite. A gateway error, timeout or malformed success
 	// response may arrive after the Provider accepted the message.
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
-		if status := response.HTTPStatusCode(); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+		if exchange.Refuses(response.HTTPStatusCode()) {
 			return refused(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 		}
 	}
-	if dial, ok := errors.AsType[*net.OpError](err); ok && dial.Op == "dial" {
-		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
-	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_CERTIFICATE, v1.FailureKind_FAILURE_KIND_PERMISSION)
+	}
+	if unsent {
+		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 	}
 	return unconfirmed()
 }

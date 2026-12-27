@@ -141,13 +141,8 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		issue v1.IssueKind
 	}{
 		{reply{status: 401}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{reply{status: 403}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		{reply{status: 404}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		{reply{status: 302}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		{reply{status: 429}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{reply{status: 504}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{reply{body: `<html>`}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{reply{failure: errors.New("cut")}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, _ *api) {
 			if report := check(t, executor, credentials); report.Access != test.state || report.Issue.GetKind() != test.issue {

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -76,18 +75,18 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 	}
 	var page accountPage
-	status, err := a.get(ctx, s, path, &page)
+	answer, err := a.get(ctx, s, path, &page)
 	// Recurly does not say how long a cursor lasts. A refused one would be refused for ever, so the
 	// listing starts over.
-	if err == nil && path != first && (status == http.StatusBadRequest || status == http.StatusNotFound) {
+	if err == nil && path != first && (answer.Status == http.StatusBadRequest || answer.Status == http.StatusNotFound) {
 		page = accountPage{}
-		status, err = a.get(ctx, s, first, &page)
+		answer, err = a.get(ctx, s, first, &page)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if issue := billing.StatusIssue(status); issue != nil {
-		return &v1.ReadImportPageResponse{Issue: issue}, nil
+	if answer.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: answer.Issue}, nil
 	}
 	out := &v1.ReadImportPageResponse{Complete: !page.HasMore}
 	for _, row := range page.Data {

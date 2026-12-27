@@ -3,12 +3,9 @@
 package judgeme
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +13,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 //go:embed judgeme.png
@@ -31,8 +29,7 @@ const (
 	tokenSetting  = "apiToken"
 	keySetting    = "signingKey"
 
-	baseURL         = "https://api.judge.me/api/v1"
-	maxResponseSize = 16 << 20
+	baseURL = "https://api.judge.me/api/v1"
 )
 
 var (
@@ -41,17 +38,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The API token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -109,62 +100,36 @@ func boundShop(credentials map[string]string, account string) (shop, *v1.Issue) 
 	return s, issue
 }
 
-// call sends one request and decodes a successful answer into output. The issue says why Judge.me
-// refused it or gave no readable answer. The body of a refusal is not read: it can repeat the request.
+// explain reads what the status alone does not tell.
+func explain(answer exchange.Answer) *v1.Issue {
+	switch answer.Status {
+	// The same request gets the same answer until the shop, its plan or the address is set up for it.
+	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusNotFound, http.StatusUnprocessableEntity:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	}
+	return nil
+}
+
+// call sends one request about the shop and decodes a successful answer into output.
 func (a *Adapter) call(ctx context.Context, s shop, method, path string, query url.Values, input, output any) (int, *v1.Issue, error) {
-	var body io.Reader
+	request := a.service.Request(ctx).SetHeader("X-Api-Token", s.token).
+		SetQueryParamsFromValues(query).SetQueryParam("shop_domain", s.domain)
 	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, nil, errResponse
-		}
-		body = bytes.NewReader(payload)
+		// Judge.me takes the webhook to delete in the body.
+		request.SetBody(input)
 	}
-	if query == nil {
-		query = url.Values{}
-	}
-	query.Set("shop_domain", s.domain)
-	req, err := http.NewRequestWithContext(ctx, method, baseURL+path+"?"+query.Encode(), body)
-	if err != nil {
-		return 0, nil, errResponse
-	}
-	req.Header.Set("X-Api-Token", s.token)
-	req.Header.Set("Accept", "application/json")
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch status := resp.StatusCode; {
-	case status >= 200 && status < 300:
-		if output != nil && json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output) != nil {
-			return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, ctx.Err()
-		}
-		return status, nil, nil
-	case status == http.StatusUnauthorized:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
-	case status == http.StatusForbidden:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}, nil
-	case status == http.StatusTooManyRequests:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, nil
-	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusNotFound,
-		status == http.StatusUnprocessableEntity:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
-	default:
-		return status, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
-	}
+	answer, err := a.service.Do(request, method, baseURL+path, output)
+	return answer.Status, answer.Issue, err
 }
 
 // CheckConnection reads one review with the token. The account is the shop's domain, which stays the
 // same when the token is replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
-		state := v1.CheckState_CHECK_STATE_UNAVAILABLE
-		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED || issue.GetKind() == v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			state = v1.CheckState_CHECK_STATE_UNKNOWN
+		state := v1.CheckState_CHECK_STATE_UNKNOWN
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:
+			state = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}

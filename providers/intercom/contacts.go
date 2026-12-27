@@ -95,11 +95,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			}
 		}
 	}
-	status, err := a.call(ctx, req.GetCredentials(), http.MethodPost, "/contacts/search", body, &page)
+	_, issue, err := a.call(ctx, req.GetCredentials(), http.MethodPost, "/contacts/search", body, &page)
 	if err != nil {
 		return nil, err
 	}
-	if issue := statusIssue(status); issue != nil {
+	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	next := page.Pages.Next.StartingAfter

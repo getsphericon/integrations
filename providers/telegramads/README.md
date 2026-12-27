@@ -4,9 +4,8 @@
 through the [Telegram Ads API](https://ads.telegram.org/docs/api). A Connection is one advertiser account: its
 API token (`accessToken`). The account is named by its `account_id`. There is no OAuth.
 
-The adapter takes `catalog.Options.HTTPClient`, sends the token to `promoteapi.telegram.org` only, in the
-`Authorization` header, follows no redirect and reads at most 4 MiB of an answer. It reads the status and the
-error code of a refusal, and puts no code into an error.
+The adapter takes `catalog.Options.HTTPClient` and sends the token to `promoteapi.telegram.org` only, in the
+`Authorization` header. It reads the status and the error code of a refusal, and puts no code into an error.
 
 ## The token
 
@@ -60,7 +59,7 @@ The state comes from the size of the audience, which is approximate:
 | more | `READY`            | `READY`        |
 
 A code that says a request is invalid (`*_INVALID`, `*_REQUIRED`, `*_TOO_LONG` and the like) is
-`UNSUPPORTED`, and one that is not known is `TEMPORARILY_UNAVAILABLE`. Either of them, with a status under 500,
+`REQUEST_REFUSED`, and one that is not known is `TEMPORARILY_UNAVAILABLE`. Either of them, with a status under 500,
 may be about the audience.
 
 ## Limits

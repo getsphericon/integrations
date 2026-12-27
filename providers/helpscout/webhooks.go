@@ -1,13 +1,16 @@
 package helpscout
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 )
 
 const (
@@ -56,12 +59,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		if index == kept {
 			continue
 		}
-		status, err := a.send(ctx, token, http.MethodDelete, "/v2/webhooks/"+strconv.FormatInt(hook.ID, 10), nil, nil)
+		answer, err := a.call(ctx, token, http.MethodDelete, "/v2/webhooks/"+strconv.FormatInt(hook.ID, 10), nil, nil, nil)
 		if err != nil {
 			return nil, err
 		}
-		if status != http.StatusNoContent && status != http.StatusNotFound {
-			return &v1.TopicSubscriptionResponse{Issue: webhookIssue(status)}, nil
+		if answer.Status != http.StatusNoContent && answer.Status != http.StatusNotFound {
+			return &v1.TopicSubscriptionResponse{Issue: webhookIssue(answer)}, nil
 		}
 	}
 	if !req.GetActive() {
@@ -76,14 +79,14 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		method, path, done = http.MethodPut, path+"/"+strconv.FormatInt(hooks[kept].ID, 10), http.StatusNoContent
 	}
 	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{signingSetting: secret}}
-	status, err := a.send(ctx, token, method, path, definition{
+	answer, err := a.call(ctx, token, method, path, nil, definition{
 		URL: req.GetUrl(), Events: []string{createdEvent, statusEvent}, Secret: secret, PayloadVersion: "V3", Label: webhookLabel,
 	}, nil)
 	switch {
-	case err != nil, status == 0:
+	case err != nil:
 		response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	case status != done:
-		response.Issue = webhookIssue(status)
+	case answer.Status != done:
+		response.Issue = webhookIssue(answer)
 	}
 	return response, nil
 }
@@ -98,12 +101,12 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webh
 				TotalPages int `json:"totalPages"`
 			}
 		}
-		status, err := a.send(ctx, token, http.MethodGet, "/v2/webhooks?page="+strconv.Itoa(number), nil, &page)
+		answer, err := a.call(ctx, token, http.MethodGet, "/v2/webhooks", url.Values{"page": {strconv.Itoa(number)}}, nil, &page)
 		if err != nil {
 			return nil, nil, err
 		}
-		if status != http.StatusOK {
-			return nil, webhookIssue(status), nil
+		if answer.Issue != nil || answer.Status != http.StatusOK {
+			return nil, webhookIssue(answer), nil
 		}
 		for _, hook := range page.Embedded.Webhooks {
 			if hook.URL != address {
@@ -121,15 +124,12 @@ func (a *Adapter) webhooksAt(ctx context.Context, token, address string) ([]webh
 }
 
 // webhookIssue reads a refusal of the Webhooks API: a request it takes for wrong or conflicting names
-// something of the account to set right.
-func webhookIssue(status int) *v1.Issue {
-	switch status {
+// something of the account to set right. Any other answer of success than the documented one is not
+// understood.
+func webhookIssue(answer exchange.Answer) *v1.Issue {
+	switch answer.Status {
 	case http.StatusBadRequest, http.StatusConflict:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	// Any other answer of success than the documented one is not understood.
-	case http.StatusOK:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	default:
-		return statusIssue(status)
 	}
+	return cmp.Or(answer.Issue, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }

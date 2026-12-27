@@ -2,7 +2,6 @@ package sinch
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 
@@ -22,37 +21,38 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if !ok {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	token, status := a.token(ctx, account)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	// The token endpoint refuses a wrong key with 400 too.
-	if status == http.StatusBadRequest {
-		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
-	}
-	var body []byte
-	var err error
-	if status == http.StatusOK {
-		status, body, err = a.call(ctx, token, http.MethodGet,
-			account.origin+"/v1/projects/"+account.project+"/apps/"+account.app, nil)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-	}
 	var app struct {
 		ID       string       `json:"id"`
 		Channels []appChannel `json:"channel_credentials"`
 	}
-	switch {
-	// The project has no such app in this region.
-	case status == http.StatusUnauthorized, status == http.StatusNotFound:
+	token, answer, err := a.token(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	// The token endpoint refuses a wrong key with 400 too.
+	if answer.Status == http.StatusBadRequest {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
-	case status == http.StatusForbidden:
-		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
-	case status == http.StatusTooManyRequests:
-		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	}
+	if token != "" {
+		answer, err = a.call(ctx, token, http.MethodGet,
+			account.origin+"/v1/projects/"+account.project+"/apps/"+account.app, nil, &app)
+		if err != nil {
+			return nil, err
+		}
+		// The project has no such app in this region.
+		if answer.Status == http.StatusNotFound {
+			return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
+		}
+	}
+	if issue := answer.Issue; issue != nil {
+		switch issue.GetKind() {
+		case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED:
+			return unavailable(issue), nil
+		}
+		report.Issue = issue
 		return report, nil
-	case status != http.StatusOK, err != nil, json.Unmarshal(body, &app) != nil, app.ID != account.app:
+	}
+	if token == "" || app.ID != account.app {
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 		return report, nil
 	}

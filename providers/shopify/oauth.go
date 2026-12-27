@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -103,7 +104,11 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 		ExpiresIn        int64  `json:"expires_in"`
 		RefreshExpiresIn int64  `json:"refresh_token_expires_in"`
 	}
-	issue, err := a.request(ctx, req.GetAccount(), "/admin/oauth/access_token", "application/x-www-form-urlencoded", "", strings.NewReader(form.Encode()), &response)
+	status, issue, err := a.call(a.service.Request(ctx).SetFormDataFromValues(form), req.GetAccount(), "/admin/oauth/access_token", "", &response)
+	// The token endpoint answers 400 to a code or a refresh token it does not take (RFC 6749, 5.2).
+	if status == http.StatusBadRequest {
+		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	}
 	if issue != nil || err != nil {
 		return oauthIssue(issue), err
 	}
@@ -129,17 +134,13 @@ func (a *Adapter) revoke(ctx context.Context, shop, token string) (*v1.OAuthResp
 				UserErrors []json.RawMessage `json:"userErrors"`
 			} `json:"appUninstall"`
 		}
-		Errors []graphqlError
 	}
-	body := strings.NewReader(`{"query":"mutation { appUninstall { userErrors { code } } }"}`)
-	issue, err := a.request(ctx, shop, graphqlPath, "application/json", token, body, &response)
+	request := a.service.Request(ctx).SetBody(map[string]any{"query": "mutation { appUninstall { userErrors { code } } }"})
+	_, issue, err := a.call(request, shop, graphqlPath, token, &response)
 	if err != nil || issue != nil {
 		return oauthIssue(issue), err
 	}
-	if errorsIssue(response.Errors).GetKind() == v1.IssueKind_ISSUE_KIND_THROTTLED {
-		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}), nil
-	}
-	if response.Data.Uninstall == nil || len(response.Data.Uninstall.UserErrors) > 0 || len(response.Errors) > 0 {
+	if response.Data.Uninstall == nil || len(response.Data.Uninstall.UserErrors) > 0 {
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}), nil
 	}
 	return &v1.OAuthResponse{}, nil

@@ -5,9 +5,7 @@ package recurly
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -31,8 +30,7 @@ const (
 	secretSetting   = "signingSecret"
 
 	// apiVersion fixes the shapes of what is read.
-	apiVersion      = "application/vnd.recurly.v2021-02-25"
-	maxResponseSize = 16 << 20
+	apiVersion = "application/vnd.recurly.v2021-02-25"
 )
 
 // hosts are the API's hosts by the region a site is kept in.
@@ -44,17 +42,11 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The key must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	return &Adapter{service: exchange.New(client)}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -93,26 +85,10 @@ func accountOf(credentials map[string]string) (account, bool) {
 	return out, out.host != "" && out.key != ""
 }
 
-// get reads path with the key and decodes a successful answer into output. status is 0 when Recurly
-// gave none.
-func (a *Adapter) get(ctx context.Context, s account, path string, output any) (status int, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+s.host+path, nil)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.SetBasicAuth(s.key, "")
-	req.Header.Set("Accept", apiVersion)
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
+// get reads path with the key and decodes a successful answer into output.
+func (a *Adapter) get(ctx context.Context, s account, path string, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetBasicAuth(s.key, "").SetHeader("Accept", apiVersion)
+	return a.service.Do(request, http.MethodGet, "https://"+s.host+path, output)
 }
 
 // CheckConnection names the account by the id of the key's site, which stays the same when the key is
@@ -127,12 +103,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		path   string
 		output any
 	}{{"/sites?limit=2", &sites}, {"/accounts?limit=1", &struct{}{}}} {
-		status, err := a.get(ctx, s, read.path, read.output)
+		answer, err := a.get(ctx, s, read.path, read.output)
 		if err != nil {
 			return nil, err
 		}
-		if issue := billing.StatusIssue(status); issue != nil {
-			return billing.Unavailable(issue), nil
+		if answer.Issue != nil {
+			return billing.Unavailable(answer.Issue), nil
 		}
 	}
 	// A private key is one site's. With more, or none, there is no telling which the account is.

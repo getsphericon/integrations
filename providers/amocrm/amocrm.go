@@ -3,13 +3,11 @@
 package amocrm
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -32,8 +31,6 @@ const (
 	domainSetting  = "domain"
 	tokenSetting   = "accessToken"
 	webhookToken   = "webhookToken"
-
-	maxResponseSize = 16 << 20
 )
 
 var (
@@ -44,17 +41,12 @@ var (
 )
 
 type Adapter struct {
-	client http.Client
+	service *exchange.Service
 }
 
 func New(client *http.Client) *Adapter {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	copy := *client
-	// The token must never be forwarded to a redirect destination.
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: copy}
+	// An account that was renamed or moved answers from another address.
+	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -93,58 +85,27 @@ func accountOf(credentials map[string]string) (account, bool) {
 	return acc, domainName.MatchString(acc.host) && acc.token != ""
 }
 
-// call sends one request with the account's token and decodes a successful answer into output.
-// status is 0 when amoCRM gave none. An answer with status 204 has nothing to decode.
-func (a *Adapter) call(ctx context.Context, acc account, method, path string, input, output any) (status int, err error) {
-	var body io.Reader
-	if input != nil {
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return 0, errResponse
-		}
-		body = bytes.NewReader(payload)
+// explain reads what a status means at amoCRM alone.
+func explain(answer exchange.Answer) *v1.Issue {
+	// The subscription of the account ran out.
+	if answer.Status == http.StatusPaymentRequired {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+acc.host+path, body)
-	if err != nil {
-		return 0, errResponse
-	}
-	req.Header.Set("Authorization", "Bearer "+acc.token)
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, ctx.Err()
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated) && output != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(output); err != nil {
-			return resp.StatusCode, errResponse
-		}
-	}
-	return resp.StatusCode, nil
+	return nil
 }
 
-func statusIssue(status int) *v1.Issue {
-	// An account that was renamed or moved answers from another address.
-	if status >= http.StatusMultipleChoices && status < http.StatusBadRequest {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+func unavailable() *v1.Issue {
+	return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+}
+
+// call sends one request with the account's token and decodes a successful answer into output.
+// An answer with status 204 has nothing to decode.
+func (a *Adapter) call(ctx context.Context, acc account, method, path string, query url.Values, input, output any) (exchange.Answer, error) {
+	request := a.service.Request(ctx).SetAuthToken(acc.token).SetQueryParamsFromValues(query)
+	if input != nil {
+		request.SetBody(input)
 	}
-	switch status {
-	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
-		return nil
-	case http.StatusUnauthorized:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
-	// The subscription of the account ran out.
-	case http.StatusPaymentRequired:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	case http.StatusForbidden:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-	case http.StatusTooManyRequests:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
-	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-	}
+	return a.service.Do(request, method, "https://"+acc.host+path, output)
 }
 
 type accountInfo struct {
@@ -155,15 +116,12 @@ type accountInfo struct {
 // info reads the account the token opens.
 func (a *Adapter) info(ctx context.Context, acc account) (accountInfo, *v1.Issue, error) {
 	var info accountInfo
-	status, err := a.call(ctx, acc, http.MethodGet, "/api/v4/account", nil, &info)
-	if err != nil {
-		return info, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, err
+	answer, err := a.call(ctx, acc, http.MethodGet, "/api/v4/account", nil, nil, &info)
+	if err != nil || answer.Issue != nil {
+		return info, answer.Issue, err
 	}
-	if issue := statusIssue(status); issue != nil {
-		return info, issue, nil
-	}
-	if status != http.StatusOK || info.ID <= 0 {
-		return info, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
+	if answer.Status != http.StatusOK || info.ID <= 0 {
+		return info, unavailable(), errResponse
 	}
 	return info, nil, nil
 }
@@ -209,17 +167,17 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: strconv.FormatInt(info.ID, 10)}
 	for _, resource := range []struct {
 		path, id string
+		query    url.Values
 		list     *[]*v1.ResourceAccess
 	}{
-		{"/api/v4/contacts?limit=1", contactsStream, &out.ImportStreams},
-		{"/api/v4/webhooks", dealsTopic, &out.SubscriptionTopics},
+		{"/api/v4/contacts", contactsStream, url.Values{"limit": {"1"}}, &out.ImportStreams},
+		{"/api/v4/webhooks", dealsTopic, nil, &out.SubscriptionTopics},
 	} {
-		status, err := a.call(ctx, acc, http.MethodGet, resource.path, nil, nil)
+		reply, err := a.call(ctx, acc, http.MethodGet, resource.path, resource.query, nil, nil)
 		if err != nil {
 			return nil, err
 		}
-		issue := statusIssue(status)
-		*resource.list = append(*resource.list, &v1.ResourceAccess{Id: resource.id, Availability: accessState(issue), Issue: issue})
+		*resource.list = append(*resource.list, &v1.ResourceAccess{Id: resource.id, Availability: accessState(reply.Issue), Issue: reply.Issue})
 	}
 	return out, nil
 }

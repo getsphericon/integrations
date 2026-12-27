@@ -18,6 +18,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/sns"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -130,7 +131,8 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 
 	ctx, span := otel.Tracer("github.com/getsphericon/integrations/providers/awssms").Start(ctx, "AWSSMS.SendTextMessage", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
-	out, err := a.smsClient(region, provider).SendTextMessage(ctx, &pinpointsmsvoicev2.SendTextMessageInput{
+	traced, unsent := exchange.Trace(ctx)
+	out, err := a.smsClient(region, provider).SendTextMessage(traced, &pinpointsmsvoicev2.SendTextMessageInput{
 		DestinationPhoneNumber: new(req.GetTo()),
 		OriginationIdentity:    new(settings["originationIdentity"]),
 		MessageBody:            new(req.GetBody()),
@@ -141,10 +143,13 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, ctx.Err()
 	}
 	if err != nil {
+		if unsent() {
+			return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED), nil
+		}
 		// Throttling and most other refusals come as status 400, so the exception type decides.
 		// A server error, a redirect or no answer may follow acceptance.
 		if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
-			if status := response.HTTPStatusCode(); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+			if exchange.Refuses(response.HTTPStatusCode()) {
 				kind := refusalKind(err)
 				return refused(diagnostic(kind), kind), nil
 			}

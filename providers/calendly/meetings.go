@@ -204,8 +204,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		Pagination pagination
 	}
 	got, err := a.call(ctx, token, http.MethodGet, "/scheduled_events?"+query.Encode(), nil, &page)
-	if err != nil || got.issue() != nil {
-		return &v1.ReadImportPageResponse{Issue: got.issue()}, err
+	if err != nil || got.Issue != nil {
+		return &v1.ReadImportPageResponse{Issue: got.Issue}, err
 	}
 	// A meeting that left the page since the last call makes the page be read again, whose ids are the same.
 	start := max(0, slices.IndexFunc(page.Collection, func(m meeting) bool { return last(m.URI) == at.Meeting }))
@@ -242,11 +242,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 				return nil, err
 			}
 			// A meeting whose data was deleted since it was listed has no invitees to read.
-			if got.status == http.StatusNotFound {
+			if got.Status == http.StatusNotFound {
 				break
 			}
-			if got.issue() != nil {
-				return refuse(got.issue())
+			if got.Issue != nil {
+				return refuse(got.Issue)
 			}
 			for _, person := range people.Collection {
 				if err := add(reply, person, m, end); err != nil {

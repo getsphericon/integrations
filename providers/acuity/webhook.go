@@ -102,18 +102,18 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	var one appointment
-	status, err := a.call(ctx, c, http.MethodGet, "/appointments/"+ref.GetId()+"?excludeForms=true", nil, &one)
+	answer, err := a.call(ctx, c, http.MethodGet, "/appointments/"+ref.GetId()+"?excludeForms=true", nil, &one)
 	if err != nil {
 		return nil, err
 	}
 	// An appointment of another account, or a deleted one, is refused each time it is asked for.
-	if status == http.StatusNotFound || status == http.StatusBadRequest {
+	if answer.Status == http.StatusNotFound || answer.Status == http.StatusBadRequest {
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND,
 		}}, nil
 	}
-	if issueOf(status) != nil {
-		return &v1.ResolveNotificationResponse{Issue: issueOf(status)}, nil
+	if answer.Issue != nil {
+		return &v1.ResolveNotificationResponse{Issue: answer.Issue}, nil
 	}
 	if strconv.FormatInt(one.ID, 10) != ref.GetId() {
 		return nil, errResponse
@@ -174,9 +174,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	var hooks []webhook
-	status, err := a.call(ctx, c, http.MethodGet, "/webhooks", nil, &hooks)
-	if err != nil || issueOf(status) != nil {
-		return &v1.TopicSubscriptionResponse{Issue: issueOf(status)}, err
+	listed, err := a.call(ctx, c, http.MethodGet, "/webhooks", nil, &hooks)
+	if err != nil || listed.Issue != nil {
+		return &v1.TopicSubscriptionResponse{Issue: listed.Issue}, err
 	}
 	var missing []string
 	if req.GetActive() {
@@ -191,12 +191,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			continue
 		}
 		// A disabled webhook, a second one of an event, or one that is no longer wanted.
-		status, err := a.call(ctx, c, http.MethodDelete, "/webhooks/"+strconv.FormatInt(hook.ID, 10), nil, nil)
+		answer, err := a.call(ctx, c, http.MethodDelete, "/webhooks/"+strconv.FormatInt(hook.ID, 10), nil, nil)
 		if err != nil {
 			return nil, err
 		}
-		if status != http.StatusNotFound && issueOf(status) != nil {
-			return answered(issueOf(status))
+		if answer.Status != http.StatusNotFound && answer.Issue != nil {
+			return answered(answer.Issue)
 		}
 	}
 	if !req.GetActive() {
@@ -204,11 +204,15 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	response := &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{signingSetting: c.key}}
 	for _, event := range missing {
-		status, err := a.call(ctx, c, http.MethodPost, "/webhooks", map[string]string{"event": event, "target": req.GetUrl()}, nil)
+		answer, err := a.call(ctx, c, http.MethodPost, "/webhooks", map[string]string{"event": event, "target": req.GetUrl()}, nil)
 		if err != nil {
 			return nil, err
 		}
-		if response.Issue = issueOf(status); response.Issue != nil {
+		// Acuity answers 400 when the account holds its 25 webhooks already.
+		if answer.Status == http.StatusBadRequest {
+			answer.Issue.Kind = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+		}
+		if response.Issue = answer.Issue; response.Issue != nil {
 			break
 		}
 	}

@@ -68,12 +68,15 @@ func (a *Adapter) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (
 			return &v1.ListOptionsResponse{}, nil
 		}
 		var item service
-		status, err := a.call(ctx, credentials, http.MethodGet, endpoint+"/"+selected, nil, &item)
-		if issue := optionsStatus(status, err); issue != nil || status == http.StatusNotFound {
-			if status == http.StatusNotFound {
-				return &v1.ListOptionsResponse{}, nil
-			}
-			return issue, nil
+		answer, err := a.call(ctx, credentials, http.MethodGet, endpoint+"/"+selected, nil, &item)
+		if err != nil {
+			return nil, err
+		}
+		if answer.Status == http.StatusNotFound {
+			return &v1.ListOptionsResponse{}, nil
+		}
+		if answer.Issue != nil {
+			return optionsIssue(answer.Issue), nil
 		}
 		if item.SID == selected {
 			return &v1.ListOptionsResponse{Options: []*v1.ResourceOption{serviceOption(item)}}, nil
@@ -88,9 +91,12 @@ func (a *Adapter) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (
 			Next string `json:"next_page_url"`
 		} `json:"meta"`
 	}
-	status, err := a.call(ctx, credentials, http.MethodGet, endpoint+"?"+params.Encode(), nil, &page)
-	if issue := optionsStatus(status, err); issue != nil {
-		return issue, nil
+	answer, err := a.call(ctx, credentials, http.MethodGet, endpoint+"?"+params.Encode(), nil, &page)
+	if err != nil {
+		return nil, err
+	}
+	if answer.Issue != nil {
+		return optionsIssue(answer.Issue), nil
 	}
 	reply := &v1.ListOptionsResponse{}
 	search := strings.ToLower(req.GetSearch())
@@ -129,22 +135,6 @@ func pageSignature(auth authorization, req *v1.ListOptionsRequest, token string)
 	signature := hmac.New(sha256.New, []byte(auth.secret))
 	_, _ = signature.Write(payload)
 	return hex.EncodeToString(signature.Sum(nil))
-}
-
-func optionsStatus(status int, err error) *v1.ListOptionsResponse {
-	switch status {
-	case http.StatusUnauthorized:
-		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
-	case http.StatusForbidden:
-		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
-	case http.StatusTooManyRequests:
-		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED})
-	case http.StatusOK:
-		if err == nil {
-			return nil
-		}
-	}
-	return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE})
 }
 
 func optionsIssue(issue *v1.Issue) *v1.ListOptionsResponse {

@@ -48,7 +48,8 @@ func EnteredAddress() Option {
 }
 
 // Explain reads what a status alone does not tell, such as an error code in the body. It is asked about
-// every answer, a successful one included, and nil leaves the answer to the common rules. Its issue
+// every answer, a successful one included unless it could not be read whole, and nil leaves the answer to
+// the common rules. Its issue
 // need not carry the wait the service asked for.
 func Explain(explain func(Answer) *v1.Issue) Option {
 	return func(s *Service) { s.explain = explain }
@@ -70,6 +71,8 @@ func New(client *http.Client, options ...Option) *Service {
 		SetResponseDoNotParse(true).
 		// One byte more tells an answer of exactly the limit from a longer one.
 		SetResponseBodyLimit(s.limit+1).
+		// Without it Resty drops the body of a DELETE.
+		SetMethodDeleteAllowPayload(true).
 		SetHeader("Accept", "application/json").
 		SetHeader("User-Agent", "sphericon-integrations")
 	return s
@@ -81,7 +84,7 @@ func (s *Service) Request(ctx context.Context) *resty.Request {
 }
 
 // Do sends the request and decodes the JSON of a successful answer into output, unless output is nil.
-// What went wrong at the service is the Answer's Issue. The error is the caller's own: its context
+// A 204 leaves output as it is. What went wrong at the service is the Answer's Issue. The error is the caller's own: its context
 // ended, or the request could not be made.
 func (s *Service) Do(request *resty.Request, method, address string, output any) (Answer, error) {
 	ctx := request.Context()
@@ -132,18 +135,22 @@ func (s *Service) read(answer Answer, large, cut bool, output any) *v1.Issue {
 
 func (s *Service) issue(answer Answer, large, cut bool, output any) *v1.Issue {
 	refused := func(kind v1.IssueKind) *v1.Issue { return &v1.Issue{Kind: kind} }
-	if s.explain != nil {
+	succeeded := answer.Status >= 200 && answer.Status < 300
+	switch {
+	case succeeded && large:
+		// The same request brings the same answer.
+		return refused(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)
+	case succeeded && cut:
+		return refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
+	case s.explain != nil:
 		if issue := s.explain(answer); issue != nil {
 			return issue
 		}
 	}
 	switch status := answer.Status; {
-	case status >= 200 && status < 300:
-		switch {
-		case large:
-			// The same request brings the same answer.
-			return refused(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)
-		case cut, output != nil && json.Unmarshal(answer.Body, output) != nil:
+	case succeeded:
+		// A 204 has nothing to decode.
+		if output != nil && status != http.StatusNoContent && json.Unmarshal(answer.Body, output) != nil {
 			return refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
 		}
 		return nil

@@ -1,11 +1,9 @@
 package yandexaudience
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -80,11 +78,11 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	token, id := target.GetOauth().GetAccessToken(), target.GetExternalId()
 	if id == "" {
 		// The list has segments of other kinds and of other logins too, which are not the caller's to change.
-		found, refused, err := a.find(ctx, token, func(s segment) bool {
+		found, issue, err := a.find(ctx, token, func(s segment) bool {
 			return s.Name == target.GetName() && s.Type == "uploading" && s.Owner == target.GetOauth().GetAccount()
 		})
-		if err != nil || refused.status != 0 {
-			return &v1.ReplaceAdAudienceResponse{Issue: refused.issue()}, err
+		if err != nil || issue != nil {
+			return &v1.ReplaceAdAudienceResponse{Issue: issue}, err
 		}
 		if found == nil {
 			return a.create(ctx, token, target.GetName(), list)
@@ -105,32 +103,32 @@ func (a *Adapter) replace(ctx context.Context, token, id string, list *peoplefil
 	if err != nil {
 		return nil, err
 	}
-	var answer segmentAnswer
+	var changed segmentAnswer
 	query := url.Values{"modification_type": {"replace"}, "check_size": {"false"}}
-	refused, err := a.manage(ctx, token, http.MethodPost, "segment/"+id+"/modify_data", query, file, &answer)
+	answer, err := a.manage(ctx, token, http.MethodPost, "segment/"+id+"/modify_data", query, file, &changed)
 	response := &v1.ReplaceAdAudienceResponse{ExternalId: id, MembersSent: list.People()}
 	switch {
 	case err != nil:
 		return nil, err
-	case refused.status == 0 && strconv.FormatInt(answer.Segment.ID, 10) != id:
+	case answer.Issue == nil && strconv.FormatInt(changed.Segment.ID, 10) != id:
 		return nil, errResponse
-	case refused.status == 0:
-		response.State = answer.Segment.state()
+	case answer.Issue == nil:
+		response.State = changed.Segment.state()
 		return response, nil
-	case refused.status == http.StatusNotFound && list.People() < minimumMembers:
+	case answer.Status == http.StatusNotFound && list.People() < minimumMembers:
 		// An earlier try may have deleted it for its size, with the answer lost.
 		return tooSmall(), nil
-	case refused.status == http.StatusNotFound:
+	case answer.Status == http.StatusNotFound:
 		return &v1.ReplaceAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING}, nil
-	case refused.kind == "no_changes":
+	case kindOf(answer.Body) == "no_changes":
 		// The segment holds this very list already.
 		reading, err := a.read(ctx, token, id)
 		response.State, response.Issue = reading.GetState(), reading.GetIssue()
 		return response, err
-	case refused.status == http.StatusBadRequest && list.People() < minimumMembers:
+	case answer.Status == http.StatusBadRequest && list.People() < minimumMembers:
 		return a.drop(ctx, token, id)
 	default:
-		return &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: refused.issue()}, nil
+		return &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: answer.Issue}, nil
 	}
 }
 
@@ -144,31 +142,27 @@ func (a *Adapter) create(ctx context.Context, token, name string, list *peoplefi
 		return nil, err
 	}
 	var uploaded segmentAnswer
-	refused, err := a.manage(ctx, token, http.MethodPost, "segments/upload_csv_file", nil, file, &uploaded)
-	if err != nil || refused.status != 0 {
-		return &v1.ReplaceAdAudienceResponse{Issue: refused.issue()}, err
+	answer, err := a.manage(ctx, token, http.MethodPost, "segments/upload_csv_file", nil, file, &uploaded)
+	if err != nil || answer.Issue != nil {
+		return &v1.ReplaceAdAudienceResponse{Issue: answer.Issue}, err
 	}
 	if uploaded.Segment.ID <= 0 {
 		return nil, errResponse
 	}
 	id := strconv.FormatInt(uploaded.Segment.ID, 10)
-	body, err := json.Marshal(map[string]any{"segment": map[string]any{
+	body := map[string]any{"segment": map[string]any{
 		"id": uploaded.Segment.ID, "name": name, "content_type": "unified", "hashed": true, "hashing_alg": "SHA256",
-	}})
-	if err != nil {
-		return nil, errResponse
-	}
-	var answer segmentAnswer
-	refused, err = a.manage(ctx, token, http.MethodPost, "segment/"+id+"/confirm", nil,
-		&peoplefile.Form{Content: bytes.NewReader(body), Length: int64(len(body)), ContentType: "application/json"}, &answer)
-	if err == nil && refused.status == 0 && answer.Segment.ID != uploaded.Segment.ID {
+	}}
+	var confirmed segmentAnswer
+	answer, err = a.manage(ctx, token, http.MethodPost, "segment/"+id+"/confirm", nil, body, &confirmed)
+	if err == nil && answer.Issue == nil && confirmed.Segment.ID != uploaded.Segment.ID {
 		err = errResponse
 	}
-	if err != nil || refused.status != 0 {
+	if err != nil || answer.Issue != nil {
 		a.discard(ctx, token, id)
-		return &v1.ReplaceAdAudienceResponse{Issue: refused.issue()}, err
+		return &v1.ReplaceAdAudienceResponse{Issue: answer.Issue}, err
 	}
-	return &v1.ReplaceAdAudienceResponse{ExternalId: id, State: answer.Segment.state(), MembersSent: list.People()}, nil
+	return &v1.ReplaceAdAudienceResponse{ExternalId: id, State: confirmed.Segment.state(), MembersSent: list.People()}, nil
 }
 
 // discard deletes an upload that did not become a segment, also after the deadline of its request.
@@ -201,33 +195,33 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 
 // read finds a segment in the list of all, since Yandex answers for no single one.
 func (a *Adapter) read(ctx context.Context, token, id string) (*v1.ReadAdAudienceResponse, error) {
-	found, refused, err := a.find(ctx, token, func(s segment) bool { return strconv.FormatInt(s.ID, 10) == id })
+	found, issue, err := a.find(ctx, token, func(s segment) bool { return strconv.FormatInt(s.ID, 10) == id })
 	switch {
 	case err != nil:
 		return nil, err
-	case refused.status != 0:
-		return &v1.ReadAdAudienceResponse{Issue: refused.issue()}, nil
+	case issue != nil:
+		return &v1.ReadAdAudienceResponse{Issue: issue}, nil
 	case found == nil:
 		return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING}, nil
 	}
 	return &v1.ReadAdAudienceResponse{State: found.state()}, nil
 }
 
-func (a *Adapter) find(ctx context.Context, token string, matches func(segment) bool) (*segment, refusal, error) {
+func (a *Adapter) find(ctx context.Context, token string, matches func(segment) bool) (*segment, *v1.Issue, error) {
 	for offset := 0; ; offset += segmentsPage {
 		var page segmentList
 		query := url.Values{"limit": {strconv.Itoa(segmentsPage)}, "offset": {strconv.Itoa(offset)}}
-		refused, err := a.manage(ctx, token, http.MethodGet, "segments", query, nil, &page)
-		if err != nil || refused.status != 0 {
-			return nil, refused, err
+		answer, err := a.manage(ctx, token, http.MethodGet, "segments", query, nil, &page)
+		if err != nil || answer.Issue != nil {
+			return nil, answer.Issue, err
 		}
 		for _, segment := range page.Segments {
 			if matches(segment) {
-				return &segment, refusal{}, nil
+				return &segment, nil, nil
 			}
 		}
 		if len(page.Segments) < segmentsPage {
-			return nil, refusal{}, nil
+			return nil, nil, nil
 		}
 	}
 }
@@ -244,14 +238,14 @@ func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudience
 }
 
 func (a *Adapter) remove(ctx context.Context, token, id string) (*v1.Issue, error) {
-	var answer struct{}
-	refused, err := a.manage(ctx, token, http.MethodDelete, "segment/"+id, nil, nil, &answer)
-	switch refused.status {
+	var deleted struct{}
+	answer, err := a.manage(ctx, token, http.MethodDelete, "segment/"+id, nil, nil, &deleted)
+	switch answer.Status {
 	case http.StatusNotFound:
 		return nil, nil
 	case http.StatusBadRequest, http.StatusConflict:
 		// Yandex keeps a segment that a look-alike segment was built from.
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, nil
 	}
-	return refused.issue(), err
+	return answer.Issue, err
 }

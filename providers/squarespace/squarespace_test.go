@@ -186,16 +186,8 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		reply reply
 		want  v1.IssueKind
 	}{
-		"refused key":   {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no permission": {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"not found":     {reply{status: 404}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
-		"bad request":   {reply{status: 400}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
-		"throttled":     {reply{status: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"redirect":      {reply{status: 302}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"server error":  {reply{status: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"not JSON":      {reply{body: `<html>Back soon</html>`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"too large":     {reply{body: `{` + strings.Repeat(" ", 8<<20) + `}`}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"no answer":     {reply{failure: io.ErrUnexpectedEOF}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"refused key": {reply{status: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"bad request": {reply{status: 400}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(*http.Request) reply { return test.reply }, func(t *testing.T, executor integrations.Executor, s *api) {
@@ -208,7 +200,6 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 						t.Errorf("%s = %v", stream, got)
 					}
 				}
-				// One call each: no redirect is followed with the key.
 				if len(s.calls) != 3 {
 					t.Errorf("calls = %v", s.calls)
 				}

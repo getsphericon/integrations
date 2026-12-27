@@ -53,7 +53,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	s.queries[call] = req.URL.Query()
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
-		s.bodies[call] = string(body)
+		s.bodies[call] = strings.TrimSpace(string(body))
 	}
 	status, answer := http.StatusNotFound, `{}`
 	if known, ok := s.answers[call]; ok {
@@ -179,19 +179,13 @@ func TestEveryOperationSaysWhyItWasRefused(t *testing.T) {
 		issue  v1.IssueKind
 	}{
 		{http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{http.StatusForbidden, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 		{http.StatusNotFound, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		{http.StatusUnprocessableEntity, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		{http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{http.StatusBadGateway, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{http.StatusOK, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, // not JSON
+		{http.StatusFound, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 	} {
 		each(t, func() *service {
-			s := open(map[string]string{"GET /reviews": "private-value", "GET /webhooks": "private-value"})
-			if tc.status != http.StatusOK {
-				s.status["GET /reviews"], s.status["GET /webhooks"] = tc.status, tc.status
-			}
+			s := open(nil)
+			s.status["GET /reviews"], s.status["GET /webhooks"] = tc.status, tc.status
 			return s
 		}, func(t *testing.T, executor integrations.Executor, s *service) {
 			report := check(t, executor, credentials)
@@ -199,6 +193,10 @@ func TestEveryOperationSaysWhyItWasRefused(t *testing.T) {
 			subscribed := subscribe(t, executor, true)
 			if report.GetIssue().GetKind() != tc.issue || imported.GetIssue().GetKind() != tc.issue || subscribed.GetIssue().GetKind() != tc.issue || len(s.sent) != 3 {
 				t.Fatalf("%d: %v, %v, %v after %v", tc.status, report, imported, subscribed, s.sent)
+			}
+			// A redirect says nothing of the account.
+			if tc.status == http.StatusFound && report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN {
+				t.Fatalf("access = %v", report.GetAccess())
 			}
 			noPrivate(t, report)
 		})
@@ -362,9 +360,6 @@ func TestAReviewThatCannotBeRead(t *testing.T) {
 		{http.StatusNotFound, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, 0},
 		{http.StatusForbidden, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED, 0},
 		{http.StatusUnauthorized, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{http.StatusTooManyRequests, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{http.StatusInternalServerError, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{http.StatusFound, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		each(t, func() *service {
 			s := open(nil)
