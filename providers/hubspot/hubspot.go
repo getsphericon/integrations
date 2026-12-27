@@ -34,8 +34,9 @@ type Adapter struct {
 	service *exchange.Service
 }
 
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), Connection: adapter, ImportStreams: adapter}
 }
 
 // explain reads the statuses HubSpot asks to wait after: of a record it is changing, and of an account it is

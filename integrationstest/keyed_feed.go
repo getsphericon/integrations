@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -44,6 +45,10 @@ func (f *KeyedFeed) EndTokens() {
 	f.tokensMu.Lock()
 	defer f.tokensMu.Unlock()
 	f.live = nil
+}
+
+func (f *KeyedFeed) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: f.Manifest(), OAuth: f, ImportStreams: f, Options: f, Connection: f}
 }
 
 func (f *KeyedFeed) Manifest() *v1.ProviderManifest {

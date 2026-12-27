@@ -147,7 +147,7 @@ func TestMailgunCallbackAge(t *testing.T) {
 
 // Authorization values travel as strings across settings storage and both executors.
 func TestPrivateSMTPManifestAcceptsOperatorRelayPorts(t *testing.T) {
-	manifest := smtp.New(smtp.Connection{}, true).Manifest()
+	manifest := smtp.New(smtp.Connection{}, true).Manifest
 	var schema struct {
 		Properties map[string]struct {
 			Pattern string
@@ -165,7 +165,7 @@ func TestPrivateSMTPManifestAcceptsOperatorRelayPorts(t *testing.T) {
 
 func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
 	registry := integrations.NewRegistry()
-	for _, provider := range []*smtp.Adapter{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false)} {
+	for _, provider := range []integrations.Provider{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false)} {
 		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)
 		}
@@ -196,14 +196,14 @@ func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
 }
 
 func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
-	for id, adapter := range map[string]*smtp.Adapter{smtp.PostmarkID: smtp.NewPostmark(smtp.Connection{}, false), smtp.MailgunID: smtp.NewMailgun(smtp.Connection{}, false)} {
-		listed := adapter.Manifest().GetInboundAdapters()
+	for id, adapter := range map[string]integrations.Provider{smtp.PostmarkID: smtp.NewPostmark(smtp.Connection{}, false), smtp.MailgunID: smtp.NewMailgun(smtp.Connection{}, false)} {
+		listed := adapter.Manifest.GetInboundAdapters()
 		if len(listed) != 1 || listed[0].GetName() != id || listed[0].GetSigningScheme() == "" || listed[0].GetSecretSchemaJson() == "" {
 			t.Fatalf("%s lists %v", id, listed)
 		}
 	}
 	var relay []string
-	for _, a := range smtp.New(smtp.Connection{}, false).Manifest().GetInboundAdapters() {
+	for _, a := range smtp.New(smtp.Connection{}, false).Manifest.GetInboundAdapters() {
 		relay = append(relay, a.GetName())
 	}
 	if len(relay) != 11 {
@@ -212,11 +212,11 @@ func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
 }
 
 func TestEmailUseSchemasShowASenderByItsFromAddressAndName(t *testing.T) {
-	for id, adapter := range map[string]*smtp.Adapter{
+	for id, adapter := range map[string]integrations.Provider{
 		smtp.ID: smtp.New(smtp.Connection{}, false), smtp.PostmarkID: smtp.NewPostmark(smtp.Connection{}, false),
 		smtp.MailgunID: smtp.NewMailgun(smtp.Connection{}, false),
 	} {
-		raw := adapter.Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
+		raw := adapter.Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
 		var schema struct {
 			Required []string `json:"required"`
 			Identity []string `json:"x-identity"`
@@ -233,13 +233,13 @@ func TestEmailUseSchemasShowASenderByItsFromAddressAndName(t *testing.T) {
 
 func TestARelayReadsAdapterCallbacksByTheAdapterSetting(t *testing.T) {
 	relay := smtp.New(smtp.Connection{}, false)
-	out, err := relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	out, err := relay.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "eventPublishing"}, Method: "POST", Body: []byte(`{}`),
 	})
 	if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
 		t.Fatalf("an event without credentials: %v %v", out, err)
 	}
-	out, _ = relay.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "other"}})
+	out, _ = relay.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "other"}})
 	if out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
 		t.Fatalf("an unknown adapter: %v", out)
 	}
@@ -255,16 +255,16 @@ func TestInboundAdaptersNameTheHeadersTheirCallbacksEcho(t *testing.T) {
 		t.Fatalf("no adapter %s", name)
 		return nil, nil
 	}
-	ids, origin := headers(smtp.NewPostmark(smtp.Connection{}, false).Manifest(), smtp.PostmarkID)
+	ids, origin := headers(smtp.NewPostmark(smtp.Connection{}, false).Manifest, smtp.PostmarkID)
 	if len(ids) != 1 || ids[0].GetName() != "X-PM-Metadata-Sphericon-Message-Id" || ids[0].GetValue() != "{message_id}" ||
 		len(origin) != 1 || origin[0].GetName() != "X-PM-Metadata-Sphericon-Origin" {
 		t.Fatalf("Postmark echoes %v and %v", ids, origin)
 	}
-	ids, origin = headers(smtp.NewMailgun(smtp.Connection{}, false).Manifest(), smtp.MailgunID)
+	ids, origin = headers(smtp.NewMailgun(smtp.Connection{}, false).Manifest, smtp.MailgunID)
 	if len(ids) != 0 || len(origin) != 1 || origin[0].GetName() != "X-Mailgun-Variables" {
 		t.Fatalf("Mailgun echoes %v and %v", ids, origin)
 	}
-	_, origin = headers(smtp.New(smtp.Connection{}, false).Manifest(), "sns")
+	_, origin = headers(smtp.New(smtp.Connection{}, false).Manifest, "sns")
 	if len(origin) != 1 || origin[0].GetName() != "X-SES-MESSAGE-TAGS" {
 		t.Fatalf("a relay's sns adapter echoes %v", origin)
 	}
@@ -280,7 +280,7 @@ func TestPostmarkRefusesARepeatedAuthorization(t *testing.T) {
 		"two values":  {{Name: "Authorization", Values: [][]byte{value, value}}},
 		"two headers": {{Name: "Authorization", Values: [][]byte{value}}, {Name: "authorization", Values: [][]byte{value}}},
 	} {
-		out, err := adapter.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+		out, err := adapter.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 			ProviderId: smtp.PostmarkID, SettingsVersion: 1, Method: "POST", Headers: headers,
 			Credentials: map[string]string{"user": "callback", "password": "secret"}, Body: []byte(`{}`),
 		})

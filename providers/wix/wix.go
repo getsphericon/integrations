@@ -50,8 +50,9 @@ type Adapter struct {
 
 // New takes the client that calls Wix's API. The optional client supplies the transport for controlled
 // fixtures or operator policy.
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), Callbacks: adapter, Connection: adapter, ImportStreams: adapter, Notifications: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

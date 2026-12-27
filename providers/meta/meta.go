@@ -40,18 +40,19 @@ type Adapter struct {
 
 // New uses Meta's production Graph API unless a fixture endpoint, without the API version, is
 // supplied.
-func New(client *http.Client, baseURL string) *Adapter {
+func New(client *http.Client, baseURL string) integrations.Provider {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	if baseURL == "" {
 		baseURL = whatsapp.DefaultBaseURL
 	}
-	return &Adapter{
+	adapter := &Adapter{
 		client:   whatsapp.New(client, baseURL),
 		service:  exchange.New(client),
 		graphURL: strings.TrimRight(baseURL, "/") + "/" + whatsapp.APIVersion,
 	}
+	return integrations.Provider{Manifest: adapter.Manifest(), WhatsApp: adapter, WhatsAppTemplates: adapter, Callbacks: adapter, Hooks: adapter, Connection: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

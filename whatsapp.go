@@ -18,6 +18,7 @@ type WhatsAppExecutor interface {
 
 var sendWhatsApp = operation[WhatsAppExecutor, *v1.SendWhatsAppRequest, *v1.SendWhatsAppResponse]{
 	name: "SendWhatsApp", timeout: sendTimeout,
+	of:     func(p Provider) WhatsAppExecutor { return p.WhatsApp },
 	method: WhatsAppExecutor.SendWhatsApp, rpc: v1.ExecutorV6ServiceClient.SendWhatsApp,
 	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_SEND),
 	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendWhatsAppResponse {

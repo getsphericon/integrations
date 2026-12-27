@@ -15,6 +15,7 @@ type MobilePushExecutor interface {
 
 var sendMobilePush = operation[MobilePushExecutor, *v1.SendMobilePushRequest, *v1.SendMobilePushResponse]{
 	name: "SendMobilePush", timeout: sendTimeout,
+	of:     func(p Provider) MobilePushExecutor { return p.MobilePush },
 	method: MobilePushExecutor.SendMobilePush, rpc: v1.ExecutorV6ServiceClient.SendMobilePush,
 	declared: withCapability(v1.Capability_CAPABILITY_MOBILE_PUSH_SEND),
 	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendMobilePushResponse {

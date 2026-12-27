@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -29,6 +30,10 @@ var installedEmail = NewEmail("fixture-installation-mail",
 // InstalledEmail returns the shared adapter used by the module replacement
 // and its caller so the installation test can observe delivery attempts.
 func InstalledEmail() *Email { return installedEmail }
+
+func (p Email) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.Manifest(), Email: p, Callbacks: p, Connection: p}
+}
 
 func (p Email) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{

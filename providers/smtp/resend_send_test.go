@@ -52,7 +52,7 @@ func TestResendAcceptanceNamesTheEmail(t *testing.T) {
 			port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 
 			// A plain SMTP account of the relay is answered as a Resend one is.
-			out, err := New(Connection{}, true).SendEmail(t.Context(), &v1.SendEmailRequest{
+			out, err := New(Connection{}, true).Email.SendEmail(t.Context(), &v1.SendEmailRequest{
 				ProviderId: ID, SettingsVersion: 1, Credentials: map[string]string{"host": "127.0.0.1", "port": port},
 				EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"member@example.com"},
 				Mime: []byte("Subject: example\r\n\r\nHello\r\n"),

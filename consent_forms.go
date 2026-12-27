@@ -22,6 +22,7 @@ type ConsentFormLister interface {
 
 var listConsentForms = operation[ConsentFormLister, *v1.ListConsentFormsRequest, *v1.ListConsentFormsResponse]{
 	name: "ListConsentForms", timeout: subscriptionTimeout,
+	of:     func(p Provider) ConsentFormLister { return p.ConsentForms },
 	method: ConsentFormLister.ListConsentForms, rpc: v1.ExecutorV6ServiceClient.ListConsentForms,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetAccountConsentForms()

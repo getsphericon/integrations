@@ -47,7 +47,7 @@ func people(count int, end error) integrations.AdAudienceList {
 
 func TestAnAudienceHoldsTheListAndNobodyElse(t *testing.T) {
 	platform := &integrationstest.AdPlatform{}
-	for mode, executor := range adExecutors(t, platform) {
+	for mode, executor := range adExecutors(t, platform.Provider()) {
 		// More than two messages of the stream.
 		made, err := executor.ReplaceAdAudience(t.Context(), adTarget(mode, ""), people(2500, nil))
 		if err != nil || made.GetMembersSent() != 2500 || made.GetExternalId() == "" {
@@ -85,7 +85,7 @@ func adRequest(id string) *v1.DeleteAdAudienceRequest {
 func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 	platform := &integrationstest.AdPlatform{}
 	broken := errors.New("the list could not be read")
-	for mode, executor := range adExecutors(t, platform) {
+	for mode, executor := range adExecutors(t, platform.Provider()) {
 		made, err := executor.ReplaceAdAudience(t.Context(), adTarget(mode, ""), people(3, nil))
 		if err != nil {
 			t.Fatal(err)
@@ -103,7 +103,7 @@ func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 
 func TestABadRecordDoesNotKeepTheRestFromThePlatform(t *testing.T) {
 	platform := &integrationstest.AdPlatform{}
-	for mode, executor := range adExecutors(t, platform) {
+	for mode, executor := range adExecutors(t, platform.Provider()) {
 		// One value serves for every person, as a caller that saves memory may do.
 		reused := &v1.AdAudienceMember{}
 		made, err := executor.ReplaceAdAudience(t.Context(), adTarget(mode, ""), func(yield func(*v1.AdAudienceMember, error) bool) {
@@ -132,6 +132,12 @@ type hastyPlatform struct {
 	answer *v1.ReplaceAdAudienceResponse
 }
 
+func (p *hastyPlatform) provider() integrations.Provider {
+	provider := p.Provider()
+	provider.AdAudiences = p
+	return provider
+}
+
 func (p *hastyPlatform) ReplaceAdAudience(context.Context, *v1.AdAudienceTarget, integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
 	return p.answer, nil
 }
@@ -151,7 +157,7 @@ func TestAnAnswerThatDoesNotCoverTheListIsRefused(t *testing.T) {
 			ExternalId: "1", State: v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING, Progress: strings.Repeat("a", 64<<10+1),
 		}, 0, true},
 	} {
-		for mode, executor := range adExecutors(t, &hastyPlatform{answer: tc.answer}) {
+		for mode, executor := range adExecutors(t, (&hastyPlatform{answer: tc.answer}).provider()) {
 			response, err := executor.ReplaceAdAudience(t.Context(), adTarget("Buyers", ""), people(tc.count, nil))
 			if (err != nil) != tc.refused || (!tc.refused && response.GetIssue().GetKind() != tc.answer.GetIssue().GetKind()) {
 				t.Errorf("%s, %s: %v, %v", name, mode, response, err)
@@ -161,7 +167,7 @@ func TestAnAnswerThatDoesNotCoverTheListIsRefused(t *testing.T) {
 }
 
 func TestAnAudienceNeedsAnAccountAndAName(t *testing.T) {
-	for mode, executor := range adExecutors(t, &integrationstest.AdPlatform{}) {
+	for mode, executor := range adExecutors(t, (&integrationstest.AdPlatform{}).Provider()) {
 		for name, tc := range map[string]struct {
 			spoil   func(*v1.AdAudienceTarget)
 			invalid bool
@@ -185,17 +191,10 @@ func TestAnAudienceNeedsAnAccountAndAName(t *testing.T) {
 	}
 }
 
-// declared is a provider with a manifest of the test's own and no operation on audiences.
-type declared struct {
-	integrations.Provider
-	manifest *v1.ProviderManifest
-}
-
-func (d declared) Manifest() *v1.ProviderManifest { return d.manifest }
-
 func TestAudiencesAreDeclaredWithTheirOperations(t *testing.T) {
-	platform := &integrationstest.AdPlatform{}
-	if err := integrations.NewRegistry().Register(declared{platform, platform.Manifest()}); err == nil {
+	provider := (&integrationstest.AdPlatform{}).Provider()
+	provider.AdAudiences = nil
+	if err := integrations.NewRegistry().Register(provider); err == nil {
 		t.Error("registered audiences without their operations")
 	}
 }
@@ -206,13 +205,19 @@ type wordyPlatform struct {
 	length int
 }
 
+func (p *wordyPlatform) provider() integrations.Provider {
+	provider := p.Provider()
+	provider.AdAudiences = p
+	return provider
+}
+
 func (p *wordyPlatform) ReadAdAudience(context.Context, *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING, Progress: strings.Repeat("a", p.length)}, nil
 }
 
 func TestTheProgressIsBoundedInARequestAndAnAnswer(t *testing.T) {
 	platform := &wordyPlatform{}
-	for mode, executor := range adExecutors(t, platform) {
+	for mode, executor := range adExecutors(t, platform.provider()) {
 		for name, tc := range map[string]struct {
 			sent, answered int
 			refused        bool

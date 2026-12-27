@@ -44,13 +44,14 @@ var (
 	command = regexp.MustCompile(`(^|[\r\n])[ \t]*~~~[ \t]*([\r\n]|$)|^\s*__[A-Za-z]+__`)
 )
 
-type Provider struct {
+type Adapter struct {
 	service *exchange.Service
 }
 
 // New creates an adapter for SMSC.
-func New(client *http.Client) *Provider {
-	return &Provider{service: exchange.New(client, exchange.Explain(explain))}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 // responseCode is the error_code of an answer, zero when it has none. SMSC answers an error with status
@@ -79,7 +80,7 @@ func explain(answer exchange.Answer) *v1.Issue {
 	return issue
 }
 
-func (*Provider) Manifest() *v1.ProviderManifest {
+func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    logo,
 		ProviderId: ID, DisplayName: "SMSC", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
@@ -101,7 +102,7 @@ func (*Provider) Manifest() *v1.ProviderManifest {
 }
 
 // call posts a form to a method of the API and decodes a successful answer into output.
-func (a *Provider) call(ctx context.Context, key, path string, form url.Values, output any) (exchange.Answer, error) {
+func (a *Adapter) call(ctx context.Context, key, path string, form url.Values, output any) (exchange.Answer, error) {
 	// The key goes in the body, so that it stays out of addresses and their logs.
 	form.Set("apikey", key)
 	form.Set("fmt", "3")
@@ -125,7 +126,7 @@ func (t *text) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func (a *Provider) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
+func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	key, from := req.GetCredentials()["apiKey"], req.GetSettings()["from"]
 	if !apiKey.MatchString(key) || req.GetSettingsVersion() != 1 || !sender.MatchString(from) {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil

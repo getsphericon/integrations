@@ -10,7 +10,7 @@ import (
 )
 
 func TestManifestShowsASenderByItsFromField(t *testing.T) {
-	raw := plivo.New(nil, "").Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_SMS_SEND.String()]
+	raw := plivo.New(nil, "").Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_SMS_SEND.String()]
 	var schema struct {
 		Identity []string `json:"x-identity"`
 	}

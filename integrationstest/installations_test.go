@@ -12,7 +12,7 @@ import (
 
 func TestInstallationEventFeedContract(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(integrationstest.EventFeed{}); err != nil {
+	if err := registry.Register(integrationstest.EventFeed()); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("embedded", func(t *testing.T) { checkEventFeed(t, registry) })
@@ -42,7 +42,7 @@ func TestInstallationEmailContract(t *testing.T) {
 	adapter := integrationstest.NewEmail("fixture-contract-mail",
 		`{"type":"object","required":["mailbox"],"x-identity":["mailbox"],"properties":{"mailbox":{"type":"string"}}}`, true)
 	registry := integrations.NewRegistry()
-	if err := registry.Register(adapter); err != nil {
+	if err := registry.Register(adapter.Provider()); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("embedded", func(t *testing.T) { checkEmail(t, registry, adapter.Sends()) })

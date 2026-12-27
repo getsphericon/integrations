@@ -20,13 +20,6 @@ var (
 // Certificates returns the signing certificate of an SNS message at an already host-checked URL.
 type Certificates = sns.Certificates
 
-// WithCertificates injects a certificate source for controlled fixtures.
-func (a *Adapter) WithCertificates(certs Certificates) *Adapter {
-	copy := *a
-	copy.sns = a.sns.WithCertificates(certs)
-	return &copy
-}
-
 func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	if req.GetProviderId() != ID {
 		return callback(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil

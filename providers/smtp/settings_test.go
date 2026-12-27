@@ -22,7 +22,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	}}
 
 	registry := integrations.NewRegistry()
-	for _, adapter := range []*smtp.Adapter{
+	for _, adapter := range []integrations.Provider{
 		smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false),
 		smtp.NewSendGrid(smtp.Connection{}, false), smtp.NewResend(smtp.Connection{}, false), smtp.NewBrevo(smtp.Connection{}, false),
 		smtp.NewMailjet(smtp.Connection{}, false), smtp.NewSMTP2GO(smtp.Connection{}, false),

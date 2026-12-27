@@ -19,8 +19,8 @@ const sendTimeout = 15 * time.Second
 
 var errExecutorOperation = errors.New("executor operation failed")
 
-// Executor carries out every operation of the contract, embedded as a Registry or remote. Which of them a
-// provider offers its manifest says, and any other is answered as unsupported. A caller of a few operations
+// Executor carries out every operation of the contract, embedded as a Registry or remote. One that the
+// provider does not offer is answered as unsupported. A caller of a few operations
 // takes the interfaces below that name them. An empty Registry offers nothing, and so stands in for an
 // executor in a test: embed it and write the operations the test needs.
 type Executor interface {
@@ -47,63 +47,53 @@ type Executor interface {
 
 var _ Executor = (*Registry)(nil)
 
-// Provider supplies one provider manifest. Its adapter has the method of each operation the manifest
-// declares, and Register refuses one that lacks any.
-type Provider interface {
-	Manifest() *integrationv1.ProviderManifest
-}
-
 // SMSExecutor sends one SMS. An error leaves acceptance unknown. The caller must not retry that message.
 type SMSExecutor interface {
 	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
-}
-
-type registration struct {
-	manifest *integrationv1.ProviderManifest
-	provider Provider
 }
 
 // Registry executes explicitly registered providers in-process. Its catalog
 // contains only static metadata.
 type Registry struct {
 	mu        sync.RWMutex
-	providers map[string]registration
+	providers map[string]Provider
 	telemetry providerTelemetry
 }
 
 func NewRegistry() *Registry {
-	return &Registry{providers: make(map[string]registration), telemetry: newProviderTelemetry()}
+	return &Registry{providers: make(map[string]Provider), telemetry: newProviderTelemetry()}
 }
 
 func (r *Registry) Register(provider Provider) error {
-	manifest := provider.Manifest()
-	if err := validateManifest(manifest); err != nil {
+	if err := validateManifest(provider.Manifest); err != nil {
 		return err
 	}
-	if err := validateDeclarations(provider, manifest); err != nil {
-		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
+	id := provider.Manifest.GetProviderId()
+	if err := validateDeclarations(provider); err != nil {
+		return fmt.Errorf("provider %q: %w", id, err)
 	}
+	provider.Manifest = proto.CloneOf(provider.Manifest)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	id := manifest.GetProviderId()
 	if _, exists := r.providers[id]; exists {
 		return fmt.Errorf("provider %q is already registered", id)
 	}
-	r.providers[id] = registration{manifest: proto.CloneOf(manifest), provider: provider}
+	r.providers[id] = provider
 	return nil
 }
 
-// validateDeclarations checks what a manifest declares against itself and against the methods of the adapter.
-func validateDeclarations(provider Provider, manifest *integrationv1.ProviderManifest) error {
+// validateDeclarations checks what a manifest declares against itself and against the adapters beside it.
+func validateDeclarations(provider Provider) error {
+	manifest := provider.Manifest
 	if err := errors.Join(validateCapabilities(manifest), validateSettingsVersions(manifest), validateDataSource(manifest),
 		validateAdAudiences(manifest)); err != nil {
 		return err
 	}
-	var missing []error
+	var differences []error
 	for _, op := range operations {
-		missing = append(missing, op.validate(provider, manifest))
+		differences = append(differences, op.validate(provider))
 	}
-	return errors.Join(missing...)
+	return errors.Join(differences...)
 }
 
 func validateCapabilities(manifest *integrationv1.ProviderManifest) error {
@@ -129,7 +119,7 @@ func (r *Registry) ListProviders(ctx context.Context) ([]*integrationv1.Provider
 	defer r.mu.RUnlock()
 	out := make([]*integrationv1.ProviderManifest, 0, len(r.providers))
 	for _, provider := range r.providers {
-		out = append(out, proto.CloneOf(provider.manifest))
+		out = append(out, proto.CloneOf(provider.Manifest))
 	}
 	slices.SortFunc(out, func(a, b *integrationv1.ProviderManifest) int {
 		return strings.Compare(a.GetProviderId(), b.GetProviderId())
@@ -139,6 +129,7 @@ func (r *Registry) ListProviders(ctx context.Context) ([]*integrationv1.Provider
 
 var sendSMS = operation[SMSExecutor, *integrationv1.SendSMSRequest, *integrationv1.SendSMSResponse]{
 	name: "SendSMS", timeout: sendTimeout,
+	of:     func(p Provider) SMSExecutor { return p.SMS },
 	method: SMSExecutor.SendSMS, rpc: integrationv1.ExecutorV6ServiceClient.SendSMS,
 	declared: withCapability(integrationv1.Capability_CAPABILITY_SMS_SEND),
 	refuse: withRefusal(func(outcome integrationv1.SendOutcome, diagnostic integrationv1.Diagnostic, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
 	"google.golang.org/protobuf/proto"
@@ -17,7 +18,8 @@ import (
 // Adapter verifies callbacks and translates them into ordered operations. Treat
 // the definition and all its fields as immutable once registered.
 type Adapter struct {
-	Provider      *v1.ProviderManifest
+	// Manifest is the adapter's setup metadata. Provider adds the direct reception and the signature headers.
+	Manifest      *v1.ProviderManifest
 	Signature     webhookhmac.Scheme
 	SecretSetting string
 	Mapping       Mapping
@@ -29,13 +31,16 @@ type Adapter struct {
 	Now func() time.Time
 }
 
-// Manifest combines the adapter's setup metadata with its direct reception and
-// signature headers. Each call returns a copy for callers to modify.
-func (a Adapter) Manifest() *v1.ProviderManifest {
-	if a.Provider == nil {
+// Provider is the adapter to register. Its manifest is a copy for callers to modify.
+func (a Adapter) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: a.manifest(), Callbacks: a}
+}
+
+func (a Adapter) manifest() *v1.ProviderManifest {
+	if a.Manifest == nil {
 		return nil
 	}
-	manifest := proto.CloneOf(a.Provider)
+	manifest := proto.CloneOf(a.Manifest)
 	if manifest.DataSource == nil {
 		manifest.DataSource = &v1.DataSourceDefinition{}
 	}

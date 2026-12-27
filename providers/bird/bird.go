@@ -62,8 +62,9 @@ type Adapter struct {
 }
 
 // New creates an adapter for Bird's API.
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 // explain reads 421, with which the host of another region than the key's answers.

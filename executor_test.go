@@ -190,7 +190,7 @@ func TestExecutorRedactsProviderErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := integrations.NewRegistry()
-			if err := registry.Register(failingSMSProvider{err: tc.err}); err != nil {
+			if err := registry.Register(failingSMSProvider{err: tc.err}.provider()); err != nil {
 				t.Fatal(err)
 			}
 			for _, mode := range []struct {
@@ -218,7 +218,11 @@ type failingSMSProvider struct {
 	err error
 }
 
-func (failingSMSProvider) Manifest() *integrationv1.ProviderManifest {
+func (provider failingSMSProvider) provider() integrations.Provider {
+	return integrations.Provider{Manifest: provider.manifest(), SMS: provider}
+}
+
+func (failingSMSProvider) manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{
 		ProviderId: "test-provider", DisplayName: "Test Provider", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Capabilities: []integrationv1.Capability{integrationv1.Capability_CAPABILITY_SMS_SEND},
@@ -382,14 +386,14 @@ func withExecutors(t *testing.T, handler http.Handler, check func(*testing.T, in
 
 func TestBundledProviderLogos(t *testing.T) {
 	for _, manifest := range []*integrationv1.ProviderManifest{
-		meta.New(nil, "").Manifest(), plivo.New(nil, "").Manifest(), rudderstack.New().Manifest(), segment.New().Manifest(),
-		ses.New(nil).Manifest(), shopify.New(nil).Manifest(),
-		smtp.NewMailgun(smtp.Connection{}, false).Manifest(),
-		smtp.NewPostmark(smtp.Connection{}, false).Manifest(),
-		smtp.NewResend(smtp.Connection{}, false).Manifest(),
-		smtp.NewBrevo(smtp.Connection{}, false).Manifest(),
-		smtp.NewSendGrid(smtp.Connection{}, false).Manifest(),
-		telegram.New(nil, "").Manifest(), twilio.New(nil, "").Manifest(), vonage.New(nil, "").Manifest(),
+		meta.New(nil, "").Manifest, plivo.New(nil, "").Manifest, rudderstack.New().Manifest, segment.New().Manifest,
+		ses.New(nil).Manifest, shopify.New(nil).Manifest,
+		smtp.NewMailgun(smtp.Connection{}, false).Manifest,
+		smtp.NewPostmark(smtp.Connection{}, false).Manifest,
+		smtp.NewResend(smtp.Connection{}, false).Manifest,
+		smtp.NewBrevo(smtp.Connection{}, false).Manifest,
+		smtp.NewSendGrid(smtp.Connection{}, false).Manifest,
+		telegram.New(nil, "").Manifest, twilio.New(nil, "").Manifest, vonage.New(nil, "").Manifest,
 	} {
 		t.Run(manifest.GetProviderId(), func(t *testing.T) {
 			data := manifest.GetLogoPng()

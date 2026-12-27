@@ -490,7 +490,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 func TestACancelledContextIsAnError(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := helpscout.New(nil).VerifyCallback(ctx, &v1.VerifyCallbackRequest{}); err == nil {
+	if _, err := helpscout.New(nil).Callbacks.VerifyCallback(ctx, &v1.VerifyCallbackRequest{}); err == nil {
 		t.Error("no error")
 	}
 }

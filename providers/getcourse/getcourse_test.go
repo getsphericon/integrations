@@ -83,18 +83,16 @@ func (s *api) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executor integrations.Executor, service *api)) {
 	t.Helper()
-	eachSet(t, replies, func(*getcourse.Adapter) {}, run)
+	eachSet(t, replies, nil, run)
 }
 
-func eachSet(t *testing.T, replies map[string]reply, set func(*getcourse.Adapter), run func(t *testing.T, executor integrations.Executor, service *api)) {
+func eachSet(t *testing.T, replies map[string]reply, settings []getcourse.Setting, run func(t *testing.T, executor integrations.Executor, service *api)) {
 	t.Helper()
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
 			service := &api{replies: replies}
 			registry := integrations.NewRegistry()
-			adapter := getcourse.New(&http.Client{Transport: service})
-			set(adapter)
-			if err := registry.Register(adapter); err != nil {
+			if err := registry.Register(getcourse.NewWith(&http.Client{Transport: service}, settings...)); err != nil {
 				t.Fatal(err)
 			}
 			var executor integrations.Executor = registry
@@ -262,7 +260,7 @@ func halved(t *testing.T, reply *v1.ReadImportPageResponse) {
 }
 
 func TestAnExportUnreadyForLongIsAskedForInHalves(t *testing.T) {
-	always := func(a *getcourse.Adapter) { a.SetLook(func() bool { return true }) }
+	always := []getcourse.Setting{getcourse.Look(func() bool { return true })}
 	eachSet(t, map[string]reply{"exports/77": {body: waiting}}, always, func(t *testing.T, executor integrations.Executor, _ *api) {
 		halved(t, page(t, executor, request("users", aged(t, exported(t), 3*time.Hour))))
 		reply := page(t, executor, request("users", []byte(narrow)))
@@ -273,7 +271,7 @@ func TestAnExportUnreadyForLongIsAskedForInHalves(t *testing.T) {
 }
 
 func TestAnExportGoneForLongIsAskedForAgain(t *testing.T) {
-	eachSet(t, nil, func(a *getcourse.Adapter) { a.SetLook(func() bool { return true }) },
+	eachSet(t, nil, []getcourse.Setting{getcourse.Look(func() bool { return true })},
 		func(t *testing.T, executor integrations.Executor, _ *api) {
 			reply := page(t, executor, request("users", []byte(narrow)))
 			if reply.GetIssue().GetKind() != 0 || string(reply.GetCheckpoint()) != `{"w":[["2024-01-01","2024-01-02"]]}` {
@@ -283,7 +281,7 @@ func TestAnExportGoneForLongIsAskedForAgain(t *testing.T) {
 }
 
 func TestASlowExportIsAskedAfterLessOften(t *testing.T) {
-	never := func(a *getcourse.Adapter) { a.SetLook(func() bool { return false }) }
+	never := []getcourse.Setting{getcourse.Look(func() bool { return false })}
 	eachSet(t, map[string]reply{"exports/77": {body: waiting}}, never, func(t *testing.T, executor integrations.Executor, service *api) {
 		young := page(t, executor, request("users", exported(t)))
 		old := page(t, executor, request("users", aged(t, exported(t), 10*time.Minute)))
@@ -295,7 +293,7 @@ func TestASlowExportIsAskedAfterLessOften(t *testing.T) {
 }
 
 func TestADownloadThatTakesTooLongIsAskedForInHalves(t *testing.T) {
-	short := func(a *getcourse.Adapter) { a.SetDownloadTime(20 * time.Millisecond) }
+	short := []getcourse.Setting{getcourse.DownloadTime(20 * time.Millisecond)}
 	eachSet(t, map[string]reply{"exports/77": {stall: true}}, short, func(t *testing.T, executor integrations.Executor, _ *api) {
 		halved(t, page(t, executor, request("users", exported(t))))
 		refused := page(t, executor, request("users", aged(t, []byte(narrow), time.Minute)))

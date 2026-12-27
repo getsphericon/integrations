@@ -18,6 +18,7 @@ const importReadTimeout = 30 * time.Second
 
 var readImportPage = operation[ImportStreamReader, *v1.ReadImportPageRequest, *v1.ReadImportPageResponse]{
 	name: "ReadImportPage", timeout: importReadTimeout,
+	of:     func(p Provider) ImportStreamReader { return p.ImportStreams },
 	method: ImportStreamReader.ReadImportPage, rpc: v1.ExecutorV6ServiceClient.ReadImportPage,
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetDataSource().GetImportStreams()) != 0 },
 	accepts: func(manifest *v1.ProviderManifest, req *v1.ReadImportPageRequest) bool {

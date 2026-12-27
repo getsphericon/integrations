@@ -42,8 +42,9 @@ type Adapter struct {
 }
 
 // New creates an adapter for OneSignal's API.
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client)}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client)}
+	return integrations.Provider{Manifest: adapter.Manifest(), MobilePush: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

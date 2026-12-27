@@ -387,7 +387,7 @@ func TestARefusedPageNamesItsReason(t *testing.T) {
 
 func TestAPageThatSaysNoLeadsIsAnError(t *testing.T) {
 	read := func(vk *service, checkpoint string) error {
-		_, err := vkads.New(&http.Client{Transport: vk}).ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		_, err := vkads.New(&http.Client{Transport: vk}).ImportStreams.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 			AccountId: "example-client", Oauth: oauth("example-token"), StreamId: "leads", Checkpoint: []byte(checkpoint),
 		})
 		return err

@@ -38,8 +38,9 @@ type Adapter struct {
 }
 
 // New creates an adapter for 360dialog's API.
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), WhatsApp: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 // explain reads what a refusal's body says of the key, the permission, the balance or the rate.

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -62,6 +63,10 @@ func (f *ChangingFeed) RecordEvent(id, email, action string, at time.Time) {
 		MessageId: id, Email: email, Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, OccurredAt: timestamppb.New(at),
 		Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action}},
 	}}}}
+}
+
+func (f *ChangingFeed) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: f.Manifest(), ImportStreams: f, Options: f, Connection: f}
 }
 
 func (f *ChangingFeed) Manifest() *v1.ProviderManifest {

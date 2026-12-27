@@ -49,13 +49,29 @@ type Adapter struct {
 }
 
 // New creates an adapter for the AWS APIs.
-func New(client *http.Client) *Adapter {
+func New(client *http.Client) integrations.Provider {
+	client = withoutRedirects(client)
+	return newProvider(client, sns.NewVerifier(client))
+}
+
+func withoutRedirects(client *http.Client) *http.Client {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: bounded{&c}, sns: sns.NewVerifier(&c)}
+	return &c
+}
+
+// NewWithCertificates takes the signing certificates of callbacks from certs, for controlled fixtures.
+func NewWithCertificates(certs Certificates) integrations.Provider {
+	client := withoutRedirects(nil)
+	return newProvider(client, sns.NewVerifier(client).WithCertificates(certs))
+}
+
+func newProvider(client *http.Client, verifier *sns.Verifier) integrations.Provider {
+	adapter := &Adapter{client: bounded{client}, sns: verifier}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 // bounded caps what the SDK reads of a response.

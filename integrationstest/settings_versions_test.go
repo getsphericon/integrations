@@ -17,7 +17,7 @@ func TestVersionedMail(t *testing.T) {
 		t.Run("writes "+strconv.Itoa(int(written)), func(t *testing.T) {
 			adapter := integrationstest.NewVersionedMail(written)
 			registry := integrations.NewRegistry()
-			if err := registry.Register(adapter); err != nil {
+			if err := registry.Register(adapter.Provider()); err != nil {
 				t.Fatal(err)
 			}
 			integrationstest.SettingsVersions(t, registry, integrationstest.VersionedMailProviderID,

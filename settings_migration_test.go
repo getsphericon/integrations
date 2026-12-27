@@ -11,7 +11,11 @@ import (
 
 type settingsV2 struct{}
 
-func (settingsV2) Manifest() *v1.ProviderManifest {
+func (p settingsV2) provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.manifest(), Settings: p}
+}
+
+func (settingsV2) manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 2,
 		DataSource:           &v1.DataSourceDefinition{},
@@ -28,7 +32,7 @@ func (settingsV2) MigrateSettings(_ context.Context, req *v1.MigrateSettingsRequ
 
 func TestSettingsMigrationInBothExecutors(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(settingsV2{}); err != nil {
+	if err := registry.Register(settingsV2{}.provider()); err != nil {
 		t.Fatal(err)
 	}
 	for name, executor := range map[string]integrations.Executor{

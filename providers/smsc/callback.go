@@ -30,7 +30,7 @@ var (
 // VerifyCallback reads the one address of an account, which gets delivery statuses, replies and
 // confirmations of numbers by call. Each carries a hash of some of its fields and the callback
 // secret, and no other field is covered. https://smsc.ru/api/http/miscellaneous/callback/
-func (*Provider) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

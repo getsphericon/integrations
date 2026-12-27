@@ -94,7 +94,16 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		return nil, err
 	}
 	registry := integrations.NewRegistry()
-	providers := []integrations.Provider{
+	for _, provider := range append(bundled(options, deployment), additional...) {
+		if err := registry.Register(provider); err != nil {
+			return nil, err
+		}
+	}
+	return registry, nil
+}
+
+func bundled(options Options, deployment deploymentOptions) []integrations.Provider {
+	return append([]integrations.Provider{
 		acuity.New(options.HTTPClient),
 		amocrm.New(options.HTTPClient),
 		awssms.New(options.HTTPClient),
@@ -166,13 +175,5 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 		woocommerce.New(options.AccountHTTPClient),
 		yandexaudience.New(options.HTTPClient),
 		zendesk.New(options.HTTPClient),
-	}
-	providers = append(providers, workflows.Providers()...)
-	providers = append(providers, additional...)
-	for _, provider := range providers {
-		if err := registry.Register(provider); err != nil {
-			return nil, err
-		}
-	}
-	return registry, nil
+	}, workflows.Providers()...)
 }

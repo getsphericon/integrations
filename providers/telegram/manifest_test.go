@@ -9,7 +9,7 @@ import (
 )
 
 func TestManifestTakesOneBotPerAccount(t *testing.T) {
-	manifest := telegram.New(nil, "").Manifest()
+	manifest := telegram.New(nil, "").Manifest
 	if manifest.GetSendersPerAccount() != v1.SendersPerAccount_SENDERS_PER_ACCOUNT_ONE ||
 		manifest.GetAccountNoun() != "bot" || manifest.GetAccountNounPlural() != "bots" || manifest.GetBuiltIn() {
 		t.Fatalf("unexpected manifest: %v", manifest)
@@ -17,14 +17,14 @@ func TestManifestTakesOneBotPerAccount(t *testing.T) {
 }
 
 func TestManifestListsItsInboundAdapter(t *testing.T) {
-	adapters := telegram.New(nil, "").Manifest().GetInboundAdapters()
+	adapters := telegram.New(nil, "").Manifest.GetInboundAdapters()
 	if len(adapters) != 1 || adapters[0].GetName() != "telegram" || adapters[0].GetSecretSchemaJson() == "" {
 		t.Fatalf("unexpected inbound adapters: %v", adapters)
 	}
 }
 
 func TestManifestDescribesItsUseAndTheIdentityOfABot(t *testing.T) {
-	manifest := telegram.New(nil, "").Manifest()
+	manifest := telegram.New(nil, "").Manifest
 	if manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()] == "" || manifest.GetSendPerSecond() != 30 {
 		t.Fatalf("want a use schema and the bot's send rate: %v", manifest)
 	}
@@ -51,7 +51,7 @@ func TestManifestDescribesItsUseAndTheIdentityOfABot(t *testing.T) {
 
 // The bot's username is what Telegram reports for its token, so its use schema never asks for it.
 func TestManifestTakesTheBotUsernameFromTelegram(t *testing.T) {
-	raw := telegram.New(nil, "").Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()]
+	raw := telegram.New(nil, "").Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()]
 	var schema struct {
 		Identity   []string `json:"x-identity"`
 		Properties map[string]struct {

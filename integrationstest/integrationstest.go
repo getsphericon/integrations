@@ -1,5 +1,9 @@
 // Package integrationstest serves a Registry over an in-memory gRPC
 // connection, so a provider's tests run the same calls embedded and remote.
+//
+// Its providers are types with a Provider method, which puts the type itself in the fields. A type that
+// embeds one of them inherits that method, and with it the embedded methods in the fields: to change an
+// operation or the manifest, give the outer type a Provider method of its own that replaces the field.
 package integrationstest
 
 import (

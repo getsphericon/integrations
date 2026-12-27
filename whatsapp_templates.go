@@ -23,6 +23,7 @@ type WhatsAppTemplateLister interface {
 
 var listWhatsAppTemplates = operation[WhatsAppTemplateLister, *v1.ListWhatsAppTemplatesRequest, *v1.ListWhatsAppTemplatesResponse]{
 	name: "ListWhatsAppTemplates", timeout: templatesTimeout,
+	of:     func(p Provider) WhatsAppTemplateLister { return p.WhatsAppTemplates },
 	method: WhatsAppTemplateLister.ListWhatsAppTemplates, rpc: v1.ExecutorV6ServiceClient.ListWhatsAppTemplates,
 	options:  []grpc.CallOption{grpc.MaxCallRecvMsgSize(templatesResponseLimit)},
 	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES),

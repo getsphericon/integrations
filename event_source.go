@@ -20,6 +20,7 @@ type EventSourceNormalizer interface {
 
 var normalizeEventSource = operation[EventSourceNormalizer, *v1.NormalizeEventSourceRequest, *v1.NormalizeEventSourceResponse]{
 	name: "NormalizeEventSource", timeout: sendTimeout, limit: maxEventSourceBytes,
+	of:     func(p Provider) EventSourceNormalizer { return p.EventSource },
 	method: EventSourceNormalizer.NormalizeEventSource, rpc: v1.ExecutorV6ServiceClient.NormalizeEventSource,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetMode() == v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED

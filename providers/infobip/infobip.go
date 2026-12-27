@@ -49,8 +49,9 @@ type Adapter struct {
 }
 
 // New creates an adapter that calls the base URL of each account.
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client)}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client)}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, WhatsApp: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

@@ -70,7 +70,7 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 
 func TestShopifyStreamsDeclareHowOftenTheyAreReadAgain(t *testing.T) {
 	intervals := map[string]time.Duration{}
-	for _, stream := range shopify.New(nil).Manifest().GetDataSource().GetImportStreams() {
+	for _, stream := range shopify.New(nil).Manifest.GetDataSource().GetImportStreams() {
 		if stream.GetReadsChanges() {
 			intervals[stream.GetId()] = stream.GetReconcileInterval().AsDuration()
 		}

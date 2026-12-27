@@ -19,6 +19,7 @@ const hookSetupTimeout = 15 * time.Second
 
 var configureHook = operation[HookConfigurer, *v1.ConfigureHookRequest, *v1.ConfigureHookResponse]{
 	name: "ConfigureHook", timeout: hookSetupTimeout,
+	of:     func(p Provider) HookConfigurer { return p.Hooks },
 	method: HookConfigurer.ConfigureHook, rpc: v1.ExecutorV6ServiceClient.ConfigureHook,
 	declared: withCapability(v1.Capability_CAPABILITY_HOOK_SETUP),
 	refuse:   withIssue(func(issue *v1.Issue) *v1.ConfigureHookResponse { return &v1.ConfigureHookResponse{Issue: issue} }),
@@ -27,6 +28,7 @@ var configureHook = operation[HookConfigurer, *v1.ConfigureHookRequest, *v1.Conf
 
 var inspectHook = operation[HookConfigurer, *v1.InspectHookRequest, *v1.InspectHookResponse]{
 	name: "InspectHook", timeout: hookSetupTimeout,
+	of:     func(p Provider) HookConfigurer { return p.Hooks },
 	method: HookConfigurer.InspectHook, rpc: v1.ExecutorV6ServiceClient.InspectHook,
 	declared: withCapability(v1.Capability_CAPABILITY_HOOK_SETUP),
 	refuse:   withIssue(func(issue *v1.Issue) *v1.InspectHookResponse { return &v1.InspectHookResponse{Issue: issue} }),

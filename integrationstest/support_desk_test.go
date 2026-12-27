@@ -8,5 +8,5 @@ import (
 )
 
 func TestSupportDeskSignedCallback(t *testing.T) {
-	integrationstest.CallbackGoldens(t, integrationstest.SupportDesk{}, os.DirFS("testdata/support_desk"), "*.json")
+	integrationstest.CallbackGoldens(t, integrationstest.SupportDesk{}.Provider(), os.DirFS("testdata/support_desk"), "*.json")
 }

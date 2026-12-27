@@ -195,7 +195,7 @@ func TestShopifyPaidOrderFixture(t *testing.T) {
 	for name, values := range fixture.Header {
 		request.Headers = append(request.Headers, &v1.CallbackHeader{Name: name, Values: [][]byte{[]byte(values[0])}})
 	}
-	response, err := shopify.New(nil).VerifyCallback(t.Context(), request)
+	response, err := shopify.New(nil).Callbacks.VerifyCallback(t.Context(), request)
 	if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 		t.Fatalf("outcome = %v, %v", response.GetOutcome(), err)
 	}

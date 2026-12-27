@@ -379,7 +379,7 @@ func TestTheCheckReadsTheAccountAndItsAudiences(t *testing.T) {
 }
 
 func TestOnlyAnEmptyListIsTooSmall(t *testing.T) {
-	if minimum := telegramads.New(nil).Manifest().GetAdAudiences().GetMinimumMembers(); minimum != 1 {
+	if minimum := telegramads.New(nil).Manifest.GetAdAudiences().GetMinimumMembers(); minimum != 1 {
 		t.Errorf("minimum = %d", minimum)
 	}
 }
@@ -416,7 +416,7 @@ func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	for _, reply := range []answer{{200, `{"ok":true,"result":"` + secret + `"}`}, {200, `<html>` + secret}} {
 		m := newTelegram(t)
 		m.refusals[createCall] = reply
-		response, err := telegramads.New(&http.Client{Transport: m}).ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
+		response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
 		if said := response.String(); err != nil || response.GetIssue().GetKind() != down || strings.Contains(said, token) || strings.Contains(said, "4155550100") {
 			t.Errorf("answers %v, %v", response, err)
 		}

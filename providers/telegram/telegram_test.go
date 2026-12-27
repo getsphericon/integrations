@@ -259,7 +259,7 @@ func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
 	}))
 	defer fixture.Close()
 	adapter := telegram.New(fixture.Client(), fixture.URL)
-	reply, err := adapter.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+	reply, err := adapter.Hooks.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
 		ProviderId: telegram.ID, SettingsVersion: 1, Credentials: map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 		Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
 	})

@@ -13,7 +13,7 @@ var currency = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // CheckConnection reads the balance, which takes the key and creates no message. It cannot tell
 // whether the account is in test mode: SMSC has no method that says so.
-func (a *Provider) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
 	key := req.GetCredentials()["apiKey"]
 	if !apiKey.MatchString(key) {

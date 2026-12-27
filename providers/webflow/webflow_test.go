@@ -570,7 +570,7 @@ func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
 	}
 	pages := 0
 	for {
-		page, err := adapter.ReadImportPage(t.Context(), request)
+		page, err := adapter.ImportStreams.ReadImportPage(t.Context(), request)
 		if err != nil || page.GetIssue().GetKind() != 0 || len(page.GetCheckpoint()) > 8192 {
 			t.Fatalf("page %d = %v, %v", pages, page, err)
 		}
@@ -588,7 +588,7 @@ func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
 
 func TestAListOfFormsPastTheBoundIsAnErrorAndNoEnd(t *testing.T) {
 	adapter := webflow.New(&http.Client{Transport: &many{total: 10001}})
-	page, err := adapter.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	page, err := adapter.ImportStreams.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
 		SyncMode: "backfill", Credentials: credentials,
 	})

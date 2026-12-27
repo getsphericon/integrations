@@ -235,7 +235,7 @@ func TestSenderIsAtMostElevenCharacters(t *testing.T) {
 			t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
 		}
 	}
-	schema := smsru.New(nil).Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_SMS_SEND.String()]
+	schema := smsru.New(nil).Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_SMS_SEND.String()]
 	if strings.Contains(schema, "15") || !strings.Contains(schema, `"maxLength": 11`) {
 		t.Fatalf("the schema allows a longer sender: %s", schema)
 	}

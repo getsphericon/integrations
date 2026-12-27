@@ -37,11 +37,12 @@ type Adapter struct {
 }
 
 // New uses Plivo's API unless a fixture endpoint is supplied.
-func New(client *http.Client, endpoint string) *Adapter {
+func New(client *http.Client, endpoint string) integrations.Provider {
 	if endpoint == "" {
 		endpoint = "https://api.plivo.com"
 	}
-	return &Adapter{service: exchange.New(client), endpoint: strings.TrimRight(endpoint, "/")}
+	adapter := &Adapter{service: exchange.New(client), endpoint: strings.TrimRight(endpoint, "/")}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

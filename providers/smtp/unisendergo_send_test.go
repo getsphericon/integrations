@@ -62,8 +62,8 @@ func TestUnisenderGoMessagesAlwaysAskForNoFooterAndNoTracking(t *testing.T) {
 				mailPorts = append(slices.Clone(ports), uint16(port))
 
 				registry := integrations.NewRegistry()
-				for _, adapter := range []*Adapter{New(Connection{}, true), NewUnisenderGo(Connection{}, true)} {
-					if err := registry.Register(adapter); err != nil {
+				for _, provider := range []integrations.Provider{New(Connection{}, true), NewUnisenderGo(Connection{}, true)} {
+					if err := registry.Register(provider); err != nil {
 						t.Fatal(err)
 					}
 				}

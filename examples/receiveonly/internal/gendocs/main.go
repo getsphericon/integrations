@@ -12,7 +12,7 @@ import (
 
 func main() {
 	var page bytes.Buffer
-	if err := callbackkit.WriteDocs(&page, receiveonly.New().Manifest()); err != nil {
+	if err := callbackkit.WriteDocs(&page, receiveonly.New().Manifest); err != nil {
 		log.Fatal(err)
 	}
 	if err := os.WriteFile("SETUP.md", page.Bytes(), 0o644); err != nil {

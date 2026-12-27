@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -15,6 +16,10 @@ type LifecycleSupportDesk struct {
 	HistorySupportDesk
 	interruptHistory atomic.Bool
 	callbackOffline  atomic.Bool
+}
+
+func (d *LifecycleSupportDesk) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: d.Manifest(), Callbacks: d, ImportStreams: d, Topics: d, Notifications: d, Connection: d}
 }
 
 func (d *LifecycleSupportDesk) Manifest() *v1.ProviderManifest {

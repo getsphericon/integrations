@@ -34,7 +34,11 @@ const (
 
 type telemetryProvider struct{}
 
-func (telemetryProvider) Manifest() *v1.ProviderManifest {
+func (p telemetryProvider) provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.manifest(), SMS: p, OAuth: p}
+}
+
+func (telemetryProvider) manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
@@ -68,7 +72,7 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			})
 
 			registry := integrations.NewRegistry()
-			if err := registry.Register(telemetryProvider{}); err != nil {
+			if err := registry.Register(telemetryProvider{}.provider()); err != nil {
 				t.Fatal(err)
 			}
 			var executor integrations.Executor = registry
@@ -172,7 +176,7 @@ func TestVerificationSettingsNeverReachTelemetry(t *testing.T) {
 	t.Cleanup(func() { otel.SetTracerProvider(old) })
 
 	registry := integrations.NewRegistry()
-	if err := registry.Register(&integrationstest.ManagedSupportDesk{}); err != nil {
+	if err := registry.Register((&integrationstest.ManagedSupportDesk{}).Provider()); err != nil {
 		t.Fatal(err)
 	}
 	response, err := registry.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
@@ -199,20 +203,11 @@ func assertNoCallData(t *testing.T, captured string) {
 	}
 }
 
-// callbackProvider answers every callback with what a test gives it.
-type callbackProvider struct {
-	telemetryProvider
-	answer *v1.VerifyCallbackResponse
-}
+// callbackAnswer answers every callback with what a test gives it.
+type callbackAnswer struct{ response *v1.VerifyCallbackResponse }
 
-func (p callbackProvider) Manifest() *v1.ProviderManifest {
-	manifest := p.telemetryProvider.Manifest()
-	manifest.Capabilities = append(manifest.Capabilities, v1.Capability_CAPABILITY_DELIVERY_CALLBACK)
-	return manifest
-}
-
-func (p callbackProvider) VerifyCallback(context.Context, *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
-	return p.answer, nil
+func (a callbackAnswer) VerifyCallback(context.Context, *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	return a.response, nil
 }
 
 func TestTelemetryTellsWhatBecameOfACallback(t *testing.T) {
@@ -236,7 +231,10 @@ func TestTelemetryTellsWhatBecameOfACallback(t *testing.T) {
 			t.Cleanup(func() { otel.SetTracerProvider(old) })
 
 			registry := integrations.NewRegistry()
-			if err := registry.Register(callbackProvider{answer: answer}); err != nil {
+			provider := telemetryProvider{}.provider()
+			provider.Manifest.Capabilities = append(provider.Manifest.Capabilities, v1.Capability_CAPABILITY_DELIVERY_CALLBACK)
+			provider.Callbacks = callbackAnswer{answer}
+			if err := registry.Register(provider); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := registry.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{

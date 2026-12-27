@@ -49,10 +49,18 @@ type Adapter struct {
 	look func() bool
 }
 
-func New(client *http.Client) *Adapter {
+func New(client *http.Client) integrations.Provider {
+	return newAdapter(client).provider()
+}
+
+func newAdapter(client *http.Client) *Adapter {
 	// An account can send its address on to a domain of its own.
 	service := exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))
 	return &Adapter{service: service, download: downloadTime, look: func() bool { return rand.IntN(slowLooks) == 0 }}
+}
+
+func (a *Adapter) provider() integrations.Provider {
+	return integrations.Provider{Manifest: a.Manifest(), Connection: a, ImportStreams: a}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

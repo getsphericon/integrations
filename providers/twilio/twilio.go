@@ -44,13 +44,12 @@ type Adapter struct {
 }
 
 // New uses Twilio's production endpoints unless a fixture endpoint is supplied.
-func New(client *http.Client, endpoint string) *Adapter {
-	service := exchange.New(client)
-	if endpoint != "" && strings.TrimRight(endpoint, "/") != DefaultAPIURL {
-		endpoint = strings.TrimRight(endpoint, "/")
-		return &Adapter{service: service, api: endpoint, messaging: endpoint}
+func New(client *http.Client, endpoint string) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client), api: DefaultAPIURL, messaging: "https://messaging.twilio.com"}
+	if endpoint = strings.TrimRight(endpoint, "/"); endpoint != "" && endpoint != DefaultAPIURL {
+		adapter.api, adapter.messaging = endpoint, endpoint
 	}
-	return &Adapter{service: service, api: DefaultAPIURL, messaging: "https://messaging.twilio.com"}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Hooks: adapter, Options: adapter, Connection: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

@@ -16,7 +16,11 @@ type hookProvider struct {
 	got atomic.Pointer[v1.ConfigureHookRequest]
 }
 
-func (*hookProvider) Manifest() *v1.ProviderManifest {
+func (p *hookProvider) provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.manifest(), Hooks: p}
+}
+
+func (*hookProvider) manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{ProviderId: "hooked", DisplayName: "hooked", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Capabilities: []v1.Capability{
 		v1.Capability_CAPABILITY_HOOK_SETUP,
 	}}
@@ -34,7 +38,7 @@ func (*hookProvider) InspectHook(context.Context, *v1.InspectHookRequest) (*v1.I
 func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
 	hooked := &hookProvider{}
 	registry := integrations.NewRegistry()
-	if err := registry.Register(hooked); err != nil {
+	if err := registry.Register(hooked.provider()); err != nil {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {

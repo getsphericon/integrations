@@ -39,8 +39,9 @@ type Adapter struct {
 
 // New takes the client that calls Squarespace's API. The optional client supplies the transport for
 // controlled fixtures or operator policy.
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client)}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client)}
+	return integrations.Provider{Manifest: adapter.Manifest(), Connection: adapter, ImportStreams: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

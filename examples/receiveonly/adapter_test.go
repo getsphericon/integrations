@@ -20,7 +20,7 @@ func TestSetupPageMatchesManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var page bytes.Buffer
-	if err := callbackkit.WriteDocs(&page, receiveonly.New().Manifest()); err != nil {
+	if err := callbackkit.WriteDocs(&page, receiveonly.New().Manifest); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(page.Bytes(), want) {

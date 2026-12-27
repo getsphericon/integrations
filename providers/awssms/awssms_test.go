@@ -56,7 +56,7 @@ func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
-func both(t *testing.T, adapter *awssms.Adapter) map[string]integrations.Executor {
+func both(t *testing.T, adapter integrations.Provider) map[string]integrations.Executor {
 	t.Helper()
 	registry := integrations.NewRegistry()
 	if err := registry.Register(adapter); err != nil {
@@ -332,7 +332,7 @@ func event(status string, final bool) string {
 func TestDeliveryEvents(t *testing.T) {
 	key, certs := signingKey(t)
 	delivered, undelivered := v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED, v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED
-	for mode, executor := range both(t, awssms.New(nil).WithCertificates(certs)) {
+	for mode, executor := range both(t, awssms.NewWithCertificates(certs)) {
 		for _, tc := range []struct {
 			status string
 			final  bool
@@ -375,7 +375,7 @@ func TestRepliesConfirmationsAndRefusedCallbacks(t *testing.T) {
 	key, certs := signingKey(t)
 	other, _ := signingKey(t)
 	const reply = `{"originationNumber":"+14255550182","destinationNumber":"+12125550101","messageKeyword":"JOIN","messageBody":"EXAMPLE","inboundMessageId":"cae173d2-66b9-564c-8309-21f858e9fb84","previousPublishedMessageId":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}`
-	for mode, executor := range both(t, awssms.New(nil).WithCertificates(certs)) {
+	for mode, executor := range both(t, awssms.NewWithCertificates(certs)) {
 		verify := func(t *testing.T, request *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 			t.Helper()
 			response, err := executor.VerifyCallback(t.Context(), request)
@@ -435,7 +435,7 @@ func TestRepliesConfirmationsAndRefusedCallbacks(t *testing.T) {
 
 func TestAnUnreadableCertificateIsAnError(t *testing.T) {
 	key, _ := signingKey(t)
-	for mode, executor := range both(t, awssms.New(nil).WithCertificates(certificates{err: errors.New("unreachable")})) {
+	for mode, executor := range both(t, awssms.NewWithCertificates(certificates{err: errors.New("unreachable")})) {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.VerifyCallback(t.Context(),
 				callbackRequest(envelope(t, key, map[string]string{"Message": "test"})))

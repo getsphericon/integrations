@@ -271,7 +271,7 @@ func TestCallbacks(t *testing.T) {
 }
 
 func TestSetupPrescribesTheEventBody(t *testing.T) {
-	sections := onesignal.New(nil).Manifest().GetSetupSections()
+	sections := onesignal.New(nil).Manifest.GetSetupSections()
 	_, template, _ := strings.Cut(sections[len(sections)-1].GetBody(), "\n")
 	var fields map[string]string
 	if err := json.Unmarshal([]byte(template), &fields); err != nil {

@@ -2,6 +2,7 @@
 package receiveonly
 
 import (
+	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/callbackkit"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
@@ -11,9 +12,9 @@ import (
 
 // New returns a sample adapter. Customize the manifest, signature scheme and
 // JSON mapping when adapting it for a provider.
-func New() callbackkit.Adapter {
+func New() integrations.Provider {
 	return callbackkit.Adapter{
-		Provider: &v1.ProviderManifest{
+		Manifest: &v1.ProviderManifest{
 			ProviderId:      "example-receive-only",
 			DisplayName:     "Example receive-only source",
 			SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
@@ -50,5 +51,5 @@ func New() callbackkit.Adapter {
 				Properties: map[string]callbackkit.Field{"category": {"category"}},
 			}},
 		},
-	}
+	}.Provider()
 }

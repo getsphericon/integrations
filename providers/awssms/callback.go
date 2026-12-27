@@ -22,13 +22,6 @@ var errCertificateUnavailable = errors.New("SNS signing certificate unavailable"
 // Certificates returns the signing certificate of an SNS message at an already host-checked URL.
 type Certificates = sns.Certificates
 
-// WithCertificates injects a certificate source for controlled fixtures.
-func (a *Adapter) WithCertificates(certs Certificates) *Adapter {
-	copy := *a
-	copy.sns = a.sns.WithCertificates(certs)
-	return &copy
-}
-
 // published is the SNS Message of either kind the topic carries: a delivery event, which has an
 // eventType, or a reply, which has an originationNumber.
 // https://docs.aws.amazon.com/sms-voice/latest/userguide/configuration-sets-event-format.html

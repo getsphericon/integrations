@@ -15,7 +15,11 @@ import (
 // pushService accepts every notification and keeps the last one.
 type pushService struct{ got *v1.SendMobilePushRequest }
 
-func (*pushService) Manifest() *v1.ProviderManifest {
+func (p *pushService) provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.manifest(), MobilePush: p}
+}
+
+func (*pushService) manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "push", DisplayName: "Push", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_MOBILE_PUSH_SEND},
@@ -30,7 +34,7 @@ func (p *pushService) SendMobilePush(_ context.Context, req *v1.SendMobilePushRe
 func TestSendMobilePush(t *testing.T) {
 	service := &pushService{}
 	registry := integrations.NewRegistry()
-	for _, provider := range []integrations.Provider{service, vonage.New(nil, "")} {
+	for _, provider := range []integrations.Provider{service.provider(), vonage.New(nil, "")} {
 		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)
 		}

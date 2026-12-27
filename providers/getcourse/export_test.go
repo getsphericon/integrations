@@ -1,9 +1,25 @@
 package getcourse
 
-import "time"
+import (
+	"net/http"
+	"time"
 
-// SetDownloadTime and SetLook replace the time given to a download and the choice of the calls that
-// ask after a slow export.
-func (a *Adapter) SetDownloadTime(d time.Duration) { a.download = d }
+	"github.com/getsphericon/integrations"
+)
 
-func (a *Adapter) SetLook(look func() bool) { a.look = look }
+// A Setting replaces what New chooses.
+type Setting func(*Adapter)
+
+// DownloadTime is the time given to a download.
+func DownloadTime(d time.Duration) Setting { return func(a *Adapter) { a.download = d } }
+
+// Look chooses the calls that ask after a slow export.
+func Look(look func() bool) Setting { return func(a *Adapter) { a.look = look } }
+
+func NewWith(client *http.Client, settings ...Setting) integrations.Provider {
+	adapter := newAdapter(client)
+	for _, set := range settings {
+		set(adapter)
+	}
+	return adapter.provider()
+}

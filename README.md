@@ -52,10 +52,14 @@ To add a bundled provider, create a package under `providers/` with its adapter,
 fixtures, contract tests, a saved example of each [settings version](#settings-versions) it
 reads and a `README.md`, the one place where it is documented. Add its constructor once in `catalog.New` so embedded callers
 and the daemon serve it. Custom deployments can supply additional external providers to
-`catalog.New`. Registration, by the factory as well as by `Registry.Register`, refuses a duplicate provider ID
-and an adapter without the method of an operation its manifest declares. An operation the manifest does not
-declare is answered as unsupported, whatever methods the adapter has. `CheckConnection`, `ListOptions` and
-`MigrateSettings` need no declaration: the method offers them.
+`catalog.New`.
+
+A constructor returns an `integrations.Provider`: the manifest and, in a field for each group of operations, the
+adapter that carries them out. The compiler checks that the adapter has the methods of the field. Registration, by
+the factory as well as by `Registry.Register`, refuses a duplicate provider ID, an operation declared in the manifest
+without its adapter and an adapter for an operation the manifest does not declare. `CheckConnection`, `ListOptions`
+and `MigrateSettings` need no declaration: the adapter in the field offers them. To change one operation of a
+provider, put another adapter in its field.
 
 ## Standalone use
 
@@ -261,7 +265,7 @@ back unchanged with each operation. A manifest therefore declares two things:
 would otherwise be missing or mean something else. **Do not raise it** for a new optional field,
 which the adapter treats as absent in what was saved before.
 
-An adapter that reads more than one version also implements `SettingsMigrator`. `MigrateSettings`
+A provider that reads more than one version has a `SettingsMigrator` in `Settings`. `MigrateSettings`
 translates the settings of an account or of one use from a version read into the version written, so
 that the caller can fill an edit form and rewrite a stored row. It has no side effect at the
 Provider, never changes the identity of an account and keeps every value it does not rename.
@@ -277,7 +281,8 @@ version has no example. Never edit the example of an old version: it stands for 
 
 ## Import streams
 
-A Data source declares each Import stream in `import_streams` and implements `ImportStreamReader`.
+A Data source declares each Import stream in `import_streams` and has an
+`ImportStreamReader` in `ImportStreams`.
 `ReadImportPage` returns one page without changing anything at the service; the caller keeps the
 checkpoint, the schedule and the records.
 
@@ -306,7 +311,7 @@ return a secret, references with facts, a bound account, skipped records and ref
 
 ## Ad audiences
 
-An advertising platform declares `ad_audiences` and implements `AdAudienceExecutor`. There is one way to
+An advertising platform declares `ad_audiences` and has an `AdAudienceExecutor` in `AdAudiences`. There is one way to
 change an audience: `ReplaceAdAudience` makes it hold the people of the list and nobody else, so the caller
 keeps no record of who was sent, and a person who left the list leaves the audience.
 
@@ -397,7 +402,7 @@ STOP, a stop request in a button or a marketing preference change to consent. A 
 ## Operations
 
 An operation is declared once, in the root file named after it: its request check, the part of a manifest that
-declares it, its refusal and its adapter's method. `operation.go` carries every operation out by its declaration,
+declares it, its refusal, and the field and the method of its adapter. `operation.go` carries every operation out by its declaration,
 in the registry, in the remote client and in the server. A new one adds its RPC to the contract, its declaration
 to the list there and a call to the table in `operation_test.go`. The compiler asks for the rest: the server has to
 serve every RPC, and `Executor` names every operation of the server. A test that needs an executor of its own embeds
@@ -455,7 +460,7 @@ own Track and Identify payloads to the v1 contract. Run
 `go test ./examples/examplecdp` to execute both examples through registry discovery
 and normalization.
 
-1. Register `examplecdp.Provider{}` with `registry.Register` in a gRPC executor
+1. Register `examplecdp.New()` with `registry.Register` in a gRPC executor
    configured for mutual TLS as described under [Standalone use](#standalone-use).
    The example is intentionally absent from the default executor.
 2. On Sphericon, set `SPHERICON_PROVIDER_CATALOG_CACHE` to a writable, persistent

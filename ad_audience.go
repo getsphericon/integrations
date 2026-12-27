@@ -44,6 +44,7 @@ const (
 // three callers below add.
 var replaceAdAudience = operation[AdAudienceExecutor, *v1.AdAudienceTarget, *v1.ReplaceAdAudienceResponse]{
 	name: "ReplaceAdAudience", timeout: MaxCallDuration,
+	of:       func(p Provider) AdAudienceExecutor { return p.AdAudiences },
 	declared: declaresAdAudiences,
 	refuse: withIssue(func(issue *v1.Issue) *v1.ReplaceAdAudienceResponse {
 		return &v1.ReplaceAdAudienceResponse{Issue: issue}
@@ -54,6 +55,7 @@ var replaceAdAudience = operation[AdAudienceExecutor, *v1.AdAudienceTarget, *v1.
 
 var readAdAudience = operation[AdAudienceExecutor, *v1.ReadAdAudienceRequest, *v1.ReadAdAudienceResponse]{
 	name: "ReadAdAudience", timeout: adAudienceTimeout,
+	of:     func(p Provider) AdAudienceExecutor { return p.AdAudiences },
 	method: AdAudienceExecutor.ReadAdAudience, rpc: v1.ExecutorV6ServiceClient.ReadAdAudience,
 	declared: declaresAdAudiences,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.ReadAdAudienceResponse { return &v1.ReadAdAudienceResponse{Issue: issue} }),
@@ -65,6 +67,7 @@ var readAdAudience = operation[AdAudienceExecutor, *v1.ReadAdAudienceRequest, *v
 
 var deleteAdAudience = operation[AdAudienceExecutor, *v1.DeleteAdAudienceRequest, *v1.DeleteAdAudienceResponse]{
 	name: "DeleteAdAudience", timeout: adAudienceTimeout,
+	of:     func(p Provider) AdAudienceExecutor { return p.AdAudiences },
 	method: AdAudienceExecutor.DeleteAdAudience, rpc: v1.ExecutorV6ServiceClient.DeleteAdAudience,
 	declared: declaresAdAudiences,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.DeleteAdAudienceResponse { return &v1.DeleteAdAudienceResponse{Issue: issue} }),

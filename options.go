@@ -19,9 +19,10 @@ const optionsTimeout = 5 * time.Second
 
 var listOptions = operation[OptionLister, *v1.ListOptionsRequest, *v1.ListOptionsResponse]{
 	name: "ListOptions", timeout: optionsTimeout,
+	of:     func(p Provider) OptionLister { return p.Options },
 	method: OptionLister.ListOptions, rpc: v1.ExecutorV6ServiceClient.ListOptions,
-	byMethod: true,
-	refuse:   withIssue(func(issue *v1.Issue) *v1.ListOptionsResponse { return &v1.ListOptionsResponse{Issue: issue} }),
+	unsaid: true,
+	refuse: withIssue(func(issue *v1.Issue) *v1.ListOptionsResponse { return &v1.ListOptionsResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ListOptionsRequest) bool {
 		return req.GetSource() != "" && (req.GetSelectedValue() == "" || (req.GetPageToken() == "" && req.GetSearch() == ""))
 	}),

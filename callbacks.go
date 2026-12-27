@@ -23,6 +23,7 @@ const (
 
 var verifyCallback = operation[CallbackExecutor, *v1.VerifyCallbackRequest, *v1.VerifyCallbackResponse]{
 	name: "VerifyCallback", timeout: callbackTimeout, limit: maxCallbackBodyBytes + maxRequestBytes,
+	of:     func(p Provider) CallbackExecutor { return p.Callbacks },
 	method: CallbackExecutor.VerifyCallback, rpc: v1.ExecutorV6ServiceClient.VerifyCallback,
 	// The inbound adapters read callbacks too: those of the services behind a plain relay, which reports
 	// nothing by itself and so has no capability for it.
@@ -49,7 +50,7 @@ func (r *Registry) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReq
 	op := verifyCallback
 	op.method = func(adapter CallbackExecutor, ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 		r.mu.RLock()
-		manifest := r.providers[req.GetProviderId()].manifest
+		manifest := r.providers[req.GetProviderId()].Manifest
 		r.mu.RUnlock()
 		return adapter.VerifyCallback(ctx, declaredHeaders(req, manifest))
 	}

@@ -801,7 +801,7 @@ func TestAListIsDeletedPastTheDeadlineOfItsRequest(t *testing.T) {
 			cancel()
 		}
 	}
-	_, err := vkads.New(&http.Client{Transport: vk}).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Oauth: oauth("example-token"), Name: audienceName},
+	_, err := vkads.New(&http.Client{Transport: vk}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Oauth: oauth("example-token"), Name: audienceName},
 		func(yield func(*v1.AdAudienceMember, error) bool) {
 			for _, member := range crowd(100) {
 				if !yield(member, nil) {

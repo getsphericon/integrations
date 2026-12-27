@@ -36,8 +36,9 @@ type Adapter struct {
 	service *exchange.Service
 }
 
-func New(client *http.Client) *Adapter {
-	return &Adapter{service: exchange.New(client)}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client)}
+	return integrations.Provider{Manifest: adapter.Manifest(), OAuth: adapter, Connection: adapter, ImportStreams: adapter, AdAudiences: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

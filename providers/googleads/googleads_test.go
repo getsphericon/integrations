@@ -821,7 +821,7 @@ func TestAListWithNothingUnderWayIsReadAsGoogleDescribesIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), tc.list}})
-			reading, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
+			reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
 			if err != nil || reading.GetState() != tc.want {
 				t.Errorf("reads %v, %v", reading, err)
 			}
@@ -916,7 +916,7 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 
 func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), echo}})
-	reading, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
+	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
 	if err != nil || reading.GetIssue().GetKind() != down || strings.Contains(reading.String(), echo) {
 		t.Errorf("reads %v, %v", reading, err)
 	}
@@ -984,7 +984,7 @@ func TestAListThatBreaksOffOrIsTooLongChangesNothing(t *testing.T) {
 
 func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
 	g := newGoogle(t)
-	response, err := googleads.New(&http.Client{Transport: g}).ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: settings(), AccountId: customer},
+	response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: settings(), AccountId: customer},
 		func(yield func(*v1.AdAudienceMember, error) bool) {
 			member := &v1.AdAudienceMember{Phone: "+14155550100"}
 			for range 1_000_001 {
@@ -1160,7 +1160,7 @@ func TestAFinishedReplacementReadsTheList(t *testing.T) {
 	closed := newGoogle(t)
 	adapter := googleads.New(&http.Client{Transport: describing{closed, `{"id":"1","membershipStatus":"CLOSED"}`}})
 	closed.requests["r"] = "SUCCESS"
-	reading, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
+	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
 		Credentials: settings(), AccountId: customer, ExternalId: "1",
 		Progress: `{"version":1,"list":"1","since":"2026-01-01T00:00:00Z","step":2,"requests":["r"]}`,
 	})
@@ -1242,7 +1242,7 @@ func TestAListIsDiscardedPastTheDeadlineOfItsRequest(t *testing.T) {
 			cancel()
 		}
 	}
-	_, err := googleads.New(&http.Client{Transport: g}).ReplaceAdAudience(ctx,
+	_, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(ctx,
 		&v1.AdAudienceTarget{Credentials: settings(), AccountId: customer, Name: audienceName}, list(crowd(0, 100)))
 	if !errors.Is(err, context.Canceled) || g.made != 1 || len(g.lists) != 0 {
 		t.Errorf("%v, %d lists stand", err, len(g.lists))
@@ -1260,7 +1260,7 @@ func TestARequestIDThatDoesNotFitTheProgressIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := newGoogle(t)
 			g.request = func(int) string { return tc.id }
-			response, err := googleads.New(&http.Client{Transport: g}).ReplaceAdAudience(t.Context(),
+			response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(),
 				&v1.AdAudienceTarget{Credentials: settings(), AccountId: customer, Name: audienceName}, list(crowd(0, 100)))
 			if tc.taken != (err == nil && response.GetProgress() != "") || tc.taken != (len(g.lists) == 1) {
 				t.Errorf("answers %v, %v", response, err)
@@ -1314,7 +1314,7 @@ func TestAReadingStartsNoQuestionAfterItsBudget(t *testing.T) {
 		}
 		since, _ := json.Marshal(time.Now().Add(-time.Hour))
 		list, _ := json.Marshal(requests)
-		reading, err := googleads.New(&http.Client{Transport: slow{g}}).ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
+		reading, err := googleads.New(&http.Client{Transport: slow{g}}).AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
 			Credentials: settings(), AccountId: customer, ExternalId: "1",
 			Progress: fmt.Sprintf(`{"version":1,"list":"1","since":%s,"step":1,"requests":%s}`, since, list),
 		})

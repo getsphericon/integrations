@@ -18,10 +18,11 @@ const settingsMigrationTimeout = 3 * time.Second
 
 var migrateSettings = operation[SettingsMigrator, *v1.MigrateSettingsRequest, *v1.MigrateSettingsResponse]{
 	name: "MigrateSettings", timeout: settingsMigrationTimeout,
+	of:     func(p Provider) SettingsMigrator { return p.Settings },
 	method: SettingsMigrator.MigrateSettings, rpc: v1.ExecutorV6ServiceClient.MigrateSettings,
 	// An adapter that reads one version may still offer it, and has nothing to translate.
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetSettingsVersionsRead()) > 1 },
-	byMethod: true,
+	unsaid:   true,
 	accepts: func(manifest *v1.ProviderManifest, req *v1.MigrateSettingsRequest) bool {
 		return req.GetToVersion() == manifest.GetSettingsVersion() &&
 			(req.GetCapability() == v1.Capability_CAPABILITY_UNSPECIFIED || hasCapability(manifest, req.GetCapability()))

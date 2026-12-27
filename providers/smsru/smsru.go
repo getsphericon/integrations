@@ -43,16 +43,17 @@ var (
 
 var errResponse = errors.New("smsru: cannot read the response")
 
-type Provider struct {
+type Adapter struct {
 	service *exchange.Service
 }
 
 // New creates an adapter for SMS.ru.
-func New(client *http.Client) *Provider {
-	return &Provider{service: exchange.New(client, exchange.Explain(explain))}
+func New(client *http.Client) integrations.Provider {
+	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Connection: adapter}
 }
 
-func (*Provider) Manifest() *v1.ProviderManifest {
+func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		LogoPng:    logo,
 		ProviderId: ID, DisplayName: "SMS.ru", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
@@ -73,7 +74,7 @@ func (*Provider) Manifest() *v1.ProviderManifest {
 }
 
 // call posts a form to a method and decodes a successful answer into output.
-func (a *Provider) call(ctx context.Context, key, path string, form url.Values, output any) (exchange.Answer, error) {
+func (a *Adapter) call(ctx context.Context, key, path string, form url.Values, output any) (exchange.Answer, error) {
 	if form == nil {
 		form = url.Values{}
 	}
@@ -120,7 +121,7 @@ func explain(answer exchange.Answer) *v1.Issue {
 	return issue
 }
 
-func (a *Provider) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
+func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	key, from := req.GetCredentials()["apiId"], req.GetSettings()["from"]
 	if !apiID.MatchString(key) || req.GetSettingsVersion() != 1 || !sender.MatchString(from) {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil

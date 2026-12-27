@@ -467,7 +467,7 @@ func TestATimedOutSubscriptionKeepsItsNewToken(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	transport := lostWrite{&crm{replies: map[string]reply{"GET /api/v4/webhooks": {204, ""}}}, stop}
-	response, err := amocrm.New(&http.Client{Transport: transport}).SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
+	response, err := amocrm.New(&http.Client{Transport: transport}).Topics.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", TopicId: "deals",
 		Url: "https://example.com/hook", Active: true, Credentials: credentials,
 	})

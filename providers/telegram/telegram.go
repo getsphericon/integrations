@@ -33,7 +33,7 @@ type Adapter struct {
 	apiURL string
 }
 
-func New(client *http.Client, apiURL string) *Adapter {
+func New(client *http.Client, apiURL string) integrations.Provider {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -42,7 +42,8 @@ func New(client *http.Client, apiURL string) *Adapter {
 	}
 	config := *client
 	config.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: &config, apiURL: strings.TrimRight(apiURL, "/")}
+	adapter := &Adapter{client: &config, apiURL: strings.TrimRight(apiURL, "/")}
+	return integrations.Provider{Manifest: adapter.Manifest(), Telegram: adapter, Callbacks: adapter, Hooks: adapter, Connection: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

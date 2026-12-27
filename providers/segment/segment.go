@@ -4,6 +4,7 @@ package segment
 import (
 	"context"
 	_ "embed"
+	"github.com/getsphericon/integrations"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/segmentformat"
@@ -14,11 +15,14 @@ var segmentLogo string
 
 const ID = "segment"
 
-type Provider struct{}
+type Adapter struct{}
 
-func New() Provider { return Provider{} }
+func New() integrations.Provider {
+	adapter := Adapter{}
+	return integrations.Provider{Manifest: adapter.Manifest(), EventSource: adapter}
+}
 
-func (Provider) Manifest() *v1.ProviderManifest {
+func (Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId:      ID,
 		DisplayName:     "Segment",
@@ -38,7 +42,7 @@ func (Provider) Manifest() *v1.ProviderManifest {
 	}
 }
 
-func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
+func (Adapter) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

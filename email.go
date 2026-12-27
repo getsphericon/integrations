@@ -20,6 +20,7 @@ type EmailExecutor interface {
 
 var sendEmail = operation[EmailExecutor, *v1.SendEmailRequest, *v1.SendEmailResponse]{
 	name: "SendEmail", timeout: sendTimeout, limit: maxEmailRequestBytes,
+	of:     func(p Provider) EmailExecutor { return p.Email },
 	method: EmailExecutor.SendEmail, rpc: v1.ExecutorV6ServiceClient.SendEmail,
 	declared: withCapability(v1.Capability_CAPABILITY_EMAIL_SEND),
 	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {

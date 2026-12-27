@@ -13,7 +13,7 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 	occurred := time.Date(2026, time.January, 5, 10, 0, 0, 0, time.UTC)
 	readAt := occurred.Add(time.Hour)
 	registry := integrations.NewRegistry()
-	if err := registry.Register(integrationstest.ReferenceSupportDesk{OccurredAt: occurred, ReadAt: readAt}); err != nil {
+	if err := registry.Register(integrationstest.ReferenceSupportDesk{OccurredAt: occurred, ReadAt: readAt}.Provider()); err != nil {
 		t.Fatal(err)
 	}
 	for name, executor := range map[string]integrations.Executor{
@@ -78,7 +78,7 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 
 func TestSupportDeskNamesSeveralTicketsInOneCallback(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(integrationstest.ReferenceSupportDesk{}); err != nil {
+	if err := registry.Register(integrationstest.ReferenceSupportDesk{}.Provider()); err != nil {
 		t.Fatal(err)
 	}
 	for name, executor := range map[string]integrations.Executor{

@@ -49,11 +49,12 @@ type Adapter struct {
 
 // New guards the store's address, which a member types, against private networks by default. The
 // optional client supplies the transport for controlled fixtures or operator policy.
-func New(client *http.Client) *Adapter {
+func New(client *http.Client) integrations.Provider {
 	if client == nil {
 		client = publichttp.NewClient()
 	}
-	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
+	adapter := &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), Callbacks: adapter, Connection: adapter, ImportStreams: adapter, Topics: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

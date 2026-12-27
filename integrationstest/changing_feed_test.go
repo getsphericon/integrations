@@ -18,7 +18,7 @@ func TestTheChangingFeedReadsWhatChangedInAPeriod(t *testing.T) {
 			feed.ChangeCustomer(&v1.Customer{ExternalId: "person-2", Email: "two@example.com"}, day.Add(time.Hour))
 			feed.RecordEvent("event-1", "one@example.com", "Ticket Closed", day.Add(2*time.Hour))
 			registry := integrations.NewRegistry()
-			if err := registry.Register(feed); err != nil {
+			if err := registry.Register(feed.Provider()); err != nil {
 				t.Fatal(err)
 			}
 			var reader integrations.ImportStreamReader = registry

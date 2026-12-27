@@ -161,13 +161,13 @@ func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, 
 
 func TestTransportFailureAndEndedContext(t *testing.T) {
 	adapter := pusherbeams.New(&http.Client{Transport: failing{errors.New("connection reset")}})
-	response, err := adapter.SendMobilePush(t.Context(), sendRequest())
+	response, err := adapter.MobilePush.SendMobilePush(t.Context(), sendRequest())
 	if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
 		t.Fatalf("unexpected result: %v, %v", response, err)
 	}
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	if response, err := adapter.SendMobilePush(ended, sendRequest()); !errors.Is(err, context.Canceled) {
+	if response, err := adapter.MobilePush.SendMobilePush(ended, sendRequest()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("unexpected result: %v, %v", response, err)
 	}
 }

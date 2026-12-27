@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -42,6 +43,10 @@ func (p *VersionedMail) Deliveries() []VersionedDelivery {
 var versionedNames = map[uint32]struct{ key, address string }{
 	1: {key: "key", address: "from"},
 	2: {key: "apiKey", address: "mailbox"},
+}
+
+func (p *VersionedMail) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.Manifest(), Email: p, Options: p, Connection: p, Settings: p}
 }
 
 func (p *VersionedMail) Manifest() *v1.ProviderManifest {

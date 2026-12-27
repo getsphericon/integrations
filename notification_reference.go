@@ -15,6 +15,7 @@ type NotificationResolver interface {
 
 var resolveNotification = operation[NotificationResolver, *v1.ResolveNotificationRequest, *v1.ResolveNotificationResponse]{
 	name: "ResolveNotification", timeout: importReadTimeout,
+	of:     func(p Provider) NotificationResolver { return p.Notifications },
 	method: NotificationResolver.ResolveNotification, rpc: v1.ExecutorV6ServiceClient.ResolveNotification,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetNotificationReferences()

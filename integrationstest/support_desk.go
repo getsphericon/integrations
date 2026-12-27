@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/callbackkit"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
@@ -21,8 +22,12 @@ const supportDeskSignatureHeader = "X-Desk-Signature"
 // SupportDesk is a test Data source whose callbacks carry all their facts.
 type SupportDesk struct{}
 
+func (d SupportDesk) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: d.Manifest(), Callbacks: d}
+}
+
 func (SupportDesk) Manifest() *v1.ProviderManifest {
-	return supportDeskAdapter.Manifest()
+	return supportDeskAdapter.Provider().Manifest
 }
 
 func (SupportDesk) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
@@ -63,7 +68,7 @@ var supportDeskConsentForm = &v1.ConsentForm{
 }
 
 var supportDeskAdapter = callbackkit.Adapter{
-	Provider: &v1.ProviderManifest{
+	Manifest: &v1.ProviderManifest{
 		ProviderId: SupportDeskProviderID, DisplayName: "Example Support Desk", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DataSource: &v1.DataSourceDefinition{ReceiveEvents: &v1.EventReception{
 			ConsentForms:       []*v1.ConsentForm{supportDeskConsentForm},

@@ -73,6 +73,10 @@ func (p *AdPlatform) Drop(id string) {
 	delete(p.audiences, id)
 }
 
+func (p *AdPlatform) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.Manifest(), OAuth: p, AdAudiences: p, Connection: p}
+}
+
 func (*AdPlatform) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: AdPlatformID, DisplayName: "Example Ad Platform", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},

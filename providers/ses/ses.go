@@ -47,21 +47,33 @@ type Adapter struct {
 
 // New guards customer-supplied endpoints against private networks by default.
 // The optional client supplies the transport for controlled fixtures or operator policy.
-func New(client *http.Client) *Adapter {
+func New(client *http.Client) integrations.Provider {
+	return NewWithHTTPClient(withoutRedirects(client))
+}
+
+func withoutRedirects(client *http.Client) *http.Client {
 	if client == nil {
 		client = publichttp.NewClient()
 	}
 	copy := *client
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Adapter{client: &copy, sns: sns.NewVerifier(&copy)}
+	return &copy
 }
 
 // NewWithHTTPClient constructs an adapter over a controlled fixture's SDK transport.
-func NewWithHTTPClient(client aws.HTTPClient) *Adapter {
-	a := New(nil)
-	a.client = client
-	a.sns = sns.NewVerifier(client)
-	return a
+func NewWithHTTPClient(client aws.HTTPClient) integrations.Provider {
+	return newProvider(client, sns.NewVerifier(client))
+}
+
+// NewWithCertificates takes the signing certificates of callbacks from certs, for controlled fixtures.
+func NewWithCertificates(certs Certificates) integrations.Provider {
+	client := withoutRedirects(nil)
+	return newProvider(client, sns.NewVerifier(client).WithCertificates(certs))
+}
+
+func newProvider(client aws.HTTPClient, verifier *sns.Verifier) integrations.Provider {
+	adapter := &Adapter{client: client, sns: verifier}
+	return integrations.Provider{Manifest: adapter.Manifest(), Email: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 // The settings of the Inbound adapters. Their names are the `adapter` setting VerifyCallback reads;

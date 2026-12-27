@@ -5,13 +5,13 @@ import (
 	"errors"
 	"maps"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/getsphericon/integrations"
-	"github.com/getsphericon/integrations/catalog"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"google.golang.org/grpc"
@@ -24,8 +24,7 @@ import (
 
 // everyOperation has the method of every operation, answers each with nothing done and records it.
 type everyOperation struct {
-	manifest *v1.ProviderManifest
-	calls    *calls
+	calls *calls
 	// silent makes every method return no answer and no error.
 	silent bool
 }
@@ -54,7 +53,19 @@ func answered[Response any](p everyOperation, operation string, response *Respon
 	return response, nil
 }
 
-func (p everyOperation) Manifest() *v1.ProviderManifest { return p.manifest }
+// direct is the provider of directManifest.
+func (p everyOperation) direct() integrations.Provider {
+	return integrations.Provider{
+		Manifest: directManifest(),
+		SMS:      p, Email: p, WhatsApp: p, WhatsAppTemplates: p, MobilePush: p, Telegram: p, Callbacks: p, Hooks: p, OAuth: p,
+		ConsentForms: p, ImportStreams: p, Topics: p, Notifications: p, AdAudiences: p, Options: p, Connection: p, Settings: p,
+	}
+}
+
+// forwarded is the provider of forwardedManifest.
+func (p everyOperation) forwarded() integrations.Provider {
+	return integrations.Provider{Manifest: forwardedManifest(), EventSource: p, Connection: p, Settings: p}
+}
 
 func (p everyOperation) CheckConnection(context.Context, *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	return answered(p, "CheckConnection", &v1.CheckConnectionResponse{})
@@ -181,17 +192,12 @@ func forwardedManifest() *v1.ProviderManifest {
 	}
 }
 
-// operationExecutors register both manifests, changed by each of edits, with an adapter of every
-// operation, and return the Registry and a client of it.
-func operationExecutors(t *testing.T, adapter everyOperation, edits ...func(*v1.ProviderManifest)) map[string]integrations.Executor {
+// operationExecutors are the Registry of providers and a client of it.
+func operationExecutors(t *testing.T, providers ...integrations.Provider) map[string]integrations.Executor {
 	t.Helper()
 	registry := integrations.NewRegistry()
-	for _, manifest := range []*v1.ProviderManifest{directManifest(), forwardedManifest()} {
-		for _, edit := range edits {
-			edit(manifest)
-		}
-		adapter.manifest = manifest
-		if err := registry.Register(adapter); err != nil {
+	for _, provider := range providers {
+		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -325,7 +331,7 @@ func TestTheTableHoldsEveryOperation(t *testing.T) {
 
 func TestABadRequestReachesNoAdapter(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}}
-	for mode, executor := range operationExecutors(t, adapter) {
+	for mode, executor := range operationExecutors(t, adapter.direct(), adapter.forwarded()) {
 		for operation, call := range operationCalls {
 			response, err := call(t.Context(), executor, 0)
 			if got := adapter.calls.take(); len(got) != 0 || !invalid(response, err, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST) {
@@ -337,7 +343,7 @@ func TestABadRequestReachesNoAdapter(t *testing.T) {
 
 func TestARequestIsBoundedAlikeEmbeddedAndRemote(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}}
-	for mode, executor := range operationExecutors(t, adapter) {
+	for mode, executor := range operationExecutors(t, adapter.direct(), adapter.forwarded()) {
 		for name, tc := range map[string]struct {
 			fits int
 			call func(size int) (proto.Message, error)
@@ -399,7 +405,7 @@ func TestAServerTakesNoAnswerForAFailure(t *testing.T) {
 
 func TestAnAdapterThatReturnsNothingHasFailed(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}, silent: true}
-	for mode, executor := range operationExecutors(t, adapter) {
+	for mode, executor := range operationExecutors(t, adapter.direct(), adapter.forwarded()) {
 		for operation, call := range operationCalls {
 			response, err := call(t.Context(), executor, 2)
 			if got := adapter.calls.take(); !slices.Equal(got, []string{operation}) || err == nil || response.ProtoReflect().IsValid() {
@@ -409,14 +415,11 @@ func TestAnAdapterThatReturnsNothingHasFailed(t *testing.T) {
 	}
 }
 
-// An adapter's method alone offers only what a manifest has no word for.
+// A provider that declares nothing may still offer what a manifest has no word for.
 func TestOnlyADeclaredOperationIsCalled(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}}
-	undeclare := func(manifest *v1.ProviderManifest) {
-		manifest.Capabilities, manifest.Oauth, manifest.AdAudiences = nil, nil, nil
-		manifest.DataSource = &v1.DataSourceDefinition{}
-	}
-	for mode, executor := range operationExecutors(t, adapter, undeclare) {
+	undeclared := integrations.Provider{Manifest: bareManifest("direct"), Options: adapter, Connection: adapter, Settings: adapter}
+	for mode, executor := range operationExecutors(t, undeclared, integrations.Provider{Manifest: bareManifest("forwarded"), Settings: adapter}) {
 		for operation, call := range operationCalls {
 			offered := slices.Contains([]string{"CheckConnection", "ListOptions", "MigrateSettings"}, operation)
 			response, err := call(t.Context(), executor, 2)
@@ -427,7 +430,32 @@ func TestOnlyADeclaredOperationIsCalled(t *testing.T) {
 	}
 }
 
-func TestRegistrationRefusesADeclaredOperationWithoutItsMethod(t *testing.T) {
+// bareManifest declares nothing under the id of one of the manifests above.
+func bareManifest(id string) *v1.ProviderManifest {
+	return &v1.ProviderManifest{
+		ProviderId: id, DisplayName: "Bare", SettingsVersion: 2, SettingsVersionsRead: []uint32{1, 2}, DataSource: &v1.DataSourceDefinition{},
+	}
+}
+
+func TestRegistrationRefusesAnAdapterWithoutItsDeclaration(t *testing.T) {
+	adapter := everyOperation{calls: &calls{}}
+	fields := reflect.TypeFor[integrations.Provider]()
+	for i := range fields.NumField() {
+		name := fields.Field(i).Name
+		if name == "Manifest" {
+			continue
+		}
+		provider := integrations.Provider{Manifest: bareManifest("direct"), Settings: adapter}
+		reflect.ValueOf(&provider).Elem().Field(i).Set(reflect.ValueOf(adapter))
+		err := integrations.NewRegistry().Register(provider)
+		unsaid := slices.Contains([]string{"Options", "Connection", "Settings"}, name)
+		if (err == nil) != unsaid || (err != nil && !strings.Contains(err.Error(), "without declaring it")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRegistrationRefusesADeclaredOperationWithoutItsAdapter(t *testing.T) {
 	capability := func(capability v1.Capability) func(*v1.ProviderManifest) {
 		return func(manifest *v1.ProviderManifest) { manifest.Capabilities = []v1.Capability{capability} }
 	}
@@ -465,36 +493,24 @@ func TestRegistrationRefusesADeclaredOperationWithoutItsMethod(t *testing.T) {
 		manifest := &v1.ProviderManifest{
 			ProviderId: "bare", DisplayName: "Bare", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, DataSource: &v1.DataSourceDefinition{},
 		}
-		if err := integrations.NewRegistry().Register(declared{manifest: manifest}); err != nil {
+		if err := integrations.NewRegistry().Register(integrations.Provider{Manifest: manifest}); err != nil {
 			t.Fatal(err)
 		}
 		tc.declare(manifest)
-		if err := integrations.NewRegistry().Register(declared{manifest: manifest}); err == nil || !strings.Contains(err.Error(), tc.missing) {
+		if err := integrations.NewRegistry().Register(integrations.Provider{Manifest: manifest}); err == nil || !strings.Contains(err.Error(), tc.missing) {
 			t.Errorf("want a refusal that names %s, got %v", tc.missing, err)
 		}
 	}
 }
 
-func TestRegistrationNamesEveryMissingMethod(t *testing.T) {
-	err := errors.Join(integrations.NewRegistry().Register(declared{manifest: directManifest()}),
-		integrations.NewRegistry().Register(declared{manifest: forwardedManifest()}))
+func TestRegistrationNamesEveryMissingAdapter(t *testing.T) {
+	err := errors.Join(integrations.NewRegistry().Register(integrations.Provider{Manifest: directManifest()}),
+		integrations.NewRegistry().Register(integrations.Provider{Manifest: forwardedManifest()}))
 	for operation := range operationCalls {
-		// Any adapter may do without its choices, and says so by having no method for them.
+		// Any adapter may do without its choices, and says so by having no adapter for them.
 		if named := err != nil && strings.Contains(err.Error(), "declares "+operation+" without"); named == (operation == "ListOptions") {
 			t.Errorf("%s: %v", operation, err)
 		}
-	}
-}
-
-// Registration cannot tell a forgotten declaration from a method an adapter shares with others, and the
-// operation would answer as unsupported.
-func TestTheCatalogDeclaresEveryMethodOfItsAdapters(t *testing.T) {
-	registry, err := catalog.New(catalog.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if undeclared := integrations.Undeclared(registry); len(undeclared) != 0 {
-		t.Errorf("methods without a declaration: %v", undeclared)
 	}
 }
 
@@ -518,7 +534,10 @@ func TestAnOperationAnOlderRemoteLacksIsUnsupported(t *testing.T) {
 
 func TestNoOperationIsReplayedWhenItsAnswerIsLost(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}}
-	registry := operationExecutors(t, adapter)["embedded"].(*integrations.Registry)
+	registry := integrations.NewRegistry()
+	if err := errors.Join(registry.Register(adapter.direct()), registry.Register(adapter.forwarded())); err != nil {
+		t.Fatal(err)
+	}
 	lost := status.Error(codes.Unavailable, "fixture dropped the response")
 	remote := integrationstest.Remote(t, registry,
 		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

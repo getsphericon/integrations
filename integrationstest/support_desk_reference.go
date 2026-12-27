@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -19,6 +20,10 @@ type ReferenceSupportDesk struct {
 	ReadUnavailable func() bool
 	// ReadThrottled limits how often a ticket is read.
 	ReadThrottled func() bool
+}
+
+func (d ReferenceSupportDesk) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: d.Manifest(), Callbacks: d, ImportStreams: d, Notifications: d, Connection: d}
 }
 
 func (d ReferenceSupportDesk) Manifest() *v1.ProviderManifest {

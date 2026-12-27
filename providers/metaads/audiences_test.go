@@ -249,7 +249,7 @@ func TestAnAudienceIsDeletedPastTheDeadlineOfItsRequest(t *testing.T) {
 			cancel()
 		}
 	}
-	_, err := metaads.New(&http.Client{Transport: m}).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
+	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
 	if !errors.Is(err, context.Canceled) || m.made != 1 || len(m.audiences) != 0 {
 		t.Errorf("%v, %d audiences stand of %d made", err, len(m.audiences), m.made)
 	}
@@ -469,11 +469,11 @@ func TestAListOfAudiencesThatDoesNotEndIsNoAnswer(t *testing.T) {
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 			})}
 			adapter := metaads.New(client)
-			if response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...)); err == nil || pages != tc.pages {
+			if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...)); err == nil || pages != tc.pages {
 				t.Errorf("answers %v after %d pages", response, pages)
 			}
 			pages = 0
-			if response, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: "7"}); err == nil || pages != tc.pages {
+			if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: "7"}); err == nil || pages != tc.pages {
 				t.Errorf("reads %v after %d pages", response, pages)
 			}
 		})
@@ -558,7 +558,7 @@ func TestThePauseBeforeABatchIsSentAgainEndsWithTheCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	m.upload = func(int) (*answer, bool) { return &answer{status: http.StatusBadGateway}, false }
-	_, err := metaads.New(&http.Client{Transport: m}).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id}, list(crowd(1)...))
+	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id}, list(crowd(1)...))
 	if !errors.Is(err, context.DeadlineExceeded) || m.count(uploadCall) != 1 {
 		t.Errorf("%v after %d requests", err, m.count(uploadCall))
 	}

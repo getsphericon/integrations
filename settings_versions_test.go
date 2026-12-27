@@ -1,7 +1,6 @@
 package integrations_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -11,7 +10,7 @@ import (
 
 func TestEveryOperationAcceptsEachVersionReadAndNoOther(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}}
-	for mode, executor := range operationExecutors(t, adapter) {
+	for mode, executor := range operationExecutors(t, adapter.direct(), adapter.forwarded()) {
 		for operation, call := range operationCalls {
 			for _, version := range []uint32{1, 2, 3} {
 				var want []string
@@ -28,7 +27,7 @@ func TestEveryOperationAcceptsEachVersionReadAndNoOther(t *testing.T) {
 }
 
 func TestMigrationGoesFromAVersionReadToTheVersionWritten(t *testing.T) {
-	registry := operationExecutors(t, everyOperation{calls: &calls{}})["embedded"]
+	registry := operationExecutors(t, everyOperation{calls: &calls{}}.direct())["embedded"]
 	for _, move := range []struct {
 		from, to uint32
 		ok       bool
@@ -45,34 +44,34 @@ type declaredVersions struct {
 	read    []uint32
 }
 
-func (p declaredVersions) Manifest() *v1.ProviderManifest {
-	return &v1.ProviderManifest{
+func (p declaredVersions) provider() integrations.Provider {
+	return integrations.Provider{Manifest: &v1.ProviderManifest{
 		ProviderId: "declared", DisplayName: "Declared", SettingsVersion: p.written, SettingsVersionsRead: p.read,
 		DataSource: &v1.DataSourceDefinition{},
-	}
+	}}
 }
 
-type declaredMigrator struct{ declaredVersions }
-
-func (declaredMigrator) MigrateSettings(context.Context, *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {
-	return &v1.MigrateSettingsResponse{}, nil
+func (p declaredVersions) migrated() integrations.Provider {
+	provider := p.provider()
+	provider.Settings = everyOperation{calls: &calls{}}
+	return provider
 }
 
 func TestRegistrationRefusesSettingsVersionsThatDoNotHoldTogether(t *testing.T) {
 	for name, provider := range map[string]integrations.Provider{
-		"nothing read":          declaredMigrator{declaredVersions{written: 1}},
-		"written one not read":  declaredMigrator{declaredVersions{written: 3, read: []uint32{1, 2}}},
-		"version zero read":     declaredMigrator{declaredVersions{written: 1, read: []uint32{0, 1}}},
-		"version read twice":    declaredMigrator{declaredVersions{written: 1, read: []uint32{1, 1}}},
-		"two without migration": declaredVersions{written: 2, read: []uint32{1, 2}},
+		"nothing read":          declaredVersions{written: 1}.migrated(),
+		"written one not read":  declaredVersions{written: 3, read: []uint32{1, 2}}.migrated(),
+		"version zero read":     declaredVersions{written: 1, read: []uint32{0, 1}}.migrated(),
+		"version read twice":    declaredVersions{written: 1, read: []uint32{1, 1}}.migrated(),
+		"two without migration": declaredVersions{written: 2, read: []uint32{1, 2}}.provider(),
 	} {
 		if err := integrations.NewRegistry().Register(provider); err == nil {
 			t.Errorf("%s: registered", name)
 		}
 	}
 	for name, provider := range map[string]integrations.Provider{
-		"one version":           declaredVersions{written: 1, read: []uint32{1}},
-		"the older one written": declaredMigrator{declaredVersions{written: 1, read: []uint32{1, 2}}},
+		"one version":           declaredVersions{written: 1, read: []uint32{1}}.provider(),
+		"the older one written": declaredVersions{written: 1, read: []uint32{1, 2}}.migrated(),
 	} {
 		if err := integrations.NewRegistry().Register(provider); err != nil {
 			t.Errorf("%s: %v", name, err)

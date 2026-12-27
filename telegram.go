@@ -14,6 +14,7 @@ type TelegramExecutor interface {
 
 var sendTelegram = operation[TelegramExecutor, *v1.SendTelegramRequest, *v1.SendTelegramResponse]{
 	name: "SendTelegram", timeout: sendTimeout,
+	of:     func(p Provider) TelegramExecutor { return p.Telegram },
 	method: TelegramExecutor.SendTelegram, rpc: v1.ExecutorV6ServiceClient.SendTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
 	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, _ v1.FailureKind) *v1.SendTelegramResponse {
@@ -36,6 +37,7 @@ func (s *server) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) 
 
 var acknowledgeTelegram = operation[TelegramExecutor, *v1.AcknowledgeTelegramRequest, *v1.AcknowledgeTelegramResponse]{
 	name: "AcknowledgeTelegram", timeout: sendTimeout,
+	of:     func(p Provider) TelegramExecutor { return p.Telegram },
 	method: TelegramExecutor.AcknowledgeTelegram, rpc: v1.ExecutorV6ServiceClient.AcknowledgeTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
 	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, _ v1.FailureKind) *v1.AcknowledgeTelegramResponse {

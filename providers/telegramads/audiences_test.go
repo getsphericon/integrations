@@ -296,7 +296,7 @@ func TestAListOfAMillionIsTheLongest(t *testing.T) {
 	m.refusals[editCall] = code("ACCESS_DENIED")
 	adapter := telegramads.New(&http.Client{Transport: m})
 	for count, want := range map[int]v1.IssueKind{1_000_000: denied, 1_000_001: unsupported} {
-		response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName},
+		response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName},
 			func(yield func(*v1.AdAudienceMember, error) bool) {
 				for i := range count {
 					if !yield(&v1.AdAudienceMember{Phone: number(i)}, nil) {
@@ -389,7 +389,7 @@ func TestAWaitThatOutlastsTheCallIsNotWaited(t *testing.T) {
 	m.refusals[editCall] = code("FLOOD_WAIT_30")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	response, err := telegramads.New(&http.Client{Transport: m}).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
+	response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
 	if err != nil || response.GetIssue().GetKind() != throttled || m.count(editCall) != 1 {
 		t.Errorf("answers %v, %v after %d requests", response, err, m.count(editCall))
 	}
@@ -404,7 +404,7 @@ func TestAPauseEndsWithTheCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	time.AfterFunc(100*time.Millisecond, cancel)
-	_, err := telegramads.New(&http.Client{Transport: m}).ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
+	_, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
 	if !errors.Is(err, context.Canceled) || m.count(editCall) != 1 {
 		t.Errorf("%v after %d requests", err, m.count(editCall))
 	}
@@ -636,36 +636,36 @@ func TestAnAnswerThatDoesNotSayWhatWasAskedIsNoAnswer(t *testing.T) {
 	parsed, _ := strconv.ParseInt(id, 10, 64)
 	for _, reply := range []answer{ok(nil), ok(map[string]any{}), ok(map[string]any{"audience_id": 1, "size": 1}), ok(map[string]any{"audience_id": parsed})} {
 		m.refusals = map[string]answer{editCall: reply}
-		response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
+		response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
 		if err != nil || response.GetIssue().GetKind() != down || response.GetExternalId() != id || response.GetState() != 0 {
 			t.Errorf("%s answers %v, %v", reply.body, response, err)
 		}
 	}
 	m.refusals = map[string]answer{readCall: ok([]any{map[string]any{"audience_id": parsed, "ads_count": 0}})}
-	if response, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
 		t.Errorf("an audience of no size is read: %v", response)
 	}
 	for _, none := range []int{0, -1} {
 		m.refusals = map[string]answer{createCall: ok(map[string]any{"audience_id": none, "size": 1})}
-		if response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
+		if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
 			t.Errorf("an audience %d is made: %v", none, response)
 		}
 		m.refusals = map[string]answer{listCall: ok(map[string]any{"total_count": 1, "audiences": []any{map[string]any{"audience_id": none, "title": "Other"}}})}
-		if response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
+		if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
 			t.Errorf("an audience %d is found: %v", none, response)
 		}
 	}
 	m.refusals = map[string]answer{readCall: ok(nil)}
-	if response, err := adapter.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
 		t.Errorf("null is read: %v", response)
 	}
 	m.refusals = map[string]answer{deleteCall: ok(false)}
-	if response, err := adapter.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if response, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
 		t.Errorf("false is a deletion: %v", response)
 	}
 	// A list that never comes to its total leaves nothing said to be missing.
 	m.refusals = map[string]answer{listCall: ok(map[string]any{"total_count": 5, "audiences": []any{}})}
-	if response, err := adapter.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
+	if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
 		t.Errorf("answers %v", response)
 	}
 }

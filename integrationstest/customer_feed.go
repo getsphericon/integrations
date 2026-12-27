@@ -3,11 +3,16 @@ package integrationstest
 import (
 	"context"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
 // CustomerFeed is an import-only account fixture with no order or callback operations.
 type CustomerFeed struct{}
+
+func (f CustomerFeed) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: f.Manifest(), ImportStreams: f, Options: f, Connection: f}
+}
 
 func (CustomerFeed) Manifest() *v1.ProviderManifest {
 	base := (AccountFeed{}).Manifest()

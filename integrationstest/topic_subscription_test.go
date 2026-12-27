@@ -13,7 +13,7 @@ import (
 func TestSupportDeskTopicSubscription(t *testing.T) {
 	provider := &integrationstest.ManagedSupportDesk{}
 	registry := integrations.NewRegistry()
-	if err := registry.Register(provider); err != nil {
+	if err := registry.Register(provider.Provider()); err != nil {
 		t.Fatal(err)
 	}
 	for name, executor := range map[string]integrations.Executor{

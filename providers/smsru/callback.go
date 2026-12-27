@@ -27,7 +27,7 @@ const (
 // callback can report nothing that the account does not say. While a named message is not settled at
 // the account, what is final is returned without the acknowledgement: "100" would tell SMS.ru that
 // its report was taken.
-func (a *Provider) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

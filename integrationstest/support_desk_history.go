@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -13,6 +14,10 @@ import (
 type HistorySupportDesk struct {
 	SupportDesk
 	PersonEmail string
+}
+
+func (h HistorySupportDesk) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: h.Manifest(), Callbacks: h, ImportStreams: h, Connection: h}
 }
 
 func (HistorySupportDesk) Manifest() *v1.ProviderManifest {

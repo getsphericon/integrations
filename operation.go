@@ -36,12 +36,14 @@ type request interface {
 
 // operation is one operation of the executor: what is its own is declared here, and run, call and
 // serve carry it out for the Registry, the remote client and the server.
-type operation[Adapter any, Request request, Response message] struct {
+type operation[Adapter comparable, Request request, Response message] struct {
 	// name is that of the RPC, and of the operation in telemetry.
 	name    string
 	timeout time.Duration
 	// limit bounds the request in bytes, maxRequestBytes when it is zero.
-	limit  int
+	limit int
+	// of is the adapter a provider has for the operation, nil when it does not offer it.
+	of     func(Provider) Adapter
 	method func(Adapter, context.Context, Request) (Response, error)
 	rpc    func(v1.ExecutorV6ServiceClient, context.Context, Request, ...grpc.CallOption) (Response, error)
 	// options are those of the RPC.
@@ -53,18 +55,18 @@ type operation[Adapter any, Request request, Response message] struct {
 	check func(Request) v1.Diagnostic
 	// sound says whether an answer that is there can be passed on.
 	sound func(Response) bool
-	// declared says whether a manifest declares the operation. Register then refuses an adapter without
-	// the method. An undeclared operation is unsupported, unless byMethod is set.
+	// declared says whether a manifest declares the operation, which takes an adapter for it. It is nil
+	// for an operation that a manifest has no word for.
 	declared func(*v1.ProviderManifest) bool
-	// byMethod is set for an operation that a manifest may leave unsaid: the method alone offers it.
-	byMethod bool
+	// unsaid is set for an operation that a provider may offer undeclared.
+	unsaid bool
 	// accepts says whether what the request asks for is among what the manifest declares.
 	accepts func(*v1.ProviderManifest, Request) bool
 }
 
 // operations are those Register holds a manifest to.
 var operations = []interface {
-	validate(provider Provider, manifest *v1.ProviderManifest) error
+	validate(provider Provider) error
 }{
 	checkConnection, listOptions, migrateSettings, oauth,
 	sendSMS, sendEmail, sendWhatsApp, listWhatsAppTemplates, sendMobilePush, sendTelegram, acknowledgeTelegram,
@@ -73,11 +75,17 @@ var operations = []interface {
 	replaceAdAudience, readAdAudience, deleteAdAudience,
 }
 
-func (op operation[Adapter, Request, Response]) validate(provider Provider, manifest *v1.ProviderManifest) error {
-	if _, implements := provider.(Adapter); !implements && op.declared != nil && op.declared(manifest) {
-		return fmt.Errorf("declares %s without its method", op.name)
+func (op operation[Adapter, Request, Response]) validate(provider Provider) error {
+	var none Adapter
+	declared, offered := op.declared != nil && op.declared(provider.Manifest), op.of(provider) != none
+	switch {
+	case declared && !offered:
+		return fmt.Errorf("declares %s without an adapter for it", op.name)
+	case offered && !declared && !op.unsaid:
+		return fmt.Errorf("has an adapter for %s without declaring it", op.name)
+	default:
+		return nil
 	}
-	return nil
 }
 
 // run calls the adapter that registry holds.
@@ -88,10 +96,11 @@ func (op operation[Adapter, Request, Response]) run(ctx context.Context, registr
 		return refusal, err
 	}
 	registry.mu.RLock()
-	entry := registry.providers[req.GetProviderId()]
+	provider := registry.providers[req.GetProviderId()]
 	registry.mu.RUnlock()
-	adapter, ok := entry.provider.(Adapter)
-	if !ok || !op.offered(entry.manifest, req) {
+	var none Adapter
+	adapter := op.of(provider)
+	if adapter == none || !ReadsSettings(provider.Manifest, req.GetSettingsVersion()) || (op.accepts != nil && !op.accepts(provider.Manifest, req)) {
 		return op.refuse(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER), nil
 	}
 	response, err := observe(ctx, registry.telemetry, req.GetProviderId(), op.name, func(ctx context.Context) (Response, error) {
@@ -183,11 +192,6 @@ func (op operation[Adapter, Request, Response]) defect(req Request) v1.Diagnosti
 		return v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED
 	}
 	return op.check(req)
-}
-
-func (op operation[Adapter, Request, Response]) offered(manifest *v1.ProviderManifest, req Request) bool {
-	return ReadsSettings(manifest, req.GetSettingsVersion()) && (op.byMethod || op.declared(manifest)) &&
-		(op.accepts == nil || op.accepts(manifest, req))
 }
 
 func (op operation[Adapter, Request, Response]) passes(response Response) bool {

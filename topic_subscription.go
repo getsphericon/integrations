@@ -18,6 +18,7 @@ type TopicSubscriber interface {
 
 var setTopicSubscription = operation[TopicSubscriber, *v1.TopicSubscriptionRequest, *v1.TopicSubscriptionResponse]{
 	name: "TopicSubscription", timeout: subscriptionTimeout,
+	of:     func(p Provider) TopicSubscriber { return p.Topics },
 	method: TopicSubscriber.SetTopicSubscription, rpc: v1.ExecutorV6ServiceClient.TopicSubscription,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return len(manifest.GetDataSource().GetSubscriptionTopics()) != 0

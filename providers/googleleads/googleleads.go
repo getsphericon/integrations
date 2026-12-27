@@ -25,7 +25,10 @@ var errResponse = errors.New("invalid Google Ads lead")
 
 type Adapter struct{}
 
-func New() *Adapter { return &Adapter{} }
+func New() integrations.Provider {
+	adapter := &Adapter{}
+	return integrations.Provider{Manifest: adapter.Manifest(), Callbacks: adapter}
+}
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{

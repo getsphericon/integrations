@@ -17,7 +17,11 @@ type grantProvider struct {
 	schema string
 }
 
-func (p grantProvider) Manifest() *v1.ProviderManifest {
+func (p grantProvider) provider() integrations.Provider {
+	return integrations.Provider{Manifest: p.manifest(), OAuth: p}
+}
+
+func (p grantProvider) manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "grants", DisplayName: "Grants", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DataSource: &v1.DataSourceDefinition{}, AccountSchemaJson: p.schema, Oauth: p.setup,
@@ -45,7 +49,7 @@ func TestAProviderAnswersOnlyTheOperationsOfItsGrant(t *testing.T) {
 		"the account's keys":       {v1.OAuthGrant_O_AUTH_GRANT_CLIENT_CREDENTIALS, []string{"begin", "verify callback", "exchange"}},
 	} {
 		registry := integrations.NewRegistry()
-		if err := registry.Register(grantProvider{&v1.OAuthSetup{Grant: tc.grant}, keysSchema}); err != nil {
+		if err := registry.Register(grantProvider{&v1.OAuthSetup{Grant: tc.grant}, keysSchema}.provider()); err != nil {
 			t.Fatal(err)
 		}
 		want := make(map[string]bool)
@@ -86,7 +90,7 @@ func TestRegistrationRefusesAGrantByKeysThatNamesNoKeys(t *testing.T) {
 		"an ID that is secret": {grantProvider{&v1.OAuthSetup{Grant: keys}, `{"x-identity":["clientId"],"required":["clientId","clientSecret"],"properties":{"clientId":{"writeOnly":true},"clientSecret":{"writeOnly":true}}}`}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := integrations.NewRegistry().Register(tc.provider); (err != nil) != tc.refused {
+			if err := integrations.NewRegistry().Register(tc.provider.provider()); (err != nil) != tc.refused {
 				t.Fatalf("refused=%v, got %v", tc.refused, err)
 			}
 		})

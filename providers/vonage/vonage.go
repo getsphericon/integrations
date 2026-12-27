@@ -37,11 +37,12 @@ type Adapter struct {
 
 // New creates an SMS adapter. The endpoint is a full Messages API URL. An empty
 // endpoint uses the production URL. Overrides support controlled fixtures.
-func New(client *http.Client, endpoint string) *Adapter {
+func New(client *http.Client, endpoint string) integrations.Provider {
 	if endpoint == "" {
 		endpoint = defaultEndpoint
 	}
-	return &Adapter{service: exchange.New(client), endpoint: endpoint}
+	adapter := &Adapter{service: exchange.New(client), endpoint: endpoint}
+	return integrations.Provider{Manifest: adapter.Manifest(), SMS: adapter, Callbacks: adapter, Connection: adapter}
 }
 
 func (a *Adapter) Manifest() *integrationv1.ProviderManifest {

@@ -12,7 +12,7 @@ import (
 
 func TestManifestListsItsInboundAdapters(t *testing.T) {
 	var names []string
-	for _, adapter := range ses.New(nil).Manifest().GetInboundAdapters() {
+	for _, adapter := range ses.New(nil).Manifest.GetInboundAdapters() {
 		if adapter.GetSigningScheme() == "" || adapter.GetSecretSchemaJson() == "" {
 			t.Fatalf("incomplete inbound adapter: %v", adapter)
 		}
@@ -24,7 +24,7 @@ func TestManifestListsItsInboundAdapters(t *testing.T) {
 }
 
 func TestManifestShowsASenderByItsFromAddressAndName(t *testing.T) {
-	raw := ses.New(nil).Manifest().GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
+	raw := ses.New(nil).Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
 	var schema struct {
 		Required   []string                   `json:"required"`
 		Identity   []string                   `json:"x-identity"`
@@ -47,19 +47,19 @@ func TestManifestShowsASenderByItsFromAddressAndName(t *testing.T) {
 }
 
 func TestManifestReadsMailFrom(t *testing.T) {
-	if !ses.New(nil).Manifest().GetReadsMailFrom() {
+	if !ses.New(nil).Manifest.GetReadsMailFrom() {
 		t.Fatal("SES keeps the envelope of a Sending domain, and its manifest says so")
 	}
 }
 
 func TestManifestNamesTheSendQuotaPermission(t *testing.T) {
-	if permission := ses.New(nil).Manifest().GetSendQuotaPermission(); permission != "ses:GetAccount" {
+	if permission := ses.New(nil).Manifest.GetSendQuotaPermission(); permission != "ses:GetAccount" {
 		t.Fatalf("the permission to read the send quota is %q", permission)
 	}
 }
 
 func TestManifestNamesTheMailFromPermissionAndEchoesOrigin(t *testing.T) {
-	manifest := ses.New(nil).Manifest()
+	manifest := ses.New(nil).Manifest
 	if manifest.GetMailFromPermission() != "ses:GetEmailIdentity" {
 		t.Fatalf("the permission to read MAIL FROM is %q", manifest.GetMailFromPermission())
 	}
@@ -79,7 +79,7 @@ func TestAccountSchemaPatternMatchesValidEndpoint(t *testing.T) {
 			Pattern string `json:"pattern"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal([]byte(ses.New(nil).Manifest().GetAccountSchemaJson()), &schema); err != nil {
+	if err := json.Unmarshal([]byte(ses.New(nil).Manifest.GetAccountSchemaJson()), &schema); err != nil {
 		t.Fatal(err)
 	}
 	pattern := regexp.MustCompile(schema.Properties["endpoint"].Pattern)

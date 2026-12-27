@@ -24,7 +24,12 @@ type contractProvider struct {
 	headers   *[]string
 }
 
-func (p contractProvider) Manifest() *v1.ProviderManifest { return p.manifest }
+func (p contractProvider) provider() integrations.Provider {
+	if p.manifest.GetDataSource().GetReceiveEvents().GetMode() == v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED {
+		return integrations.Provider{Manifest: p.manifest, EventSource: p, Connection: p}
+	}
+	return integrations.Provider{Manifest: p.manifest, Callbacks: p, ImportStreams: p, Notifications: p, Connection: p}
+}
 
 func (contractProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
 	return nil, nil
@@ -88,7 +93,7 @@ func contractManifest(mode v1.EventReceptionMode) *v1.ProviderManifest {
 func contractExecutors(t *testing.T, provider contractProvider) map[string]integrations.Executor {
 	t.Helper()
 	registry := integrations.NewRegistry()
-	if err := registry.Register(provider); err != nil {
+	if err := registry.Register(provider.provider()); err != nil {
 		t.Fatal(err)
 	}
 	listener := bufconn.Listen(1 << 16)
@@ -249,7 +254,7 @@ func TestAnAdapterSeesOnlyTheHeadersItDeclares(t *testing.T) {
 	manifest.RequestHeaders = []string{"X-Signature", "Authorization"}
 	provider := contractProvider{manifest: manifest, callback: &v1.VerifyCallbackResponse{}, headers: &seen}
 	registry := integrations.NewRegistry()
-	if err := registry.Register(provider); err != nil {
+	if err := registry.Register(provider.provider()); err != nil {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
@@ -275,7 +280,7 @@ func TestRegistrationRefusesHeadersAndCategories(t *testing.T) {
 	} {
 		manifest := contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)
 		manifest.RequestHeaders = headers
-		if err := integrations.NewRegistry().Register(contractProvider{manifest: manifest}); err == nil {
+		if err := integrations.NewRegistry().Register(contractProvider{manifest: manifest}.provider()); err == nil {
 			t.Errorf("registered headers %q", headers)
 		}
 	}
@@ -287,14 +292,14 @@ func TestRegistrationRefusesHeadersAndCategories(t *testing.T) {
 	} {
 		manifest := contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)
 		manifest.Categories = categories
-		if err := integrations.NewRegistry().Register(contractProvider{manifest: manifest}); err == nil {
+		if err := integrations.NewRegistry().Register(contractProvider{manifest: manifest}.provider()); err == nil {
 			t.Errorf("registered a category with %s", name)
 		}
 	}
 	manifest := contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)
 	manifest.RequestHeaders = []string{"Authorization"}
 	manifest.Categories = []*v1.Category{integrations.CategoryCRM(), {Id: "loyalty", Title: "Loyalty"}}
-	if err := integrations.NewRegistry().Register(contractProvider{manifest: manifest}); err != nil {
+	if err := integrations.NewRegistry().Register(contractProvider{manifest: manifest}.provider()); err != nil {
 		t.Fatal(err)
 	}
 }

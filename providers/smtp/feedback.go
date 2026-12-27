@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
+	"github.com/getsphericon/integrations"
 	"net/http"
 	"regexp"
 	"slices"
@@ -62,40 +63,40 @@ const (
 // that other senders may set too.
 const originTag = "sphericon-origin-"
 
-func NewMailgun(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: MailgunID, connection: conn, allowPrivate: allowPrivate}
+func NewMailgun(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: MailgunID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewPostmark(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: PostmarkID, connection: conn, allowPrivate: allowPrivate}
+func NewPostmark(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: PostmarkID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewSendGrid(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: SendGridID, connection: conn, allowPrivate: allowPrivate}
+func NewSendGrid(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: SendGridID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewResend(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: ResendID, connection: conn, allowPrivate: allowPrivate}
+func NewResend(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: ResendID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewBrevo(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: BrevoID, connection: conn, allowPrivate: allowPrivate}
+func NewBrevo(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: BrevoID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewMailjet(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: MailjetID, connection: conn, allowPrivate: allowPrivate}
+func NewMailjet(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: MailjetID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewSMTP2GO(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: SMTP2GOID, connection: conn, allowPrivate: allowPrivate}
+func NewSMTP2GO(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: SMTP2GOID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewSocketLabs(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: SocketLabsID, connection: conn, allowPrivate: allowPrivate}
+func NewSocketLabs(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: SocketLabsID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
-func NewUnisenderGo(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: UnisenderGoID, connection: conn, allowPrivate: allowPrivate}
+func NewUnisenderGo(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: UnisenderGoID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
 // feedbackAdapter is the Inbound adapter of a relay that reports on its own mail, with the headers
@@ -415,7 +416,7 @@ func senderDomain(from string) string {
 	return ""
 }
 
-var sesCallbacks = sync.OnceValue(func() *ses.Adapter { return ses.New(nil) })
+var sesCallbacks = sync.OnceValue(func() integrations.CallbackExecutor { return ses.New(nil).Callbacks })
 
 // relayCallbacks are the adapters a plain SMTP relay lists: the callbacks of the services that
 // relay mail and report on it, read as those services' own adapters read them.
@@ -450,7 +451,7 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 
 // relayRequestHeaders is what any of those adapters reads, as a plain relay's sender can be read by each.
 func relayRequestHeaders() []string {
-	headers := ses.New(nil).Manifest().GetRequestHeaders()
+	headers := ses.New(nil).Manifest.GetRequestHeaders()
 	for _, adapter := range relayAdapters() {
 		headers = append(headers, feedbackProviders[adapter.GetName()].requestHeaders...)
 	}

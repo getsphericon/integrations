@@ -13,7 +13,7 @@ import (
 
 func Example() {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(examplecdp.Provider{}); err != nil {
+	if err := registry.Register(examplecdp.New()); err != nil {
 		panic(err)
 	}
 	ctx := context.Background()
@@ -54,7 +54,7 @@ func Example() {
 
 func TestDeliveryContract(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(examplecdp.Provider{}); err != nil {
+	if err := registry.Register(examplecdp.New()); err != nil {
 		t.Fatal(err)
 	}
 	for mode, executor := range map[string]integrations.Executor{

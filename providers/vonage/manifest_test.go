@@ -10,7 +10,7 @@ import (
 )
 
 func TestManifestDescribesAccountAndSenderSettings(t *testing.T) {
-	manifest := vonage.New(nil, "").Manifest()
+	manifest := vonage.New(nil, "").Manifest
 	check := func(raw string, want map[string]bool) {
 		t.Helper()
 		var schema struct {
@@ -33,7 +33,7 @@ func TestManifestDescribesAccountAndSenderSettings(t *testing.T) {
 }
 
 func TestManifestShowsASenderByItsFromField(t *testing.T) {
-	raw := vonage.New(nil, "").Manifest().GetUseSchemasJson()[integrationv1.Capability_CAPABILITY_SMS_SEND.String()]
+	raw := vonage.New(nil, "").Manifest.GetUseSchemasJson()[integrationv1.Capability_CAPABILITY_SMS_SEND.String()]
 	var schema struct {
 		Identity []string `json:"x-identity"`
 	}

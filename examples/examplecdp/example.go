@@ -14,9 +14,16 @@ import (
 
 const ID = "example-cdp"
 
-type Provider struct{}
+// Adapter normalizes the payloads of the sample platform.
+type Adapter struct{}
 
-func (Provider) Manifest() *v1.ProviderManifest {
+// New returns the sample provider.
+func New() integrations.Provider {
+	adapter := Adapter{}
+	return integrations.Provider{Manifest: adapter.Manifest(), EventSource: adapter}
+}
+
+func (Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId:        ID,
 		DisplayName:       "Example CDP",
@@ -40,7 +47,7 @@ type delivery struct {
 	Data      map[string]json.RawMessage `json:"data"`
 }
 
-func (Provider) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
+func (Adapter) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

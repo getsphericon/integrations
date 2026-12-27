@@ -19,6 +19,7 @@ const oauthTimeout = 10 * time.Second
 
 var oauth = operation[OAuthExecutor, *v1.OAuthRequest, *v1.OAuthResponse]{
 	name: "OAuth", timeout: oauthTimeout,
+	of:     func(p Provider) OAuthExecutor { return p.OAuth },
 	method: OAuthExecutor.OAuth, rpc: v1.ExecutorV6ServiceClient.OAuth,
 	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetOauth() != nil },
 	accepts:  offersOAuth,

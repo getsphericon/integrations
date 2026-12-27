@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -26,6 +27,10 @@ type ManagedSupportDesk struct {
 }
 
 func reachesDesk(account string) bool { return account == "desk-42" || account == "desk-43" }
+
+func (m *ManagedSupportDesk) Provider() integrations.Provider {
+	return integrations.Provider{Manifest: m.Manifest(), Callbacks: m, ImportStreams: m, Topics: m, Notifications: m, Connection: m}
+}
 
 func (*ManagedSupportDesk) Manifest() *v1.ProviderManifest {
 	manifest := (SupportDesk{}).Manifest()

@@ -80,7 +80,7 @@ func (h relayHarness) sendgrid(t *testing.T, body string, at time.Time) *v1.Veri
 
 // eachExecutor runs a check embedded, over gRPC, and through the plain SMTP relay that reads the
 // same callbacks.
-func eachExecutor(t *testing.T, adapter *smtp.Adapter, check func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse)) {
+func eachExecutor(t *testing.T, adapter integrations.Provider, check func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse)) {
 	t.Helper()
 	registry := integrations.NewRegistry()
 	for _, provider := range []integrations.Provider{

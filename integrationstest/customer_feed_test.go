@@ -11,7 +11,7 @@ import (
 
 func TestCustomerFeedResume(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(integrationstest.CustomerFeed{}); err != nil {
+	if err := registry.Register(integrationstest.CustomerFeed{}.Provider()); err != nil {
 		t.Fatal(err)
 	}
 	for name, executor := range map[string]integrations.Executor{

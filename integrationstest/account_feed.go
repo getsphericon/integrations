@@ -3,11 +3,20 @@ package integrationstest
 import (
 	"context"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
 // AccountFeed is a non-commerce Data source fixture with a credential-based account.
 type AccountFeed struct{ AccountFree bool }
+
+func (a AccountFeed) Provider() integrations.Provider {
+	provider := integrations.Provider{Manifest: a.Manifest(), Callbacks: a, Options: a, Connection: a}
+	if !a.AccountFree {
+		provider.ImportStreams = a
+	}
+	return provider
+}
 
 func (a AccountFeed) Manifest() *v1.ProviderManifest {
 	manifest := &v1.ProviderManifest{

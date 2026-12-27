@@ -42,9 +42,10 @@ type Adapter struct {
 	service *exchange.Service
 }
 
-func New(client *http.Client) *Adapter {
+func New(client *http.Client) integrations.Provider {
 	// An account that was renamed or moved answers from another address.
-	return &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
+	adapter := &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
+	return integrations.Provider{Manifest: adapter.Manifest(), Callbacks: adapter, Connection: adapter, ImportStreams: adapter, Notifications: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {

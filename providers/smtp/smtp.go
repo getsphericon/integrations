@@ -31,8 +31,13 @@ type Adapter struct {
 	allowPrivate bool
 }
 
-func New(conn Connection, allowPrivate bool) *Adapter {
-	return &Adapter{providerID: ID, connection: conn, allowPrivate: allowPrivate}
+// provider is the adapter with every operation it carries out.
+func (a *Adapter) provider() integrations.Provider {
+	return integrations.Provider{Manifest: a.Manifest(), Email: a, Callbacks: a, Connection: a}
+}
+
+func New(conn Connection, allowPrivate bool) integrations.Provider {
+	return (&Adapter{providerID: ID, connection: conn, allowPrivate: allowPrivate}).provider()
 }
 
 func (a *Adapter) Manifest() *v1.ProviderManifest {

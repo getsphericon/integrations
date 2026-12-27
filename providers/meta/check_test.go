@@ -230,7 +230,7 @@ func validate(t *testing.T, raw string, values map[string]string) setupSchema {
 }
 
 func TestManifestSeparatesTheAccountFromTheNumber(t *testing.T) {
-	manifest := meta.New(nil, "").Manifest()
+	manifest := meta.New(nil, "").Manifest
 	account := validate(t, manifest.GetAccountSchemaJson(), credentials)
 	use := validate(t, manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_WHATSAPP_SEND.String()], settings)
 

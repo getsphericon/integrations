@@ -13,7 +13,11 @@ import (
 
 type resourceFixture struct{}
 
-func (resourceFixture) Manifest() *integrationv1.ProviderManifest {
+func (f resourceFixture) provider() integrations.Provider {
+	return integrations.Provider{Manifest: f.manifest(), Options: f}
+}
+
+func (resourceFixture) manifest() *integrationv1.ProviderManifest {
 	return &integrationv1.ProviderManifest{ProviderId: "example", DisplayName: "Example", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		DataSource: &integrationv1.DataSourceDefinition{}}
 }
@@ -38,7 +42,7 @@ func (resourceFixture) ListOptions(_ context.Context, req *integrationv1.ListOpt
 
 func TestListOptionsUsesAccountDependenciesSearchAndPageAcrossExecutors(t *testing.T) {
 	registry := integrations.NewRegistry()
-	if err := registry.Register(resourceFixture{}); err != nil {
+	if err := registry.Register(resourceFixture{}.provider()); err != nil {
 		t.Fatal(err)
 	}
 	for _, executor := range []struct {

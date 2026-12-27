@@ -104,7 +104,7 @@ func TestUnisenderGoCallbacks(t *testing.T) {
 }
 
 func TestUnisenderGoEchoHeader(t *testing.T) {
-	adapter := smtp.NewUnisenderGo(smtp.Connection{}, false).Manifest().GetInboundAdapters()[0]
+	adapter := smtp.NewUnisenderGo(smtp.Connection{}, false).Manifest.GetInboundAdapters()[0]
 	ids, origin := adapter.GetMessageIdHeaders(), adapter.GetOriginHeaders()
 	if len(ids) != 1 || len(origin) != 1 || ids[0].GetName() != "X-UNISENDER-GO" || origin[0].GetName() != ids[0].GetName() {
 		t.Fatalf("echoes %v and %v", ids, origin)

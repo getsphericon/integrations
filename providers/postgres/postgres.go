@@ -62,8 +62,9 @@ type Adapter struct {
 
 // New refuses a database at a private address, which a member types, unless allowPrivate is set.
 // Only then may a connection to such an address go without TLS.
-func New(allowPrivate bool) *Adapter {
-	return &Adapter{allowPrivate: allowPrivate, guard: ssrf.New(ssrf.WithAnyPort())}
+func New(allowPrivate bool) integrations.Provider {
+	adapter := &Adapter{allowPrivate: allowPrivate, guard: ssrf.New(ssrf.WithAnyPort())}
+	return integrations.Provider{Manifest: adapter.Manifest(), Connection: adapter, ImportStreams: adapter}
 }
 
 func (a *Adapter) Manifest() *v1.ProviderManifest {
