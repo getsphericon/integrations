@@ -52,6 +52,8 @@ account or its payment leaves access available and the feature unavailable.
   number shared with the WhatsApp Business app, limited to 20, is not told apart.
 - `send_quota.per_day` is the messaging limit, the people the business portfolio may write to first within 24
   hours, which its numbers share. An unlimited or unknown tier reports none.
+- `FeatureCheck.use_settings.displayPhoneNumber` is the number itself, as Meta writes it for people. It is a
+  read-only setting of the sender: a caller keeps it, and never types it.
 
 ## Callback setup
 

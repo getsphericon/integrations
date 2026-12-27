@@ -77,7 +77,7 @@ func TestCheckWithoutASenderAnswersForTheToken(t *testing.T) {
 func numberFixture(t *testing.T, status int, body string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v27.0/"+numberID ||
-			r.URL.Query().Get("fields") != "status,throughput,whatsapp_business_manager_messaging_limit" ||
+			r.URL.Query().Get("fields") != "display_phone_number,status,throughput,whatsapp_business_manager_messaging_limit" ||
 			r.Header.Get("Authorization") != "Bearer "+token {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		}
@@ -93,14 +93,16 @@ func TestCheckReportsTheNumberAndItsLimits(t *testing.T) {
 		issue        v1.CheckIssue
 		perSecond    int64
 		perDay       int64 // 0 for none
+		display      string
 	}{
-		"connected":         {`"status":"CONNECTED","throughput":{"level":"STANDARD"}` + day + `"TIER_250"`, available, noIssue, 80, 250},
-		"upgraded":          {`"status":"CONNECTED","throughput":{"level":"HIGH"}` + day + `"TIER_100K"`, available, noIssue, 1000, 100_000},
-		"no level":          {`"status":"CONNECTED"` + day + `"TIER_2K"`, available, noIssue, 80, 2000},
-		"unknown level":     {`"status":"CONNECTED","throughput":{"level":"NOT_APPLICABLE"}` + day + `"TIER_UNLIMITED"`, available, noIssue, 80, 0},
-		"no limit told":     {`"status":"CONNECTED"`, available, noIssue, 80, 0},
-		"not connected":     {`"status":"PENDING"` + day + `"TIER_1K"`, unavailable, setup, 80, 1000},
-		"flagged by status": {`"status":"FLAGGED"`, unavailable, setup, 80, 0},
+		"connected":         {`"status":"CONNECTED","throughput":{"level":"STANDARD"}` + day + `"TIER_250"`, available, noIssue, 80, 250, ""},
+		"upgraded":          {`"status":"CONNECTED","throughput":{"level":"HIGH"}` + day + `"TIER_100K"`, available, noIssue, 1000, 100_000, ""},
+		"no level":          {`"status":"CONNECTED"` + day + `"TIER_2K"`, available, noIssue, 80, 2000, ""},
+		"unknown level":     {`"status":"CONNECTED","throughput":{"level":"NOT_APPLICABLE"}` + day + `"TIER_UNLIMITED"`, available, noIssue, 80, 0, ""},
+		"no limit told":     {`"status":"CONNECTED"`, available, noIssue, 80, 0, ""},
+		"not connected":     {`"status":"PENDING"` + day + `"TIER_1K"`, unavailable, setup, 80, 1000, ""},
+		"flagged by status": {`"status":"FLAGGED"`, unavailable, setup, 80, 0, ""},
+		"named":             {`"status":"CONNECTED","display_phone_number":"+1 555-010-0100"`, available, noIssue, 80, 0, "+1 555-010-0100"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, numberFixture(t, http.StatusOK, `{"id":"`+numberID+`",`+tc.body+`}`), func(t *testing.T, executor integrations.Executor) {
@@ -109,11 +111,15 @@ func TestCheckReportsTheNumberAndItsLimits(t *testing.T) {
 				if tc.perDay != 0 {
 					perDay = &v1.SendQuota{PerDay: new(tc.perDay)}
 				}
+				var reported map[string]string
+				if tc.display != "" {
+					reported = map[string]string{"displayPhoneNumber": tc.display}
+				}
 				want := &v1.CheckConnectionResponse{
 					Access: available, SendQuota: perDay,
 					Features: []*v1.FeatureCheck{{
 						Capability: v1.Capability_CAPABILITY_WHATSAPP_SEND, Availability: tc.availability, Issue: tc.issue,
-						SendQuota: &v1.SendQuota{PerSecond: new(tc.perSecond)},
+						SendQuota: &v1.SendQuota{PerSecond: new(tc.perSecond)}, UseSettings: reported,
 					}},
 				}
 				if !proto.Equal(report, want) {
@@ -189,6 +195,7 @@ type setupSchema struct {
 	Required   []string `json:"required"`
 	Properties map[string]struct {
 		WriteOnly bool `json:"writeOnly"`
+		ReadOnly  bool `json:"readOnly"`
 		Callback  bool `json:"x-callback"`
 	} `json:"properties"`
 }
@@ -241,6 +248,9 @@ func TestManifestSeparatesTheAccountFromTheNumber(t *testing.T) {
 	}
 	if !account.Properties["appSecret"].Callback || !account.Properties["verifyToken"].Callback || account.Properties["accessToken"].Callback {
 		t.Error("only the webhook secrets are callback credentials")
+	}
+	if !use.Properties["displayPhoneNumber"].ReadOnly {
+		t.Error("displayPhoneNumber must be read-only: Meta reports it")
 	}
 	if !manifest.GetPeriodicSendQuota() {
 		t.Error("want periodic quota reads")
