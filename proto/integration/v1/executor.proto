@@ -373,9 +373,8 @@ message InspectHookResponse {
 
 message SendSMSRequest {
   string provider_id = 1;
-  string api_key = 2;
-  string api_secret = 3;
-  string from = 4;
+  reserved 2, 3, 4;
+  reserved "api_key", "api_secret", "from";
   string to = 5;
   string body = 6;
   string delivery_callback_url = 7;
@@ -627,8 +626,9 @@ enum Diagnostic {
   DIAGNOSTIC_FORBIDDEN = 16;
   DIAGNOSTIC_INVALID_MESSAGE = 17;
   DIAGNOSTIC_INVALID_ENDPOINT = 18;
-  // Email.
+  // Any send, over the limit of the executor or of the provider.
   DIAGNOSTIC_MESSAGE_TOO_LARGE = 19;
+  // Email.
   DIAGNOSTIC_SENDER_CONFIGURATION = 20;
   DIAGNOSTIC_SENDER_REFUSED = 21;
   DIAGNOSTIC_MESSAGE_REJECTED = 22;

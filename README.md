@@ -52,8 +52,10 @@ To add a bundled provider, create a package under `providers/` with its adapter,
 fixtures, contract tests, a saved example of each [settings version](#settings-versions) it
 reads and a `README.md`, the one place where it is documented. Add its constructor once in `catalog.New` so embedded callers
 and the daemon serve it. Custom deployments can supply additional external providers to
-`catalog.New`. The factory rejects duplicate provider IDs and advertised capabilities whose
-operations the adapter lacks.
+`catalog.New`. Registration, by the factory as well as by `Registry.Register`, refuses a duplicate provider ID
+and an adapter without the method of an operation its manifest declares. An operation the manifest does not
+declare is answered as unsupported, whatever methods the adapter has. `CheckConnection`, `ListOptions` and
+`MigrateSettings` need no declaration: the method offers them.
 
 ## Standalone use
 
@@ -189,6 +191,18 @@ the service's own numeric code, when it gave them.
 | `REQUEST_REFUSED`         | The service refuses this very request, and repeating it brings the same    |
 | `UNSUPPORTED`             | The adapter or the account has no such operation                           |
 
+The registry answers `UNSUPPORTED` for what the manifest does not declare, and so does the remote client for an
+operation that its executor is too old to know.
+
+A request that no adapter takes, such as one without a provider or a settings version, is the caller's own
+mistake: the operation returns `ErrInvalidRequest`, and no adapter sees it. A send answers it with a refusal
+instead, `DIAGNOSTIC_INVALID_REQUEST`, `DIAGNOSTIC_INVALID_UTF8` or `DIAGNOSTIC_MESSAGE_TOO_LARGE`, since an
+error of a send leaves its acceptance unknown, and `VerifyCallback` answers `MALFORMED`. A request is at most
+256 KiB, embedded as well as remote; an email and an event delivery are at most 4 MiB, and a callback's body 1 MiB.
+
+An adapter that returns neither an answer nor an error has failed: the caller gets an error. The remote client
+repeats no operation, whatever retry policy its connection has: whether to repeat one is the caller's decision.
+
 An adapter without a client library of its vendor calls the service through `internal/exchange`, which holds the common rules: it follows no
 redirect, repeats no request, reads at most 16 MiB of an answer and names the `issue` or the outcome of a
 send by the status. An adapter adds only what its service says differently, and its README tells that.
@@ -208,7 +222,7 @@ send by the status. An adapter adds only what its service says differently, and 
   secret. Seal them with the subscription, use them over the reception settings to verify callbacks of
   that address and pass them back. Keep them when the answer has an `issue` too. They are secrets:
   keep them out of logs and telemetry. `previous_parameters` lists every set of parameters asked for
-  since the last success, each once, and the request is at most 256 KiB.
+  since the last success, each once.
 - `account_id` of a connection check is the account the Connection is bound to. An adapter whose
   credentials reach several answers for that one while they still reach it.
 - An order is the paid order as it stands now, with `updated_at`, `cancelled_at` and `refunds`. An
@@ -226,8 +240,7 @@ address. Inspect again after an interrupted write before offering a retry.
 A provider that keeps an address for the whole account beside each sender's reads a request without
 `settings` as about the account's; its README says so.
 
-The registry requires both operations from each adapter advertising the capability. An adapter
-without it leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
+An adapter without the capability leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
 or sender that has no callback to set. A registration answered with `REQUEST_REFUSED`, or with no `issue` and
 `registered: false`, leaves setup to the operator too.
 The settings version identifies the stored configuration format independently of the RPC package
@@ -380,6 +393,13 @@ quick-reply button taps, marketing stop or resume changes and, where the provide
 person's identifiers. The adapter stores nothing: the caller maps a
 STOP, a stop request in a button or a marketing preference change to consent. A person may be identified only by
 `user_id` when WhatsApp withholds the phone number. Deduplicate by `event_id`.
+
+## Operations
+
+An operation is declared once, in the root file named after it: its request check, the part of a manifest that
+declares it, its refusal and its adapter's method. `operation.go` carries every operation out by its declaration,
+in the registry, in the remote client and in the server. A new one adds its RPC to the contract, its declaration
+to the list there and a call to the table in `operation_test.go`.
 
 ## Setup fields
 

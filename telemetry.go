@@ -28,23 +28,23 @@ func newProviderTelemetry() providerTelemetry {
 	return providerTelemetry{tracer: otel.Tracer(telemetryScope), duration: duration}
 }
 
-// Only these bounded outcomes reach telemetry. Provider errors and response
-// details can contain account data or echo the submitted message.
-func observeProviderCall[Request, Response any](ctx context.Context, registry *Registry, entry registration, operation string, request *Request, call func(context.Context, *Request) (*Response, error)) (*Response, error) {
+// observe records one call of a provider's adapter. Only these bounded outcomes reach telemetry: provider
+// errors and response details can contain account data or echo the submitted message.
+func observe[Response message](ctx context.Context, telemetry providerTelemetry, providerID, operation string, call func(context.Context) (Response, error)) (Response, error) {
 	start := time.Now()
-	ctx, span := registry.telemetry.tracer.Start(ctx, "provider."+operation,
+	ctx, span := telemetry.tracer.Start(ctx, "provider."+operation,
 		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(attribute.String("provider.id", entry.manifest.GetProviderId())))
+		trace.WithAttributes(attribute.String("provider.id", providerID)))
 	defer span.End()
-	response, err := call(ctx, request)
+	response, err := call(ctx)
 	result := providerResult(response, err)
 	if result != "ok" {
 		span.SetStatus(codes.Error, result)
 	}
 	labels := attribute.NewSet(attribute.String("operation", operation), attribute.String("result", result))
 	span.SetAttributes(labels.ToSlice()...)
-	if duration := registry.telemetry.duration; duration != nil {
-		duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributeSet(labels))
+	if telemetry.duration != nil {
+		telemetry.duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributeSet(labels))
 	}
 	return response, err
 }

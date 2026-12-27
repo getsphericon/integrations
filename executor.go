@@ -26,13 +26,14 @@ type Executor interface {
 	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
 }
 
-// SMSProvider supplies one provider manifest and implements SMS delivery.
+// Provider supplies one provider manifest. Its adapter has the method of each operation the manifest
+// declares, and Register refuses one that lacks any.
 type Provider interface {
 	Manifest() *integrationv1.ProviderManifest
 }
 
-type SMSProvider interface {
-	Provider
+// SMSExecutor sends one SMS.
+type SMSExecutor interface {
 	SendSMS(context.Context, *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error)
 }
 
@@ -58,20 +59,8 @@ func (r *Registry) Register(provider Provider) error {
 	if err := validateManifest(manifest); err != nil {
 		return err
 	}
-	if err := validateSettingsVersions(provider, manifest); err != nil {
+	if err := validateDeclarations(provider, manifest); err != nil {
 		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
-	}
-	if err := validateDataSource(provider, manifest); err != nil {
-		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
-	}
-	if err := validateAdAudiences(provider, manifest); err != nil {
-		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
-	}
-	if err := whatsAppTemplatesPaired(provider, manifest); err != nil {
-		return fmt.Errorf("provider %q: %w", manifest.GetProviderId(), err)
-	}
-	if !hookSetupPaired(provider) {
-		return errors.New("provider must declare hook setup exactly when it implements InspectHook and ConfigureHook")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -81,6 +70,34 @@ func (r *Registry) Register(provider Provider) error {
 	}
 	r.providers[id] = registration{manifest: proto.CloneOf(manifest), provider: provider}
 	return nil
+}
+
+// validateDeclarations checks what a manifest declares against itself and against the methods of the adapter.
+func validateDeclarations(provider Provider, manifest *integrationv1.ProviderManifest) error {
+	if err := errors.Join(validateCapabilities(manifest), validateSettingsVersions(manifest), validateDataSource(manifest),
+		validateAdAudiences(manifest)); err != nil {
+		return err
+	}
+	var missing []error
+	for _, op := range operations {
+		missing = append(missing, op.validate(provider, manifest))
+	}
+	return errors.Join(missing...)
+}
+
+func validateCapabilities(manifest *integrationv1.ProviderManifest) error {
+	for _, capability := range manifest.GetCapabilities() {
+		if _, known := integrationv1.Capability_name[int32(capability)]; !known || capability == integrationv1.Capability_CAPABILITY_UNSPECIFIED {
+			return fmt.Errorf("unknown capability %s", capability)
+		}
+	}
+	return nil
+}
+
+func hasCapability(manifest *integrationv1.ProviderManifest, capabilities ...integrationv1.Capability) bool {
+	return slices.ContainsFunc(capabilities, func(capability integrationv1.Capability) bool {
+		return slices.Contains(manifest.GetCapabilities(), capability)
+	})
 }
 
 func (r *Registry) ListProviders(ctx context.Context) ([]*integrationv1.ProviderManifest, error) {
@@ -99,28 +116,25 @@ func (r *Registry) ListProviders(ctx context.Context) ([]*integrationv1.Provider
 	return out, nil
 }
 
+var sendSMS = operation[SMSExecutor, *integrationv1.SendSMSRequest, *integrationv1.SendSMSResponse]{
+	name: "SendSMS", timeout: sendTimeout,
+	method: SMSExecutor.SendSMS, rpc: integrationv1.ExecutorV6ServiceClient.SendSMS,
+	declared: withCapability(integrationv1.Capability_CAPABILITY_SMS_SEND),
+	refuse: withRefusal(func(outcome integrationv1.SendOutcome, diagnostic integrationv1.Diagnostic, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {
+		return &integrationv1.SendSMSResponse{Outcome: outcome, Diagnostic: diagnostic, FailureKind: kind}
+	}),
+}
+
 func (r *Registry) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if refusal := refuseInvalidSMSUTF8(req); refusal != nil {
-		return refusal, nil
-	}
-	r.mu.RLock()
-	provider, exists := r.providers[req.GetProviderId()]
-	r.mu.RUnlock()
-	sender, canSend := provider.provider.(SMSProvider)
-	if !exists || !canSend || (req.GetSettingsVersion() != 0 && !ReadsSettings(provider.manifest, req.GetSettingsVersion())) {
-		return &integrationv1.SendSMSResponse{
-			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Diagnostic:  integrationv1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER,
-			FailureKind: integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED,
-		}, nil
-	}
-	response, err := observeProviderCall(ctx, r, provider, "SendSMS", req, sender.SendSMS)
-	return response, safeOperationError(err)
+	return sendSMS.run(ctx, r, req)
+}
+
+func (r *remote) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
+	return sendSMS.call(ctx, r, req)
+}
+
+func (s *server) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
+	return sendSMS.serve(ctx, s, req)
 }
 
 func safeOperationError(err error) error {
@@ -134,17 +148,4 @@ func safeOperationError(err error) error {
 	default:
 		return errExecutorOperation
 	}
-}
-
-// Protobuf strings must be UTF-8. Apply the same refusal in the registry and
-// remote client before the request reaches either the provider or gRPC codec.
-func refuseInvalidSMSUTF8(req *integrationv1.SendSMSRequest) *integrationv1.SendSMSResponse {
-	if _, err := proto.Marshal(req); err != nil {
-		return &integrationv1.SendSMSResponse{
-			Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Diagnostic:  integrationv1.Diagnostic_DIAGNOSTIC_INVALID_UTF8,
-			FailureKind: integrationv1.FailureKind_FAILURE_KIND_VALIDATION,
-		}
-	}
-	return nil
 }

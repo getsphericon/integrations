@@ -8,7 +8,6 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"google.golang.org/protobuf/proto"
 )
 
 // OAuthExecutor performs provider-specific OAuth operations.
@@ -18,72 +17,30 @@ type OAuthExecutor interface {
 
 const oauthTimeout = 10 * time.Second
 
+var oauth = operation[OAuthExecutor, *v1.OAuthRequest, *v1.OAuthResponse]{
+	name: "OAuth", timeout: oauthTimeout,
+	method: OAuthExecutor.OAuth, rpc: v1.ExecutorV6ServiceClient.OAuth,
+	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetOauth() != nil },
+	accepts:  offersOAuth,
+	refuse:   withIssue(func(issue *v1.Issue) *v1.OAuthResponse { return &v1.OAuthResponse{Issue: issue} }),
+	check:    invalidUnless(func(req *v1.OAuthRequest) bool { return req.GetAccount() != "" && req.GetOperation() != nil }),
+}
+
 func (r *Registry) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, oauthTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !validOAuthRequest(req) {
-		return unsupportedOAuth(), nil
-	}
-	r.mu.RLock()
-	entry := r.providers[req.GetProviderId()]
-	r.mu.RUnlock()
-	executor, ok := entry.provider.(OAuthExecutor)
-	if !ok || !offersOAuth(entry.manifest, req) || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
-		return unsupportedOAuth(), nil
-	}
-	result, err := observeProviderCall(ctx, r, entry, "OAuth", req, executor.OAuth)
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if result == nil {
-		return nil, errExecutorOperation
-	}
-	return result, nil
+	return oauth.run(ctx, r, req)
 }
 
 func (r *remote) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, oauthTimeout)
-	defer cancel()
-	if !validOAuthRequest(req) {
-		return unsupportedOAuth(), nil
-	}
-	result, err := r.client.OAuth(ctx, req)
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	return result, nil
+	return oauth.call(ctx, r, req)
 }
 
 func (s *server) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	executor, ok := s.executor.(OAuthExecutor)
-	if !ok {
-		return unsupportedOAuth(), nil
-	}
-	result, err := executor.OAuth(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return result, nil
-}
-
-func validOAuthRequest(req *v1.OAuthRequest) bool {
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccount() == "" ||
-		req.GetOperation() == nil || proto.Size(req) > 32<<10 {
-		return false
-	}
-	_, err := proto.Marshal(req)
-	return err == nil
+	return oauth.serve(ctx, s, req)
 }
 
 // offersOAuth says whether the Provider grants an authorization by the operation of req. A refresh and
 // a revocation are of either grant.
 func offersOAuth(manifest *v1.ProviderManifest, req *v1.OAuthRequest) bool {
-	if manifest.GetOauth() == nil {
-		return false
-	}
 	byKeys := manifest.GetOauth().GetGrant() == v1.OAuthGrant_O_AUTH_GRANT_CLIENT_CREDENTIALS
 	switch req.GetOperation().(type) {
 	case *v1.OAuthRequest_ClientCredentials:
@@ -132,8 +89,4 @@ func validateOAuthSetup(manifest *v1.ProviderManifest) error {
 		return errors.New("a grant by client credentials requires clientId, the identity, and a writeOnly clientSecret")
 	}
 	return nil
-}
-
-func unsupportedOAuth() *v1.OAuthResponse {
-	return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

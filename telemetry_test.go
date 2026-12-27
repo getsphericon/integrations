@@ -199,33 +199,57 @@ func assertNoCallData(t *testing.T, captured string) {
 	}
 }
 
-type partialCallbacks struct{ telemetryProvider }
-
-func (partialCallbacks) VerifyCallback(context.Context, *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
-	return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, Incomplete: true}, nil
+// callbackProvider answers every callback with what a test gives it.
+type callbackProvider struct {
+	telemetryProvider
+	answer *v1.VerifyCallbackResponse
 }
 
-func TestTelemetryTellsAPartlyReadCallback(t *testing.T) {
-	recorder := tracetest.NewSpanRecorder()
-	traces := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	t.Cleanup(func() { _ = traces.Shutdown(t.Context()) })
-	old := otel.GetTracerProvider()
-	otel.SetTracerProvider(traces)
-	t.Cleanup(func() { otel.SetTracerProvider(old) })
+func (p callbackProvider) Manifest() *v1.ProviderManifest {
+	manifest := p.telemetryProvider.Manifest()
+	manifest.Capabilities = append(manifest.Capabilities, v1.Capability_CAPABILITY_DELIVERY_CALLBACK)
+	return manifest
+}
 
-	registry := integrations.NewRegistry()
-	if err := registry.Register(partialCallbacks{}); err != nil {
-		t.Fatal(err)
+func (p callbackProvider) VerifyCallback(context.Context, *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	return p.answer, nil
+}
+
+func TestTelemetryTellsWhatBecameOfACallback(t *testing.T) {
+	order := &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: &v1.Order{}}}
+	for result, answer := range map[string]*v1.VerifyCallbackResponse{
+		"partial": {Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, Incomplete: true},
+		// An answer that is not passed on is no success.
+		"error": {
+			Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
+			Result: &v1.VerifyCallbackResponse_BusinessEvents{
+				BusinessEvents: &v1.BusinessEvents{Operations: []*v1.EventSourceResult{order}},
+			},
+		},
+	} {
+		t.Run(result, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			traces := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			t.Cleanup(func() { _ = traces.Shutdown(t.Context()) })
+			old := otel.GetTracerProvider()
+			otel.SetTracerProvider(traces)
+			t.Cleanup(func() { otel.SetTracerProvider(old) })
+
+			registry := integrations.NewRegistry()
+			if err := registry.Register(callbackProvider{answer: answer}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := registry.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+				ProviderId: "fixture", SettingsVersion: 1, Method: "POST", Url: "https://example.com/callback",
+				Credentials: map[string]string{"secret": fixtureCredential}, Body: []byte(callbackPayload),
+			}); (err != nil) != (result == "error") {
+				t.Fatal(err)
+			}
+			spans := recorder.Ended()
+			if len(spans) != 1 || !slices.Contains(spans[0].Attributes(), attribute.String("result", result)) {
+				t.Fatalf("want one provider span with the result %s, got %v", result, spans)
+			}
+			assertNoCallData(t, fmt.Sprint(spans[0].Attributes(), spans[0].Events(), spans[0].Status()))
+		})
 	}
-	if _, err := registry.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: "fixture", SettingsVersion: 1, Method: "POST", Url: "https://example.com/callback",
-		Credentials: map[string]string{"secret": fixtureCredential}, Body: []byte(callbackPayload),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	spans := recorder.Ended()
-	if len(spans) != 1 || !slices.Contains(spans[0].Attributes(), attribute.String("result", "partial")) {
-		t.Fatalf("want one partial provider span, got %v", spans)
-	}
-	assertNoCallData(t, fmt.Sprint(spans[0].Attributes(), spans[0].Events(), spans[0].Status()))
 }

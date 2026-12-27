@@ -603,9 +603,6 @@ func TestAReadingAsksAboutSoManyRequestsAndCarriesOn(t *testing.T) {
 		if a.google.count(status) != 120 || len(a.google.removals) != 1 || next.GetState() != processing {
 			t.Fatalf("asks %d times, reads %v", a.google.count(status), next)
 		}
-		if response := a.read(id, strings.Repeat("a", 65<<10)); response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
-			t.Errorf("a progress past the limit reads %v", response)
-		}
 	})
 }
 

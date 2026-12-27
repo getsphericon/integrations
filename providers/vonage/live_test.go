@@ -27,12 +27,12 @@ func TestLiveVonageSMS(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	result, err := registry.SendSMS(ctx, &integrationv1.SendSMSRequest{
-		ProviderId: vonage.ID,
-		ApiKey:     key,
-		ApiSecret:  secret,
-		From:       from,
-		To:         to,
-		Body:       "Sphericon SMS integration test",
+		ProviderId:      vonage.ID,
+		SettingsVersion: 1,
+		Credentials:     map[string]string{"apiKey": key, "apiSecret": secret},
+		Settings:        map[string]string{"from": from},
+		To:              to,
+		Body:            "Sphericon SMS integration test",
 	})
 	if err != nil || result.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || result.GetMessageId() == "" {
 		t.Fatalf("SMS acceptance failed with outcome %s and diagnostic %s: %v", result.GetOutcome(), result.GetDiagnostic(), err)

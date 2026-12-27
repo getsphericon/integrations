@@ -45,29 +45,10 @@ func (r *remote) ListProviders(ctx context.Context) ([]*integrationv1.ProviderMa
 	}
 }
 
-func (r *remote) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if refusal := refuseInvalidSMSUTF8(req); refusal != nil {
-		return refusal, nil
-	}
-	if req == nil {
-		req = &integrationv1.SendSMSRequest{}
-	}
-	// Commit the RPC when the request is sent so a configured gRPC retry
-	// policy cannot replay it after the remote executor may have run it.
-	response, err := r.client.SendSMS(ctx, req, grpc.MaxRetryRPCBufferSize(0))
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	return response, nil
-}
-
 func safeRPCError(err error) error {
 	switch status.Code(err) {
+	case codes.InvalidArgument:
+		return ErrInvalidRequest
 	case codes.DeadlineExceeded:
 		return context.DeadlineExceeded
 	case codes.Canceled:
@@ -83,7 +64,8 @@ type server struct {
 }
 
 // RegisterServer attaches the reusable executor service to a gRPC server.
-// Configure transport security and authentication on that server.
+// Configure transport security and authentication on that server. An executor other than a
+// Registry or a remote one checks each request itself.
 func RegisterServer(registrar grpc.ServiceRegistrar, executor Executor) {
 	integrationv1.RegisterExecutorV6ServiceServer(registrar, &server{executor: executor})
 }
@@ -99,16 +81,10 @@ func (s *server) ListProviders(ctx context.Context, req *integrationv1.ListProvi
 	return &integrationv1.ListProvidersResponse{Providers: providers, ProtocolVersion: protocolVersion}, nil
 }
 
-func (s *server) SendSMS(ctx context.Context, req *integrationv1.SendSMSRequest) (*integrationv1.SendSMSResponse, error) {
-	response, err := s.executor.SendSMS(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return response, nil
-}
-
 func serverError(err error) error {
 	switch {
+	case errors.Is(err, ErrInvalidRequest):
+		return status.Error(codes.InvalidArgument, ErrInvalidRequest.Error())
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, context.Canceled.Error())
 	case errors.Is(err, context.DeadlineExceeded):

@@ -16,8 +16,8 @@ import (
 )
 
 // Remote returns an Executor that reaches registry through a gRPC server
-// stopped when the test ends. SendSMS retries an unavailable connection, as a
-// production client may, so tests can prove the server never replays a send.
+// stopped when the test ends. The connection asks gRPC to retry every operation, as
+// a caller's may, so tests can prove that none is replayed.
 func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.ServerOption) integrations.Executor {
 	t.Helper()
 	listener := bufconn.Listen(1 << 16)
@@ -41,7 +41,7 @@ func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.Serve
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(`{
 			"methodConfig": [{
-				"name": [{"service": "`+integrationv1.ExecutorV6Service_ServiceDesc.ServiceName+`", "method": "SendSMS"}],
+				"name": [{"service": "`+integrationv1.ExecutorV6Service_ServiceDesc.ServiceName+`"}],
 				"retryPolicy": {
 					"MaxAttempts": 3,
 					"InitialBackoff": "0.001s",

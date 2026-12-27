@@ -14,7 +14,7 @@ type settingsV2 struct{}
 func (settingsV2) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
 		ProviderId: "fixture", DisplayName: "Fixture", SettingsVersion: 2,
-		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_SMS_SEND},
+		DataSource:           &v1.DataSourceDefinition{},
 		SettingsVersionsRead: []uint32{1, 2},
 	}
 }

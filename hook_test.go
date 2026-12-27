@@ -2,6 +2,7 @@ package integrations_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -17,7 +18,7 @@ type hookProvider struct {
 
 func (*hookProvider) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{ProviderId: "hooked", DisplayName: "hooked", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Capabilities: []v1.Capability{
-		v1.Capability_CAPABILITY_TELEGRAM_BOT, v1.Capability_CAPABILITY_HOOK_SETUP,
+		v1.Capability_CAPABILITY_HOOK_SETUP,
 	}}
 }
 
@@ -28,19 +29,6 @@ func (p *hookProvider) ConfigureHook(_ context.Context, req *v1.ConfigureHookReq
 
 func (*hookProvider) InspectHook(context.Context, *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
 	return &v1.InspectHookResponse{}, nil
-}
-
-// undeclaredHookProvider implements ConfigureHook without declaring the capability.
-type undeclaredHookProvider struct{ hookProvider }
-
-func (*undeclaredHookProvider) Manifest() *v1.ProviderManifest {
-	return &v1.ProviderManifest{ProviderId: "undeclared-hook", DisplayName: "x", SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Capabilities: []v1.Capability{v1.Capability_CAPABILITY_TELEGRAM_BOT}}
-}
-
-func TestRegistryPairsHookSetupCapabilityWithItsMethod(t *testing.T) {
-	if err := integrations.NewRegistry().Register(&undeclaredHookProvider{}); err == nil {
-		t.Fatal("want the registry to refuse an adapter that implements hook setup without declaring it")
-	}
 }
 
 func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
@@ -69,9 +57,8 @@ func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
 				t.Fatalf("release answered %v, %v", reply, err)
 			}
 			request.Url = "ftp://example.com/hook"
-			reply, err = hook.ConfigureHook(t.Context(), request)
-			if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
-				t.Fatalf("want a URL that is not http(s) refused as unsupported, got %v, %v", reply, err)
+			if reply, err = hook.ConfigureHook(t.Context(), request); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Fatalf("want a URL that is not http(s) taken for a bad request, got %v, %v", reply, err)
 			}
 		})
 	}

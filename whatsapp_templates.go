@@ -2,13 +2,10 @@ package integrations
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -24,79 +21,24 @@ type WhatsAppTemplateLister interface {
 	ListWhatsAppTemplates(context.Context, *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error)
 }
 
-// whatsAppTemplatesPaired refuses a manifest that declares the capability without its operation.
-func whatsAppTemplatesPaired(provider Provider, manifest *v1.ProviderManifest) error {
-	_, implements := provider.(WhatsAppTemplateLister)
-	if !implements && slices.Contains(manifest.GetCapabilities(), v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES) {
-		return errors.New("missing the operation for WhatsApp templates")
-	}
-	return nil
-}
-
-func refuseTemplates(kind v1.IssueKind) *v1.ListWhatsAppTemplatesResponse {
-	return &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: kind}}
-}
-
-func checkTemplatesRequest(req *v1.ListWhatsAppTemplatesRequest) *v1.ListWhatsAppTemplatesResponse {
-	if _, err := proto.Marshal(req); err != nil {
-		return refuseTemplates(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)
-	}
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 {
-		return refuseTemplates(v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED)
-	}
-	return nil
+var listWhatsAppTemplates = operation[WhatsAppTemplateLister, *v1.ListWhatsAppTemplatesRequest, *v1.ListWhatsAppTemplatesResponse]{
+	name: "ListWhatsAppTemplates", timeout: templatesTimeout,
+	method: WhatsAppTemplateLister.ListWhatsAppTemplates, rpc: v1.ExecutorV6ServiceClient.ListWhatsAppTemplates,
+	options:  []grpc.CallOption{grpc.MaxCallRecvMsgSize(templatesResponseLimit)},
+	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES),
+	refuse: withIssue(func(issue *v1.Issue) *v1.ListWhatsAppTemplatesResponse {
+		return &v1.ListWhatsAppTemplatesResponse{Issue: issue}
+	}),
 }
 
 func (r *Registry) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, templatesTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if refusal := checkTemplatesRequest(req); refusal != nil {
-		return refusal, nil
-	}
-	r.mu.RLock()
-	entry := r.providers[req.GetProviderId()]
-	r.mu.RUnlock()
-	lister, ok := entry.provider.(WhatsAppTemplateLister)
-	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
-		return refuseTemplates(v1.IssueKind_ISSUE_KIND_UNSUPPORTED), nil
-	}
-	result, err := observeProviderCall(ctx, r, entry, "ListWhatsAppTemplates", req, lister.ListWhatsAppTemplates)
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if result == nil {
-		return nil, errExecutorOperation
-	}
-	return result, nil
+	return listWhatsAppTemplates.run(ctx, r, req)
 }
 
 func (r *remote) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, templatesTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if refusal := checkTemplatesRequest(req); refusal != nil {
-		return refusal, nil
-	}
-	result, err := r.client.ListWhatsAppTemplates(ctx, req, grpc.MaxCallRecvMsgSize(templatesResponseLimit))
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	return result, nil
+	return listWhatsAppTemplates.call(ctx, r, req)
 }
 
 func (s *server) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
-	lister, ok := s.executor.(WhatsAppTemplateLister)
-	if !ok {
-		return refuseTemplates(v1.IssueKind_ISSUE_KIND_UNSUPPORTED), nil
-	}
-	result, err := lister.ListWhatsAppTemplates(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return result, nil
+	return listWhatsAppTemplates.serve(ctx, s, req)
 }

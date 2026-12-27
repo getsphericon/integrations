@@ -13,61 +13,31 @@ type NotificationResolver interface {
 	ResolveNotification(context.Context, *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error)
 }
 
+var resolveNotification = operation[NotificationResolver, *v1.ResolveNotificationRequest, *v1.ResolveNotificationResponse]{
+	name: "ResolveNotification", timeout: importReadTimeout,
+	method: NotificationResolver.ResolveNotification, rpc: v1.ExecutorV6ServiceClient.ResolveNotification,
+	declared: func(manifest *v1.ProviderManifest) bool {
+		return manifest.GetDataSource().GetReceiveEvents().GetNotificationReferences()
+	},
+	refuse: withIssue(func(issue *v1.Issue) *v1.ResolveNotificationResponse {
+		return &v1.ResolveNotificationResponse{Issue: issue}
+	}),
+	check: invalidUnless(func(req *v1.ResolveNotificationRequest) bool {
+		return ofOneAccount(req) && ValidNotificationReference(req.GetReference())
+	}),
+	sound: validNotificationResult,
+}
+
 func (r *Registry) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, importReadTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !validNotificationRequest(req) {
-		return nil, errExecutorOperation
-	}
-	r.mu.RLock()
-	entry := r.providers[req.GetProviderId()]
-	r.mu.RUnlock()
-	reader, ok := entry.provider.(NotificationResolver)
-	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
-		return nil, errExecutorOperation
-	}
-	if !entry.manifest.GetDataSource().GetReceiveEvents().GetNotificationReferences() {
-		return nil, errExecutorOperation
-	}
-	result, err := observeProviderCall(ctx, r, entry, "ResolveNotification", req, reader.ResolveNotification)
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if !validNotificationResult(result) {
-		return nil, errExecutorOperation
-	}
-	return result, nil
+	return resolveNotification.run(ctx, r, req)
 }
 
 func (r *remote) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, importReadTimeout)
-	defer cancel()
-	if !validNotificationRequest(req) {
-		return nil, errExecutorOperation
-	}
-	result, err := r.client.ResolveNotification(ctx, req)
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	if !validNotificationResult(result) {
-		return nil, errExecutorOperation
-	}
-	return result, nil
+	return resolveNotification.call(ctx, r, req)
 }
 
 func (s *server) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	reader, ok := s.executor.(NotificationResolver)
-	if !ok {
-		return nil, serverError(errExecutorOperation)
-	}
-	result, err := reader.ResolveNotification(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return result, nil
+	return resolveNotification.serve(ctx, s, req)
 }
 
 // MaxNotificationReferences bounds the occurrences one delivery can name.
@@ -76,25 +46,11 @@ const MaxNotificationReferences = 1000
 // MaxNotificationFactsBytes bounds what a reference keeps of its callback.
 const MaxNotificationFactsBytes = 16 << 10
 
-// A resolve request holds a reference with its facts and, beside it, the account's settings.
-const maxNotificationRequestBytes = MaxNotificationFactsBytes + 32<<10
-
 // ValidNotificationReference checks the bounded reference before storing or resolving it.
 func ValidNotificationReference(ref *v1.NotificationReference) bool {
 	return ref.GetKind() != "" && len(ref.GetKind()) <= 128 &&
 		ref.GetId() != "" && len(ref.GetId()) <= 512 && len(ref.GetFacts()) <= MaxNotificationFactsBytes &&
 		strings.TrimSpace(ref.GetDeliveryId()) != "" && len(ref.GetDeliveryId()) <= 512
-}
-
-func validNotificationRequest(req *v1.ResolveNotificationRequest) bool {
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
-		!ValidNotificationReference(req.GetReference()) || proto.Size(req) > maxNotificationRequestBytes ||
-		(req.GetOauth() != nil && (req.GetOauth().GetAccount() != req.GetAccountId() ||
-			len(req.GetCredentials()) != 0)) {
-		return false
-	}
-	_, err := proto.Marshal(req)
-	return err == nil
 }
 
 func validNotificationResult(result *v1.ResolveNotificationResponse) bool {

@@ -16,77 +16,37 @@ type ImportStreamReader interface {
 
 const importReadTimeout = 30 * time.Second
 
+var readImportPage = operation[ImportStreamReader, *v1.ReadImportPageRequest, *v1.ReadImportPageResponse]{
+	name: "ReadImportPage", timeout: importReadTimeout,
+	method: ImportStreamReader.ReadImportPage, rpc: v1.ExecutorV6ServiceClient.ReadImportPage,
+	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetDataSource().GetImportStreams()) != 0 },
+	accepts: func(manifest *v1.ProviderManifest, req *v1.ReadImportPageRequest) bool {
+		return slices.ContainsFunc(manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) bool {
+			return stream.GetId() == req.GetStreamId() && slices.Contains(stream.GetSyncModes(), req.GetSyncMode()) &&
+				(stream.GetReadsChanges() || !asksForChanges(req.GetWindow()))
+		})
+	},
+	refuse: withIssue(func(issue *v1.Issue) *v1.ReadImportPageResponse { return &v1.ReadImportPageResponse{Issue: issue} }),
+	check: invalidUnless(func(req *v1.ReadImportPageRequest) bool {
+		return req.GetAccountId() != "" && req.GetStreamId() != "" && req.GetSyncMode() != "" && len(req.GetCheckpoint()) <= 8192
+	}),
+	sound: validImportResult,
+}
+
 func (r *Registry) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, importReadTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !validImportRequest(req) {
-		return unsupportedImport(), nil
-	}
-	r.mu.RLock()
-	entry := r.providers[req.GetProviderId()]
-	r.mu.RUnlock()
-	reader, ok := entry.provider.(ImportStreamReader)
-	if !ok || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
-		return unsupportedImport(), nil
-	}
-	if !slices.ContainsFunc(entry.manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) bool {
-		return stream.GetId() == req.GetStreamId() && slices.Contains(stream.GetSyncModes(), req.GetSyncMode()) &&
-			(stream.GetReadsChanges() || !asksForChanges(req.GetWindow()))
-	}) {
-		return unsupportedImport(), nil
-	}
-	result, err := observeProviderCall(ctx, r, entry, "ReadImportPage", req, reader.ReadImportPage)
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if !validImportResult(result) {
-		return nil, errExecutorOperation
-	}
-	return result, nil
+	return readImportPage.run(ctx, r, req)
 }
 
 func (r *remote) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, importReadTimeout)
-	defer cancel()
-	if !validImportRequest(req) {
-		return unsupportedImport(), nil
-	}
-	result, err := r.client.ReadImportPage(ctx, req)
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	if !validImportResult(result) {
-		return nil, errExecutorOperation
-	}
-	return result, nil
+	return readImportPage.call(ctx, r, req)
 }
 
 func (s *server) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	reader, ok := s.executor.(ImportStreamReader)
-	if !ok {
-		return unsupportedImport(), nil
-	}
-	result, err := reader.ReadImportPage(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return result, nil
-}
-
-func validImportRequest(req *v1.ReadImportPageRequest) bool {
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
-		req.GetStreamId() == "" || req.GetSyncMode() == "" || len(req.GetCheckpoint()) > 8192 || proto.Size(req) > 32<<10 {
-		return false
-	}
-	_, err := proto.Marshal(req)
-	return err == nil
+	return readImportPage.serve(ctx, s, req)
 }
 
 func validImportResult(result *v1.ReadImportPageResponse) bool {
-	if result == nil || proto.Size(result) > 2<<20 || len(result.GetCheckpoint()) > 8192 || len(result.GetOperations()) > 500 {
+	if proto.Size(result) > 2<<20 || len(result.GetCheckpoint()) > 8192 || len(result.GetOperations()) > 500 {
 		return false
 	}
 	return !slices.ContainsFunc(result.GetOperations(), func(operation *v1.ImportOperation) bool {
@@ -101,8 +61,4 @@ func validImportResult(result *v1.ReadImportPageResponse) bool {
 // asksForChanges says whether a window bounds a read by the time of a change.
 func asksForChanges(window *v1.ImportReadWindow) bool {
 	return window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != ""
-}
-
-func unsupportedImport() *v1.ReadImportPageResponse {
-	return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

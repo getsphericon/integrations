@@ -8,28 +8,11 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error {
+func validateDataSource(manifest *v1.ProviderManifest) error {
 	definition := manifest.GetDataSource()
-	if manifest.GetOauth() != nil {
-		if _, ok := provider.(OAuthExecutor); !ok {
-			return errors.New("missing operation for OAuth authorization")
-		}
-	}
-	if usesDataSourceAccount(manifest) {
-		if _, ok := provider.(ConnectionChecker); !ok {
-			return errors.New("missing operation for Data source account verification")
-		}
-	}
 	if reception := definition.GetReceiveEvents(); reception != nil {
 		switch reception.GetMode() {
-		case v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED:
-			if _, ok := provider.(EventSourceNormalizer); !ok {
-				return errors.New("missing operation for forwarded event reception")
-			}
-		case v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT:
-			if _, ok := provider.(CallbackExecutor); !ok {
-				return errors.New("missing operation for direct event reception")
-			}
+		case v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED, v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT:
 		default:
 			return errors.New("invalid event reception mode")
 		}
@@ -39,17 +22,12 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		if err := validateConsentForms(reception.GetConsentForms()); err != nil {
 			return err
 		}
-		if reception.GetAccountConsentForms() {
-			if _, ok := provider.(ConsentFormLister); !ok || !usesDataSourceAccount(manifest) || len(reception.GetConsentForms()) != 0 ||
-				reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {
-				return errors.New("consent forms of an account require a direct account source that lists them")
-			}
+		directAccount := usesDataSourceAccount(manifest) && reception.GetMode() == v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT
+		if reception.GetAccountConsentForms() && (!directAccount || len(reception.GetConsentForms()) != 0) {
+			return errors.New("consent forms of an account require a direct account source that lists them")
 		}
-		if reception.GetNotificationReferences() {
-			if _, ok := provider.(NotificationResolver); !ok || !usesDataSourceAccount(manifest) ||
-				reception.GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT {
-				return errors.New("notification references require a direct account resolver")
-			}
+		if reception.GetNotificationReferences() && !directAccount {
+			return errors.New("notification references require a direct account source")
 		}
 	}
 
@@ -57,9 +35,6 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 	for _, topic := range definition.GetSubscriptionTopics() {
 		if !validSourceResource(topics, topic.GetId(), topic.GetDisplayName()) {
 			return errors.New("invalid or repeated subscription topic")
-		}
-		if _, ok := provider.(TopicSubscriber); !ok {
-			return errors.New("missing operation for subscription management")
 		}
 		if definition.GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT ||
 			!usesDataSourceAccount(manifest) {
@@ -90,9 +65,6 @@ func validateDataSource(provider Provider, manifest *v1.ProviderManifest) error 
 		}
 		switch stream.GetReader() {
 		case v1.ImportReader_IMPORT_READER_CUSTOMERS, v1.ImportReader_IMPORT_READER_EVENTS, v1.ImportReader_IMPORT_READER_ORDERS:
-			if _, ok := provider.(ImportStreamReader); !ok {
-				return errors.New("missing operation for import stream")
-			}
 		default:
 			return errors.New("invalid import stream reader")
 		}

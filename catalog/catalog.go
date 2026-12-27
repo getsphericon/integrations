@@ -2,11 +2,9 @@
 package catalog
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/getsphericon/integrations"
-	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/acuity"
 	"github.com/getsphericon/integrations/providers/amocrm"
 	"github.com/getsphericon/integrations/providers/awssms"
@@ -172,50 +170,9 @@ func New(options Options, additional ...integrations.Provider) (*integrations.Re
 	providers = append(providers, workflows.Providers()...)
 	providers = append(providers, additional...)
 	for _, provider := range providers {
-		manifest := provider.Manifest()
-		for _, capability := range manifest.GetCapabilities() {
-			if !implementsCapability(provider, capability) {
-				return nil, fmt.Errorf("provider %q lacks the operations for %s", manifest.GetProviderId(), capability)
-			}
-		}
 		if err := registry.Register(provider); err != nil {
 			return nil, err
 		}
 	}
 	return registry, nil
-}
-
-func implementsCapability(provider integrations.Provider, capability v1.Capability) bool {
-	switch capability {
-	case v1.Capability_CAPABILITY_SMS_SEND:
-		_, ok := provider.(integrations.SMSProvider)
-		return ok
-	case v1.Capability_CAPABILITY_DELIVERY_CALLBACK:
-		_, ok := provider.(integrations.CallbackExecutor)
-		return ok
-	case v1.Capability_CAPABILITY_TELEGRAM_BOT:
-		_, ok := provider.(interface {
-			integrations.TelegramExecutor
-			integrations.ConnectionChecker
-			integrations.CallbackExecutor
-		})
-		return ok
-	case v1.Capability_CAPABILITY_EMAIL_SEND:
-		_, ok := provider.(integrations.EmailExecutor)
-		return ok
-	case v1.Capability_CAPABILITY_WHATSAPP_SEND:
-		_, ok := provider.(integrations.WhatsAppExecutor)
-		return ok
-	case v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES:
-		_, ok := provider.(integrations.WhatsAppTemplateLister)
-		return ok
-	case v1.Capability_CAPABILITY_MOBILE_PUSH_SEND:
-		_, ok := provider.(integrations.MobilePushExecutor)
-		return ok
-	case v1.Capability_CAPABILITY_HOOK_SETUP:
-		// Registry.Register enforces that these operations and declarations are paired.
-		return true
-	default:
-		return false
-	}
 }

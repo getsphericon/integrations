@@ -581,8 +581,9 @@ const (
 	Diagnostic_DIAGNOSTIC_FORBIDDEN        Diagnostic = 16
 	Diagnostic_DIAGNOSTIC_INVALID_MESSAGE  Diagnostic = 17
 	Diagnostic_DIAGNOSTIC_INVALID_ENDPOINT Diagnostic = 18
+	// Any send, over the limit of the executor or of the provider.
+	Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE Diagnostic = 19
 	// Email.
-	Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE          Diagnostic = 19
 	Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION       Diagnostic = 20
 	Diagnostic_DIAGNOSTIC_SENDER_REFUSED             Diagnostic = 21
 	Diagnostic_DIAGNOSTIC_MESSAGE_REJECTED           Diagnostic = 22
@@ -3568,9 +3569,6 @@ func (x *InspectHookResponse) GetHeldElsewhere() bool {
 type SendSMSRequest struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId          string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	ApiKey              string                 `protobuf:"bytes,2,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	ApiSecret           string                 `protobuf:"bytes,3,opt,name=api_secret,json=apiSecret,proto3" json:"api_secret,omitempty"`
-	From                string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
 	To                  string                 `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
 	Body                string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
 	DeliveryCallbackUrl string                 `protobuf:"bytes,7,opt,name=delivery_callback_url,json=deliveryCallbackUrl,proto3" json:"delivery_callback_url,omitempty"`
@@ -3614,27 +3612,6 @@ func (*SendSMSRequest) Descriptor() ([]byte, []int) {
 func (x *SendSMSRequest) GetProviderId() string {
 	if x != nil {
 		return x.ProviderId
-	}
-	return ""
-}
-
-func (x *SendSMSRequest) GetApiKey() string {
-	if x != nil {
-		return x.ApiKey
-	}
-	return ""
-}
-
-func (x *SendSMSRequest) GetApiSecret() string {
-	if x != nil {
-		return x.ApiSecret
-	}
-	return ""
-}
-
-func (x *SendSMSRequest) GetFrom() string {
-	if x != nil {
-		return x.From
 	}
 	return ""
 }
@@ -11609,14 +11586,10 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12%\n" +
 	"\x0eheld_elsewhere\x18\x03 \x01(\bR\rheldElsewhereJ\x04\b\x04\x10\x05R\n" +
-	"error_code\"\x9a\x04\n" +
+	"error_code\"\xfb\x03\n" +
 	"\x0eSendSMSRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
-	"providerId\x12\x17\n" +
-	"\aapi_key\x18\x02 \x01(\tR\x06apiKey\x12\x1d\n" +
-	"\n" +
-	"api_secret\x18\x03 \x01(\tR\tapiSecret\x12\x12\n" +
-	"\x04from\x18\x04 \x01(\tR\x04from\x12\x0e\n" +
+	"providerId\x12\x0e\n" +
 	"\x02to\x18\x05 \x01(\tR\x02to\x12\x12\n" +
 	"\x04body\x18\x06 \x01(\tR\x04body\x122\n" +
 	"\x15delivery_callback_url\x18\a \x01(\tR\x13deliveryCallbackUrl\x12)\n" +
@@ -11629,7 +11602,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbe\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\aapi_keyR\n" +
+	"api_secretR\x04from\"\xbe\x02\n" +
 	"\x0fSendSMSResponse\x125\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x1b.integration.v1.SendOutcomeR\aoutcome\x12\x1d\n" +
 	"\n" +

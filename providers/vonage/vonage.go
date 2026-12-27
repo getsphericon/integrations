@@ -68,10 +68,7 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	key, secret, from := sms.GetApiKey(), sms.GetApiSecret(), sms.GetFrom()
-	if sms.GetSettingsVersion() != 0 {
-		key, secret, from = sms.GetCredentials()["apiKey"], sms.GetCredentials()["apiSecret"], sms.GetSettings()["from"]
-	}
+	key, secret, from := sms.GetCredentials()["apiKey"], sms.GetCredentials()["apiSecret"], sms.GetSettings()["from"]
 	if key == "" || secret == "" || from == "" {
 		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

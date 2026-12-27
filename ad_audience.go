@@ -10,7 +10,6 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 )
 
 // AdAudienceExecutor keeps audiences of an advertising platform in step with lists of the caller.
@@ -41,80 +40,79 @@ const (
 	maxAdIdentifier = 320
 )
 
+// replaceAdAudience has no method and no RPC of its own: both take a list beside the request, which the
+// three callers below add.
+var replaceAdAudience = operation[AdAudienceExecutor, *v1.AdAudienceTarget, *v1.ReplaceAdAudienceResponse]{
+	name: "ReplaceAdAudience", timeout: MaxCallDuration,
+	declared: declaresAdAudiences,
+	refuse: withIssue(func(issue *v1.Issue) *v1.ReplaceAdAudienceResponse {
+		return &v1.ReplaceAdAudienceResponse{Issue: issue}
+	}),
+	check: invalidUnless(func(target *v1.AdAudienceTarget) bool { return namesAdAudience(target) }),
+	sound: validAdAudienceReplacement,
+}
+
+var readAdAudience = operation[AdAudienceExecutor, *v1.ReadAdAudienceRequest, *v1.ReadAdAudienceResponse]{
+	name: "ReadAdAudience", timeout: adAudienceTimeout,
+	method: AdAudienceExecutor.ReadAdAudience, rpc: v1.ExecutorV6ServiceClient.ReadAdAudience,
+	declared: declaresAdAudiences,
+	refuse:   withIssue(func(issue *v1.Issue) *v1.ReadAdAudienceResponse { return &v1.ReadAdAudienceResponse{Issue: issue} }),
+	check: invalidUnless(func(req *v1.ReadAdAudienceRequest) bool {
+		return namesAdAudience(req) && req.GetExternalId() != "" && len(req.GetProgress()) <= maxAdAudienceProgress
+	}),
+	sound: validAdAudienceReading,
+}
+
+var deleteAdAudience = operation[AdAudienceExecutor, *v1.DeleteAdAudienceRequest, *v1.DeleteAdAudienceResponse]{
+	name: "DeleteAdAudience", timeout: adAudienceTimeout,
+	method: AdAudienceExecutor.DeleteAdAudience, rpc: v1.ExecutorV6ServiceClient.DeleteAdAudience,
+	declared: declaresAdAudiences,
+	refuse:   withIssue(func(issue *v1.Issue) *v1.DeleteAdAudienceResponse { return &v1.DeleteAdAudienceResponse{Issue: issue} }),
+	check:    invalidUnless(func(req *v1.DeleteAdAudienceRequest) bool { return namesAdAudience(req) && req.GetExternalId() != "" }),
+}
+
+func declaresAdAudiences(manifest *v1.ProviderManifest) bool { return manifest.GetAdAudiences() != nil }
+
 func (r *Registry) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, MaxCallDuration)
-	defer cancel()
-	entry, executor := r.adAudiences(target)
-	if executor == nil || !validAdAudienceCall(target) {
-		return unsupportedAdAudience(), nil
-	}
 	list := &trackedList{members: sendable(members)}
-	response, err := observeProviderCall(ctx, r, entry, "ReplaceAdAudience", target,
-		func(ctx context.Context, target *v1.AdAudienceTarget) (*v1.ReplaceAdAudienceResponse, error) {
-			return executor.ReplaceAdAudience(ctx, target, list.all)
-		})
+	op := replaceAdAudience
+	op.method = func(executor AdAudienceExecutor, ctx context.Context, target *v1.AdAudienceTarget) (*v1.ReplaceAdAudienceResponse, error) {
+		response, err := executor.ReplaceAdAudience(ctx, target, list.all)
+		if err == nil && response.GetIssue() == nil && !list.read {
+			return nil, errExecutorOperation
+		}
+		return response, err
+	}
+	response, err := op.run(ctx, r, target)
 	// The caller's own error goes back to it, whatever the adapter made of it.
 	if list.err != nil {
 		return nil, list.err
 	}
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if !validAdAudienceReplacement(response) || (response.GetIssue() == nil && !list.read) {
-		return nil, errExecutorOperation
-	}
-	return response, nil
+	return response, err
 }
 
 func (r *Registry) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, adAudienceTimeout)
-	defer cancel()
-	entry, executor := r.adAudiences(req)
-	if executor == nil || !validAdAudienceRequest(req) {
-		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
-	}
-	response, err := observeProviderCall(ctx, r, entry, "ReadAdAudience", req, executor.ReadAdAudience)
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if !validAdAudienceReading(response) {
-		return nil, errExecutorOperation
-	}
-	return response, nil
+	return readAdAudience.run(ctx, r, req)
+}
+
+func (r *remote) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
+	return readAdAudience.call(ctx, r, req)
+}
+
+func (s *server) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
+	return readAdAudience.serve(ctx, s, req)
 }
 
 func (r *Registry) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, adAudienceTimeout)
-	defer cancel()
-	entry, executor := r.adAudiences(req)
-	if executor == nil || !validAdAudienceRequest(req) {
-		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
-	}
-	response, err := observeProviderCall(ctx, r, entry, "DeleteAdAudience", req, executor.DeleteAdAudience)
-	if err != nil {
-		return nil, safeOperationError(err)
-	}
-	if response == nil {
-		return nil, errExecutorOperation
-	}
-	return response, nil
+	return deleteAdAudience.run(ctx, r, req)
 }
 
-// adAudiences is the Provider of req, with no executor when it keeps no audiences or does not read the
-// settings of req.
-func (r *Registry) adAudiences(req interface {
-	GetProviderId() string
-	GetSettingsVersion() uint32
-},
-) (registration, AdAudienceExecutor) {
-	r.mu.RLock()
-	entry := r.providers[req.GetProviderId()]
-	r.mu.RUnlock()
-	executor, ok := entry.provider.(AdAudienceExecutor)
-	if !ok || entry.manifest.GetAdAudiences() == nil || !ReadsSettings(entry.manifest, req.GetSettingsVersion()) {
-		return entry, nil
-	}
-	return entry, executor
+func (r *remote) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
+	return deleteAdAudience.call(ctx, r, req)
+}
+
+func (s *server) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
+	return deleteAdAudience.serve(ctx, s, req)
 }
 
 // sendable is members as every executor takes them. An identifier that no message of the contract can
@@ -162,27 +160,24 @@ func (l *trackedList) all(yield func(*v1.AdAudienceMember, error) bool) {
 }
 
 func (r *remote) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
-	// Canceling the stream is what tells the server that a list broke off.
-	ctx, cancel := context.WithTimeout(ctx, MaxCallDuration)
-	defer cancel()
-	if !validAdAudienceCall(target) {
-		return unsupportedAdAudience(), nil
+	list := &trackedList{members: sendable(members)}
+	op := replaceAdAudience
+	op.rpc = func(client v1.ExecutorV6ServiceClient, ctx context.Context, target *v1.AdAudienceTarget, options ...grpc.CallOption) (*v1.ReplaceAdAudienceResponse, error) {
+		// The context ends with the call, which cancels the stream: that tells the server that a list broke off.
+		stream, err := client.ReplaceAdAudience(ctx, options...)
+		if err != nil {
+			return nil, err
+		}
+		if err := sendAdAudience(stream, target, list.all); err != nil {
+			return nil, err
+		}
+		return stream.CloseAndRecv()
 	}
-	stream, err := r.client.ReplaceAdAudience(ctx)
-	if err != nil {
-		return nil, safeRPCError(err)
+	response, err := op.call(ctx, r, target)
+	if list.err != nil {
+		return nil, list.err
 	}
-	if err := sendAdAudience(stream, target, members); err != nil {
-		return nil, err
-	}
-	response, err := stream.CloseAndRecv()
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	if !validAdAudienceReplacement(response) {
-		return nil, errExecutorOperation
-	}
-	return response, nil
+	return response, err
 }
 
 // sendAdAudience streams the list until the server has answered, which it may do before the end to
@@ -195,10 +190,7 @@ func sendAdAudience(stream grpc.ClientStreamingClient[v1.ReplaceAdAudienceReques
 			answered = true
 			return nil
 		}
-		if err != nil {
-			return safeRPCError(err)
-		}
-		return nil
+		return err
 	}
 	if err := send(&v1.ReplaceAdAudienceRequest{Part: &v1.ReplaceAdAudienceRequest_Target{Target: target}}); err != nil || answered {
 		return err
@@ -209,7 +201,7 @@ func sendAdAudience(stream grpc.ClientStreamingClient[v1.ReplaceAdAudienceReques
 		batch = batch[:0]
 		return err
 	}
-	for member, err := range sendable(members) {
+	for member, err := range members {
 		if err != nil {
 			return err
 		}
@@ -226,47 +218,18 @@ func sendAdAudience(stream grpc.ClientStreamingClient[v1.ReplaceAdAudienceReques
 	return flush()
 }
 
-func (r *remote) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, adAudienceTimeout)
-	defer cancel()
-	if !validAdAudienceRequest(req) {
-		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
-	}
-	response, err := r.client.ReadAdAudience(ctx, req)
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	if !validAdAudienceReading(response) {
-		return nil, errExecutorOperation
-	}
-	return response, nil
-}
-
-func (r *remote) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, adAudienceTimeout)
-	defer cancel()
-	if !validAdAudienceRequest(req) {
-		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
-	}
-	response, err := r.client.DeleteAdAudience(ctx, req)
-	if err != nil {
-		return nil, safeRPCError(err)
-	}
-	return response, nil
-}
-
 func (s *server) ReplaceAdAudience(stream grpc.ClientStreamingServer[v1.ReplaceAdAudienceRequest, v1.ReplaceAdAudienceResponse]) error {
 	first, err := stream.Recv()
 	if err != nil {
 		return serverError(err)
 	}
-	executor, ok := s.executor.(AdAudienceExecutor)
-	if !ok || first.GetTarget() == nil {
-		return stream.SendAndClose(unsupportedAdAudience())
+	op := replaceAdAudience
+	op.method = func(executor AdAudienceExecutor, ctx context.Context, target *v1.AdAudienceTarget) (*v1.ReplaceAdAudienceResponse, error) {
+		return executor.ReplaceAdAudience(ctx, target, receivedAdAudience(stream))
 	}
-	response, err := executor.ReplaceAdAudience(stream.Context(), first.GetTarget(), receivedAdAudience(stream))
+	response, err := op.serve(stream.Context(), s, first.GetTarget())
 	if err != nil {
-		return serverError(err)
+		return err
 	}
 	return stream.SendAndClose(response)
 }
@@ -295,74 +258,25 @@ func receivedAdAudience(stream grpc.ClientStreamingServer[v1.ReplaceAdAudienceRe
 	}
 }
 
-func (s *server) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	executor, ok := s.executor.(AdAudienceExecutor)
-	if !ok {
-		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
-	}
-	response, err := executor.ReadAdAudience(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return response, nil
-}
-
-func (s *server) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	executor, ok := s.executor.(AdAudienceExecutor)
-	if !ok {
-		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
-	}
-	response, err := executor.DeleteAdAudience(ctx, req)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	return response, nil
-}
-
-func validateAdAudiences(provider Provider, manifest *v1.ProviderManifest) error {
-	if manifest.GetAdAudiences() == nil {
-		return nil
-	}
-	if _, ok := provider.(AdAudienceExecutor); !ok {
-		return errors.New("missing operations for ad audiences")
-	}
-	if _, ok := provider.(ConnectionChecker); !ok || (manifest.GetOauth() == nil && manifest.GetAccountSchemaJson() == "") {
+func validateAdAudiences(manifest *v1.ProviderManifest) error {
+	if declaresAdAudiences(manifest) && manifest.GetOauth() == nil && manifest.GetAccountSchemaJson() == "" {
 		return errors.New("ad audiences require an account that can be checked")
 	}
 	return nil
 }
 
-type adAudienceRequest interface {
-	proto.Message
-	GetProviderId() string
-	GetSettingsVersion() uint32
+// namesAdAudience tells whether a request names its account and its audience.
+func namesAdAudience(req interface {
 	GetAccountId() string
-	GetExternalId() string
 	GetName() string
-}
-
-func validAdAudienceRequest(req adAudienceRequest) bool {
-	return validAdAudienceCall(req) && req.GetExternalId() != ""
-}
-
-func validAdAudienceCall(req adAudienceRequest) bool {
-	progress := ""
-	if reading, ok := req.(interface{ GetProgress() string }); ok {
-		progress = reading.GetProgress()
-	}
-	// The progress has a bound of its own, beside that of the rest of the request.
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 || req.GetAccountId() == "" ||
-		len(progress) > maxAdAudienceProgress || proto.Size(req)-len(progress) > 32<<10 ||
-		req.GetName() == "" || utf8.RuneCountInString(req.GetName()) > maxAdAudienceName {
-		return false
-	}
-	_, err := proto.Marshal(req)
-	return err == nil
+},
+) bool {
+	return req.GetAccountId() != "" && req.GetName() != "" && utf8.RuneCountInString(req.GetName()) <= maxAdAudienceName
 }
 
 // validAdAudienceReplacement refuses an answer that leaves unsaid what became of the audience.
 func validAdAudienceReplacement(response *v1.ReplaceAdAudienceResponse) bool {
-	if response == nil || response.GetMembersSent() < 0 || len(response.GetProgress()) > maxAdAudienceProgress {
+	if response.GetMembersSent() < 0 || len(response.GetProgress()) > maxAdAudienceProgress {
 		return false
 	}
 	if response.GetIssue() != nil {
@@ -379,11 +293,7 @@ func validAdAudienceReplacement(response *v1.ReplaceAdAudienceResponse) bool {
 }
 
 func validAdAudienceReading(response *v1.ReadAdAudienceResponse) bool {
-	return response != nil && len(response.GetProgress()) <= maxAdAudienceProgress &&
+	return len(response.GetProgress()) <= maxAdAudienceProgress &&
 		(response.GetIssue() != nil ||
 			response.GetState() != v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED)
-}
-
-func unsupportedAdAudience() *v1.ReplaceAdAudienceResponse {
-	return &v1.ReplaceAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 }

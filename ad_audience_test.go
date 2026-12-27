@@ -162,21 +162,24 @@ func TestAnAnswerThatDoesNotCoverTheListIsRefused(t *testing.T) {
 
 func TestAnAudienceNeedsAnAccountAndAName(t *testing.T) {
 	for mode, executor := range adExecutors(t, &integrationstest.AdPlatform{}) {
-		for name, spoil := range map[string]func(*v1.AdAudienceTarget){
-			"no account":       func(target *v1.AdAudienceTarget) { target.AccountId = "" },
-			"no name":          func(target *v1.AdAudienceTarget) { target.Name = "" },
-			"a long name":      func(target *v1.AdAudienceTarget) { target.Name = strings.Repeat("ы", 201) },
-			"another provider": func(target *v1.AdAudienceTarget) { target.ProviderId = "other" },
-			"another version":  func(target *v1.AdAudienceTarget) { target.SettingsVersion = 2 },
+		for name, tc := range map[string]struct {
+			spoil   func(*v1.AdAudienceTarget)
+			invalid bool
+		}{
+			"no account":       {func(target *v1.AdAudienceTarget) { target.AccountId = "" }, true},
+			"no name":          {func(target *v1.AdAudienceTarget) { target.Name = "" }, true},
+			"a long name":      {func(target *v1.AdAudienceTarget) { target.Name = strings.Repeat("ы", 201) }, true},
+			"another provider": {func(target *v1.AdAudienceTarget) { target.ProviderId = "other" }, false},
+			"another version":  {func(target *v1.AdAudienceTarget) { target.SettingsVersion = 2 }, false},
 		} {
 			target := adTarget("Buyers", "")
-			spoil(target)
+			tc.spoil(target)
 			response, err := executor.ReplaceAdAudience(t.Context(), target, people(3, nil))
-			if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
+			if errors.Is(err, integrations.ErrInvalidRequest) != tc.invalid || unsupported(response) == tc.invalid {
 				t.Errorf("%s, %s: %v, %v", mode, name, response, err)
 			}
 		}
-		if response, err := executor.DeleteAdAudience(t.Context(), adRequest("")); err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
+		if response, err := executor.DeleteAdAudience(t.Context(), adRequest("")); !errors.Is(err, integrations.ErrInvalidRequest) {
 			t.Errorf("%s: deleting no audience answers %v, %v", mode, response, err)
 		}
 	}
@@ -207,25 +210,24 @@ func (p *wordyPlatform) ReadAdAudience(context.Context, *v1.ReadAdAudienceReques
 	return &v1.ReadAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING, Progress: strings.Repeat("a", p.length)}, nil
 }
 
-func TestTheProgressHasABoundBesideThatOfTheRequest(t *testing.T) {
+func TestTheProgressIsBoundedInARequestAndAnAnswer(t *testing.T) {
 	platform := &wordyPlatform{}
 	for mode, executor := range adExecutors(t, platform) {
 		for name, tc := range map[string]struct {
-			sent, rest, answered int
-			refused, unsupported bool
+			sent, answered int
+			refused        bool
 		}{
-			"the longest progress both ways": {sent: 64 << 10, rest: 31 << 10, answered: 64 << 10},
+			"the longest progress both ways": {sent: 64 << 10, answered: 64 << 10},
 			"a longer one in an answer":      {answered: 64<<10 + 1, refused: true},
-			"a longer one in a request":      {sent: 64<<10 + 1, unsupported: true},
-			"the rest past its own bound":    {rest: 32 << 10, unsupported: true},
+			"a longer one in a request":      {sent: 64<<10 + 1, refused: true},
 		} {
 			platform.length = tc.answered
 			oauth := adTarget("", "").GetOauth()
 			response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
 				ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, Name: "Buyers fixture",
-				ExternalId: "1", Oauth: oauth, Progress: strings.Repeat("a", tc.sent), Credentials: map[string]string{"key": strings.Repeat("a", tc.rest)},
+				ExternalId: "1", Oauth: oauth, Progress: strings.Repeat("a", tc.sent),
 			})
-			if tc.refused != (err != nil) || tc.unsupported != (response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSUPPORTED) {
+			if tc.refused != (err != nil) {
 				t.Errorf("%s, %s: answers %v, %v", mode, name, response.GetIssue().GetKind(), err)
 			}
 		}
