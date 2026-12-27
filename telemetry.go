@@ -43,7 +43,7 @@ func observe[Response message](ctx context.Context, telemetry providerTelemetry,
 	}
 	labels := attribute.NewSet(attribute.String("operation", operation), attribute.String("result", result))
 	span.SetAttributes(labels.ToSlice()...)
-	// Why a call was refused goes on the span only, the duration metric is not labelled by it.
+	// Why a call did not succeed goes on the span only, the duration metric is not labelled by it.
 	if answer, ok := any(response).(interface{ GetDiagnostic() v1.Diagnostic }); ok &&
 		err == nil && answer.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
 		span.SetAttributes(attribute.String("provider.diagnostic", answer.GetDiagnostic().String()))

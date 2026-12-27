@@ -9,8 +9,8 @@ Read-only inspection checks account quota and enforcement, configuration-set exi
 domain identity settings. A compatible service without the account call is checked without a
 send quota, and no MAIL FROM records are recommended for any compatible endpoint. The executor
 forwards no upstream error payload. The `SES.SendEmail` span of a failed send has an error status
-and the code SES returned in `error.type`, or `other` for a code the adapter does not know; the
-message of the error is left out. Configure SNS signature verification for a specific topic,
+and the code SES returned in `error.type`, or `other` for a code the adapter does not know and for
+an error without a code; the message of the error is left out. Configure SNS signature verification for a specific topic,
 or configure EventBridge event publishing with HTTP Basic authentication. Route the callback
 through the application so it can persist verified delivery, bounce and complaint notices. A
 verified SNS subscription confirmation asks the caller to confirm the subscription.
