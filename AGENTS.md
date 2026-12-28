@@ -13,6 +13,6 @@ Run Go builds, vet, lint and tests through `heavy --`, on the packages the chang
 Run live tests only upon explicit request. Follow the
 documented opt-in command in the provider's README.
 
-Edit `proto/` and regenerate its Go stubs with `mise run gen`. Never edit `gen/` by hand. Version provider settings
+Edit `proto/` and regenerate its Go stubs with `mise run generate`. Never edit `gen/` by hand. Version provider settings
 independently of the RPC package. Preserve the distinction between definite refusal and
 unknown acceptance. Keep secrets and message content out of errors and logs.

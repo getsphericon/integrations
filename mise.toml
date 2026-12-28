@@ -9,11 +9,11 @@ hk = "2.19.0"
 [hooks]
 postinstall = "hk install --mise"
 
-[tasks.gen]
+[tasks.generate]
 description = "Regenerate gen/ from proto/ (protoc plugins are the tool directives in go.mod)"
 run = "heavy -- buf generate proto"
 
-[tasks.lint]
+[tasks."check:go"]
 description = "golangci-lint over the module"
 run = "heavy -- golangci-lint run ./..."
 
@@ -26,8 +26,8 @@ description = "go vet (compiles the tests), golangci-lint, buf lint, a check tha
 run = [
   "arbitre",
   "heavy -- go vet ./...",
-  "mise run lint",
+  "mise run check:go",
   "buf lint proto",
-  "mise run gen",
+  "mise run generate",
   "git diff --exit-code gen/",
 ]
