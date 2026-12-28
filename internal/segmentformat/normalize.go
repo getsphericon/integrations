@@ -15,7 +15,7 @@ import (
 
 func Normalize(body []byte) []*v1.EventSourceResult {
 	if !json.Valid(body) {
-		return invalidEnvelope("the body is not valid JSON")
+		return invalidEnvelope(&v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BODY_NOT_JSON, Reason: "the body is not valid JSON"})
 	}
 	// Segment's webhook destination posts a batch as a bare array of messages:
 	// https://github.com/segmentio/action-destinations/blob/55b8b1dc075ca741e3de2da49eb5195a1e9b88de/packages/destination-actions/src/destinations/webhook/send/index.ts
@@ -23,7 +23,7 @@ func Normalize(body []byte) []*v1.EventSourceResult {
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
 		raw := object(body)
 		if raw == nil {
-			return invalidEnvelope("the body is not a JSON object or array")
+			return invalidEnvelope(&v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNEXPECTED_BODY, Reason: "the body is not a JSON object or array"})
 		}
 		var hasBatch bool
 		if batch, hasBatch = raw["batch"]; !hasBatch && messageType(raw) != "batch" {
@@ -32,10 +32,14 @@ func Normalize(body []byte) []*v1.EventSourceResult {
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(batch, &items); err != nil || len(items) == 0 {
-		return invalidEnvelope("batch must be a nonempty array of messages")
+		return invalidEnvelope(&v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH, Reason: "batch must be a nonempty array of messages"})
 	}
 	if len(items) > integrations.MaxEventSourceOperations {
-		return invalidEnvelope(fmt.Sprintf("batch exceeds the limit of %d messages", integrations.MaxEventSourceOperations))
+		return invalidEnvelope(&v1.EventSourceRefusal{
+			Code:   v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE,
+			Reason: fmt.Sprintf("batch exceeds the limit of %d messages", integrations.MaxEventSourceOperations),
+			Limit:  integrations.MaxEventSourceOperations,
+		})
 	}
 	results := make([]*v1.EventSourceResult, 0, len(items))
 	for _, item := range items {
@@ -44,8 +48,9 @@ func Normalize(body []byte) []*v1.EventSourceResult {
 	return results
 }
 
-func invalidEnvelope(reason string) []*v1.EventSourceResult {
-	return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, reason, true)}
+func invalidEnvelope(refusal *v1.EventSourceRefusal) []*v1.EventSourceResult {
+	refusal.InvalidBody = true
+	return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, refusal)}
 }
 
 func messageType(raw map[string]json.RawMessage) string {
@@ -55,15 +60,15 @@ func messageType(raw map[string]json.RawMessage) string {
 func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSourceResult {
 	result := &v1.EventSourceResult{}
 	if raw == nil {
-		return refuse(result, "the message is not a JSON object", false)
+		return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_MESSAGE_NOT_OBJECT, Reason: "the message is not a JSON object"})
 	}
 	if _, nested := raw["batch"]; nested || messageType(raw) == "batch" {
-		return refuse(result, "nested batches are not accepted", false)
+		return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NESTED_BATCH, Reason: "nested batches are not accepted"})
 	}
 	call := messageType(raw)
 	switch call {
 	case "":
-		return refuse(result, "the message has no type", single)
+		return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_TYPE, Reason: "the message has no type", InvalidBody: single})
 	case "track", "page", "screen":
 		result.Call = v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK
 	case "identify":
@@ -77,7 +82,7 @@ func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSour
 	result.UserId = strings.TrimSpace(text(raw["userId"]))
 	result.AnonymousId = strings.TrimSpace(text(raw["anonymousId"]))
 	if result.UserId == "" && result.AnonymousId == "" {
-		return refuse(result, "the message names no one: it needs a userId or an anonymousId", single)
+		return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_IDENTITY, Reason: "the message names no one: it needs a userId or an anonymousId", InvalidBody: single})
 	}
 
 	var at time.Time
@@ -88,7 +93,7 @@ func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSour
 		}
 		parsed, err := time.Parse(time.RFC3339Nano, input)
 		if err != nil || timestamppb.New(parsed).CheckValid() != nil {
-			return refuse(result, name+" is not an RFC 3339 time", single)
+			return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_TIME, Reason: name + " is not an RFC 3339 time", Field: name, InvalidBody: single})
 		}
 		if at.IsZero() {
 			at = parsed
@@ -100,7 +105,7 @@ func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSour
 	switch result.Call {
 	case v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY:
 		if result.MessageId == "" {
-			return refuse(result, "messageId is required: supply a stable ID and reuse it on retries", false)
+			return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_MESSAGE_ID, Reason: "messageId is required: supply a stable ID and reuse it on retries"})
 		}
 	}
 
@@ -111,7 +116,7 @@ func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSour
 	case "track", "page", "screen":
 		track := trackOf(call, raw)
 		if track.Action == "" {
-			return refuse(result, "a track needs the name of its event", false)
+			return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_EVENT_NAME, Reason: "a track needs the name of its event"})
 		}
 		result.Operation = &v1.EventSourceResult_Track{Track: track}
 	case "identify":
@@ -121,11 +126,11 @@ func normalizeMessage(raw map[string]json.RawMessage, single bool) *v1.EventSour
 		}
 		result.Operation = &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: jsonObject(traits)}}
 	case "group":
-		ignore(result, "a group call is not recorded")
+		ignore(result, v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_GROUP_CALL, "a group call is not recorded")
 	case "alias":
-		ignore(result, "an alias call is not recorded")
+		ignore(result, v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_ALIAS_CALL, "an alias call is not recorded")
 	default:
-		ignore(result, "the call type is not recorded")
+		ignore(result, v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_OTHER_CALL, "the call type is not recorded")
 	}
 	return result
 }
@@ -201,11 +206,11 @@ func text(raw json.RawMessage) string {
 	return ""
 }
 
-func refuse(result *v1.EventSourceResult, reason string, invalidBody bool) *v1.EventSourceResult {
-	result.Operation = &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: reason, InvalidBody: invalidBody}}
+func refuse(result *v1.EventSourceResult, refusal *v1.EventSourceRefusal) *v1.EventSourceResult {
+	result.Operation = &v1.EventSourceResult_Refusal{Refusal: refusal}
 	return result
 }
 
-func ignore(result *v1.EventSourceResult, reason string) {
-	result.Operation = &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}
+func ignore(result *v1.EventSourceResult, code v1.EventSourceIgnoreCode, reason string) {
+	result.Operation = &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Code: code, Reason: reason}}
 }

@@ -27,7 +27,9 @@ func TestBatchExecutorContract(t *testing.T) {
 		Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{}},
 	}
 	bad := &v1.EventSourceResult{
-		Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: "the message is not a JSON object"}},
+		Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
+			Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_MESSAGE_NOT_OBJECT, Reason: "the message is not a JSON object",
+		}},
 	}
 	track := &v1.EventSourceResult{
 		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: "track", UserId: "u",
@@ -69,14 +71,16 @@ func TestBatchExecutorContract(t *testing.T) {
 						for name, refused := range map[string]struct {
 							items  []string
 							reason string
+							code   v1.EventSourceRefusalCode
+							limit  uint32
 						}{
-							"over the limit": {slices.Repeat([]string{entry}, 101), "batch exceeds the limit of 100 messages"},
-							"empty":          {nil, "batch must be a nonempty array of messages"},
+							"over the limit": {slices.Repeat([]string{entry}, 101), "batch exceeds the limit of 100 messages", v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE, 100},
+							"empty":          {nil, "batch must be a nonempty array of messages", v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH, 0},
 						} {
 							got := normalize(wrap(refused.items))
 							want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{{
 								Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
-									Reason: refused.reason, InvalidBody: true,
+									Reason: refused.reason, InvalidBody: true, Code: refused.code, Limit: refused.limit,
 								}},
 							}}}
 							if !proto.Equal(want, got) {

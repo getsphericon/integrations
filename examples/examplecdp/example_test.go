@@ -3,6 +3,7 @@ package examplecdp_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -75,5 +76,52 @@ func TestDeliveryContract(t *testing.T) {
 				t.Fatalf("expected ordered Track, refusal and Identify from fixture delivery, received %v", items)
 			}
 		})
+	}
+}
+
+func TestDeliveryRefusalsCarryACode(t *testing.T) {
+	registry := integrations.NewRegistry()
+	if err := registry.Register(examplecdp.New()); err != nil {
+		t.Fatal(err)
+	}
+	overLimit := `{"records":[` + strings.Repeat("{},", integrations.MaxEventSourceOperations) + "{}]}"
+	for mode, executor := range map[string]integrations.Executor{
+		"embedded": registry, "grpc": integrationstest.Remote(t, registry),
+	} {
+		for name, test := range map[string]struct {
+			body  string
+			code  v1.EventSourceRefusalCode
+			field string
+			limit uint32
+		}{
+			"not JSON":               {body: `{`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BODY_NOT_JSON},
+			"not an object":          {body: `7`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNEXPECTED_BODY},
+			"bare array":             {body: `[{"operation":"track"}]`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNEXPECTED_BODY},
+			"empty records":          {body: `{"records":[]}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH},
+			"records over the limit": {body: overLimit, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE, limit: 100},
+			"record not an object":   {body: `{"records":[7]}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_MESSAGE_NOT_OBJECT},
+			"record is null":         {body: `{"records":[null]}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_MESSAGE_NOT_OBJECT},
+			"unreadable time":        {body: `{"id":"m","operation":"track","at":"yesterday"}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_TIME, field: "at"},
+			"time not a string":      {body: `{"id":"m","operation":"track","at":7}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_TIME, field: "at"},
+			"ID not a string":        {body: `{"id":7,"operation":"track"}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_FIELD, field: "id"},
+			"key in another case":    {body: `{"ID":7,"operation":"track"}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_FIELD, field: "id"},
+			"data not an object":     {body: `{"id":"m","operation":"track","data":[]}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_FIELD, field: "data"},
+			"no operation":           {body: `{"id":"m"}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_TYPE},
+			"unknown operation":      {body: `{"id":"m","operation":"merge"}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNKNOWN_TYPE},
+			"no ID":                  {body: `{"operation":"track"}`, code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_MESSAGE_ID},
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				res, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+					ProviderId: examplecdp.ID, SettingsVersion: 1, Body: []byte(test.body),
+				})
+				if err != nil || len(res.GetResults()) != 1 {
+					t.Fatalf("expected one result: %v, %v", res, err)
+				}
+				refusal := res.GetResults()[0].GetRefusal()
+				if refusal.GetCode() != test.code || refusal.GetField() != test.field || refusal.GetLimit() != test.limit {
+					t.Fatalf("expected %v with the field %q and the limit %d, got %v", test.code, test.field, test.limit, refusal)
+				}
+			})
+		}
 	}
 }

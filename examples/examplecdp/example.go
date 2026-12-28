@@ -4,6 +4,8 @@ package examplecdp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/getsphericon/integrations"
@@ -59,14 +61,26 @@ func normalizeDelivery(body []byte) []*v1.EventSourceResult {
 		Records json.RawMessage `json:"records"`
 	}
 	if json.Unmarshal(body, &envelope) != nil || envelope == nil {
-		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, "Expected a JSON delivery object", true)}
+		code := v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNEXPECTED_BODY
+		if !json.Valid(body) {
+			code = v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BODY_NOT_JSON
+		}
+		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, &v1.EventSourceRefusal{Code: code, Reason: "Expected a JSON delivery object", InvalidBody: true})}
 	}
 	if envelope.Records == nil {
 		return []*v1.EventSourceResult{normalize(body)}
 	}
 	var records []json.RawMessage
 	if err := json.Unmarshal(envelope.Records, &records); err != nil || len(records) == 0 || len(records) > integrations.MaxEventSourceOperations {
-		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, "Expected a nonempty records array within the batch limit", true)}
+		refusal := &v1.EventSourceRefusal{
+			Code:   v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH,
+			Reason: "Expected a nonempty records array within the batch limit", InvalidBody: true,
+		}
+		// A code carries its arguments, so a caller words it without a number of its own.
+		if len(records) > integrations.MaxEventSourceOperations {
+			refusal.Code, refusal.Limit = v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE, integrations.MaxEventSourceOperations
+		}
+		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, refusal)}
 	}
 	results := make([]*v1.EventSourceResult, 0, len(records))
 	for _, record := range records {
@@ -78,8 +92,9 @@ func normalizeDelivery(body []byte) []*v1.EventSourceResult {
 func normalize(body []byte) *v1.EventSourceResult {
 	result := &v1.EventSourceResult{}
 	var in *delivery
-	if json.Unmarshal(body, &in) != nil || in == nil {
-		return refuse(result, "Expected a JSON delivery object", false)
+	if err := json.Unmarshal(body, &in); err != nil || in == nil {
+		code, field := undecodable(err)
+		return refuse(result, &v1.EventSourceRefusal{Code: code, Field: field, Reason: "Expected a JSON delivery object"})
 	}
 
 	result.MessageId = in.ID
@@ -104,7 +119,7 @@ func normalize(body []byte) *v1.EventSourceResult {
 		var err error
 		data, err = json.Marshal(in.Data)
 		if err != nil {
-			return refuse(result, "Expected a JSON data object", false)
+			return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_FIELD, Field: "data", Reason: "Expected a JSON data object"})
 		}
 	}
 	switch in.Operation {
@@ -115,15 +130,42 @@ func normalize(body []byte) *v1.EventSourceResult {
 		result.Call = v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY
 		result.Operation = &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: data}}
 	default:
-		return refuse(result, "Expected a track or identify operation", false)
+		code := v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNKNOWN_TYPE
+		if in.Operation == "" {
+			code = v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_TYPE
+		}
+		return refuse(result, &v1.EventSourceRefusal{Code: code, Reason: "Expected a track or identify operation"})
 	}
 	if in.ID == "" {
-		return refuse(result, "A delivery ID is required", false)
+		return refuse(result, &v1.EventSourceRefusal{Code: v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_MESSAGE_ID, Reason: "A delivery ID is required"})
 	}
 	return result
 }
 
-func refuse(result *v1.EventSourceResult, reason string, invalidBody bool) *v1.EventSourceResult {
-	result.Operation = &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{Reason: reason, InvalidBody: invalidBody}}
+// undecodable names why a record does not decode into a delivery, and the field at fault. The name is
+// this adapter's own: the decoder spells it as the request does.
+func undecodable(err error) (v1.EventSourceRefusalCode, string) {
+	var badTime *time.ParseError
+	if errors.As(err, &badTime) {
+		return v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_TIME, "at"
+	}
+	var wrongType *json.UnmarshalTypeError
+	if errors.As(err, &wrongType) {
+		if strings.EqualFold(wrongType.Field, "at") {
+			return v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_TIME, "at"
+		}
+		for _, name := range []string{"id", "operation", "visitor", "person", "email", "name", "data"} {
+			if strings.EqualFold(wrongType.Field, name) {
+				return v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_FIELD, name
+			}
+		}
+	}
+	return v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_MESSAGE_NOT_OBJECT, ""
+}
+
+// refuse says why with a code, which a caller words in its own language, and with a sentence for a
+// caller that does not know the code. Neither holds a value from the request.
+func refuse(result *v1.EventSourceResult, refusal *v1.EventSourceRefusal) *v1.EventSourceResult {
+	result.Operation = &v1.EventSourceResult_Refusal{Refusal: refusal}
 	return result
 }

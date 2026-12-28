@@ -33,11 +33,14 @@ func TestRudderStackExecutorPreservesRecordedOperations(t *testing.T) {
 		}},
 		{"group", &v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_GROUP, UserId: "user-1",
-			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: "a group call is not recorded"}},
+			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{
+				Code: v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_GROUP_CALL, Reason: "a group call is not recorded",
+			}},
 		}},
 		{"missing_id", &v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, UserId: "user-1",
 			Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
+				Code:   v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_MESSAGE_ID,
 				Reason: "messageId is required: supply a stable ID and reuse it on retries",
 			}},
 		}},

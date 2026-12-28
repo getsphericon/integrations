@@ -461,7 +461,11 @@ An Event source adapter normalizes a single message, or a nonempty array of up t
 sent bare or as the `batch` array of an object. Each entry yields one result in input order.
 Track and Identify messages need a stable `messageId`; reuse it on retries.
 Invalid entries yield permanent refusals while other entries still normalize.
-An invalid envelope yields one refusal with `invalid_body` set. The caller caps
+An invalid envelope yields one refusal with `invalid_body` set.
+A refusal and an ignored call say why twice: with a `code` of the contract, which a caller words in its
+own language, and with an English `reason` for logs and for a caller that does not know the code. The
+`field` and `limit` of a refusal are the arguments of its code. None of them holds a value from the request.
+The caller caps
 request bytes before invoking the adapter and handles processing, replay and
 HTTP acknowledgments.
 

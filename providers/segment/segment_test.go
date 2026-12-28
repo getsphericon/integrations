@@ -90,11 +90,15 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 		}},
 		{"group", &v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_GROUP, UserId: "user-1", OccurredAt: at("2026-12-11T11:20:00Z"),
-			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: "a group call is not recorded"}},
+			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{
+				Code: v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_GROUP_CALL, Reason: "a group call is not recorded",
+			}},
 		}},
 		{"alias", &v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_ALIAS, UserId: "user-1", OccurredAt: at("2026-12-11T11:25:00Z"),
-			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: "an alias call is not recorded"}},
+			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{
+				Code: v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_ALIAS_CALL, Reason: "an alias call is not recorded",
+			}},
 		}},
 		{"precision", &v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, AnonymousId: "9007199254740993", MessageId: "9007199254740997",
@@ -113,6 +117,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 		{"missing_id", &v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, UserId: "user-1",
 			Operation: &v1.EventSourceResult_Refusal{Refusal: &v1.EventSourceRefusal{
+				Code:   v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_NO_MESSAGE_ID,
 				Reason: "messageId is required: supply a stable ID and reuse it on retries",
 			}},
 		}},
@@ -228,6 +233,12 @@ func FuzzSegmentExecutorNormalization(f *testing.F) {
 			t.Fatalf("expected bounded normalized operations or refusals, got %d results and error %v", len(results), err)
 		}
 		for _, item := range results {
+			if refusal := item.GetRefusal(); refusal != nil && refusal.GetCode() == v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_UNSPECIFIED {
+				t.Fatal("refusal has no code")
+			}
+			if ignored := item.GetIgnore(); ignored != nil && ignored.GetCode() == v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_UNSPECIFIED {
+				t.Fatal("ignored call has no code")
+			}
 			if item.GetOperation() == nil {
 				t.Fatal("missing normalized operation")
 			}

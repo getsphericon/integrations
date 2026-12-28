@@ -1547,9 +1547,46 @@ message EventSourceIdentify {
   bytes traits_json = 1;
 }
 
+enum EventSourceIgnoreCode {
+  EVENT_SOURCE_IGNORE_CODE_UNSPECIFIED = 0;
+  EVENT_SOURCE_IGNORE_CODE_GROUP_CALL = 1;
+  EVENT_SOURCE_IGNORE_CODE_ALIAS_CALL = 2;
+  // A call type other than the ones named here.
+  EVENT_SOURCE_IGNORE_CODE_OTHER_CALL = 3;
+}
+
 message EventSourceIgnore {
   // Safe diagnostic without values from the request.
   string reason = 1;
+  // Why the call is ignored, for a caller that words it itself. An EventSourceNormalizer always sets it.
+  // It stays unspecified for what an adapter ignores of a provider's own webhook, such as a booking, a
+  // deal or an order: those reasons are particular to each provider.
+  EventSourceIgnoreCode code = 2;
+}
+
+enum EventSourceRefusalCode {
+  EVENT_SOURCE_REFUSAL_CODE_UNSPECIFIED = 0;
+  EVENT_SOURCE_REFUSAL_CODE_BODY_NOT_JSON = 1;
+  // Valid JSON of a shape the adapter does not take.
+  EVENT_SOURCE_REFUSAL_CODE_UNEXPECTED_BODY = 2;
+  // A batch that is not a nonempty array of messages.
+  EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH = 3;
+  // A batch over the limit, which is in limit.
+  EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE = 4;
+  EVENT_SOURCE_REFUSAL_CODE_MESSAGE_NOT_OBJECT = 5;
+  EVENT_SOURCE_REFUSAL_CODE_NESTED_BATCH = 6;
+  EVENT_SOURCE_REFUSAL_CODE_NO_TYPE = 7;
+  // A type the adapter does not take, where it refuses such a message rather than ignoring it.
+  EVENT_SOURCE_REFUSAL_CODE_UNKNOWN_TYPE = 8;
+  // The message names no one.
+  EVENT_SOURCE_REFUSAL_CODE_NO_IDENTITY = 9;
+  // A time that is not RFC 3339, in the field named by field.
+  EVENT_SOURCE_REFUSAL_CODE_INVALID_TIME = 10;
+  // A field of the wrong type, named by field.
+  EVENT_SOURCE_REFUSAL_CODE_INVALID_FIELD = 11;
+  EVENT_SOURCE_REFUSAL_CODE_NO_MESSAGE_ID = 12;
+  // A track without the name of its event.
+  EVENT_SOURCE_REFUSAL_CODE_NO_EVENT_NAME = 13;
 }
 
 message EventSourceRefusal {
@@ -1557,6 +1594,15 @@ message EventSourceRefusal {
   string reason = 1;
   // The bytes could not be read as a platform message or delivery envelope.
   bool invalid_body = 2;
+  // Why the message is refused, for a caller that words it itself. An EventSourceNormalizer always sets it.
+  // It may stay unspecified for what an adapter refuses of a provider's own webhook, in BusinessEvents or
+  // NotificationOperations.
+  EventSourceRefusalCode code = 3;
+  // The name of the message's field the code is about, such as "timestamp". A name the adapter knows,
+  // never a value from the request. Empty for a code that names no field.
+  string field = 4;
+  // The most messages a batch may hold. Set with BATCH_TOO_LARGE only.
+  uint32 limit = 5;
 }
 
 // The audience a list is for.
