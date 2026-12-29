@@ -29,9 +29,9 @@ import (
 )
 
 // drainTimeout is what the calls at hand get to finish when the daemon stops. It is longer than any
-// operation of an executor but two, which the caller makes again: the replacement of an ad audience, which
-// changes nothing at the platform when it breaks off before the list has been read, and the load of a table
-// of a Warehouse feed, which can be sent twice.
+// operation of an executor but three, which the caller makes again: the replacement of an ad audience, which
+// changes nothing at the platform when it breaks off before the list has been read, and the load and the swap
+// of a table of a Warehouse feed, which can be sent twice.
 const drainTimeout = 35 * time.Second
 
 // connectionGrace is what a call gets to finish on a connection that has reached its age.

@@ -19,6 +19,11 @@ type WarehouseFeedExecutor interface {
 	// without the mark of the feed is left alone and refused as foreign, and so is a view: an adapter looks at
 	// the marks before it writes anything.
 	//
+	// With a reload in target the load is a part of a load anew: all of it goes to a table beside the present
+	// one, which the adapter marks with the feed and the name of the reload, and as full once its last part is
+	// in. A part that is not the first finds that table or is refused as incomplete. A load without a reload
+	// drops what a load anew left beside the table.
+	//
 	// An adapter reads removals to the end before it reads the first of rows, and rows to the end before it
 	// reports a success. It returns the error that either yields. Neither can be read twice.
 	//
@@ -30,6 +35,15 @@ type WarehouseFeedExecutor interface {
 	// connection was lost. So a caller that got no answer waits for the deadline before it loads the table
 	// again, and an insert cannot bring back a row removed since. After an answer nothing runs.
 	LoadWarehouseTable(ctx context.Context, target *v1.WarehouseTableTarget, removals WarehouseRemovalList, rows WarehouseRowList) (*v1.LoadWarehouseTableResponse, error)
+
+	// SwapWarehouseTable puts the full table of the reload in target in the place of the present one, drops the
+	// old one and makes the views of target. Readers have one of the two at any time, and every view over the
+	// table, the customer's own among them, reads the new one from then on. Without a full table of that reload
+	// it is refused as incomplete, and the present table stays.
+	//
+	// It ends by the deadline of ctx as a load does. A caller that got no answer waits for the deadline and asks
+	// again: when the present table came from that reload already, the adapter only finishes what is left.
+	SwapWarehouseTable(ctx context.Context, target *v1.WarehouseTableTarget) (*v1.SwapWarehouseTableResponse, error)
 }
 
 // WarehouseRemovalList yields what is to be taken out of a table, once. An error ends it and the load. A nil
@@ -49,7 +63,8 @@ const (
 	warehouseBatchBytes = 1 << 20
 )
 
-// warehouseFeedName is safe to write in the mark of a table in any database.
+// warehouseFeedName is safe to write in the mark of a table in any database. The name of a reload has the same
+// characters.
 var warehouseFeedName = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 
 // loadWarehouseTable has no method and no RPC of its own: both take two lists beside the request, which the
@@ -61,11 +76,45 @@ var loadWarehouseTable = operation[WarehouseFeedExecutor, *v1.WarehouseTableTarg
 	refuse: withIssue(func(issue *v1.Issue) *v1.LoadWarehouseTableResponse {
 		return &v1.LoadWarehouseTableResponse{Issue: issue}
 	}),
-	check: invalidUnless(validWarehouseTarget),
-	sound: func(response *v1.LoadWarehouseTableResponse) bool {
-		foreign := response.GetForeignTable() || len(response.GetForeignViews()) != 0
-		return !foreign || response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	check: invalidUnless(func(target *v1.WarehouseTableTarget) bool {
+		reload := target.GetReload()
+		return validWarehouseTarget(target) &&
+			(reload == nil || (warehouseFeedName.MatchString(reload.GetName()) && len(target.GetViews()) == 0))
+	}),
+	sound: func(response *v1.LoadWarehouseTableResponse) bool { return soundWarehouseAnswer(response) },
+}
+
+var swapWarehouseTable = operation[WarehouseFeedExecutor, *v1.WarehouseTableTarget, *v1.SwapWarehouseTableResponse]{
+	name: "SwapWarehouseTable", timeout: MaxCallDuration,
+	of:     func(p Provider) WarehouseFeedExecutor { return p.WarehouseFeed },
+	method: WarehouseFeedExecutor.SwapWarehouseTable,
+	rpc: func(client v1.ExecutorV6ServiceClient, ctx context.Context, target *v1.WarehouseTableTarget, options ...grpc.CallOption) (*v1.SwapWarehouseTableResponse, error) {
+		return client.SwapWarehouseTable(ctx, &v1.SwapWarehouseTableRequest{Target: target}, options...)
 	},
+	declared: declaresWarehouseFeed,
+	refuse: withIssue(func(issue *v1.Issue) *v1.SwapWarehouseTableResponse {
+		return &v1.SwapWarehouseTableResponse{Issue: issue}
+	}),
+	check: invalidUnless(func(target *v1.WarehouseTableTarget) bool {
+		reload := target.GetReload()
+		return validWarehouseTarget(target) && warehouseFeedName.MatchString(reload.GetName()) && !reload.GetFirst() && !reload.GetLast()
+	}),
+	sound: func(response *v1.SwapWarehouseTableResponse) bool { return soundWarehouseAnswer(response) },
+}
+
+// soundWarehouseAnswer tells whether an answer that names its reason has the issue that goes with it.
+func soundWarehouseAnswer(response interface {
+	GetIssue() *v1.Issue
+	GetForeignTable() bool
+	GetForeignViews() []string
+	GetIncompleteReload() bool
+}) bool {
+	kind := response.GetIssue().GetKind()
+	if response.GetIncompleteReload() && kind != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+		return false
+	}
+	foreign := response.GetForeignTable() || len(response.GetForeignViews()) != 0
+	return !foreign || kind == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 }
 
 var declaresWarehouseFeed = withCapability(v1.Capability_CAPABILITY_WAREHOUSE_FEED)
@@ -299,6 +348,18 @@ func (l *receivedWarehouseLoad) rows(yield func(*v1.WarehouseRow, error) bool) {
 			}
 		}
 	}
+}
+
+func (r *Registry) SwapWarehouseTable(ctx context.Context, target *v1.WarehouseTableTarget) (*v1.SwapWarehouseTableResponse, error) {
+	return swapWarehouseTable.run(ctx, r, target)
+}
+
+func (r *remote) SwapWarehouseTable(ctx context.Context, target *v1.WarehouseTableTarget) (*v1.SwapWarehouseTableResponse, error) {
+	return swapWarehouseTable.call(ctx, r, target)
+}
+
+func (s *server) SwapWarehouseTable(ctx context.Context, req *v1.SwapWarehouseTableRequest) (*v1.SwapWarehouseTableResponse, error) {
+	return swapWarehouseTable.serve(ctx, s.executor, req.GetTarget())
 }
 
 // validWarehouseTarget tells whether a request names its feed and a table as the contract describes it, less

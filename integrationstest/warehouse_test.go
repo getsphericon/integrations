@@ -46,6 +46,39 @@ func TestALostAnswerLeavesTheRowsInTheWarehouse(t *testing.T) {
 	}
 }
 
+func TestASwapWhoseAnswerWasLostIsAskedForAgain(t *testing.T) {
+	warehouse := &Warehouse{}
+	for mode, feed := range warehouseFeeds(t, warehouse) {
+		tags := warehouseTableNamed(t, "tags")
+		feed.load(t, tags, nil, tagRow(1, 5, "old"))
+		feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, tagRow(2, 5, "new"))
+		warehouse.Database(mode).LoseAnswer("tags")
+		if response, err := feed.swap(t, tags, "reload-1"); err == nil {
+			t.Errorf("%s: a lost answer reads %v", mode, response)
+		}
+		feed.holds(t, tags, map[string]any{"id": int64(2), "name": "new"})
+		feed.swapped(t, tags, "reload-1")
+		feed.holds(t, tags, map[string]any{"id": int64(2), "name": "new"})
+	}
+}
+
+func TestATableThatWasDroppedDuringItsLoadIsNotSwapped(t *testing.T) {
+	warehouse := &Warehouse{}
+	for mode, feed := range warehouseFeeds(t, warehouse) {
+		tags := warehouseTableNamed(t, "tags")
+		feed.load(t, tags, nil, tagRow(1, 5, "present"))
+		feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, tagRow(2, 5, "new"))
+		for _, name := range warehouse.Database(mode).Tables() {
+			if name != "tags" {
+				warehouse.Database(mode).Drop(name)
+			}
+		}
+		feed.refusesPart(t, tags, "reload-1", tagRow(3, 5, "new"))
+		feed.refusesIncomplete(t, tags, "reload-1")
+		feed.holds(t, tags, map[string]any{"id": int64(1), "name": "present"})
+	}
+}
+
 func TestATableThatFailsLeavesTheOthersLoading(t *testing.T) {
 	warehouse := &Warehouse{}
 	for mode, feed := range warehouseFeeds(t, warehouse) {

@@ -85,6 +85,13 @@ var warehouseChecks = []warehouseCheck{
 	{"a view leaves out what software did", checkViewWithoutMachine},
 	{"a view follows its description", checkViewChanged},
 	{"a view whose name is taken is refused", checkForeignView},
+	{"a table loaded anew is read after the swap", checkReload},
+	{"a table that is not there is loaded anew", checkReloadOfNoTable},
+	{"a load anew that broke off is begun again", checkReloadBegunAgain},
+	{"a load of the present table drops what a load anew left", checkAbandonedReload},
+	{"a swap before the load was finished is refused", checkEarlySwap},
+	{"a swap asked for again changes nothing", checkSwapAgain},
+	{"a load anew leaves the tables of others alone", checkForeignReload},
 	{"the check of a connection leaves nothing behind", checkConnectionCheck},
 	{"an error of the caller ends the load and comes back", checkCallersError},
 	{"nothing of a call is written past its deadline", checkDeadline},
@@ -713,6 +720,236 @@ func checkForeignView(t testing.TB, feed feedOf) {
 	}
 	checkStrangersRow(t, feed.database, "message_clicked")
 	checkStrangersRow(t, feed.database, "every_click")
+}
+
+// part sends a part of a load anew that has to succeed.
+func (f feedOf) part(t testing.TB, table *v1.WarehouseTable, reload *v1.WarehouseReload, removals []*v1.WarehouseRemoval, rows ...*v1.WarehouseRow) {
+	t.Helper()
+	target := f.target(table)
+	target.Reload = reload
+	f.send(t, target, removals, rows...)
+}
+
+func (f feedOf) swap(t testing.TB, table *v1.WarehouseTable, name string, views ...*v1.WarehouseView) (*v1.SwapWarehouseTableResponse, error) {
+	t.Helper()
+	target := f.target(table)
+	target.Views, target.Reload = views, &v1.WarehouseReload{Name: name}
+	return f.executor.SwapWarehouseTable(t.Context(), target)
+}
+
+// swapped asks for a swap that has to succeed.
+func (f feedOf) swapped(t testing.TB, table *v1.WarehouseTable, name string, views ...*v1.WarehouseView) {
+	t.Helper()
+	if response, err := f.swap(t, table, name, views...); err != nil || response.GetIssue() != nil {
+		t.Fatalf("a swap of %s answers %v, %v", table.GetName(), response, err)
+	}
+}
+
+// stands wants the tables that stood before, and nothing more that the adapter keeps for itself.
+func (f feedOf) stands(t testing.TB, before []string) {
+	t.Helper()
+	plain := slices.DeleteFunc(slices.Clone(before), func(name string) bool { return strings.Contains(name, "__") })
+	if got := f.database.Tables(); len(got) != len(before) || !slices.Equal(f.tables(), plain) {
+		t.Errorf("the database has the tables %v, want %v", got, before)
+	}
+}
+
+func checkReload(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	text := v1.WarehouseType_WAREHOUSE_TYPE_TEXT
+	view, unnamed := clicks(), clicks()
+	unnamed.Name = "every_click"
+	click := func(id int64) *v1.WarehouseRow {
+		return eventWith(id, "message.clicked", `{"url":"https://example.com"}`)
+	}
+	feed.loadWith(t, events, []*v1.WarehouseView{view, unnamed}, click(1), click(2))
+	// A view of the customer's own is not lost with the old table.
+	feed.database.MakeView("own_view", "events")
+	before := feed.database.Tables()
+	reads := func(ids ...int64) {
+		t.Helper()
+		var want []map[string]any
+		for _, id := range ids {
+			want = append(want, map[string]any{"id": id})
+		}
+		feed.holds(t, events, want...)
+		feed.shows(t, events, view, want...)
+		feed.shows(t, events, unnamed, want...)
+		if got := feed.database.Rows("own_view"); !slices.EqualFunc(got, want, func(a, b map[string]any) bool { return reflect.DeepEqual(a, b) }) {
+			t.Errorf("the customer's view shows %v, want %v", got, want)
+		}
+	}
+
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, click(2), click(3), click(4))
+	reads(1, 2)
+	middle := &v1.WarehouseReload{Name: "reload-1"}
+	for range 2 {
+		// A part sent again changes nothing in the end.
+		feed.part(t, events, middle, []*v1.WarehouseRemoval{byRow(4)}, click(5))
+	}
+	reads(1, 2)
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", Last: true}, nil, click(6))
+	reads(1, 2)
+	view = clicks(property("url", text, "url"))
+	feed.swapped(t, events, "reload-1", view)
+	reads(2, 3, 5, 6)
+	feed.shows(t, events, view, map[string]any{"id": int64(2), "url": "https://example.com"}, map[string]any{"id": int64(3)},
+		map[string]any{"id": int64(5)}, map[string]any{"id": int64(6)})
+	feed.stands(t, before)
+
+	// The new table is the feed's own, and goes on.
+	feed.check(t)
+	feed.load(t, events, []*v1.WarehouseRemoval{byRow(2)}, click(7))
+	reads(3, 5, 6, 7)
+
+	// And so does the next load anew.
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-2", First: true, Last: true}, nil, click(8))
+	reads(3, 5, 6, 7)
+	feed.swapped(t, events, "reload-2")
+	reads(8)
+	feed.stands(t, before)
+}
+
+// checkReloadOfNoTable goes through every table: an adapter may keep some in another way.
+func checkReloadOfNoTable(t testing.TB, feed feedOf) {
+	for _, table := range integrations.WarehouseTables() {
+		samples := warehouseSamples[table.GetName()]
+		var views []*v1.WarehouseView
+		if table.GetName() == "events" {
+			views = append(views, clicks())
+		}
+		feed.part(t, table, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, samples[0].row)
+		if got := feed.database.Rows(table.GetName()); len(got) != 0 {
+			t.Errorf("%s shows %v before the swap", table.GetName(), got)
+		}
+		feed.part(t, table, &v1.WarehouseReload{Name: "reload-1", Last: true}, nil, samples[1].row)
+		feed.swapped(t, table, "reload-1", views...)
+		feed.holds(t, table, samples[0].want, samples[1].want)
+		// The one Event with this action was made by software.
+		for _, view := range views {
+			feed.shows(t, table, view)
+		}
+	}
+}
+
+func checkReloadBegunAgain(t testing.TB, feed feedOf) {
+	tags := warehouseTableNamed(t, "tags")
+	feed.load(t, tags, nil, tagRow(1, 5, "present"))
+	before := feed.database.Tables()
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, tagRow(2, 5, "left behind"))
+	broken := errors.New("the rows could not be read")
+	target := feed.target(tags)
+	target.Reload = &v1.WarehouseReload{Name: "reload-1", Last: true}
+	if response, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, brokenAfter([]*v1.WarehouseRow{tagRow(3, 5, "left behind")}, broken)); !errors.Is(err, broken) {
+		t.Errorf("a part that broke off answers %v, %v", response, err)
+	}
+	// Its last part broke off, so it is not full.
+	feed.refusesIncomplete(t, tags, "reload-1")
+
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-2", First: true}, nil, tagRow(4, 5, "new"))
+	// The first part sent again begins the load again.
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-2", First: true}, nil, tagRow(5, 5, "new"))
+	// The broken load can neither go on in the table of the new one nor swap it.
+	feed.refusesPart(t, tags, "reload-1", tagRow(6, 5, "left behind"))
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-2", Last: true}, nil, tagRow(7, 5, "new"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.holds(t, tags, map[string]any{"id": int64(1), "name": "present"})
+	feed.swapped(t, tags, "reload-2")
+	feed.holds(t, tags, map[string]any{"id": int64(5), "name": "new"}, map[string]any{"id": int64(7), "name": "new"})
+	feed.stands(t, before)
+}
+
+func checkAbandonedReload(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	feed.load(t, events, nil, eventRow(1, 5, "a", proto.Int64(10)))
+	before := feed.database.Tables()
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, eventRow(1, 5, "a", proto.Int64(10)))
+	// Otherwise a person erased here would stay there.
+	feed.load(t, events, []*v1.WarehouseRemoval{byContact(10)})
+	feed.stands(t, before)
+	feed.refusesIncomplete(t, events, "reload-1")
+	feed.holds(t, events)
+}
+
+// refusesIncomplete asks for a swap that has to be refused, as no full table of the load stands.
+func (f feedOf) refusesIncomplete(t testing.TB, table *v1.WarehouseTable, name string) {
+	t.Helper()
+	response, err := f.swap(t, table, name)
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || !response.GetIncompleteReload() || response.GetForeignTable() {
+		t.Errorf("a swap of an unfinished %s answers %v, %v", table.GetName(), response, err)
+	}
+}
+
+// refusesPart sends a part that goes on with a load that does not stand.
+func (f feedOf) refusesPart(t testing.TB, table *v1.WarehouseTable, name string, row *v1.WarehouseRow) {
+	t.Helper()
+	target := f.target(table)
+	target.Reload = &v1.WarehouseReload{Name: name, Last: true}
+	response, err := f.executor.LoadWarehouseTable(t.Context(), target, nil, each([]*v1.WarehouseRow{row}))
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || !response.GetIncompleteReload() || response.GetForeignTable() {
+		t.Errorf("a part of a load of %s that does not stand answers %v, %v", table.GetName(), response, err)
+	}
+}
+
+func checkEarlySwap(t testing.TB, feed feedOf) {
+	tags := warehouseTableNamed(t, "tags")
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.refusesPart(t, tags, "reload-1", tagRow(2, 5, "new"))
+	if got := feed.database.Tables(); len(got) != 0 {
+		t.Errorf("refused calls left the tables %v", got)
+	}
+	feed.load(t, tags, nil, tagRow(1, 5, "present"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, tagRow(2, 5, "new"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1"}, nil, tagRow(3, 5, "new"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.holds(t, tags, map[string]any{"id": int64(1), "name": "present"})
+	// A refusal ends nothing.
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", Last: true}, nil)
+	feed.swapped(t, tags, "reload-1")
+	feed.holds(t, tags, map[string]any{"id": int64(2)}, map[string]any{"id": int64(3)})
+}
+
+func checkSwapAgain(t testing.TB, feed feedOf) {
+	tags := warehouseTableNamed(t, "tags")
+	feed.load(t, tags, nil, tagRow(1, 5, "old"))
+	before := feed.database.Tables()
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, tagRow(2, 5, "new"))
+	for range 2 {
+		feed.swapped(t, tags, "reload-1")
+		feed.holds(t, tags, map[string]any{"id": int64(2), "name": "new"})
+		feed.stands(t, before)
+	}
+}
+
+func checkForeignReload(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, eventRow(1, 5, "message.clicked", nil))
+	foreign := func(name string, response interface {
+		GetIssue() *v1.Issue
+		GetForeignTable() bool
+		GetForeignViews() []string
+	}, err error, table bool, views ...string) {
+		t.Helper()
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || response.GetForeignTable() != table ||
+			!slices.Equal(response.GetForeignViews(), views) {
+			t.Errorf("%s answers %v, %v", name, response, err)
+		}
+	}
+	// Somebody took the names meanwhile.
+	feed.database.MakeTable("message_clicked")
+	response, err := feed.swap(t, events, "reload-1", clicks())
+	foreign("a swap with a foreign view", response, err, false, "message_clicked")
+	feed.database.MakeTable("events")
+	response, err = feed.swap(t, events, "reload-1")
+	foreign("a swap with a foreign table", response, err, true)
+	target := feed.target(events)
+	target.Reload = &v1.WarehouseReload{Name: "reload-2", First: true}
+	part, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, nil)
+	foreign("a part beside a foreign table", part, err, true)
+	checkStrangersRow(t, feed.database, "message_clicked")
+	checkStrangersRow(t, feed.database, "events")
 }
 
 func checkConnectionCheck(t testing.TB, feed feedOf) {

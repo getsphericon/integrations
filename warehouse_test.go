@@ -281,6 +281,46 @@ func TestAViewIsOverTheColumnsOfItsTable(t *testing.T) {
 	}
 }
 
+func TestALoadAnewIsNamedAndItsViewsComeWithTheSwap(t *testing.T) {
+	warehouse := &integrationstest.Warehouse{}
+	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
+		database := warehouse.Database(mode)
+		target := func(reload *v1.WarehouseReload, views ...*v1.WarehouseView) *v1.WarehouseTableTarget {
+			target := feedTarget(database, warehouseTable(t, "events"))
+			target.Reload, target.Views = reload, views
+			return target
+		}
+		for name, part := range map[string]*v1.WarehouseTableTarget{
+			"no name":             target(&v1.WarehouseReload{First: true}),
+			"a name with a quote": target(&v1.WarehouseReload{Name: "it's", First: true}),
+			"a name too long":     target(&v1.WarehouseReload{Name: strings.Repeat("a", 65), First: true}),
+			"a view":              target(&v1.WarehouseReload{Name: "reload-1", First: true}, clicksView()),
+		} {
+			if response, err := executor.LoadWarehouseTable(t.Context(), part, nil, nil); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Errorf("%s, a part with %s answers %v, %v", mode, name, response, err)
+			}
+		}
+		wrongView := clicksView()
+		wrongView.Action = ""
+		for name, swap := range map[string]*v1.WarehouseTableTarget{
+			"nothing":             nil,
+			"no reload":           target(nil),
+			"no name":             target(&v1.WarehouseReload{}),
+			"a name with a quote": target(&v1.WarehouseReload{Name: "it's"}),
+			"the first part":      target(&v1.WarehouseReload{Name: "reload-1", First: true}),
+			"the last part":       target(&v1.WarehouseReload{Name: "reload-1", Last: true}),
+			"a wrong view":        target(&v1.WarehouseReload{Name: "reload-1"}, wrongView),
+		} {
+			if response, err := executor.SwapWarehouseTable(t.Context(), swap); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Errorf("%s, a swap with %s answers %v, %v", mode, name, response, err)
+			}
+		}
+		if got := database.Tables(); len(got) != 0 {
+			t.Errorf("%s: bad requests made %v", mode, got)
+		}
+	}
+}
+
 func TestLongRowsTravelInAsManyMessagesAsTheyTake(t *testing.T) {
 	warehouse := &integrationstest.Warehouse{}
 	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
@@ -357,6 +397,7 @@ func TestAnAnswerThatDoesNotCoverTheLoadIsRefused(t *testing.T) {
 		"a foreign table without an issue":      {hastyWarehouse{removals: true, rows: true, answer: &v1.LoadWarehouseTableResponse{ForeignTable: true}}, true},
 		"a foreign table beside another reason": {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{ForeignTable: true, Issue: throttled}}, true},
 		"a foreign view beside another reason":  {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: throttled}}, true},
+		"a load gone beside another reason":     {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{IncompleteReload: true, Issue: throttled}}, true},
 	} {
 		tc.adapter.Warehouse = &integrationstest.Warehouse{}
 		for mode, executor := range warehouseExecutors(t, tc.adapter.provider()) {
@@ -368,6 +409,44 @@ func TestAnAnswerThatDoesNotCoverTheLoadIsRefused(t *testing.T) {
 			response, err := executor.LoadWarehouseTable(
 				t.Context(), feedTarget(tc.adapter.Database(mode), warehouseTable(t, "contacts")), listed(removal), listed(rows...))
 			if (err != nil) != tc.refused || (!tc.refused && !proto.Equal(response, tc.adapter.answer)) {
+				t.Errorf("%s, %s: answers %v, %v", mode, name, response, err)
+			}
+		}
+	}
+}
+
+// swappingWarehouse answers every swap as told.
+type swappingWarehouse struct {
+	*integrationstest.Warehouse
+	answer *v1.SwapWarehouseTableResponse
+}
+
+func (w swappingWarehouse) SwapWarehouseTable(context.Context, *v1.WarehouseTableTarget) (*v1.SwapWarehouseTableResponse, error) {
+	return w.answer, nil
+}
+
+func TestASwapThatWasRefusedSaysWhyInOneWay(t *testing.T) {
+	setup, refusal := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}
+	for name, tc := range map[string]struct {
+		answer  *v1.SwapWarehouseTableResponse
+		refused bool
+	}{
+		"a success":                               {&v1.SwapWarehouseTableResponse{}, false},
+		"an unfinished load":                      {&v1.SwapWarehouseTableResponse{IncompleteReload: true, Issue: refusal}, false},
+		"a foreign view":                          {&v1.SwapWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: setup}, false},
+		"an unfinished load without an issue":     {&v1.SwapWarehouseTableResponse{IncompleteReload: true}, true},
+		"an unfinished load for another reason":   {&v1.SwapWarehouseTableResponse{IncompleteReload: true, Issue: setup}, true},
+		"a foreign table without an issue":        {&v1.SwapWarehouseTableResponse{ForeignTable: true}, true},
+		"a foreign view beside an unlike refusal": {&v1.SwapWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: refusal}, true},
+	} {
+		adapter := swappingWarehouse{&integrationstest.Warehouse{}, tc.answer}
+		provider := adapter.Provider()
+		provider.WarehouseFeed = adapter
+		for mode, executor := range warehouseExecutors(t, provider) {
+			target := feedTarget(adapter.Database(mode), warehouseTable(t, "events"))
+			target.Reload = &v1.WarehouseReload{Name: "reload-1"}
+			response, err := executor.SwapWarehouseTable(t.Context(), target)
+			if (err != nil) != tc.refused || (!tc.refused && !proto.Equal(response, tc.answer)) {
 				t.Errorf("%s, %s: answers %v, %v", mode, name, response, err)
 			}
 		}
