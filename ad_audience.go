@@ -26,7 +26,7 @@ type AdAudienceList = iter.Seq2[*v1.AdAudienceMember, error]
 
 const (
 	// MaxCallDuration is the longest a call of an executor lasts: a list is as long as the caller reads
-	// it, and then takes one upload.
+	// it, and then takes one upload. A load of a Warehouse feed is bounded by it too.
 	MaxCallDuration = 15 * time.Minute
 
 	adAudienceTimeout = 30 * time.Second

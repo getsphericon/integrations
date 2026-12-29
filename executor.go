@@ -43,6 +43,7 @@ type Executor interface {
 	NotificationResolver
 	EventSourceNormalizer
 	AdAudienceExecutor
+	WarehouseFeedExecutor
 }
 
 var _ Executor = (*Registry)(nil)
@@ -86,7 +87,7 @@ func (r *Registry) Register(provider Provider) error {
 func validateDeclarations(provider Provider) error {
 	manifest := provider.Manifest
 	if err := errors.Join(validateCapabilities(manifest), validateSettingsVersions(manifest), validateDataSource(manifest),
-		validateAdAudiences(manifest)); err != nil {
+		validateAdAudiences(manifest), validateWarehouseFeed(manifest)); err != nil {
 		return err
 	}
 	var differences []error

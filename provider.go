@@ -24,6 +24,7 @@ type Provider struct {
 	Notifications     NotificationResolver
 	EventSource       EventSourceNormalizer
 	AdAudiences       AdAudienceExecutor
+	WarehouseFeed     WarehouseFeedExecutor
 
 	// These need no declaration in the manifest: the adapter alone offers them.
 	Options    OptionLister

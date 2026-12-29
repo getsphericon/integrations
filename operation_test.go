@@ -58,7 +58,7 @@ func (p everyOperation) direct() integrations.Provider {
 	return integrations.Provider{
 		Manifest: directManifest(),
 		SMS:      p, Email: p, WhatsApp: p, WhatsAppTemplates: p, MobilePush: p, Telegram: p, Callbacks: p, Hooks: p, OAuth: p,
-		ConsentForms: p, ImportStreams: p, Topics: p, Notifications: p, AdAudiences: p, Options: p, Connection: p, Settings: p,
+		ConsentForms: p, ImportStreams: p, Topics: p, Notifications: p, AdAudiences: p, WarehouseFeed: p, Options: p, Connection: p, Settings: p,
 	}
 }
 
@@ -160,6 +160,22 @@ func (p everyOperation) ReplaceAdAudience(_ context.Context, _ *v1.AdAudienceTar
 	return answered(p, "ReplaceAdAudience", &v1.ReplaceAdAudienceResponse{State: v1.AdAudienceState_AD_AUDIENCE_STATE_TOO_SMALL})
 }
 
+func (p everyOperation) LoadWarehouseTable(
+	_ context.Context, _ *v1.WarehouseTableTarget, removals integrations.WarehouseRemovalList, rows integrations.WarehouseRowList,
+) (*v1.LoadWarehouseTableResponse, error) {
+	for _, err := range removals {
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, err := range rows {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return answered(p, "LoadWarehouseTable", &v1.LoadWarehouseTableResponse{})
+}
+
 // directManifest declares every operation but the one of a source whose events arrive already
 // authenticated, which forwardedManifest declares. Both read settings versions 1 and 2 and write 2.
 func directManifest() *v1.ProviderManifest {
@@ -169,6 +185,7 @@ func directManifest() *v1.ProviderManifest {
 			v1.Capability_CAPABILITY_SMS_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK, v1.Capability_CAPABILITY_TELEGRAM_BOT,
 			v1.Capability_CAPABILITY_EMAIL_SEND, v1.Capability_CAPABILITY_WHATSAPP_SEND, v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES,
 			v1.Capability_CAPABILITY_MOBILE_PUSH_SEND, v1.Capability_CAPABILITY_HOOK_SETUP,
+			v1.Capability_CAPABILITY_WAREHOUSE_FEED,
 		},
 		AccountSchemaJson: `{}`,
 		Oauth:             &v1.OAuthSetup{},
@@ -279,6 +296,11 @@ var operationCalls = map[string]operationCall{
 		return executor.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{
 			ProviderId: "direct", SettingsVersion: version, AccountId: "store", Name: "Buyers",
 		}, func(func(*v1.AdAudienceMember, error) bool) {})
+	},
+	"LoadWarehouseTable": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+		return executor.LoadWarehouseTable(ctx, &v1.WarehouseTableTarget{
+			ProviderId: "direct", SettingsVersion: version, Feed: "example-feed", Table: integrations.WarehouseTables()[0],
+		}, nil, nil)
 	},
 }
 
@@ -487,6 +509,13 @@ func TestRegistrationRefusesADeclaredOperationWithoutItsAdapter(t *testing.T) {
 			}}
 		}},
 		{"CheckConnection", func(m *v1.ProviderManifest) { m.AdAudiences, m.AccountSchemaJson = &v1.AdAudienceDefinition{}, `{}` }},
+		{"LoadWarehouseTable", func(m *v1.ProviderManifest) {
+			m.Capabilities, m.AccountSchemaJson = []v1.Capability{v1.Capability_CAPABILITY_WAREHOUSE_FEED}, `{}`
+		}},
+		{"CheckConnection", func(m *v1.ProviderManifest) {
+			m.Capabilities, m.AccountSchemaJson = []v1.Capability{v1.Capability_CAPABILITY_WAREHOUSE_FEED}, `{}`
+		}},
+		{"warehouse feed requires an account", capability(v1.Capability_CAPABILITY_WAREHOUSE_FEED)},
 		{"unknown capability", capability(v1.Capability_CAPABILITY_UNSPECIFIED)},
 		{"unknown capability", capability(1000)},
 	} {

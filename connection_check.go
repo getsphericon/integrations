@@ -8,7 +8,7 @@ import (
 )
 
 // ConnectionChecker inspects the account without sending messages or changing
-// external state.
+// external state. A check for a Warehouse feed may make a table of its own and drops it again.
 type ConnectionChecker interface {
 	CheckConnection(context.Context, *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error)
 }
@@ -22,14 +22,15 @@ var checkConnection = operation[ConnectionChecker, *v1.CheckConnectionRequest, *
 	// An adapter with any other account may offer the check too.
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return usesDataSourceAccount(manifest) || manifest.GetAdAudiences() != nil ||
-			hasCapability(manifest, v1.Capability_CAPABILITY_TELEGRAM_BOT)
+			hasCapability(manifest, v1.Capability_CAPABILITY_TELEGRAM_BOT, v1.Capability_CAPABILITY_WAREHOUSE_FEED)
 	},
 	unsaid: true,
 	refuse: withIssue(func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}
 	}),
 	check: invalidUnless(func(req *v1.CheckConnectionRequest) bool {
-		return req.GetOauth() == nil || len(req.GetCredentials()) == 0
+		return (req.GetOauth() == nil || len(req.GetCredentials()) == 0) &&
+			(req.GetWarehouseFeed() == "" || warehouseFeedName.MatchString(req.GetWarehouseFeed()))
 	}),
 }
 

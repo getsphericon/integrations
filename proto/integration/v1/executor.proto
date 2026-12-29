@@ -7,6 +7,7 @@ option go_package = "github.com/getsphericon/integrations/gen/integration/v1;int
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
+import "integration/v1/warehouse.proto";
 
 // The service name gates every operation, including calls on a reconnected transport.
 service ExecutorV6Service {
@@ -23,6 +24,11 @@ service ExecutorV6Service {
   rpc ReplaceAdAudience(stream ReplaceAdAudienceRequest) returns (ReplaceAdAudienceResponse);
   rpc ReadAdAudience(ReadAdAudienceRequest) returns (ReadAdAudienceResponse);
   rpc DeleteAdAudience(DeleteAdAudienceRequest) returns (DeleteAdAudienceResponse);
+  // Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
+  // the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
+  // or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
+  // failure stays, and the caller sends the same load again.
+  rpc LoadWarehouseTable(stream LoadWarehouseTableRequest) returns (LoadWarehouseTableResponse);
   rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
@@ -278,6 +284,8 @@ enum Capability {
   CAPABILITY_MOBILE_PUSH_SEND = 12;
   // Read the message templates of a sender's WhatsApp Business account.
   CAPABILITY_WHATSAPP_TEMPLATES = 13;
+  // Keep a copy of the caller's data in tables of the customer's own database.
+  CAPABILITY_WAREHOUSE_FEED = 14;
 }
 
 enum Maturity {
@@ -994,7 +1002,8 @@ message TelegramUpdate {
 }
 
 // CheckConnection inspects authorization and capabilities without sending,
-// registering callbacks or changing provider settings.
+// registering callbacks or changing provider settings. A check for a Warehouse feed may try what the feed
+// does on a table of its own, which it drops again.
 message CheckConnectionRequest {
   string provider_id = 1;
   uint32 settings_version = 2;
@@ -1014,6 +1023,9 @@ message CheckConnectionRequest {
   // The account_id an earlier check of this Connection returned, empty before the first. An adapter
   // whose credentials reach several accounts answers for this one while they still reach it.
   string account_id = 9;
+  // The Warehouse feed the database is checked for, named as in WarehouseTableTarget.feed. The answer has a
+  // FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check.
+  string warehouse_feed = 10;
 }
 
 message OAuthConnection {
@@ -1145,6 +1157,9 @@ message FeatureCheck {
   // The limits of the sender named by the request's use_settings alone, apart from the account's in
   // CheckConnectionResponse.send_quota. Absent when the Provider keeps none for a sender.
   SendQuota send_quota = 6;
+  // The tables of a Warehouse feed whose names are taken in the database by tables the feed did not make,
+  // beside a SETUP_REQUIRED: the feed needs a place of its own.
+  repeated string foreign_tables = 7;
 }
 
 enum HookState {
@@ -1717,4 +1732,43 @@ enum AdAudienceState {
   AD_AUDIENCE_STATE_FAILED = 4;
   // The account has no such audience: someone deleted it at the platform.
   AD_AUDIENCE_STATE_MISSING = 5;
+}
+
+// The table a load is for.
+message WarehouseTableTarget {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  map<string, string> credentials = 3;
+  // For OAuth-managed accounts, in place of credentials.
+  OAuthConnection oauth = 4;
+  // The caller's own name of the feed, the same for as long as the feed lives: 1 to 64 letters, digits, `-` and
+  // `_`. The adapter marks every table it makes with it, and writes to no table without this very mark.
+  string feed = 5;
+  // One of the tables of WarehouseRow. A caller may leave out a column, but never the key, the version or the
+  // Contact's id.
+  WarehouseTable table = 6;
+}
+
+message WarehouseRemovals {
+  repeated WarehouseRemoval items = 1;
+}
+
+message WarehouseRows {
+  repeated WarehouseRow items = 1;
+}
+
+message LoadWarehouseTableRequest {
+  oneof part {
+    WarehouseTableTarget target = 1;
+    WarehouseRemovals removals = 2;
+    WarehouseRows rows = 3;
+  }
+}
+
+message LoadWarehouseTableResponse {
+  // Set when the load was not carried out to its end.
+  Issue issue = 1;
+  // A table of the same name stands in the database with no mark, or with that of another feed. It stays as it
+  // was, and the issue beside it is SETUP_REQUIRED.
+  bool foreign_table = 2;
 }

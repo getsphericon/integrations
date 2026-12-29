@@ -29,6 +29,7 @@ const (
 	ExecutorV6Service_ReplaceAdAudience_FullMethodName     = "/integration.v1.ExecutorV6Service/ReplaceAdAudience"
 	ExecutorV6Service_ReadAdAudience_FullMethodName        = "/integration.v1.ExecutorV6Service/ReadAdAudience"
 	ExecutorV6Service_DeleteAdAudience_FullMethodName      = "/integration.v1.ExecutorV6Service/DeleteAdAudience"
+	ExecutorV6Service_LoadWarehouseTable_FullMethodName    = "/integration.v1.ExecutorV6Service/LoadWarehouseTable"
 	ExecutorV6Service_TopicSubscription_FullMethodName     = "/integration.v1.ExecutorV6Service/TopicSubscription"
 	ExecutorV6Service_SendEmail_FullMethodName             = "/integration.v1.ExecutorV6Service/SendEmail"
 	ExecutorV6Service_InspectHook_FullMethodName           = "/integration.v1.ExecutorV6Service/InspectHook"
@@ -63,6 +64,11 @@ type ExecutorV6ServiceClient interface {
 	ReplaceAdAudience(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse], error)
 	ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error)
 	DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error)
+	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
+	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
+	// or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
+	// failure stays, and the caller sends the same load again.
+	LoadWarehouseTable(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse], error)
 	TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error)
@@ -188,6 +194,19 @@ func (c *executorV6ServiceClient) DeleteAdAudience(ctx context.Context, in *Dele
 	}
 	return out, nil
 }
+
+func (c *executorV6ServiceClient) LoadWarehouseTable(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ExecutorV6Service_ServiceDesc.Streams[1], ExecutorV6Service_LoadWarehouseTable_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[LoadWarehouseTableRequest, LoadWarehouseTableResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutorV6Service_LoadWarehouseTableClient = grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse]
 
 func (c *executorV6ServiceClient) TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -338,6 +357,11 @@ type ExecutorV6ServiceServer interface {
 	ReplaceAdAudience(grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]) error
 	ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error)
 	DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error)
+	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
+	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
+	// or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
+	// failure stays, and the caller sends the same load again.
+	LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error
 	TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error)
@@ -390,6 +414,9 @@ func (UnimplementedExecutorV6ServiceServer) ReadAdAudience(context.Context, *Rea
 }
 func (UnimplementedExecutorV6ServiceServer) DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAdAudience not implemented")
+}
+func (UnimplementedExecutorV6ServiceServer) LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error {
+	return status.Error(codes.Unimplemented, "method LoadWarehouseTable not implemented")
 }
 func (UnimplementedExecutorV6ServiceServer) TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TopicSubscription not implemented")
@@ -619,6 +646,13 @@ func _ExecutorV6Service_DeleteAdAudience_Handler(srv interface{}, ctx context.Co
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _ExecutorV6Service_LoadWarehouseTable_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(ExecutorV6ServiceServer).LoadWarehouseTable(&grpc.GenericServerStream[LoadWarehouseTableRequest, LoadWarehouseTableResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutorV6Service_LoadWarehouseTableServer = grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]
 
 func _ExecutorV6Service_TopicSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TopicSubscriptionRequest)
@@ -954,6 +988,11 @@ var ExecutorV6Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ReplaceAdAudience",
 			Handler:       _ExecutorV6Service_ReplaceAdAudience_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "LoadWarehouseTable",
+			Handler:       _ExecutorV6Service_LoadWarehouseTable_Handler,
 			ClientStreams: true,
 		},
 	},
