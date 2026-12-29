@@ -10,7 +10,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 	github.com/aws/smithy-go v1.32.0
-	github.com/aws/smithy-go/metrics/smithyotelmetrics v1.0.49
 	github.com/bojanz/currency v1.5.1
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0

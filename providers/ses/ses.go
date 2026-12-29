@@ -18,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/aws/smithy-go"
-	"github.com/aws/smithy-go/metrics/smithyotelmetrics"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -154,13 +153,12 @@ func (a *Adapter) clientFor(values map[string]string) *sesv2.Client {
 				return aws.FalseTernary
 			})))
 		}),
-		MeterProvider: smithyotelmetrics.Adapt(otel.GetMeterProvider()),
 	}
 	if endpoint != "" {
 		options.BaseEndpoint = &endpoint
 	}
-	// Registry telemetry records the safe outcome. The SDK tracing middleware
-	// would export raw AWS error messages.
+	// Registry telemetry records the safe outcome. The SDK gets no tracer or meter provider: its
+	// spans would export raw AWS error messages, and its metrics the code as the endpoint returned it.
 	return sesv2.New(options)
 }
 

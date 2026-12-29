@@ -14,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2"
 	"github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2/types"
 	"github.com/aws/smithy-go"
-	"github.com/aws/smithy-go/metrics/smithyotelmetrics"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -119,12 +118,12 @@ func options(values map[string]string) (string, aws.CredentialsProvider, bool) {
 }
 
 func (a *Adapter) smsClient(region string, provider aws.CredentialsProvider) *pinpointsmsvoicev2.Client {
-	// No tracing middleware: it would export raw AWS error messages.
+	// The SDK gets no tracer or meter provider: its spans would export raw AWS error messages, and
+	// its metrics the code as the endpoint returned it.
 	return pinpointsmsvoicev2.New(pinpointsmsvoicev2.Options{
 		Region: region, Credentials: provider, HTTPClient: a.client,
 		// A send has no idempotency token, so a lost answer must not send again.
-		Retryer:       aws.NopRetryer{},
-		MeterProvider: smithyotelmetrics.Adapt(otel.GetMeterProvider()),
+		Retryer: aws.NopRetryer{},
 	})
 }
 

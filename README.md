@@ -447,7 +447,8 @@ propagates W3C Trace Context from instrumented callers. The same
 A span of an answer that has a diagnostic names it in
 `provider.diagnostic`. The `sphericon.provider.operation.duration` histogram records seconds
 by operation and bounded result. Call payloads and provider error text
-are excluded.
+are excluded. The module exports no metrics of a provider's SDK: an SDK labels them with values as
+the provider's endpoint returned them.
 
 ## Catalog logos
 

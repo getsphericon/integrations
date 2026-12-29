@@ -68,6 +68,16 @@ func TestSESSendSpanNamesTheCodeOfAFailedCall(t *testing.T) {
 	}
 }
 
+// The AWS SDK labels its error count with the code as the endpoint returned it, so none of its
+// metrics are recorded.
+func TestSESRefusedSendRecordsNoMetricOfTheSDK(t *testing.T) {
+	check := integrationstest.RecordMetrics(t)
+	for _, send := range sendRecorded(t, 400, "person@example.com", nil) {
+		send()
+	}
+	check("operation=SendEmail,result=refused", 2, "person", "example.com")
+}
+
 func TestSESSendSpansOfARefusedAndAnAcceptedSend(t *testing.T) {
 	for _, fixture := range []struct {
 		name       string
