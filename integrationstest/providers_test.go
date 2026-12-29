@@ -22,6 +22,7 @@ func TestEveryProviderOfThePackageRegisters(t *testing.T) {
 		"history support desk":       integrationstest.HistorySupportDesk{}.Provider(),
 		"reference support desk":     integrationstest.ReferenceSupportDesk{}.Provider(),
 		"support desk":               integrationstest.SupportDesk{}.Provider(),
+		"warehouse":                  (&integrationstest.Warehouse{}).Provider(),
 		"versioned mail 1":           integrationstest.NewVersionedMail(1).Provider(),
 		"versioned mail 2":           integrationstest.NewVersionedMail(2).Provider(),
 	} {

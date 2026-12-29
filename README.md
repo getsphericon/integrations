@@ -83,7 +83,8 @@ different address.
 
 On `SIGTERM` the daemon reports `NOT_SERVING` to the standard gRPC health service, tells its clients
 it is going away, finishes the calls it has and stops, after 35 seconds at the latest. A replacement of an ad
-audience can take longer than that and is then cut off, for the caller to make again. Give the
+audience and a load of a Warehouse feed can take longer than that and are then cut off, for the caller to make
+again. Give the
 process manager at least that long (`--stop-timeout` in Docker, `terminationGracePeriodSeconds` in
 Kubernetes).
 
@@ -353,6 +354,50 @@ the code brought and refuses those of any account but the one named. Declare it 
 grant leaves the earlier ones working.
 
 `integrationstest.AdPlatform` is a test adapter with both, for a caller's tests.
+
+## Warehouse feeds
+
+A database that takes a copy of the caller's data declares `CAPABILITY_WAREHOUSE_FEED` and has a
+`WarehouseFeedExecutor` in `WarehouseFeed`, beside whatever else its Provider offers. There is one way to write:
+`LoadWarehouseTable` takes a table, what to remove from it and the rows to put in, and the adapter chooses the
+steps.
+
+The tables, their columns and their names are the same in every database. They are written once, as the messages of
+[warehouse.proto](proto/integration/v1/warehouse.proto): a message is a row, a field is a column.
+`integrations.WarehouseTables` describes them with the types of the contract, and `integrations.WarehouseValues`
+gives an adapter the values of a row in the order of the columns. To add a column, add a field, mark it `optional`
+and run `mise run generate`; the contract suite then asks for a value of it.
+
+What the caller does:
+
+- It names the feed in every load, always the same. The adapter marks the tables it makes with that name.
+- It sends removals and rows a bounded part at a time, and moves its own position after a success. After an error or
+  an `issue` it sends the same load again: what was written stays, and a load sent twice changes nothing in the end.
+- It gives every row a `version` that grows with each change of the row. Of two versions the newer one wins in
+  whatever order they arrive. Rows with one id and one version are the same row.
+- It removes a row by its id, or by a Contact's id every row that carries it. A removal comes before the rows of the
+  same load, so a row that outlives the person can arrive again in it, without them. A removal by Contact takes
+  nothing out of a table about nobody.
+- When an answer is lost, it waits for the deadline it gave the call, 15 minutes when it gave none, before it loads
+  that table again. Until then a statement of the lost call may still run and bring back a row removed since.
+- An error of its own that its lists yield ends the load and comes back as it is. A row that no table takes, or one past
+  3 MiB, is `ErrInvalidRequest`.
+
+What an adapter does:
+
+- It makes the table when there is none and adds the columns it lacks. It never writes to a table that has no mark of
+  this very feed, and answers `SETUP_REQUIRED` with `foreign_table`. It touches no other table.
+- It has a type of its database for every type of the contract.
+- It gives each statement a limit at the server that ends by the deadline of the call.
+- It answers a `CheckConnection` that names a `warehouse_feed` with a `FeatureCheck` of the capability. The check tries
+  what the feed does on a table of its own, which it drops, and lists in `foreign_tables` the names taken by tables
+  that are not the feed's.
+- Its tests run `integrationstest.WarehouseSuite` against its database, which holds it to all of this, embedded and over
+  gRPC.
+
+`integrationstest.Warehouse` is a server of databases in memory that passes the same suite, for a caller's tests. A
+`WarehouseDatabase` of it lists its tables and their rows, holds a table of somebody else's, fails one table, loses an
+answer and makes writes wait.
 
 ## RPC compatibility
 

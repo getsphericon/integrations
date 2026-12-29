@@ -189,6 +189,8 @@ const (
 	Capability_CAPABILITY_MOBILE_PUSH_SEND Capability = 12
 	// Read the message templates of a sender's WhatsApp Business account.
 	Capability_CAPABILITY_WHATSAPP_TEMPLATES Capability = 13
+	// Keep a copy of the caller's data in tables of the customer's own database.
+	Capability_CAPABILITY_WAREHOUSE_FEED Capability = 14
 )
 
 // Enum value maps for Capability.
@@ -203,6 +205,7 @@ var (
 		11: "CAPABILITY_HOOK_SETUP",
 		12: "CAPABILITY_MOBILE_PUSH_SEND",
 		13: "CAPABILITY_WHATSAPP_TEMPLATES",
+		14: "CAPABILITY_WAREHOUSE_FEED",
 	}
 	Capability_value = map[string]int32{
 		"CAPABILITY_UNSPECIFIED":        0,
@@ -214,6 +217,7 @@ var (
 		"CAPABILITY_HOOK_SETUP":         11,
 		"CAPABILITY_MOBILE_PUSH_SEND":   12,
 		"CAPABILITY_WHATSAPP_TEMPLATES": 13,
+		"CAPABILITY_WAREHOUSE_FEED":     14,
 	}
 )
 
@@ -7319,7 +7323,8 @@ func (x *TelegramUpdate) GetReachable() bool {
 }
 
 // CheckConnection inspects authorization and capabilities without sending,
-// registering callbacks or changing provider settings.
+// registering callbacks or changing provider settings. A check for a Warehouse feed may try what the feed
+// does on a table of its own, which it drops again.
 type CheckConnectionRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
@@ -7337,7 +7342,10 @@ type CheckConnectionRequest struct {
 	Oauth *OAuthConnection `protobuf:"bytes,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	// The account_id an earlier check of this Connection returned, empty before the first. An adapter
 	// whose credentials reach several accounts answers for this one while they still reach it.
-	AccountId     string `protobuf:"bytes,9,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AccountId string `protobuf:"bytes,9,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The Warehouse feed the database is checked for, named as in WarehouseTableTarget.feed. The answer has a
+	// FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check.
+	WarehouseFeed string `protobuf:"bytes,10,opt,name=warehouse_feed,json=warehouseFeed,proto3" json:"warehouse_feed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7424,6 +7432,13 @@ func (x *CheckConnectionRequest) GetOauth() *OAuthConnection {
 func (x *CheckConnectionRequest) GetAccountId() string {
 	if x != nil {
 		return x.AccountId
+	}
+	return ""
+}
+
+func (x *CheckConnectionRequest) GetWarehouseFeed() string {
+	if x != nil {
+		return x.WarehouseFeed
 	}
 	return ""
 }
@@ -7977,7 +7992,10 @@ type FeatureCheck struct {
 	UseSettings map[string]string `protobuf:"bytes,5,rep,name=use_settings,json=useSettings,proto3" json:"use_settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The limits of the sender named by the request's use_settings alone, apart from the account's in
 	// CheckConnectionResponse.send_quota. Absent when the Provider keeps none for a sender.
-	SendQuota     *SendQuota `protobuf:"bytes,6,opt,name=send_quota,json=sendQuota,proto3" json:"send_quota,omitempty"`
+	SendQuota *SendQuota `protobuf:"bytes,6,opt,name=send_quota,json=sendQuota,proto3" json:"send_quota,omitempty"`
+	// The tables of a Warehouse feed whose names are taken in the database by tables the feed did not make,
+	// beside a SETUP_REQUIRED: the feed needs a place of its own.
+	ForeignTables []string `protobuf:"bytes,7,rep,name=foreign_tables,json=foreignTables,proto3" json:"foreign_tables,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8050,6 +8068,13 @@ func (x *FeatureCheck) GetUseSettings() map[string]string {
 func (x *FeatureCheck) GetSendQuota() *SendQuota {
 	if x != nil {
 		return x.SendQuota
+	}
+	return nil
+}
+
+func (x *FeatureCheck) GetForeignTables() []string {
+	if x != nil {
+		return x.ForeignTables
 	}
 	return nil
 }
@@ -11578,11 +11603,342 @@ func (x *DeleteAdAudienceResponse) GetIssue() *Issue {
 	return nil
 }
 
+// The table a load is for.
+type WarehouseTableTarget struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId      string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	SettingsVersion uint32                 `protobuf:"varint,2,opt,name=settings_version,json=settingsVersion,proto3" json:"settings_version,omitempty"`
+	Credentials     map[string]string      `protobuf:"bytes,3,rep,name=credentials,proto3" json:"credentials,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// For OAuth-managed accounts, in place of credentials.
+	Oauth *OAuthConnection `protobuf:"bytes,4,opt,name=oauth,proto3" json:"oauth,omitempty"`
+	// The caller's own name of the feed, the same for as long as the feed lives: 1 to 64 letters, digits, `-` and
+	// `_`. The adapter marks every table it makes with it, and writes to no table without this very mark.
+	Feed string `protobuf:"bytes,5,opt,name=feed,proto3" json:"feed,omitempty"`
+	// One of the tables of WarehouseRow. A caller may leave out a column, but never the key, the version or the
+	// Contact's id.
+	Table         *WarehouseTable `protobuf:"bytes,6,opt,name=table,proto3" json:"table,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseTableTarget) Reset() {
+	*x = WarehouseTableTarget{}
+	mi := &file_integration_v1_executor_proto_msgTypes[124]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseTableTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseTableTarget) ProtoMessage() {}
+
+func (x *WarehouseTableTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[124]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseTableTarget.ProtoReflect.Descriptor instead.
+func (*WarehouseTableTarget) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{124}
+}
+
+func (x *WarehouseTableTarget) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *WarehouseTableTarget) GetSettingsVersion() uint32 {
+	if x != nil {
+		return x.SettingsVersion
+	}
+	return 0
+}
+
+func (x *WarehouseTableTarget) GetCredentials() map[string]string {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+func (x *WarehouseTableTarget) GetOauth() *OAuthConnection {
+	if x != nil {
+		return x.Oauth
+	}
+	return nil
+}
+
+func (x *WarehouseTableTarget) GetFeed() string {
+	if x != nil {
+		return x.Feed
+	}
+	return ""
+}
+
+func (x *WarehouseTableTarget) GetTable() *WarehouseTable {
+	if x != nil {
+		return x.Table
+	}
+	return nil
+}
+
+type WarehouseRemovals struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*WarehouseRemoval    `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseRemovals) Reset() {
+	*x = WarehouseRemovals{}
+	mi := &file_integration_v1_executor_proto_msgTypes[125]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseRemovals) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseRemovals) ProtoMessage() {}
+
+func (x *WarehouseRemovals) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[125]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseRemovals.ProtoReflect.Descriptor instead.
+func (*WarehouseRemovals) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{125}
+}
+
+func (x *WarehouseRemovals) GetItems() []*WarehouseRemoval {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type WarehouseRows struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*WarehouseRow        `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseRows) Reset() {
+	*x = WarehouseRows{}
+	mi := &file_integration_v1_executor_proto_msgTypes[126]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseRows) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseRows) ProtoMessage() {}
+
+func (x *WarehouseRows) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[126]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseRows.ProtoReflect.Descriptor instead.
+func (*WarehouseRows) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{126}
+}
+
+func (x *WarehouseRows) GetItems() []*WarehouseRow {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type LoadWarehouseTableRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*LoadWarehouseTableRequest_Target
+	//	*LoadWarehouseTableRequest_Removals
+	//	*LoadWarehouseTableRequest_Rows
+	Part          isLoadWarehouseTableRequest_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadWarehouseTableRequest) Reset() {
+	*x = LoadWarehouseTableRequest{}
+	mi := &file_integration_v1_executor_proto_msgTypes[127]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadWarehouseTableRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadWarehouseTableRequest) ProtoMessage() {}
+
+func (x *LoadWarehouseTableRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[127]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadWarehouseTableRequest.ProtoReflect.Descriptor instead.
+func (*LoadWarehouseTableRequest) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{127}
+}
+
+func (x *LoadWarehouseTableRequest) GetPart() isLoadWarehouseTableRequest_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *LoadWarehouseTableRequest) GetTarget() *WarehouseTableTarget {
+	if x != nil {
+		if x, ok := x.Part.(*LoadWarehouseTableRequest_Target); ok {
+			return x.Target
+		}
+	}
+	return nil
+}
+
+func (x *LoadWarehouseTableRequest) GetRemovals() *WarehouseRemovals {
+	if x != nil {
+		if x, ok := x.Part.(*LoadWarehouseTableRequest_Removals); ok {
+			return x.Removals
+		}
+	}
+	return nil
+}
+
+func (x *LoadWarehouseTableRequest) GetRows() *WarehouseRows {
+	if x != nil {
+		if x, ok := x.Part.(*LoadWarehouseTableRequest_Rows); ok {
+			return x.Rows
+		}
+	}
+	return nil
+}
+
+type isLoadWarehouseTableRequest_Part interface {
+	isLoadWarehouseTableRequest_Part()
+}
+
+type LoadWarehouseTableRequest_Target struct {
+	Target *WarehouseTableTarget `protobuf:"bytes,1,opt,name=target,proto3,oneof"`
+}
+
+type LoadWarehouseTableRequest_Removals struct {
+	Removals *WarehouseRemovals `protobuf:"bytes,2,opt,name=removals,proto3,oneof"`
+}
+
+type LoadWarehouseTableRequest_Rows struct {
+	Rows *WarehouseRows `protobuf:"bytes,3,opt,name=rows,proto3,oneof"`
+}
+
+func (*LoadWarehouseTableRequest_Target) isLoadWarehouseTableRequest_Part() {}
+
+func (*LoadWarehouseTableRequest_Removals) isLoadWarehouseTableRequest_Part() {}
+
+func (*LoadWarehouseTableRequest_Rows) isLoadWarehouseTableRequest_Part() {}
+
+type LoadWarehouseTableResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Set when the load was not carried out to its end.
+	Issue *Issue `protobuf:"bytes,1,opt,name=issue,proto3" json:"issue,omitempty"`
+	// A table of the same name stands in the database with no mark, or with that of another feed. It stays as it
+	// was, and the issue beside it is SETUP_REQUIRED.
+	ForeignTable  bool `protobuf:"varint,2,opt,name=foreign_table,json=foreignTable,proto3" json:"foreign_table,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadWarehouseTableResponse) Reset() {
+	*x = LoadWarehouseTableResponse{}
+	mi := &file_integration_v1_executor_proto_msgTypes[128]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadWarehouseTableResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadWarehouseTableResponse) ProtoMessage() {}
+
+func (x *LoadWarehouseTableResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_executor_proto_msgTypes[128]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadWarehouseTableResponse.ProtoReflect.Descriptor instead.
+func (*LoadWarehouseTableResponse) Descriptor() ([]byte, []int) {
+	return file_integration_v1_executor_proto_rawDescGZIP(), []int{128}
+}
+
+func (x *LoadWarehouseTableResponse) GetIssue() *Issue {
+	if x != nil {
+		return x.Issue
+	}
+	return nil
+}
+
+func (x *LoadWarehouseTableResponse) GetForeignTable() bool {
+	if x != nil {
+		return x.ForeignTable
+	}
+	return false
+}
+
 var File_integration_v1_executor_proto protoreflect.FileDescriptor
 
 const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
-	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"A\n" +
+	"\x1dintegration/v1/executor.proto\x12\x0eintegration.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1eintegration/v1/warehouse.proto\"A\n" +
 	"\x14ListProvidersRequest\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\"\x82\x01\n" +
 	"\x15ListProvidersResponse\x12>\n" +
@@ -12149,7 +12505,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\treachable\x18\t \x01(\bH\x01R\treachable\x88\x01\x01B\x0f\n" +
 	"\r_unix_secondsB\f\n" +
 	"\n" +
-	"_reachable\"\xd9\x04\n" +
+	"_reachable\"\x80\x05\n" +
 	"\x16CheckConnectionRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -12160,7 +12516,9 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\fuse_settings\x18\a \x03(\v27.integration.v1.CheckConnectionRequest.UseSettingsEntryR\vuseSettings\x125\n" +
 	"\x05oauth\x18\b \x01(\v2\x1f.integration.v1.OAuthConnectionR\x05oauth\x12\x1d\n" +
 	"\n" +
-	"account_id\x18\t \x01(\tR\taccountId\x1a>\n" +
+	"account_id\x18\t \x01(\tR\taccountId\x12%\n" +
+	"\x0ewarehouse_feed\x18\n" +
+	" \x01(\tR\rwarehouseFeed\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
@@ -12221,7 +12579,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vretry_after\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"retryAfter\x12\x1d\n" +
 	"\n" +
-	"error_code\x18\x03 \x01(\x05R\terrorCode\"\xbd\x03\n" +
+	"error_code\x18\x03 \x01(\x05R\terrorCode\"\xe4\x03\n" +
 	"\fFeatureCheck\x12:\n" +
 	"\n" +
 	"capability\x18\x01 \x01(\x0e2\x1a.integration.v1.CapabilityR\n" +
@@ -12232,7 +12590,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"hook_state\x18\x04 \x01(\x0e2\x19.integration.v1.HookStateR\thookState\x12P\n" +
 	"\fuse_settings\x18\x05 \x03(\v2-.integration.v1.FeatureCheck.UseSettingsEntryR\vuseSettings\x128\n" +
 	"\n" +
-	"send_quota\x18\x06 \x01(\v2\x19.integration.v1.SendQuotaR\tsendQuota\x1a>\n" +
+	"send_quota\x18\x06 \x01(\v2\x19.integration.v1.SendQuotaR\tsendQuota\x12%\n" +
+	"\x0eforeign_tables\x18\a \x03(\tR\rforeignTables\x1a>\n" +
 	"\x10UseSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8d\x01\n" +
@@ -12575,7 +12934,30 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"G\n" +
 	"\x18DeleteAdAudienceResponse\x12+\n" +
-	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue*\x7f\n" +
+	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue\"\xfc\x02\n" +
+	"\x14WarehouseTableTarget\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12)\n" +
+	"\x10settings_version\x18\x02 \x01(\rR\x0fsettingsVersion\x12W\n" +
+	"\vcredentials\x18\x03 \x03(\v25.integration.v1.WarehouseTableTarget.CredentialsEntryR\vcredentials\x125\n" +
+	"\x05oauth\x18\x04 \x01(\v2\x1f.integration.v1.OAuthConnectionR\x05oauth\x12\x12\n" +
+	"\x04feed\x18\x05 \x01(\tR\x04feed\x124\n" +
+	"\x05table\x18\x06 \x01(\v2\x1e.integration.v1.WarehouseTableR\x05table\x1a>\n" +
+	"\x10CredentialsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"K\n" +
+	"\x11WarehouseRemovals\x126\n" +
+	"\x05items\x18\x01 \x03(\v2 .integration.v1.WarehouseRemovalR\x05items\"C\n" +
+	"\rWarehouseRows\x122\n" +
+	"\x05items\x18\x01 \x03(\v2\x1c.integration.v1.WarehouseRowR\x05items\"\xd9\x01\n" +
+	"\x19LoadWarehouseTableRequest\x12>\n" +
+	"\x06target\x18\x01 \x01(\v2$.integration.v1.WarehouseTableTargetH\x00R\x06target\x12?\n" +
+	"\bremovals\x18\x02 \x01(\v2!.integration.v1.WarehouseRemovalsH\x00R\bremovals\x123\n" +
+	"\x04rows\x18\x03 \x01(\v2\x1d.integration.v1.WarehouseRowsH\x00R\x04rowsB\x06\n" +
+	"\x04part\"n\n" +
+	"\x1aLoadWarehouseTableResponse\x12+\n" +
+	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue\x12#\n" +
+	"\rforeign_table\x18\x02 \x01(\bR\fforeignTable*\x7f\n" +
 	"\x12EventReceptionMode\x12$\n" +
 	" EVENT_RECEPTION_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eEVENT_RECEPTION_MODE_FORWARDED\x10\x01\x12\x1f\n" +
@@ -12588,7 +12970,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x11SendersPerAccount\x12#\n" +
 	"\x1fSENDERS_PER_ACCOUNT_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17SENDERS_PER_ACCOUNT_ONE\x10\x01\x12\x1c\n" +
-	"\x18SENDERS_PER_ACCOUNT_MANY\x10\x02*\xec\x02\n" +
+	"\x18SENDERS_PER_ACCOUNT_MANY\x10\x02*\x8b\x03\n" +
 	"\n" +
 	"Capability\x12\x1a\n" +
 	"\x16CAPABILITY_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -12599,7 +12981,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x18CAPABILITY_WHATSAPP_SEND\x10\b\x12\x19\n" +
 	"\x15CAPABILITY_HOOK_SETUP\x10\v\x12\x1f\n" +
 	"\x1bCAPABILITY_MOBILE_PUSH_SEND\x10\f\x12!\n" +
-	"\x1dCAPABILITY_WHATSAPP_TEMPLATES\x10\r\"\x04\b\x05\x10\x05\"\x04\b\x06\x10\x06\"\x04\b\a\x10\a\"\x04\b\t\x10\t\"\x04\b\n" +
+	"\x1dCAPABILITY_WHATSAPP_TEMPLATES\x10\r\x12\x1d\n" +
+	"\x19CAPABILITY_WAREHOUSE_FEED\x10\x0e\"\x04\b\x05\x10\x05\"\x04\b\x06\x10\x06\"\x04\b\a\x10\a\"\x04\b\t\x10\t\"\x04\b\n" +
 	"\x10\n" +
 	"*\x18CAPABILITY_COMMERCE_SYNC*\x1aCAPABILITY_BUSINESS_EVENTS*\x80\x01\n" +
 	"\bMaturity\x12\x18\n" +
@@ -12799,7 +13182,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x17AD_AUDIENCE_STATE_READY\x10\x02\x12\x1f\n" +
 	"\x1bAD_AUDIENCE_STATE_TOO_SMALL\x10\x03\x12\x1c\n" +
 	"\x18AD_AUDIENCE_STATE_FAILED\x10\x04\x12\x1d\n" +
-	"\x19AD_AUDIENCE_STATE_MISSING\x10\x052\xd2\x11\n" +
+	"\x19AD_AUDIENCE_STATE_MISSING\x10\x052\xc1\x12\n" +
 	"\x11ExecutorV6Service\x12b\n" +
 	"\x0fCheckConnection\x12&.integration.v1.CheckConnectionRequest\x1a'.integration.v1.CheckConnectionResponse\x12e\n" +
 	"\x10ListConsentForms\x12'.integration.v1.ListConsentFormsRequest\x1a(.integration.v1.ListConsentFormsResponse\x12V\n" +
@@ -12810,7 +13193,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x0eReadImportPage\x12%.integration.v1.ReadImportPageRequest\x1a&.integration.v1.ReadImportPageResponse\x12j\n" +
 	"\x11ReplaceAdAudience\x12(.integration.v1.ReplaceAdAudienceRequest\x1a).integration.v1.ReplaceAdAudienceResponse(\x01\x12_\n" +
 	"\x0eReadAdAudience\x12%.integration.v1.ReadAdAudienceRequest\x1a&.integration.v1.ReadAdAudienceResponse\x12e\n" +
-	"\x10DeleteAdAudience\x12'.integration.v1.DeleteAdAudienceRequest\x1a(.integration.v1.DeleteAdAudienceResponse\x12h\n" +
+	"\x10DeleteAdAudience\x12'.integration.v1.DeleteAdAudienceRequest\x1a(.integration.v1.DeleteAdAudienceResponse\x12m\n" +
+	"\x12LoadWarehouseTable\x12).integration.v1.LoadWarehouseTableRequest\x1a*.integration.v1.LoadWarehouseTableResponse(\x01\x12h\n" +
 	"\x11TopicSubscription\x12(.integration.v1.TopicSubscriptionRequest\x1a).integration.v1.TopicSubscriptionResponse\x12P\n" +
 	"\tSendEmail\x12 .integration.v1.SendEmailRequest\x1a!.integration.v1.SendEmailResponse\x12V\n" +
 	"\vInspectHook\x12\".integration.v1.InspectHookRequest\x1a#.integration.v1.InspectHookResponse\x12\\\n" +
@@ -12838,7 +13222,7 @@ func file_integration_v1_executor_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 30)
-var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 165)
+var file_integration_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 171)
 var file_integration_v1_executor_proto_goTypes = []any{
 	(EventReceptionMode)(0),               // 0: integration.v1.EventReceptionMode
 	(ImportReader)(0),                     // 1: integration.v1.ImportReader
@@ -12994,50 +13378,59 @@ var file_integration_v1_executor_proto_goTypes = []any{
 	(*ReadAdAudienceResponse)(nil),        // 151: integration.v1.ReadAdAudienceResponse
 	(*DeleteAdAudienceRequest)(nil),       // 152: integration.v1.DeleteAdAudienceRequest
 	(*DeleteAdAudienceResponse)(nil),      // 153: integration.v1.DeleteAdAudienceResponse
-	nil,                                   // 154: integration.v1.ProviderManifest.UseSchemasJsonEntry
-	nil,                                   // 155: integration.v1.ListConsentFormsRequest.CredentialsEntry
-	nil,                                   // 156: integration.v1.MigrateSettingsRequest.SettingsEntry
-	nil,                                   // 157: integration.v1.MigrateSettingsResponse.SettingsEntry
-	nil,                                   // 158: integration.v1.SendEmailRequest.CredentialsEntry
-	nil,                                   // 159: integration.v1.SendEmailRequest.SettingsEntry
-	nil,                                   // 160: integration.v1.ConfigureHookRequest.CredentialsEntry
-	nil,                                   // 161: integration.v1.ConfigureHookRequest.SettingsEntry
-	nil,                                   // 162: integration.v1.InspectHookRequest.CredentialsEntry
-	nil,                                   // 163: integration.v1.InspectHookRequest.SettingsEntry
-	nil,                                   // 164: integration.v1.SendSMSRequest.CredentialsEntry
-	nil,                                   // 165: integration.v1.SendSMSRequest.SettingsEntry
-	nil,                                   // 166: integration.v1.SendWhatsAppRequest.CredentialsEntry
-	nil,                                   // 167: integration.v1.SendWhatsAppRequest.SettingsEntry
-	nil,                                   // 168: integration.v1.ListWhatsAppTemplatesRequest.CredentialsEntry
-	nil,                                   // 169: integration.v1.ListWhatsAppTemplatesRequest.SettingsEntry
-	nil,                                   // 170: integration.v1.VerifyCallbackRequest.CredentialsEntry
-	nil,                                   // 171: integration.v1.VerifyCallbackRequest.SettingsEntry
-	nil,                                   // 172: integration.v1.ResolveNotificationRequest.CredentialsEntry
-	nil,                                   // 173: integration.v1.SendMobilePushRequest.CredentialsEntry
-	nil,                                   // 174: integration.v1.SendMobilePushRequest.SettingsEntry
-	nil,                                   // 175: integration.v1.SendTelegramRequest.CredentialsEntry
-	nil,                                   // 176: integration.v1.AcknowledgeTelegramRequest.CredentialsEntry
-	nil,                                   // 177: integration.v1.CheckConnectionRequest.CredentialsEntry
-	nil,                                   // 178: integration.v1.CheckConnectionRequest.UseSettingsEntry
-	nil,                                   // 179: integration.v1.OAuthConnection.SettingsEntry
-	nil,                                   // 180: integration.v1.FeatureCheck.UseSettingsEntry
-	nil,                                   // 181: integration.v1.ListOptionsRequest.CredentialsEntry
-	nil,                                   // 182: integration.v1.ListOptionsRequest.DependenciesEntry
-	nil,                                   // 183: integration.v1.OAuthRequest.SettingsEntry
-	nil,                                   // 184: integration.v1.ReadImportPageRequest.CredentialsEntry
-	nil,                                   // 185: integration.v1.ReadImportPageRequest.ParametersEntry
-	nil,                                   // 186: integration.v1.Customer.PropertiesEntry
-	nil,                                   // 187: integration.v1.TopicSubscriptionRequest.ParametersEntry
-	nil,                                   // 188: integration.v1.TopicSubscriptionRequest.CredentialsEntry
-	nil,                                   // 189: integration.v1.TopicSubscriptionRequest.VerificationSettingsEntry
-	nil,                                   // 190: integration.v1.TopicParameters.ValuesEntry
-	nil,                                   // 191: integration.v1.TopicSubscriptionResponse.VerificationSettingsEntry
-	nil,                                   // 192: integration.v1.AdAudienceTarget.CredentialsEntry
-	nil,                                   // 193: integration.v1.ReadAdAudienceRequest.CredentialsEntry
-	nil,                                   // 194: integration.v1.DeleteAdAudienceRequest.CredentialsEntry
-	(*durationpb.Duration)(nil),           // 195: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),         // 196: google.protobuf.Timestamp
-	(*structpb.Value)(nil),                // 197: google.protobuf.Value
+	(*WarehouseTableTarget)(nil),          // 154: integration.v1.WarehouseTableTarget
+	(*WarehouseRemovals)(nil),             // 155: integration.v1.WarehouseRemovals
+	(*WarehouseRows)(nil),                 // 156: integration.v1.WarehouseRows
+	(*LoadWarehouseTableRequest)(nil),     // 157: integration.v1.LoadWarehouseTableRequest
+	(*LoadWarehouseTableResponse)(nil),    // 158: integration.v1.LoadWarehouseTableResponse
+	nil,                                   // 159: integration.v1.ProviderManifest.UseSchemasJsonEntry
+	nil,                                   // 160: integration.v1.ListConsentFormsRequest.CredentialsEntry
+	nil,                                   // 161: integration.v1.MigrateSettingsRequest.SettingsEntry
+	nil,                                   // 162: integration.v1.MigrateSettingsResponse.SettingsEntry
+	nil,                                   // 163: integration.v1.SendEmailRequest.CredentialsEntry
+	nil,                                   // 164: integration.v1.SendEmailRequest.SettingsEntry
+	nil,                                   // 165: integration.v1.ConfigureHookRequest.CredentialsEntry
+	nil,                                   // 166: integration.v1.ConfigureHookRequest.SettingsEntry
+	nil,                                   // 167: integration.v1.InspectHookRequest.CredentialsEntry
+	nil,                                   // 168: integration.v1.InspectHookRequest.SettingsEntry
+	nil,                                   // 169: integration.v1.SendSMSRequest.CredentialsEntry
+	nil,                                   // 170: integration.v1.SendSMSRequest.SettingsEntry
+	nil,                                   // 171: integration.v1.SendWhatsAppRequest.CredentialsEntry
+	nil,                                   // 172: integration.v1.SendWhatsAppRequest.SettingsEntry
+	nil,                                   // 173: integration.v1.ListWhatsAppTemplatesRequest.CredentialsEntry
+	nil,                                   // 174: integration.v1.ListWhatsAppTemplatesRequest.SettingsEntry
+	nil,                                   // 175: integration.v1.VerifyCallbackRequest.CredentialsEntry
+	nil,                                   // 176: integration.v1.VerifyCallbackRequest.SettingsEntry
+	nil,                                   // 177: integration.v1.ResolveNotificationRequest.CredentialsEntry
+	nil,                                   // 178: integration.v1.SendMobilePushRequest.CredentialsEntry
+	nil,                                   // 179: integration.v1.SendMobilePushRequest.SettingsEntry
+	nil,                                   // 180: integration.v1.SendTelegramRequest.CredentialsEntry
+	nil,                                   // 181: integration.v1.AcknowledgeTelegramRequest.CredentialsEntry
+	nil,                                   // 182: integration.v1.CheckConnectionRequest.CredentialsEntry
+	nil,                                   // 183: integration.v1.CheckConnectionRequest.UseSettingsEntry
+	nil,                                   // 184: integration.v1.OAuthConnection.SettingsEntry
+	nil,                                   // 185: integration.v1.FeatureCheck.UseSettingsEntry
+	nil,                                   // 186: integration.v1.ListOptionsRequest.CredentialsEntry
+	nil,                                   // 187: integration.v1.ListOptionsRequest.DependenciesEntry
+	nil,                                   // 188: integration.v1.OAuthRequest.SettingsEntry
+	nil,                                   // 189: integration.v1.ReadImportPageRequest.CredentialsEntry
+	nil,                                   // 190: integration.v1.ReadImportPageRequest.ParametersEntry
+	nil,                                   // 191: integration.v1.Customer.PropertiesEntry
+	nil,                                   // 192: integration.v1.TopicSubscriptionRequest.ParametersEntry
+	nil,                                   // 193: integration.v1.TopicSubscriptionRequest.CredentialsEntry
+	nil,                                   // 194: integration.v1.TopicSubscriptionRequest.VerificationSettingsEntry
+	nil,                                   // 195: integration.v1.TopicParameters.ValuesEntry
+	nil,                                   // 196: integration.v1.TopicSubscriptionResponse.VerificationSettingsEntry
+	nil,                                   // 197: integration.v1.AdAudienceTarget.CredentialsEntry
+	nil,                                   // 198: integration.v1.ReadAdAudienceRequest.CredentialsEntry
+	nil,                                   // 199: integration.v1.DeleteAdAudienceRequest.CredentialsEntry
+	nil,                                   // 200: integration.v1.WarehouseTableTarget.CredentialsEntry
+	(*durationpb.Duration)(nil),           // 201: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),         // 202: google.protobuf.Timestamp
+	(*WarehouseTable)(nil),                // 203: integration.v1.WarehouseTable
+	(*WarehouseRemoval)(nil),              // 204: integration.v1.WarehouseRemoval
+	(*WarehouseRow)(nil),                  // 205: integration.v1.WarehouseRow
+	(*structpb.Value)(nil),                // 206: google.protobuf.Value
 }
 var file_integration_v1_executor_proto_depIdxs = []int32{
 	32,  // 0: integration.v1.ListProvidersResponse.providers:type_name -> integration.v1.ProviderManifest
@@ -13045,7 +13438,7 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	4,   // 2: integration.v1.ProviderManifest.maturity:type_name -> integration.v1.Maturity
 	47,  // 3: integration.v1.ProviderManifest.categories:type_name -> integration.v1.Category
 	3,   // 4: integration.v1.ProviderManifest.required_capabilities:type_name -> integration.v1.Capability
-	154, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
+	159, // 5: integration.v1.ProviderManifest.use_schemas_json:type_name -> integration.v1.ProviderManifest.UseSchemasJsonEntry
 	122, // 6: integration.v1.ProviderManifest.oauth:type_name -> integration.v1.OAuthSetup
 	44,  // 7: integration.v1.ProviderManifest.setup_sections:type_name -> integration.v1.SetupSection
 	2,   // 8: integration.v1.ProviderManifest.senders_per_account:type_name -> integration.v1.SendersPerAccount
@@ -13057,42 +13450,42 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	41,  // 14: integration.v1.DataSourceDefinition.import_streams:type_name -> integration.v1.ImportStream
 	0,   // 15: integration.v1.EventReception.mode:type_name -> integration.v1.EventReceptionMode
 	38,  // 16: integration.v1.EventReception.consent_forms:type_name -> integration.v1.ConsentForm
-	155, // 17: integration.v1.ListConsentFormsRequest.credentials:type_name -> integration.v1.ListConsentFormsRequest.CredentialsEntry
+	160, // 17: integration.v1.ListConsentFormsRequest.credentials:type_name -> integration.v1.ListConsentFormsRequest.CredentialsEntry
 	100, // 18: integration.v1.ListConsentFormsRequest.oauth:type_name -> integration.v1.OAuthConnection
 	38,  // 19: integration.v1.ListConsentFormsResponse.forms:type_name -> integration.v1.ConsentForm
 	106, // 20: integration.v1.ListConsentFormsResponse.issue:type_name -> integration.v1.Issue
 	39,  // 21: integration.v1.ConsentForm.questions:type_name -> integration.v1.ConsentQuestion
 	1,   // 22: integration.v1.ImportStream.reader:type_name -> integration.v1.ImportReader
-	195, // 23: integration.v1.ImportStream.reconcile_interval:type_name -> google.protobuf.Duration
+	201, // 23: integration.v1.ImportStream.reconcile_interval:type_name -> google.protobuf.Duration
 	43,  // 24: integration.v1.InboundAdapter.message_id_headers:type_name -> integration.v1.EchoHeader
 	43,  // 25: integration.v1.InboundAdapter.origin_headers:type_name -> integration.v1.EchoHeader
 	3,   // 26: integration.v1.MigrateSettingsRequest.capability:type_name -> integration.v1.Capability
-	156, // 27: integration.v1.MigrateSettingsRequest.settings:type_name -> integration.v1.MigrateSettingsRequest.SettingsEntry
+	161, // 27: integration.v1.MigrateSettingsRequest.settings:type_name -> integration.v1.MigrateSettingsRequest.SettingsEntry
 	106, // 28: integration.v1.MigrateSettingsResponse.issue:type_name -> integration.v1.Issue
-	157, // 29: integration.v1.MigrateSettingsResponse.settings:type_name -> integration.v1.MigrateSettingsResponse.SettingsEntry
-	158, // 30: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
-	159, // 31: integration.v1.SendEmailRequest.settings:type_name -> integration.v1.SendEmailRequest.SettingsEntry
+	162, // 29: integration.v1.MigrateSettingsResponse.settings:type_name -> integration.v1.MigrateSettingsResponse.SettingsEntry
+	163, // 30: integration.v1.SendEmailRequest.credentials:type_name -> integration.v1.SendEmailRequest.CredentialsEntry
+	164, // 31: integration.v1.SendEmailRequest.settings:type_name -> integration.v1.SendEmailRequest.SettingsEntry
 	11,  // 32: integration.v1.SendEmailResponse.outcome:type_name -> integration.v1.SendOutcome
 	10,  // 33: integration.v1.SendEmailResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	12,  // 34: integration.v1.SendEmailResponse.failure_kind:type_name -> integration.v1.FailureKind
-	195, // 35: integration.v1.SendEmailResponse.retry_after:type_name -> google.protobuf.Duration
-	160, // 36: integration.v1.ConfigureHookRequest.credentials:type_name -> integration.v1.ConfigureHookRequest.CredentialsEntry
-	161, // 37: integration.v1.ConfigureHookRequest.settings:type_name -> integration.v1.ConfigureHookRequest.SettingsEntry
+	201, // 35: integration.v1.SendEmailResponse.retry_after:type_name -> google.protobuf.Duration
+	165, // 36: integration.v1.ConfigureHookRequest.credentials:type_name -> integration.v1.ConfigureHookRequest.CredentialsEntry
+	166, // 37: integration.v1.ConfigureHookRequest.settings:type_name -> integration.v1.ConfigureHookRequest.SettingsEntry
 	3,   // 38: integration.v1.ConfigureHookRequest.capability:type_name -> integration.v1.Capability
 	5,   // 39: integration.v1.ConfigureHookRequest.action:type_name -> integration.v1.HookAction
 	106, // 40: integration.v1.ConfigureHookResponse.issue:type_name -> integration.v1.Issue
-	162, // 41: integration.v1.InspectHookRequest.credentials:type_name -> integration.v1.InspectHookRequest.CredentialsEntry
-	163, // 42: integration.v1.InspectHookRequest.settings:type_name -> integration.v1.InspectHookRequest.SettingsEntry
+	167, // 41: integration.v1.InspectHookRequest.credentials:type_name -> integration.v1.InspectHookRequest.CredentialsEntry
+	168, // 42: integration.v1.InspectHookRequest.settings:type_name -> integration.v1.InspectHookRequest.SettingsEntry
 	3,   // 43: integration.v1.InspectHookRequest.capability:type_name -> integration.v1.Capability
 	106, // 44: integration.v1.InspectHookResponse.issue:type_name -> integration.v1.Issue
-	164, // 45: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
-	165, // 46: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
+	169, // 45: integration.v1.SendSMSRequest.credentials:type_name -> integration.v1.SendSMSRequest.CredentialsEntry
+	170, // 46: integration.v1.SendSMSRequest.settings:type_name -> integration.v1.SendSMSRequest.SettingsEntry
 	11,  // 47: integration.v1.SendSMSResponse.outcome:type_name -> integration.v1.SendOutcome
 	10,  // 48: integration.v1.SendSMSResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	12,  // 49: integration.v1.SendSMSResponse.failure_kind:type_name -> integration.v1.FailureKind
-	195, // 50: integration.v1.SendSMSResponse.retry_after:type_name -> google.protobuf.Duration
-	166, // 51: integration.v1.SendWhatsAppRequest.credentials:type_name -> integration.v1.SendWhatsAppRequest.CredentialsEntry
-	167, // 52: integration.v1.SendWhatsAppRequest.settings:type_name -> integration.v1.SendWhatsAppRequest.SettingsEntry
+	201, // 50: integration.v1.SendSMSResponse.retry_after:type_name -> google.protobuf.Duration
+	171, // 51: integration.v1.SendWhatsAppRequest.credentials:type_name -> integration.v1.SendWhatsAppRequest.CredentialsEntry
+	172, // 52: integration.v1.SendWhatsAppRequest.settings:type_name -> integration.v1.SendWhatsAppRequest.SettingsEntry
 	57,  // 53: integration.v1.SendWhatsAppRequest.template:type_name -> integration.v1.WhatsAppTemplate
 	58,  // 54: integration.v1.WhatsAppTemplate.body_parameters:type_name -> integration.v1.WhatsAppParameter
 	58,  // 55: integration.v1.WhatsAppTemplate.header_text:type_name -> integration.v1.WhatsAppParameter
@@ -13102,9 +13495,9 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	11,  // 59: integration.v1.SendWhatsAppResponse.outcome:type_name -> integration.v1.SendOutcome
 	10,  // 60: integration.v1.SendWhatsAppResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	12,  // 61: integration.v1.SendWhatsAppResponse.failure_kind:type_name -> integration.v1.FailureKind
-	195, // 62: integration.v1.SendWhatsAppResponse.retry_after:type_name -> google.protobuf.Duration
-	168, // 63: integration.v1.ListWhatsAppTemplatesRequest.credentials:type_name -> integration.v1.ListWhatsAppTemplatesRequest.CredentialsEntry
-	169, // 64: integration.v1.ListWhatsAppTemplatesRequest.settings:type_name -> integration.v1.ListWhatsAppTemplatesRequest.SettingsEntry
+	201, // 62: integration.v1.SendWhatsAppResponse.retry_after:type_name -> google.protobuf.Duration
+	173, // 63: integration.v1.ListWhatsAppTemplatesRequest.credentials:type_name -> integration.v1.ListWhatsAppTemplatesRequest.CredentialsEntry
+	174, // 64: integration.v1.ListWhatsAppTemplatesRequest.settings:type_name -> integration.v1.ListWhatsAppTemplatesRequest.SettingsEntry
 	64,  // 65: integration.v1.ListWhatsAppTemplatesResponse.templates:type_name -> integration.v1.WhatsAppTemplateDefinition
 	106, // 66: integration.v1.ListWhatsAppTemplatesResponse.issue:type_name -> integration.v1.Issue
 	7,   // 67: integration.v1.WhatsAppTemplateDefinition.parameter_format:type_name -> integration.v1.WhatsAppParameterFormat
@@ -13116,14 +13509,14 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	65,  // 73: integration.v1.WhatsAppTemplateBody.variables:type_name -> integration.v1.WhatsAppTemplateVariable
 	8,   // 74: integration.v1.WhatsAppTemplateButton.kind:type_name -> integration.v1.WhatsAppButtonKind
 	65,  // 75: integration.v1.WhatsAppTemplateButton.variables:type_name -> integration.v1.WhatsAppTemplateVariable
-	196, // 76: integration.v1.WhatsAppUpdate.occurred_at:type_name -> google.protobuf.Timestamp
+	202, // 76: integration.v1.WhatsAppUpdate.occurred_at:type_name -> google.protobuf.Timestamp
 	71,  // 77: integration.v1.WhatsAppUpdate.button:type_name -> integration.v1.WhatsAppButtonReply
 	9,   // 78: integration.v1.WhatsAppUpdate.marketing:type_name -> integration.v1.WhatsAppMarketingPreference
 	70,  // 79: integration.v1.WhatsAppUpdate.number_changed:type_name -> integration.v1.WhatsAppIdentityChange
 	70,  // 80: integration.v1.WhatsAppUpdate.user_id_changed:type_name -> integration.v1.WhatsAppIdentityChange
-	170, // 81: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
+	175, // 81: integration.v1.VerifyCallbackRequest.credentials:type_name -> integration.v1.VerifyCallbackRequest.CredentialsEntry
 	74,  // 82: integration.v1.VerifyCallbackRequest.headers:type_name -> integration.v1.CallbackHeader
-	171, // 83: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
+	176, // 83: integration.v1.VerifyCallbackRequest.settings:type_name -> integration.v1.VerifyCallbackRequest.SettingsEntry
 	73,  // 84: integration.v1.VerifyCallbackRequest.oauth:type_name -> integration.v1.OAuthCallback
 	3,   // 85: integration.v1.VerifyCallbackRequest.use:type_name -> integration.v1.Capability
 	14,  // 86: integration.v1.VerifyCallbackResponse.outcome:type_name -> integration.v1.CallbackOutcome
@@ -13141,7 +13534,7 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	138, // 98: integration.v1.BusinessEvents.operations:type_name -> integration.v1.EventSourceResult
 	80,  // 99: integration.v1.BusinessEvents.notification_references:type_name -> integration.v1.NotificationReference
 	81,  // 100: integration.v1.NotificationReference.person:type_name -> integration.v1.NotificationPerson
-	172, // 101: integration.v1.ResolveNotificationRequest.credentials:type_name -> integration.v1.ResolveNotificationRequest.CredentialsEntry
+	177, // 101: integration.v1.ResolveNotificationRequest.credentials:type_name -> integration.v1.ResolveNotificationRequest.CredentialsEntry
 	100, // 102: integration.v1.ResolveNotificationRequest.oauth:type_name -> integration.v1.OAuthConnection
 	80,  // 103: integration.v1.ResolveNotificationRequest.reference:type_name -> integration.v1.NotificationReference
 	84,  // 104: integration.v1.ResolveNotificationResponse.operations:type_name -> integration.v1.NotificationOperations
@@ -13155,25 +13548,25 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	89,  // 112: integration.v1.DeliveryNotice.email:type_name -> integration.v1.EmailDeliveryDetails
 	88,  // 113: integration.v1.DeliveryNotice.whatsapp:type_name -> integration.v1.WhatsAppDeliveryDetails
 	10,  // 114: integration.v1.WhatsAppDeliveryDetails.diagnostic:type_name -> integration.v1.Diagnostic
-	173, // 115: integration.v1.SendMobilePushRequest.credentials:type_name -> integration.v1.SendMobilePushRequest.CredentialsEntry
-	174, // 116: integration.v1.SendMobilePushRequest.settings:type_name -> integration.v1.SendMobilePushRequest.SettingsEntry
+	178, // 115: integration.v1.SendMobilePushRequest.credentials:type_name -> integration.v1.SendMobilePushRequest.CredentialsEntry
+	179, // 116: integration.v1.SendMobilePushRequest.settings:type_name -> integration.v1.SendMobilePushRequest.SettingsEntry
 	11,  // 117: integration.v1.SendMobilePushResponse.outcome:type_name -> integration.v1.SendOutcome
 	10,  // 118: integration.v1.SendMobilePushResponse.diagnostic:type_name -> integration.v1.Diagnostic
 	12,  // 119: integration.v1.SendMobilePushResponse.failure_kind:type_name -> integration.v1.FailureKind
-	195, // 120: integration.v1.SendMobilePushResponse.retry_after:type_name -> google.protobuf.Duration
-	175, // 121: integration.v1.SendTelegramRequest.credentials:type_name -> integration.v1.SendTelegramRequest.CredentialsEntry
+	201, // 120: integration.v1.SendMobilePushResponse.retry_after:type_name -> google.protobuf.Duration
+	180, // 121: integration.v1.SendTelegramRequest.credentials:type_name -> integration.v1.SendTelegramRequest.CredentialsEntry
 	94,  // 122: integration.v1.SendTelegramRequest.buttons:type_name -> integration.v1.TelegramButton
 	11,  // 123: integration.v1.SendTelegramResponse.outcome:type_name -> integration.v1.SendOutcome
 	10,  // 124: integration.v1.SendTelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
-	195, // 125: integration.v1.SendTelegramResponse.retry_after:type_name -> google.protobuf.Duration
-	176, // 126: integration.v1.AcknowledgeTelegramRequest.credentials:type_name -> integration.v1.AcknowledgeTelegramRequest.CredentialsEntry
+	201, // 125: integration.v1.SendTelegramResponse.retry_after:type_name -> google.protobuf.Duration
+	181, // 126: integration.v1.AcknowledgeTelegramRequest.credentials:type_name -> integration.v1.AcknowledgeTelegramRequest.CredentialsEntry
 	11,  // 127: integration.v1.AcknowledgeTelegramResponse.outcome:type_name -> integration.v1.SendOutcome
 	10,  // 128: integration.v1.AcknowledgeTelegramResponse.diagnostic:type_name -> integration.v1.Diagnostic
-	195, // 129: integration.v1.AcknowledgeTelegramResponse.retry_after:type_name -> google.protobuf.Duration
-	177, // 130: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
-	178, // 131: integration.v1.CheckConnectionRequest.use_settings:type_name -> integration.v1.CheckConnectionRequest.UseSettingsEntry
+	201, // 129: integration.v1.AcknowledgeTelegramResponse.retry_after:type_name -> google.protobuf.Duration
+	182, // 130: integration.v1.CheckConnectionRequest.credentials:type_name -> integration.v1.CheckConnectionRequest.CredentialsEntry
+	183, // 131: integration.v1.CheckConnectionRequest.use_settings:type_name -> integration.v1.CheckConnectionRequest.UseSettingsEntry
 	100, // 132: integration.v1.CheckConnectionRequest.oauth:type_name -> integration.v1.OAuthConnection
-	179, // 133: integration.v1.OAuthConnection.settings:type_name -> integration.v1.OAuthConnection.SettingsEntry
+	184, // 133: integration.v1.OAuthConnection.settings:type_name -> integration.v1.OAuthConnection.SettingsEntry
 	19,  // 134: integration.v1.CheckConnectionResponse.access:type_name -> integration.v1.CheckState
 	106, // 135: integration.v1.CheckConnectionResponse.issue:type_name -> integration.v1.Issue
 	107, // 136: integration.v1.CheckConnectionResponse.features:type_name -> integration.v1.FeatureCheck
@@ -13190,17 +13583,17 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	17,  // 147: integration.v1.MailFromCheck.status:type_name -> integration.v1.MailFromStatus
 	18,  // 148: integration.v1.MailFromCheck.mx_failure_behavior:type_name -> integration.v1.MxFailureBehavior
 	20,  // 149: integration.v1.Issue.kind:type_name -> integration.v1.IssueKind
-	195, // 150: integration.v1.Issue.retry_after:type_name -> google.protobuf.Duration
+	201, // 150: integration.v1.Issue.retry_after:type_name -> google.protobuf.Duration
 	3,   // 151: integration.v1.FeatureCheck.capability:type_name -> integration.v1.Capability
 	19,  // 152: integration.v1.FeatureCheck.availability:type_name -> integration.v1.CheckState
 	106, // 153: integration.v1.FeatureCheck.issue:type_name -> integration.v1.Issue
 	21,  // 154: integration.v1.FeatureCheck.hook_state:type_name -> integration.v1.HookState
-	180, // 155: integration.v1.FeatureCheck.use_settings:type_name -> integration.v1.FeatureCheck.UseSettingsEntry
+	185, // 155: integration.v1.FeatureCheck.use_settings:type_name -> integration.v1.FeatureCheck.UseSettingsEntry
 	104, // 156: integration.v1.FeatureCheck.send_quota:type_name -> integration.v1.SendQuota
 	22,  // 157: integration.v1.PermissionCheck.permission:type_name -> integration.v1.Permission
 	19,  // 158: integration.v1.PermissionCheck.availability:type_name -> integration.v1.CheckState
-	181, // 159: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
-	182, // 160: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
+	186, // 159: integration.v1.ListOptionsRequest.credentials:type_name -> integration.v1.ListOptionsRequest.CredentialsEntry
+	187, // 160: integration.v1.ListOptionsRequest.dependencies:type_name -> integration.v1.ListOptionsRequest.DependenciesEntry
 	112, // 161: integration.v1.ListOptionsResponse.options:type_name -> integration.v1.ResourceOption
 	106, // 162: integration.v1.ListOptionsResponse.issue:type_name -> integration.v1.Issue
 	114, // 163: integration.v1.OAuthRequest.begin:type_name -> integration.v1.OAuthBegin
@@ -13209,13 +13602,13 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	119, // 166: integration.v1.OAuthRequest.revoke:type_name -> integration.v1.OAuthRevoke
 	116, // 167: integration.v1.OAuthRequest.verify_callback:type_name -> integration.v1.OAuthVerifyCallback
 	117, // 168: integration.v1.OAuthRequest.client_credentials:type_name -> integration.v1.OAuthClientCredentials
-	183, // 169: integration.v1.OAuthRequest.settings:type_name -> integration.v1.OAuthRequest.SettingsEntry
+	188, // 169: integration.v1.OAuthRequest.settings:type_name -> integration.v1.OAuthRequest.SettingsEntry
 	106, // 170: integration.v1.OAuthResponse.issue:type_name -> integration.v1.Issue
 	121, // 171: integration.v1.OAuthResponse.tokens:type_name -> integration.v1.OAuthTokens
 	23,  // 172: integration.v1.OAuthSetup.grant:type_name -> integration.v1.OAuthGrant
-	184, // 173: integration.v1.ReadImportPageRequest.credentials:type_name -> integration.v1.ReadImportPageRequest.CredentialsEntry
+	189, // 173: integration.v1.ReadImportPageRequest.credentials:type_name -> integration.v1.ReadImportPageRequest.CredentialsEntry
 	100, // 174: integration.v1.ReadImportPageRequest.oauth:type_name -> integration.v1.OAuthConnection
-	185, // 175: integration.v1.ReadImportPageRequest.parameters:type_name -> integration.v1.ReadImportPageRequest.ParametersEntry
+	190, // 175: integration.v1.ReadImportPageRequest.parameters:type_name -> integration.v1.ReadImportPageRequest.ParametersEntry
 	124, // 176: integration.v1.ReadImportPageRequest.window:type_name -> integration.v1.ImportReadWindow
 	126, // 177: integration.v1.ReadImportPageResponse.operations:type_name -> integration.v1.ImportOperation
 	106, // 178: integration.v1.ReadImportPageResponse.issue:type_name -> integration.v1.Issue
@@ -13223,100 +13616,111 @@ var file_integration_v1_executor_proto_depIdxs = []int32{
 	138, // 180: integration.v1.ImportOperation.event:type_name -> integration.v1.EventSourceResult
 	127, // 181: integration.v1.ImportOperation.skipped:type_name -> integration.v1.SkippedRecord
 	24,  // 182: integration.v1.SkippedRecord.reason:type_name -> integration.v1.SkippedRecordReason
-	186, // 183: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
+	191, // 183: integration.v1.Customer.properties:type_name -> integration.v1.Customer.PropertiesEntry
 	129, // 184: integration.v1.Customer.email_subscription:type_name -> integration.v1.EmailSubscription
-	196, // 185: integration.v1.EmailSubscription.recorded_at:type_name -> google.protobuf.Timestamp
+	202, // 185: integration.v1.EmailSubscription.recorded_at:type_name -> google.protobuf.Timestamp
 	25,  // 186: integration.v1.EmailSubscription.state:type_name -> integration.v1.EmailSubscriptionState
-	187, // 187: integration.v1.TopicSubscriptionRequest.parameters:type_name -> integration.v1.TopicSubscriptionRequest.ParametersEntry
-	188, // 188: integration.v1.TopicSubscriptionRequest.credentials:type_name -> integration.v1.TopicSubscriptionRequest.CredentialsEntry
+	192, // 187: integration.v1.TopicSubscriptionRequest.parameters:type_name -> integration.v1.TopicSubscriptionRequest.ParametersEntry
+	193, // 188: integration.v1.TopicSubscriptionRequest.credentials:type_name -> integration.v1.TopicSubscriptionRequest.CredentialsEntry
 	100, // 189: integration.v1.TopicSubscriptionRequest.oauth:type_name -> integration.v1.OAuthConnection
-	189, // 190: integration.v1.TopicSubscriptionRequest.verification_settings:type_name -> integration.v1.TopicSubscriptionRequest.VerificationSettingsEntry
+	194, // 190: integration.v1.TopicSubscriptionRequest.verification_settings:type_name -> integration.v1.TopicSubscriptionRequest.VerificationSettingsEntry
 	131, // 191: integration.v1.TopicSubscriptionRequest.previous_parameters:type_name -> integration.v1.TopicParameters
-	190, // 192: integration.v1.TopicParameters.values:type_name -> integration.v1.TopicParameters.ValuesEntry
+	195, // 192: integration.v1.TopicParameters.values:type_name -> integration.v1.TopicParameters.ValuesEntry
 	106, // 193: integration.v1.TopicSubscriptionResponse.issue:type_name -> integration.v1.Issue
-	191, // 194: integration.v1.TopicSubscriptionResponse.verification_settings:type_name -> integration.v1.TopicSubscriptionResponse.VerificationSettingsEntry
+	196, // 194: integration.v1.TopicSubscriptionResponse.verification_settings:type_name -> integration.v1.TopicSubscriptionResponse.VerificationSettingsEntry
 	135, // 195: integration.v1.Order.lines:type_name -> integration.v1.OrderLine
 	134, // 196: integration.v1.Order.refunds:type_name -> integration.v1.OrderRefund
 	106, // 197: integration.v1.NormalizeEventSourceResponse.issue:type_name -> integration.v1.Issue
 	138, // 198: integration.v1.NormalizeEventSourceResponse.results:type_name -> integration.v1.EventSourceResult
 	26,  // 199: integration.v1.EventSourceResult.call:type_name -> integration.v1.EventSourceCall
-	196, // 200: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
+	202, // 200: integration.v1.EventSourceResult.occurred_at:type_name -> google.protobuf.Timestamp
 	139, // 201: integration.v1.EventSourceResult.track:type_name -> integration.v1.EventSourceTrack
 	142, // 202: integration.v1.EventSourceResult.identify:type_name -> integration.v1.EventSourceIdentify
 	143, // 203: integration.v1.EventSourceResult.ignore:type_name -> integration.v1.EventSourceIgnore
 	144, // 204: integration.v1.EventSourceResult.refusal:type_name -> integration.v1.EventSourceRefusal
 	133, // 205: integration.v1.EventSourceResult.order:type_name -> integration.v1.Order
-	196, // 206: integration.v1.EventSourceResult.properties_as_of:type_name -> google.protobuf.Timestamp
+	202, // 206: integration.v1.EventSourceResult.properties_as_of:type_name -> google.protobuf.Timestamp
 	140, // 207: integration.v1.EventSourceTrack.consent_submission:type_name -> integration.v1.ConsentSubmission
 	141, // 208: integration.v1.ConsentSubmission.answers:type_name -> integration.v1.ConsentAnswer
 	27,  // 209: integration.v1.EventSourceIgnore.code:type_name -> integration.v1.EventSourceIgnoreCode
 	28,  // 210: integration.v1.EventSourceRefusal.code:type_name -> integration.v1.EventSourceRefusalCode
-	192, // 211: integration.v1.AdAudienceTarget.credentials:type_name -> integration.v1.AdAudienceTarget.CredentialsEntry
+	197, // 211: integration.v1.AdAudienceTarget.credentials:type_name -> integration.v1.AdAudienceTarget.CredentialsEntry
 	100, // 212: integration.v1.AdAudienceTarget.oauth:type_name -> integration.v1.OAuthConnection
 	146, // 213: integration.v1.AdAudienceMembers.items:type_name -> integration.v1.AdAudienceMember
 	145, // 214: integration.v1.ReplaceAdAudienceRequest.target:type_name -> integration.v1.AdAudienceTarget
 	147, // 215: integration.v1.ReplaceAdAudienceRequest.members:type_name -> integration.v1.AdAudienceMembers
 	29,  // 216: integration.v1.ReplaceAdAudienceResponse.state:type_name -> integration.v1.AdAudienceState
 	106, // 217: integration.v1.ReplaceAdAudienceResponse.issue:type_name -> integration.v1.Issue
-	193, // 218: integration.v1.ReadAdAudienceRequest.credentials:type_name -> integration.v1.ReadAdAudienceRequest.CredentialsEntry
+	198, // 218: integration.v1.ReadAdAudienceRequest.credentials:type_name -> integration.v1.ReadAdAudienceRequest.CredentialsEntry
 	100, // 219: integration.v1.ReadAdAudienceRequest.oauth:type_name -> integration.v1.OAuthConnection
 	29,  // 220: integration.v1.ReadAdAudienceResponse.state:type_name -> integration.v1.AdAudienceState
 	106, // 221: integration.v1.ReadAdAudienceResponse.issue:type_name -> integration.v1.Issue
-	194, // 222: integration.v1.DeleteAdAudienceRequest.credentials:type_name -> integration.v1.DeleteAdAudienceRequest.CredentialsEntry
+	199, // 222: integration.v1.DeleteAdAudienceRequest.credentials:type_name -> integration.v1.DeleteAdAudienceRequest.CredentialsEntry
 	100, // 223: integration.v1.DeleteAdAudienceRequest.oauth:type_name -> integration.v1.OAuthConnection
 	106, // 224: integration.v1.DeleteAdAudienceResponse.issue:type_name -> integration.v1.Issue
-	197, // 225: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
-	99,  // 226: integration.v1.ExecutorV6Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
-	36,  // 227: integration.v1.ExecutorV6Service.ListConsentForms:input_type -> integration.v1.ListConsentFormsRequest
-	110, // 228: integration.v1.ExecutorV6Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
-	30,  // 229: integration.v1.ExecutorV6Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
-	45,  // 230: integration.v1.ExecutorV6Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
-	113, // 231: integration.v1.ExecutorV6Service.OAuth:input_type -> integration.v1.OAuthRequest
-	123, // 232: integration.v1.ExecutorV6Service.ReadImportPage:input_type -> integration.v1.ReadImportPageRequest
-	148, // 233: integration.v1.ExecutorV6Service.ReplaceAdAudience:input_type -> integration.v1.ReplaceAdAudienceRequest
-	150, // 234: integration.v1.ExecutorV6Service.ReadAdAudience:input_type -> integration.v1.ReadAdAudienceRequest
-	152, // 235: integration.v1.ExecutorV6Service.DeleteAdAudience:input_type -> integration.v1.DeleteAdAudienceRequest
-	130, // 236: integration.v1.ExecutorV6Service.TopicSubscription:input_type -> integration.v1.TopicSubscriptionRequest
-	48,  // 237: integration.v1.ExecutorV6Service.SendEmail:input_type -> integration.v1.SendEmailRequest
-	52,  // 238: integration.v1.ExecutorV6Service.InspectHook:input_type -> integration.v1.InspectHookRequest
-	50,  // 239: integration.v1.ExecutorV6Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
-	54,  // 240: integration.v1.ExecutorV6Service.SendSMS:input_type -> integration.v1.SendSMSRequest
-	56,  // 241: integration.v1.ExecutorV6Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
-	62,  // 242: integration.v1.ExecutorV6Service.ListWhatsAppTemplates:input_type -> integration.v1.ListWhatsAppTemplatesRequest
-	91,  // 243: integration.v1.ExecutorV6Service.SendMobilePush:input_type -> integration.v1.SendMobilePushRequest
-	93,  // 244: integration.v1.ExecutorV6Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
-	96,  // 245: integration.v1.ExecutorV6Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
-	136, // 246: integration.v1.ExecutorV6Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
-	82,  // 247: integration.v1.ExecutorV6Service.ResolveNotification:input_type -> integration.v1.ResolveNotificationRequest
-	72,  // 248: integration.v1.ExecutorV6Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
-	101, // 249: integration.v1.ExecutorV6Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
-	37,  // 250: integration.v1.ExecutorV6Service.ListConsentForms:output_type -> integration.v1.ListConsentFormsResponse
-	111, // 251: integration.v1.ExecutorV6Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
-	31,  // 252: integration.v1.ExecutorV6Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
-	46,  // 253: integration.v1.ExecutorV6Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
-	120, // 254: integration.v1.ExecutorV6Service.OAuth:output_type -> integration.v1.OAuthResponse
-	125, // 255: integration.v1.ExecutorV6Service.ReadImportPage:output_type -> integration.v1.ReadImportPageResponse
-	149, // 256: integration.v1.ExecutorV6Service.ReplaceAdAudience:output_type -> integration.v1.ReplaceAdAudienceResponse
-	151, // 257: integration.v1.ExecutorV6Service.ReadAdAudience:output_type -> integration.v1.ReadAdAudienceResponse
-	153, // 258: integration.v1.ExecutorV6Service.DeleteAdAudience:output_type -> integration.v1.DeleteAdAudienceResponse
-	132, // 259: integration.v1.ExecutorV6Service.TopicSubscription:output_type -> integration.v1.TopicSubscriptionResponse
-	49,  // 260: integration.v1.ExecutorV6Service.SendEmail:output_type -> integration.v1.SendEmailResponse
-	53,  // 261: integration.v1.ExecutorV6Service.InspectHook:output_type -> integration.v1.InspectHookResponse
-	51,  // 262: integration.v1.ExecutorV6Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
-	55,  // 263: integration.v1.ExecutorV6Service.SendSMS:output_type -> integration.v1.SendSMSResponse
-	61,  // 264: integration.v1.ExecutorV6Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
-	63,  // 265: integration.v1.ExecutorV6Service.ListWhatsAppTemplates:output_type -> integration.v1.ListWhatsAppTemplatesResponse
-	92,  // 266: integration.v1.ExecutorV6Service.SendMobilePush:output_type -> integration.v1.SendMobilePushResponse
-	95,  // 267: integration.v1.ExecutorV6Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
-	97,  // 268: integration.v1.ExecutorV6Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
-	137, // 269: integration.v1.ExecutorV6Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
-	83,  // 270: integration.v1.ExecutorV6Service.ResolveNotification:output_type -> integration.v1.ResolveNotificationResponse
-	75,  // 271: integration.v1.ExecutorV6Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
-	249, // [249:272] is the sub-list for method output_type
-	226, // [226:249] is the sub-list for method input_type
-	226, // [226:226] is the sub-list for extension type_name
-	226, // [226:226] is the sub-list for extension extendee
-	0,   // [0:226] is the sub-list for field type_name
+	200, // 225: integration.v1.WarehouseTableTarget.credentials:type_name -> integration.v1.WarehouseTableTarget.CredentialsEntry
+	100, // 226: integration.v1.WarehouseTableTarget.oauth:type_name -> integration.v1.OAuthConnection
+	203, // 227: integration.v1.WarehouseTableTarget.table:type_name -> integration.v1.WarehouseTable
+	204, // 228: integration.v1.WarehouseRemovals.items:type_name -> integration.v1.WarehouseRemoval
+	205, // 229: integration.v1.WarehouseRows.items:type_name -> integration.v1.WarehouseRow
+	154, // 230: integration.v1.LoadWarehouseTableRequest.target:type_name -> integration.v1.WarehouseTableTarget
+	155, // 231: integration.v1.LoadWarehouseTableRequest.removals:type_name -> integration.v1.WarehouseRemovals
+	156, // 232: integration.v1.LoadWarehouseTableRequest.rows:type_name -> integration.v1.WarehouseRows
+	106, // 233: integration.v1.LoadWarehouseTableResponse.issue:type_name -> integration.v1.Issue
+	206, // 234: integration.v1.Customer.PropertiesEntry.value:type_name -> google.protobuf.Value
+	99,  // 235: integration.v1.ExecutorV6Service.CheckConnection:input_type -> integration.v1.CheckConnectionRequest
+	36,  // 236: integration.v1.ExecutorV6Service.ListConsentForms:input_type -> integration.v1.ListConsentFormsRequest
+	110, // 237: integration.v1.ExecutorV6Service.ListOptions:input_type -> integration.v1.ListOptionsRequest
+	30,  // 238: integration.v1.ExecutorV6Service.ListProviders:input_type -> integration.v1.ListProvidersRequest
+	45,  // 239: integration.v1.ExecutorV6Service.MigrateSettings:input_type -> integration.v1.MigrateSettingsRequest
+	113, // 240: integration.v1.ExecutorV6Service.OAuth:input_type -> integration.v1.OAuthRequest
+	123, // 241: integration.v1.ExecutorV6Service.ReadImportPage:input_type -> integration.v1.ReadImportPageRequest
+	148, // 242: integration.v1.ExecutorV6Service.ReplaceAdAudience:input_type -> integration.v1.ReplaceAdAudienceRequest
+	150, // 243: integration.v1.ExecutorV6Service.ReadAdAudience:input_type -> integration.v1.ReadAdAudienceRequest
+	152, // 244: integration.v1.ExecutorV6Service.DeleteAdAudience:input_type -> integration.v1.DeleteAdAudienceRequest
+	157, // 245: integration.v1.ExecutorV6Service.LoadWarehouseTable:input_type -> integration.v1.LoadWarehouseTableRequest
+	130, // 246: integration.v1.ExecutorV6Service.TopicSubscription:input_type -> integration.v1.TopicSubscriptionRequest
+	48,  // 247: integration.v1.ExecutorV6Service.SendEmail:input_type -> integration.v1.SendEmailRequest
+	52,  // 248: integration.v1.ExecutorV6Service.InspectHook:input_type -> integration.v1.InspectHookRequest
+	50,  // 249: integration.v1.ExecutorV6Service.ConfigureHook:input_type -> integration.v1.ConfigureHookRequest
+	54,  // 250: integration.v1.ExecutorV6Service.SendSMS:input_type -> integration.v1.SendSMSRequest
+	56,  // 251: integration.v1.ExecutorV6Service.SendWhatsApp:input_type -> integration.v1.SendWhatsAppRequest
+	62,  // 252: integration.v1.ExecutorV6Service.ListWhatsAppTemplates:input_type -> integration.v1.ListWhatsAppTemplatesRequest
+	91,  // 253: integration.v1.ExecutorV6Service.SendMobilePush:input_type -> integration.v1.SendMobilePushRequest
+	93,  // 254: integration.v1.ExecutorV6Service.SendTelegram:input_type -> integration.v1.SendTelegramRequest
+	96,  // 255: integration.v1.ExecutorV6Service.AcknowledgeTelegram:input_type -> integration.v1.AcknowledgeTelegramRequest
+	136, // 256: integration.v1.ExecutorV6Service.NormalizeEventSource:input_type -> integration.v1.NormalizeEventSourceRequest
+	82,  // 257: integration.v1.ExecutorV6Service.ResolveNotification:input_type -> integration.v1.ResolveNotificationRequest
+	72,  // 258: integration.v1.ExecutorV6Service.VerifyCallback:input_type -> integration.v1.VerifyCallbackRequest
+	101, // 259: integration.v1.ExecutorV6Service.CheckConnection:output_type -> integration.v1.CheckConnectionResponse
+	37,  // 260: integration.v1.ExecutorV6Service.ListConsentForms:output_type -> integration.v1.ListConsentFormsResponse
+	111, // 261: integration.v1.ExecutorV6Service.ListOptions:output_type -> integration.v1.ListOptionsResponse
+	31,  // 262: integration.v1.ExecutorV6Service.ListProviders:output_type -> integration.v1.ListProvidersResponse
+	46,  // 263: integration.v1.ExecutorV6Service.MigrateSettings:output_type -> integration.v1.MigrateSettingsResponse
+	120, // 264: integration.v1.ExecutorV6Service.OAuth:output_type -> integration.v1.OAuthResponse
+	125, // 265: integration.v1.ExecutorV6Service.ReadImportPage:output_type -> integration.v1.ReadImportPageResponse
+	149, // 266: integration.v1.ExecutorV6Service.ReplaceAdAudience:output_type -> integration.v1.ReplaceAdAudienceResponse
+	151, // 267: integration.v1.ExecutorV6Service.ReadAdAudience:output_type -> integration.v1.ReadAdAudienceResponse
+	153, // 268: integration.v1.ExecutorV6Service.DeleteAdAudience:output_type -> integration.v1.DeleteAdAudienceResponse
+	158, // 269: integration.v1.ExecutorV6Service.LoadWarehouseTable:output_type -> integration.v1.LoadWarehouseTableResponse
+	132, // 270: integration.v1.ExecutorV6Service.TopicSubscription:output_type -> integration.v1.TopicSubscriptionResponse
+	49,  // 271: integration.v1.ExecutorV6Service.SendEmail:output_type -> integration.v1.SendEmailResponse
+	53,  // 272: integration.v1.ExecutorV6Service.InspectHook:output_type -> integration.v1.InspectHookResponse
+	51,  // 273: integration.v1.ExecutorV6Service.ConfigureHook:output_type -> integration.v1.ConfigureHookResponse
+	55,  // 274: integration.v1.ExecutorV6Service.SendSMS:output_type -> integration.v1.SendSMSResponse
+	61,  // 275: integration.v1.ExecutorV6Service.SendWhatsApp:output_type -> integration.v1.SendWhatsAppResponse
+	63,  // 276: integration.v1.ExecutorV6Service.ListWhatsAppTemplates:output_type -> integration.v1.ListWhatsAppTemplatesResponse
+	92,  // 277: integration.v1.ExecutorV6Service.SendMobilePush:output_type -> integration.v1.SendMobilePushResponse
+	95,  // 278: integration.v1.ExecutorV6Service.SendTelegram:output_type -> integration.v1.SendTelegramResponse
+	97,  // 279: integration.v1.ExecutorV6Service.AcknowledgeTelegram:output_type -> integration.v1.AcknowledgeTelegramResponse
+	137, // 280: integration.v1.ExecutorV6Service.NormalizeEventSource:output_type -> integration.v1.NormalizeEventSourceResponse
+	83,  // 281: integration.v1.ExecutorV6Service.ResolveNotification:output_type -> integration.v1.ResolveNotificationResponse
+	75,  // 282: integration.v1.ExecutorV6Service.VerifyCallback:output_type -> integration.v1.VerifyCallbackResponse
+	259, // [259:283] is the sub-list for method output_type
+	235, // [235:259] is the sub-list for method input_type
+	235, // [235:235] is the sub-list for extension type_name
+	235, // [235:235] is the sub-list for extension extendee
+	0,   // [0:235] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_executor_proto_init() }
@@ -13324,6 +13728,7 @@ func file_integration_v1_executor_proto_init() {
 	if File_integration_v1_executor_proto != nil {
 		return
 	}
+	file_integration_v1_warehouse_proto_init()
 	file_integration_v1_executor_proto_msgTypes[27].OneofWrappers = []any{
 		(*WhatsAppTemplate_HeaderText)(nil),
 		(*WhatsAppTemplate_HeaderMedia)(nil),
@@ -13374,13 +13779,18 @@ func file_integration_v1_executor_proto_init() {
 		(*ReplaceAdAudienceRequest_Target)(nil),
 		(*ReplaceAdAudienceRequest_Members)(nil),
 	}
+	file_integration_v1_executor_proto_msgTypes[127].OneofWrappers = []any{
+		(*LoadWarehouseTableRequest_Target)(nil),
+		(*LoadWarehouseTableRequest_Removals)(nil),
+		(*LoadWarehouseTableRequest_Rows)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_executor_proto_rawDesc), len(file_integration_v1_executor_proto_rawDesc)),
 			NumEnums:      30,
-			NumMessages:   165,
+			NumMessages:   171,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

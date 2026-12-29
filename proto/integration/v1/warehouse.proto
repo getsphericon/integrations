@@ -1,0 +1,212 @@
+syntax = "proto3";
+
+package integration.v1;
+
+option go_package = "github.com/getsphericon/integrations/gen/integration/v1;integrationv1";
+
+import "google/protobuf/descriptor.proto";
+import "google/protobuf/timestamp.proto";
+
+// The tables of a Warehouse feed. Each message of WarehouseRow is a row of one table, and its fields are the
+// columns: the description of the tables is read from these messages, so a column is written here and nowhere
+// else. The tables, their names and their columns are the same in every database.
+//
+// A column takes its type from its field. A string that is not text names its type with warehouse_type. A
+// field marked `optional` is a column that can be empty. One added to a table later has to be, since the rows
+// already there have nothing in it. Every row has `id`, which is its key, and `version`.
+
+// What a column holds. An adapter has a type of its database for each of them.
+enum WarehouseType {
+  WAREHOUSE_TYPE_UNSPECIFIED = 0;
+  // A signed integer of 64 bits.
+  WAREHOUSE_TYPE_INTEGER = 1;
+  WAREHOUSE_TYPE_TEXT = 2;
+  WAREHOUSE_TYPE_BOOLEAN = 3;
+  // A moment, kept to the microsecond. Anything finer is cut off.
+  WAREHOUSE_TYPE_TIME = 4;
+  // A calendar date with no time and no zone, as `2006-01-02`.
+  WAREHOUSE_TYPE_DATE = 5;
+  // An exact decimal, as `-12.50`: at most 29 digits before the point and 9 after it.
+  WAREHOUSE_TYPE_DECIMAL = 6;
+  // One JSON object.
+  WAREHOUSE_TYPE_JSON = 7;
+  // Integers in the order given, possibly none.
+  WAREHOUSE_TYPE_INTEGER_LIST = 8;
+  // JSON objects in the order given, possibly none.
+  WAREHOUSE_TYPE_JSON_LIST = 9;
+}
+
+message WarehouseTableOptions {
+  // The table the message is a row of.
+  string name = 1;
+  // The column that holds the id of a Contact, empty in a table about nobody.
+  string contact_column = 2;
+}
+
+extend google.protobuf.MessageOptions {
+  WarehouseTableOptions warehouse_table = 50581;
+}
+
+extend google.protobuf.FieldOptions {
+  // The type of a string column that is not text.
+  WarehouseType warehouse_type = 50582;
+}
+
+// One table as the caller names it to an adapter.
+message WarehouseTable {
+  string name = 1;
+  repeated WarehouseColumn columns = 2;
+  // The column that tells one row from another.
+  string key_column = 3;
+  // The column that tells which of two rows with one key is newer: the one with the greater number.
+  string version_column = 4;
+  // The column that holds the id of a Contact, empty in a table about nobody.
+  string contact_column = 5;
+}
+
+message WarehouseColumn {
+  string name = 1;
+  WarehouseType type = 2;
+  // The column can be empty.
+  bool nullable = 3;
+}
+
+message WarehouseRow {
+  oneof row {
+    WarehouseEvent event = 1;
+    WarehouseContact contact = 2;
+    WarehouseOrder order = 3;
+    WarehouseOrderMovement order_movement = 4;
+    WarehouseBroadcast broadcast = 5;
+    WarehouseAutomation automation = 6;
+    WarehouseTag tag = 7;
+  }
+}
+
+// Something that happened, whatever its action.
+message WarehouseEvent {
+  option (warehouse_table) = {
+    name: "events"
+    contact_column: "contact_id"
+  };
+
+  int64 id = 1;
+  int64 version = 2;
+  string action = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  // Empty for a visitor nobody knows yet and for a person who was erased.
+  optional int64 contact_id = 5;
+  optional int64 broadcast_id = 6;
+  optional int64 automation_id = 7;
+  optional string channel = 8;
+  // Software opened or clicked, not a person.
+  bool machine = 9;
+  // The other properties of the Event, `{}` when it has none.
+  string properties = 10 [(warehouse_type) = WAREHOUSE_TYPE_JSON];
+}
+
+// A person as they are now.
+message WarehouseContact {
+  option (warehouse_table) = {
+    name: "contacts"
+    contact_column: "id"
+  };
+
+  int64 id = 1;
+  int64 version = 2;
+  google.protobuf.Timestamp created_at = 3;
+  // The customer's own id of the person.
+  optional string subject_id = 4;
+  optional string email = 5;
+  optional string phone = 6;
+  optional string first_name = 7;
+  optional string last_name = 8;
+  optional string time_zone = 9;
+  // ISO 3166-1 alpha-2, in capitals.
+  optional string country = 10;
+  // A BCP 47 tag.
+  optional string locale = 11;
+  optional string birthday = 12 [(warehouse_type) = WAREHOUSE_TYPE_DATE];
+  optional string city = 13;
+  // The address of the person's photo.
+  optional string avatar = 14;
+  // How the Contact came to exist.
+  string source = 15;
+  // Custom fields by their keys, `{}` when there are none.
+  string custom_fields = 16 [(warehouse_type) = WAREHOUSE_TYPE_JSON];
+  repeated int64 tag_ids = 17;
+}
+
+// An Order without an amount: revenue is the sum of its movements.
+message WarehouseOrder {
+  option (warehouse_table) = {
+    name: "orders"
+    contact_column: "contact_id"
+  };
+
+  int64 id = 1;
+  int64 version = 2;
+  // The shop's own id of the order.
+  string external_id = 3;
+  // Empty for an order of nobody known and for a person who was erased.
+  optional int64 contact_id = 4;
+  // ISO 4217, in capitals.
+  string currency = 5;
+  repeated string lines = 6 [(warehouse_type) = WAREHOUSE_TYPE_JSON_LIST];
+  // The Broadcast or the Automation the Order is credited to, never both, with the Channel and the time of the
+  // click that earned it. All are empty for an Order credited to nothing.
+  optional int64 broadcast_id = 7;
+  optional int64 automation_id = 8;
+  optional string credited_channel = 9;
+  optional google.protobuf.Timestamp credited_click_at = 10;
+}
+
+// One change of an Order's revenue. Revenue is the sum of the amounts in one currency.
+message WarehouseOrderMovement {
+  option (warehouse_table) = {name: "order_movements"};
+
+  int64 id = 1;
+  int64 version = 2;
+  // The `id` of the Order, not the shop's own.
+  int64 order_id = 3;
+  string kind = 4;
+  // ISO 4217, in capitals.
+  string currency = 5;
+  // In the main unit of the currency, negative for a refund.
+  string amount = 6 [(warehouse_type) = WAREHOUSE_TYPE_DECIMAL];
+  google.protobuf.Timestamp occurred_at = 7;
+}
+
+message WarehouseBroadcast {
+  option (warehouse_table) = {name: "broadcasts"};
+
+  int64 id = 1;
+  int64 version = 2;
+  string name = 3;
+}
+
+message WarehouseAutomation {
+  option (warehouse_table) = {name: "automations"};
+
+  int64 id = 1;
+  int64 version = 2;
+  string name = 3;
+}
+
+message WarehouseTag {
+  option (warehouse_table) = {name: "tags"};
+
+  int64 id = 1;
+  int64 version = 2;
+  string name = 3;
+}
+
+// What is to be taken out of a table.
+message WarehouseRemoval {
+  oneof removed {
+    // The row with this id, in every version.
+    int64 row_id = 1;
+    // Every row that carries the id of this Contact. It takes nothing out of a table about nobody.
+    int64 contact_id = 2;
+  }
+}
