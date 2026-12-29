@@ -26,8 +26,8 @@ service ExecutorV6Service {
   rpc DeleteAdAudience(DeleteAdAudienceRequest) returns (DeleteAdAudienceResponse);
   // Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
   // the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-  // or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
-  // failure stays, and the caller sends the same load again.
+  // or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
+  // rows in. What was done before a failure stays, and the caller sends the same load again.
   rpc LoadWarehouseTable(stream LoadWarehouseTableRequest) returns (LoadWarehouseTableResponse);
   rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
@@ -1747,6 +1747,8 @@ message WarehouseTableTarget {
   // One of the tables of WarehouseRow. A caller may leave out a column, but never the key, the version or the
   // Contact's id.
   WarehouseTable table = 6;
+  // The views to make over the table, or to change to this description. One that is not named stays as it is.
+  repeated WarehouseView views = 7;
 }
 
 message WarehouseRemovals {
@@ -1771,4 +1773,7 @@ message LoadWarehouseTableResponse {
   // A table of the same name stands in the database with no mark, or with that of another feed. It stays as it
   // was, and the issue beside it is SETUP_REQUIRED.
   bool foreign_table = 2;
+  // The views whose names are taken in the same way, by a view or a table. Nothing was written, and the issue
+  // beside it is SETUP_REQUIRED.
+  repeated string foreign_views = 3;
 }

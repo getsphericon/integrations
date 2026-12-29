@@ -14,9 +14,10 @@ import (
 
 // WarehouseFeedExecutor keeps the tables of a Warehouse feed in a database of the customer's own.
 type WarehouseFeedExecutor interface {
-	// LoadWarehouseTable makes the table of target, or adds the columns it lacks, takes out what removals
-	// name and then puts the rows in. A table of that name without the mark of the feed is left alone and
-	// refused as foreign.
+	// LoadWarehouseTable makes the table of target, or adds the columns it lacks, makes its views or changes
+	// them to their descriptions, takes out what removals name and then puts the rows in. A table of that name
+	// without the mark of the feed is left alone and refused as foreign, and so is a view: an adapter looks at
+	// the marks before it writes anything.
 	//
 	// An adapter reads removals to the end before it reads the first of rows, and rows to the end before it
 	// reports a success. It returns the error that either yields. Neither can be read twice.
@@ -62,7 +63,8 @@ var loadWarehouseTable = operation[WarehouseFeedExecutor, *v1.WarehouseTableTarg
 	}),
 	check: invalidUnless(validWarehouseTarget),
 	sound: func(response *v1.LoadWarehouseTableResponse) bool {
-		return !response.GetForeignTable() || response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+		foreign := response.GetForeignTable() || len(response.GetForeignViews()) != 0
+		return !foreign || response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	},
 }
 
@@ -316,7 +318,8 @@ func validWarehouseTarget(target *v1.WarehouseTableTarget) bool {
 		}
 		named[column.GetName()] = true
 	}
-	return named[table.GetKeyColumn()] && named[table.GetVersionColumn()] && (table.GetContactColumn() == "" || named[table.GetContactColumn()])
+	return named[table.GetKeyColumn()] && named[table.GetVersionColumn()] && (table.GetContactColumn() == "" || named[table.GetContactColumn()]) &&
+		validWarehouseViews(target.GetViews(), table.GetKeyColumn(), named)
 }
 
 func validWarehouseRow(table *v1.WarehouseTable, row *v1.WarehouseRow) bool {

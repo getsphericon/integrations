@@ -66,8 +66,8 @@ type ExecutorV6ServiceClient interface {
 	DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
 	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-	// or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
-	// failure stays, and the caller sends the same load again.
+	// or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
+	// rows in. What was done before a failure stays, and the caller sends the same load again.
 	LoadWarehouseTable(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse], error)
 	TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
@@ -359,8 +359,8 @@ type ExecutorV6ServiceServer interface {
 	DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
 	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-	// or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
-	// failure stays, and the caller sends the same load again.
+	// or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
+	// rows in. What was done before a failure stays, and the caller sends the same load again.
 	LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error
 	TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)

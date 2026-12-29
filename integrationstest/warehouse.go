@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // WarehouseID names the Warehouse provider.
@@ -46,7 +47,7 @@ func (w *Warehouse) Database(name string) *WarehouseDatabase {
 	}
 	if w.databases[name] == nil {
 		w.databases[name] = &WarehouseDatabase{
-			name: name, tables: map[string]*warehouseTable{}, failing: map[string]*v1.Issue{}, losing: map[string]bool{}, held: map[string]chan struct{}{},
+			name: name, tables: map[string]*warehouseTable{}, views: map[string]*warehouseView{}, failing: map[string]*v1.Issue{}, losing: map[string]bool{}, held: map[string]chan struct{}{},
 		}
 	}
 	return w.databases[name]
@@ -118,8 +119,15 @@ func (w *Warehouse) LoadWarehouseTable(
 			return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 		}
 	}
-	if !database.extend(target.GetFeed(), table) {
-		return &v1.LoadWarehouseTableResponse{ForeignTable: true, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
+	for _, view := range target.GetViews() {
+		for _, property := range view.GetProperties() {
+			if !warehouseHolds(property.GetType()) {
+				return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
+			}
+		}
+	}
+	if refusal := database.prepare(target); refusal != nil {
+		return refusal, nil
 	}
 	for removal, err := range removals {
 		if err != nil {
@@ -147,13 +155,14 @@ func (w *Warehouse) LoadWarehouseTable(
 	return &v1.LoadWarehouseTableResponse{}, nil
 }
 
-// warehouseHolds tells whether a table in memory has a place for a type. One added to the contract is
+// warehouseHolds tells whether a table or a view in memory has a place for a type. One added to the contract is
 // refused until it is named here.
 func warehouseHolds(kind v1.WarehouseType) bool {
 	switch kind {
 	case v1.WarehouseType_WAREHOUSE_TYPE_INTEGER, v1.WarehouseType_WAREHOUSE_TYPE_TEXT, v1.WarehouseType_WAREHOUSE_TYPE_BOOLEAN,
 		v1.WarehouseType_WAREHOUSE_TYPE_TIME, v1.WarehouseType_WAREHOUSE_TYPE_DATE, v1.WarehouseType_WAREHOUSE_TYPE_DECIMAL,
-		v1.WarehouseType_WAREHOUSE_TYPE_JSON, v1.WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST, v1.WarehouseType_WAREHOUSE_TYPE_JSON_LIST:
+		v1.WarehouseType_WAREHOUSE_TYPE_JSON, v1.WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST, v1.WarehouseType_WAREHOUSE_TYPE_JSON_LIST,
+		v1.WarehouseType_WAREHOUSE_TYPE_NUMBER:
 		return true
 	default:
 		return false
@@ -165,6 +174,7 @@ type WarehouseDatabase struct {
 	name    string
 	mu      sync.Mutex
 	tables  map[string]*warehouseTable
+	views   map[string]*warehouseView
 	failing map[string]*v1.Issue
 	losing  map[string]bool
 	held    map[string]chan struct{}
@@ -184,18 +194,37 @@ func (d *WarehouseDatabase) Connection() *v1.WarehouseTableTarget {
 	}
 }
 
-// Tables are the names of the tables that stand, in order.
+// Tables are the names of the tables and the views that stand, in order.
 func (d *WarehouseDatabase) Tables() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return slices.Sorted(maps.Keys(d.tables))
+	return slices.Sorted(func(yield func(string) bool) {
+		for name := range d.tables {
+			if !yield(name) {
+				return
+			}
+		}
+		for name := range d.views {
+			if !yield(name) {
+				return
+			}
+		}
+	})
 }
 
-// Rows are those of a table by their id, each with a value for every column, as integrations.WarehouseValues
-// gives it. There are none when no such table stands.
+// Rows are those of a table or a view by their id, each with a value for every column, as
+// integrations.WarehouseValues gives it, and a float64 for a double. There are none when neither stands.
 func (d *WarehouseDatabase) Rows(table string) []map[string]any {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if view := d.views[table]; view != nil {
+		return view.read(d.tableRows(view.over))
+	}
+	return d.tableRows(table)
+}
+
+// tableRows runs with d.mu held.
+func (d *WarehouseDatabase) tableRows(table string) []map[string]any {
 	held := d.tables[table]
 	if held == nil {
 		return nil
@@ -211,19 +240,31 @@ func (d *WarehouseDatabase) Rows(table string) []map[string]any {
 	return rows
 }
 
-// MakeTable makes a table of somebody else's, in place of one that has the name: a column `id` and one row,
-// in which it is 7.
+// MakeTable makes a table of somebody else's, in place of what has the name: a column `id` and one row, in
+// which it is 7.
 func (d *WarehouseDatabase) MakeTable(name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	delete(d.views, name)
 	d.tables[name] = &warehouseTable{columns: []string{"id"}, rows: map[int64]map[string]any{7: {"id": int64(7)}}}
 }
 
-// Drop deletes a table as its owner does.
-func (d *WarehouseDatabase) Drop(table string) {
+// MakeView makes a view of somebody else's, in place of what has the name: the column `id` of every row that a
+// table holds at the time.
+func (d *WarehouseDatabase) MakeView(name, table string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	delete(d.tables, table)
+	delete(d.tables, name)
+	d.views[name] = &warehouseView{over: table, made: &v1.WarehouseView{Columns: []string{"id"}}}
+}
+
+// Drop deletes a table or a view as its owner does. A view over a deleted table shows nothing until there is one
+// again.
+func (d *WarehouseDatabase) Drop(name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.tables, name)
+	delete(d.views, name)
 }
 
 // Fail makes every load of one table answer issue, and leaves the others alone, until it is given nil.
@@ -300,8 +341,26 @@ func (d *WarehouseDatabase) foreign(feed string) []string {
 	defer d.mu.Unlock()
 	var names []string
 	for _, table := range integrations.WarehouseTables() {
-		if held := d.tables[table.GetName()]; held != nil && held.feed != feed {
+		if d.taken(feed, table.GetName()) {
 			names = append(names, table.GetName())
+		}
+	}
+	return names
+}
+
+// taken tells whether something that is not a table of the feed has the name of one. It runs with d.mu held.
+func (d *WarehouseDatabase) taken(feed, table string) bool {
+	held := d.tables[table]
+	return (held != nil && held.feed != feed) || d.views[table] != nil
+}
+
+// foreignViews are the names of views that something else has. It runs with d.mu held.
+func (d *WarehouseDatabase) foreignViews(feed string, views []*v1.WarehouseView) []string {
+	var names []string
+	for _, view := range views {
+		held := d.views[view.GetName()]
+		if d.tables[view.GetName()] != nil || (held != nil && held.feed != feed) {
+			names = append(names, view.GetName())
 		}
 	}
 	return names
@@ -321,24 +380,41 @@ func (d *WarehouseDatabase) loses(table string) bool {
 	return losing
 }
 
-// extend makes the table or adds the columns it lacks. It is false for a table that is not the feed's.
-func (d *WarehouseDatabase) extend(feed string, table *v1.WarehouseTable) bool {
+// prepare makes the table and the views or changes them to their descriptions. It answers the load when a name of
+// theirs is taken, and has then changed nothing.
+func (d *WarehouseDatabase) prepare(target *v1.WarehouseTableTarget) *v1.LoadWarehouseTableResponse {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	feed, table := target.GetFeed(), target.GetTable()
+	foreignTable, foreignViews := d.taken(feed, table.GetName()), d.foreignViews(feed, target.GetViews())
+	if foreignTable || len(foreignViews) != 0 {
+		return &v1.LoadWarehouseTableResponse{
+			ForeignTable: foreignTable, ForeignViews: foreignViews, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		}
+	}
 	held := d.tables[table.GetName()]
 	if held == nil {
 		held = &warehouseTable{feed: feed, rows: map[int64]map[string]any{}}
 		d.tables[table.GetName()] = held
 	}
-	if held.feed != feed {
-		return false
-	}
+	held.extend(table)
+	d.show(target)
+	return nil
+}
+
+func (t *warehouseTable) extend(table *v1.WarehouseTable) {
 	for _, column := range table.GetColumns() {
-		if !slices.Contains(held.columns, column.GetName()) {
-			held.columns = append(held.columns, column.GetName())
+		if !slices.Contains(t.columns, column.GetName()) {
+			t.columns = append(t.columns, column.GetName())
 		}
 	}
-	return true
+}
+
+// show makes the views or changes them to their descriptions. It runs with d.mu held.
+func (d *WarehouseDatabase) show(target *v1.WarehouseTableTarget) {
+	for _, view := range target.GetViews() {
+		d.views[view.GetName()] = &warehouseView{feed: target.GetFeed(), over: target.GetTable().GetName(), made: proto.CloneOf(view)}
+	}
 }
 
 // remove runs with d.mu held.

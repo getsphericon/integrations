@@ -113,6 +113,8 @@ func WarehouseTables() []*v1.WarehouseTable {
 //	INTEGER_LIST  []int64, never nil
 //	JSON_LIST     []json.RawMessage, never nil
 //
+// No table has a NUMBER.
+//
 // A row of another table, or with a value its column does not take, is ErrInvalidRequest. The rows an
 // executor hands to an adapter have none of either.
 func WarehouseValues(table *v1.WarehouseTable, row *v1.WarehouseRow) ([]any, error) {
