@@ -448,7 +448,7 @@ func TestARefusedCursorStartsTheListingOver(t *testing.T) {
 }
 
 func TestWonDeals(t *testing.T) {
-	integrationstest.WonDeals(t, false, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+	integrationstest.WonDeals(t, integrationstest.DealCRM{}, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
 		status := func(won bool) string {
 			if won {
 				return "won"
@@ -470,8 +470,16 @@ func TestWonDeals(t *testing.T) {
 		if last.Won != before {
 			previous = fmt.Sprintf(`{"status":%q}`, status(before))
 		}
-		body := fmt.Sprintf(`{"meta":{"action":"change","entity":"deal"},"previous":%s,"data":{"id":12,"person_id":%s,"stage_id":5,"pipeline_id":2,
-			"value":%s,"currency":%s,"status":%q,"update_time":%q}}`, previous, person, value, currency, status(last.Won), last.At.Format(time.RFC3339))
+		updated, pipeline := last.At, 2
+		if last.Elsewhere {
+			previous, pipeline = `{"stage_id":4,"pipeline_id":2}`, 3
+		}
+		if history.Edited {
+			previous, updated = `{"value":1200}`, updated.Add(time.Hour)
+		}
+		// The webhook says all of the deal that the adapter takes, so the moves made later show nowhere.
+		body := fmt.Sprintf(`{"meta":{"action":"change","entity":"deal"},"previous":%s,"data":{"id":12,"person_id":%s,"stage_id":5,"pipeline_id":%d,
+			"value":%s,"currency":%s,"status":%q,"update_time":%q}}`, previous, person, pipeline, value, currency, status(last.Won), updated.Format(time.RFC3339))
 		return integrationstest.DealReport{
 			Provider: pipedrive.New(&http.Client{Transport: &company{answers: map[string]string{
 				"GET /api/v2/persons/7": `{"data":{"id":7,"emails":[{"value":"ada@example.com","primary":true}]}}`,

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -487,25 +488,37 @@ func stageRecord(semantic string, at time.Time) string {
 }
 
 func TestWonDeals(t *testing.T) {
-	integrationstest.WonDeals(t, false, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+	integrationstest.WonDeals(t, integrationstest.DealCRM{}, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
 		records := []string{stageRecord("P", history.Moves[0].At.AddDate(0, 0, -1))}
 		var semantic string
-		for _, move := range history.Moves {
+		moves := slices.Concat(history.Moves, history.Later)
+		for _, move := range moves {
 			semantic = "P"
 			if move.Won {
 				semantic = "S"
 			}
 			records = append([]string{stageRecord(semantic, move.At)}, records...)
 		}
-		last, contact := history.Moves[len(history.Moves)-1], "7"
+		told, last, contact := history.Moves[len(history.Moves)-1].At.Add(time.Second), moves[len(moves)-1], "7"
+		if history.Edited {
+			told = told.Add(time.Hour)
+		}
+		category := 2
+		if last.Elsewhere {
+			category = 3
+		}
+		amount := cmp.Or(history.Amount, "0")
+		if !strings.Contains(amount, ".") {
+			amount += ".00"
+		}
 		if history.Nobody {
 			contact = "0"
 		}
-		replies := account(result(fmt.Sprintf(`{"ID":"12","CONTACT_ID":%q,"STAGE_ID":"C2:X","CATEGORY_ID":"2","STAGE_SEMANTIC_ID":%q,"OPPORTUNITY":%q,
+		replies := account(result(fmt.Sprintf(`{"ID":"12","CONTACT_ID":%q,"STAGE_ID":"C%d:X","CATEGORY_ID":"%d","STAGE_SEMANTIC_ID":%q,"OPPORTUNITY":%q,
 			"CURRENCY_ID":%q,"DATE_CREATE":"2026-11-01T10:00:00+00:00","MOVED_TIME":%q}`,
-			contact, semantic, cmp.Or(history.Amount, "0")+".00", history.Currency, last.At.Format(time.RFC3339))))
+			contact, category, category, semantic, amount, history.Currency, last.At.Format(time.RFC3339))))
 		replies["crm.stagehistory.list"] = stages(records...)
-		body := strings.Replace(event("ONCRMDEALUPDATE", applicationToken, "12"), eventTime, strconv.FormatInt(last.At.Unix()+1, 10), 1)
+		body := strings.Replace(event("ONCRMDEALUPDATE", applicationToken, "12"), eventTime, strconv.FormatInt(told.Unix(), 10), 1)
 		return integrationstest.DealReport{
 			Provider: bitrix24.New(&http.Client{Transport: &portal{replies: replies}}),
 			Callback: callback(applicationToken, body),
@@ -521,7 +534,7 @@ func TestWhatADealEventSaysOfWinning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created := "2026-11-01T10:00:00+00:00"
+	created, added := "2026-11-01T10:00:00+00:00", time.Date(2026, time.November, 1, 10, 0, 0, 0, time.UTC)
 	earlier := moved.Add(-time.Hour)
 	unread := reply{400, `{"error":"","error_description":"Access denied."}`}
 	for name, test := range map[string]struct {
@@ -533,6 +546,9 @@ func TestWhatADealEventSaysOfWinning(t *testing.T) {
 	}{
 		"added as won":            {"S", created, "ONCRMDEALADD", unread, "Deal Created", true, time.Time{}},
 		"added, won before read":  {"S", justMoved, "ONCRMDEALADD", unread, "Deal Created", false, time.Time{}},
+		"added as won, moved on":  {"S", justMoved, "ONCRMDEALADD", stages(stageRecord("S", moved), stageRecord("S", added)), "Deal Created", true, time.Time{}},
+		"added open, then won":    {"S", justMoved, "ONCRMDEALADD", stages(stageRecord("S", moved), stageRecord("P", added)), "Deal Created", false, time.Time{}},
+		"won since it was added":  {"S", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("S", moved), stageRecord("S", added)), "Deal Stage Changed", false, time.Time{}},
 		"lost":                    {"F", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("F", moved), stageRecord("S", earlier)), "Deal Lost", false, moved},
 		"moved on since it left":  {"P", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("P", moved), stageRecord("P", earlier), stageRecord("S", earlier.Add(-time.Hour))), "Deal Stage Changed", false, earlier},
 		"won in another pipeline": {"S", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("S", moved), stageRecord("S", earlier), stageRecord("P", earlier.Add(-time.Hour))), "Deal Stage Changed", false, time.Time{}},

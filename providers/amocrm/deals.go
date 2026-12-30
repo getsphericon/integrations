@@ -294,9 +294,10 @@ func (a *Adapter) describe(ctx context.Context, req *v1.ResolveNotificationReque
 	if deal.IsDeleted {
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	}
-	// A deal that has moved on is recorded by the event of its later move, but for one that left Won: the later event
-	// does not say so.
-	if kind == statusKind && !move.left() && (deal.StatusID != move.Status || deal.PipelineID != move.Pipeline) {
+	// A deal that has moved on is recorded by the event of its later move, but for one that left Won, or that was won and
+	// is still won in another pipeline: the later event does not say so.
+	stillWon := move.Status == wonStatus && move.From != wonStatus && deal.StatusID == wonStatus
+	if kind == statusKind && !move.left() && !stillWon && (deal.StatusID != move.Status || deal.PipelineID != move.Pipeline) {
 		return skip("the deal has left that stage"), nil
 	}
 	person := deal.contactID()

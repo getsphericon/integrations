@@ -734,7 +734,7 @@ func movedFrom(from, status, at int) url.Values {
 }
 
 func TestWonDeals(t *testing.T) {
-	integrationstest.WonDeals(t, true, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+	integrationstest.WonDeals(t, integrationstest.DealCRM{OneCurrency: true, WholeAmounts: true}, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
 		status := func(won bool) int {
 			if won {
 				return 142
@@ -745,6 +745,20 @@ func TestWonDeals(t *testing.T) {
 		if len(history.Moves) > 1 {
 			before = status(history.Moves[len(history.Moves)-2].Won)
 		}
+		pipeline := func(move integrationstest.DealMove) int {
+			if move.Elsewhere {
+				return 3
+			}
+			return 2
+		}
+		form := movedFrom(before, status(last.Won), int(last.At.Unix()))
+		form.Set("leads[status][0][pipeline_id]", strconv.Itoa(pipeline(last)))
+		if history.Edited {
+			form = url.Values{"leads[update][0][id]": {"12"}, "leads[update][0][status_id]": {strconv.Itoa(status(last.Won))}}
+		}
+		if len(history.Later) != 0 {
+			last = history.Later[len(history.Later)-1]
+		}
 		contacts := people
 		if history.Nobody {
 			contacts = ""
@@ -752,11 +766,12 @@ func TestWonDeals(t *testing.T) {
 		return integrationstest.DealReport{
 			Provider: amocrm.New(&http.Client{Transport: &crm{replies: map[string]reply{
 				"GET /api/v4/account": ok(fmt.Sprintf(`{"id":42,"currency":%q}`, history.Currency)),
-				leadPath: ok(fmt.Sprintf(`{"id":12,"price":%s,"status_id":%d,"pipeline_id":2,"created_at":1000,"_embedded":{"contacts":[%s]}}`,
-					cmp.Or(history.Amount, "0"), status(last.Won), contacts)),
+				leadPath: ok(fmt.Sprintf(`{"id":12,"price":%s,"status_id":%d,"pipeline_id":%d,"created_at":1000,"_embedded":{"contacts":[%s]}}`,
+					cmp.Or(history.Amount, "0"), status(last.Won), pipeline(last), contacts)),
 				contactPath: person, pipelinePath: ok(`{"id":2,"name":"Sales"}`),
+				"GET /api/v4/leads/pipelines/3": ok(`{"id":3,"name":"Support"}`),
 			}}}),
-			Callback: callback(secret, movedFrom(before, status(last.Won), int(last.At.Unix()))),
+			Callback: callback(secret, form),
 			Resolve: &v1.ResolveNotificationRequest{
 				ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", Credentials: credentials,
 			},

@@ -10684,7 +10684,8 @@ func (*EventSourceTrack_DealWon) isEventSourceTrack_Deal() {}
 func (*EventSourceTrack_DealLeftWon) isEventSourceTrack_Deal() {}
 
 // A deal was won. The deal and won_at name the winning: every report of it has the same two, and the same message_id.
-// A deal that left Won and is won again has another. A deal has one winning at a time, so a later one says that the
+// A deal that left Won and is won again has another. One that goes from the won stage of a pipeline to that of another
+// keeps its winning. A deal has one winning at a time, so a later one says that the
 // deal had left Won before, also when no DealLeftWon came.
 type DealWon struct {
 	state protoimpl.MessageState `protogen:"open.v1"`

@@ -106,6 +106,18 @@ func (d deal) neverMoved() bool {
 	return createdErr == nil && movedErr == nil && !moved.After(created)
 }
 
+// addedAt tells whether the deal was added at the time, as nearly as Bitrix24 dates the two.
+func (d deal) addedAt(at time.Time) bool {
+	created, err := time.Parse(time.RFC3339, d.Created)
+	return err == nil && at.Sub(created).Abs() <= time.Second
+}
+
+// movedAfter tells whether the deal has changed stage since.
+func (d deal) movedAfter(at time.Time) bool {
+	moved, err := time.Parse(time.RFC3339, d.Moved)
+	return err == nil && moved.After(at)
+}
+
 // change is what the event of a deal is recorded as, empty when the deal did not change stage.
 func (d deal) change(kind string, at time.Time) (action, message string, occurred time.Time) {
 	created, createdErr := time.Parse(time.RFC3339, d.Created)
@@ -217,14 +229,16 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if found.ID != reference.GetId() {
 		return nil, errResponse
 	}
-	action, message, at := found.change(kind, time.Unix(facts.At, 0).UTC())
-	if action == "" {
+	happened := time.Unix(facts.At, 0).UTC()
+	action, message, at := found.change(kind, happened)
+	won := found.Semantic == wonSemantic
+	// An event from before the last move of a won deal may be that of its winning.
+	if action == "" && (!won || !found.movedAfter(happened)) {
 		return skip("the deal's stage did not change"), nil
 	}
 	track := &v1.EventSourceTrack{Action: action}
-	won := found.Semantic == wonSemantic
-	if kind == createdKind {
-		if won && found.neverMoved() {
+	if kind == createdKind && (!won || found.neverMoved()) {
+		if won {
 			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
 		}
 		return a.describe(ctx, acc, found, track, message, at)
@@ -234,12 +248,30 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	start, changed := run(history, won)
+	// Added in a won stage and in one ever since: the event of its adding tells of the winning, and no other does.
+	added := won && !changed && !start.IsZero() && found.addedAt(start)
 	switch {
-	case won && !start.IsZero() && at.Sub(start) > movedWithin:
-		// It went from the won stage of one pipeline to that of another, which is no second winning.
-		track.Action = stageChanged
+	case kind == createdKind:
+		if added {
+			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
+		}
 	case won:
-		track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
+		if start.IsZero() {
+			// Bitrix24 does not tell the history.
+			start = at
+		}
+		since := happened.Sub(start)
+		switch {
+		case action == "" && (added || since < 0 || since > movedWithin):
+			return skip("the deal's stage did not change"), nil
+		case added || since > movedWithin:
+			// It went from the won stage of one pipeline to that of another, which is no second winning.
+			track.Action = stageChanged
+		default:
+			// The winning is named by when it began, wherever the deal has gone since.
+			track.Action, message, at = "Deal Won", found.ID+":won:"+start.UTC().Format(time.RFC3339), start
+			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
+		}
 	case changed:
 		// The deal may have moved on since it left Won, and the event of that move may be lost.
 		track.Deal = deals.Left(found.ID, start)
