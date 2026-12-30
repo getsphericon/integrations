@@ -23,6 +23,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/publichttp"
+	"github.com/getsphericon/integrations/internal/sesfeedback"
 	"github.com/getsphericon/integrations/internal/sns"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -42,23 +43,17 @@ const ID = "ses"
 var regionPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)+$`)
 
 type Adapter struct {
-	client aws.HTTPClient
-	sns    *sns.Verifier
+	client   aws.HTTPClient
+	feedback *sesfeedback.Reader
 }
 
 // New guards customer-supplied endpoints against private networks by default.
 // The optional client supplies the transport for controlled fixtures or operator policy.
 func New(client *http.Client) integrations.Provider {
-	return NewWithHTTPClient(withoutRedirects(client))
-}
-
-func withoutRedirects(client *http.Client) *http.Client {
 	if client == nil {
 		client = publichttp.NewClient()
 	}
-	copy := *client
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &copy
+	return NewWithHTTPClient(publichttp.WithoutRedirects(client))
 }
 
 // NewWithHTTPClient constructs an adapter over a controlled fixture's SDK transport.
@@ -66,26 +61,19 @@ func NewWithHTTPClient(client aws.HTTPClient) integrations.Provider {
 	return newProvider(client, sns.NewVerifier(client))
 }
 
+// Certificates returns the signing certificate of an SNS message at an already host-checked URL.
+type Certificates = sns.Certificates
+
 // NewWithCertificates takes the signing certificates of callbacks from certs, for controlled fixtures.
 func NewWithCertificates(certs Certificates) integrations.Provider {
-	client := withoutRedirects(nil)
+	client := publichttp.WithoutRedirects(publichttp.NewClient())
 	return newProvider(client, sns.NewVerifier(client).WithCertificates(certs))
 }
 
 func newProvider(client aws.HTTPClient, verifier *sns.Verifier) integrations.Provider {
-	adapter := &Adapter{client: client, sns: verifier}
+	adapter := &Adapter{client: client, feedback: sesfeedback.New(verifier)}
 	return integrations.Provider{Manifest: adapter.Manifest(), Email: adapter, Callbacks: adapter, Connection: adapter}
 }
-
-// The settings of the Inbound adapters. Their names are the `adapter` setting VerifyCallback reads;
-// a field marked `writeOnly` is a secret, and VerifyCallback reads it from the credentials under
-// its name, with the value being retired under "previous" and the name capitalized.
-const (
-	// SNSAdapterSchema and EventPublishingAdapterSchema are the fields of the two adapters, which a
-	// plain SMTP relay lists too.
-	SNSAdapterSchema             = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["topic"],"properties":{"topic":{"type":"string","title":"SNS topic ARN","description":"The Amazon SNS topic your SES events are published to, in the form arn:aws:sns:<region>:<account>:<name>.","pattern":"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\\d+:[A-Za-z0-9_-]+$"}}}`
-	EventPublishingAdapterSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["user","password"],"properties":{"user":{"type":"string","title":"User name","description":"The user name the events are posted with by HTTP basic auth.","minLength":1},"password":{"type":"string","title":"Password","description":"The password the events are posted with by HTTP basic auth.","writeOnly":true}}}`
-)
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	return &v1.ProviderManifest{
@@ -99,31 +87,22 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send email through Amazon SES or a compatible API and receive verified delivery feedback.",
 		Maturity:             v1.Maturity_MATURITY_STABLE,
 		Categories:           []*v1.Category{integrations.CategoryMessaging(), integrations.CategoryEmail()},
-		RequestHeaders:       []string{"Authorization"},
+		RequestHeaders:       sesfeedback.RequestHeaders(),
 		Capabilities:         []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND, v1.Capability_CAPABILITY_DELIVERY_CALLBACK},
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		AccountSchemaJson:    accountSchema,
 		UseSchemasJson: map[string]string{
 			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-sender-name":"fromName","x-checked":["configurationSet"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
 		},
-		InboundAdapters: []*v1.InboundAdapter{
-			SNSInboundAdapter(),
-			EventPublishingInboundAdapter(),
-		},
+		InboundAdapters: sesfeedback.InboundAdapters(),
 	}
 }
 
-// sesOriginHeaders are the headers SES echoes in its event, where a Test send's origin is read from.
-var sesOriginHeaders = []*v1.EchoHeader{{Name: "X-SES-MESSAGE-TAGS", Value: "sphericon-origin={origin}"}}
-
-// SNSInboundAdapter is SES's events in an SNS notification, as an SMTP relay to SES lists it too.
-func SNSInboundAdapter() *v1.InboundAdapter {
-	return &v1.InboundAdapter{Name: "sns", SigningScheme: "sns-signature", SecretSchemaJson: SNSAdapterSchema, OriginHeaders: sesOriginHeaders}
-}
-
-// EventPublishingInboundAdapter is SES's event publishing posted over HTTP.
-func EventPublishingInboundAdapter() *v1.InboundAdapter {
-	return &v1.InboundAdapter{Name: "eventPublishing", SigningScheme: "basic-auth", SecretSchemaJson: EventPublishingAdapterSchema, OriginHeaders: sesOriginHeaders}
+func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
+	if req.GetProviderId() != ID {
+		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED}, nil
+	}
+	return a.feedback.VerifyCallback(ctx, req)
 }
 
 func ValidEndpoint(raw string) bool {

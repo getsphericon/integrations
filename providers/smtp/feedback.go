@@ -16,8 +16,9 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/providers/ses"
-	"google.golang.org/protobuf/proto"
+	"github.com/getsphericon/integrations/internal/publichttp"
+	"github.com/getsphericon/integrations/internal/sesfeedback"
+	"github.com/getsphericon/integrations/internal/sns"
 )
 
 //go:embed mailgun.png
@@ -416,7 +417,9 @@ func senderDomain(from string) string {
 	return ""
 }
 
-var sesCallbacks = sync.OnceValue(func() integrations.CallbackExecutor { return ses.New(nil).Callbacks })
+var sesFeedback = sync.OnceValue(func() *sesfeedback.Reader {
+	return sesfeedback.New(sns.NewVerifier(publichttp.WithoutRedirects(publichttp.NewClient())))
+})
 
 // relayCallbacks are the adapters a plain SMTP relay lists: the callbacks of the services that
 // relay mail and report on it, read as those services' own adapters read them.
@@ -441,9 +444,7 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 	case UnisenderGoID:
 		return verifyUnisenderGo(req), nil
 	case "sns", "eventPublishing":
-		delegated := proto.Clone(req).(*v1.VerifyCallbackRequest)
-		delegated.ProviderId = ses.ID
-		return sesCallbacks().VerifyCallback(ctx, delegated)
+		return sesFeedback().VerifyCallback(ctx, req)
 	default:
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -451,7 +452,7 @@ func (a *Adapter) relayCallback(ctx context.Context, req *v1.VerifyCallbackReque
 
 // relayRequestHeaders is what any of those adapters reads, as a plain relay's sender can be read by each.
 func relayRequestHeaders() []string {
-	headers := ses.New(nil).Manifest.GetRequestHeaders()
+	headers := sesfeedback.RequestHeaders()
 	for _, adapter := range relayAdapters() {
 		headers = append(headers, feedbackProviders[adapter.GetName()].requestHeaders...)
 	}
@@ -461,9 +462,7 @@ func relayRequestHeaders() []string {
 
 // relayAdapters are what the manifest of a plain SMTP relay lists.
 func relayAdapters() []*v1.InboundAdapter {
-	return []*v1.InboundAdapter{
-		ses.SNSInboundAdapter(),
-		ses.EventPublishingInboundAdapter(),
+	return append(sesfeedback.InboundAdapters(),
 		feedbackAdapter(PostmarkID),
 		feedbackAdapter(MailgunID),
 		feedbackAdapter(SendGridID),
@@ -473,5 +472,5 @@ func relayAdapters() []*v1.InboundAdapter {
 		feedbackAdapter(SMTP2GOID),
 		feedbackAdapter(SocketLabsID),
 		feedbackAdapter(UnisenderGoID),
-	}
+	)
 }

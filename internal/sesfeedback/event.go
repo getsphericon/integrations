@@ -1,4 +1,4 @@
-package ses
+package sesfeedback
 
 import (
 	"encoding/json"

@@ -4,7 +4,10 @@ buf = "1.76.0"
 go = "1.27.5"
 golangci-lint = "2"
 hk = "2.19.0"
+"github:mokevnin/easement" = "0.11.4"
 "github:mokevnin/heavy" = "0.1.2"
+# The indexer of easement.
+"go:github.com/scip-code/scip-go/cmd/scip-go" = "0.2.10"
 
 [hooks]
 postinstall = "hk install --mise"
@@ -17,16 +20,21 @@ run = "heavy -- buf generate proto"
 description = "golangci-lint over the module"
 run = "heavy -- golangci-lint run ./..."
 
+[tasks."check:arch"]
+description = "The boundaries between the packages (easement.yml)"
+run = "heavy -- easement check --suggest"
+
 [tasks.test]
 description = "go test"
 run = "heavy -- go test ./..."
 
 [tasks.check]
-description = "go vet (compiles the tests), golangci-lint, buf lint, a check that gen/ matches proto/ and arbitre over the workflows"
+description = "go vet (compiles the tests), golangci-lint, easement, buf lint, a check that gen/ matches proto/ and arbitre over the workflows"
 run = [
   "arbitre",
   "heavy -- go vet ./...",
   "mise run check:go",
+  "mise run check:arch",
   "buf lint proto",
   "mise run generate",
   "git diff --exit-code gen/",
