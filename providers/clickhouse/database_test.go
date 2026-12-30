@@ -3,11 +3,17 @@ package clickhouse_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -61,9 +67,10 @@ func newDatabase(t testing.TB) *database {
 }
 
 // secured is a server with a certificate of its own, and the settings that reach it.
-func secured(t testing.TB, handler http.Handler) map[string]string {
+func secured(t testing.TB, handler http.Handler, own ...tls.Certificate) map[string]string {
 	t.Helper()
 	front := httptest.NewUnstartedServer(handler)
+	front.TLS = &tls.Config{Certificates: own, MinVersion: tls.VersionTLS12}
 	front.Config.ErrorLog = quiet
 	front.StartTLS()
 	t.Cleanup(front.Close)
@@ -75,6 +82,24 @@ func secured(t testing.TB, handler http.Handler) map[string]string {
 		"host": address.Hostname(), "port": address.Port(), "database": "feed", "username": "feed", "password": "example-password",
 		"caCertificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: front.Certificate().Raw})),
 	}
+}
+
+// certificate is one of 127.0.0.1 that is its own authority, valid for an hour from then on.
+func certificate(t testing.TB, from time.Time) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotBefore: from, NotAfter: from.Add(time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 // ask runs a statement as the server's administrator, or as user, and returns the answer or the server's error.

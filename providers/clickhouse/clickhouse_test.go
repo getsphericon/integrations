@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -128,6 +129,13 @@ func TestSaysWhatIsWrongWithTheSettings(t *testing.T) {
 		"a certificate on one line": {change: func(_ *testing.T, db *database) {
 			db.credentials["caCertificate"] = strings.ReplaceAll(db.credentials["caCertificate"], "\n", " ")
 		}},
+		// No authority the member can give makes these two valid.
+		"an expired certificate": {change: func(t *testing.T, db *database) {
+			db.credentials = secured(t, http.NotFoundHandler(), certificate(t, time.Now().Add(-2*time.Hour)))
+		}, want: setup("")},
+		"a certificate of the future": {change: func(t *testing.T, db *database) {
+			db.credentials = secured(t, http.NotFoundHandler(), certificate(t, time.Now().Add(time.Hour)))
+		}, want: setup("")},
 		"a certificate of another host": {change: func(_ *testing.T, db *database) { db.credentials["host"] = "localhost" }, want: setup("host")},
 		"a private address":             {public: true, want: setup("host")},
 		"a name that does not exist":    {change: func(_ *testing.T, db *database) { db.credentials["host"] = "db.example.invalid" }, want: setup("host")},
