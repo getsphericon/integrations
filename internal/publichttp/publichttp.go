@@ -18,3 +18,10 @@ func NewClient() *http.Client {
 	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: guard.Safe}).DialContext
 	return &http.Client{Transport: transport, Timeout: 15 * time.Second}
 }
+
+// WithoutRedirects returns a copy of client that hands a redirect to its caller.
+func WithoutRedirects(client *http.Client) *http.Client {
+	own := *client
+	own.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &own
+}

@@ -1,0 +1,62 @@
+# The boundaries between the packages of this module (https://github.com/mokevnin/easement): `mise run check:arch`.
+# A violation prints the `because` of its rule, which says where the code goes instead.
+version: 1
+
+# A new directory belongs to a component from its first file.
+strict: true
+no_cycles: true
+
+# A test reaches across the boundaries: that of an adapter runs it in a registry, embedded and behind gRPC.
+exclude: ['**/*_test.go']
+
+# A bare `warehouse` would match the file warehouse.go of the root too, so a directory is written with `/**`.
+components:
+  contract: { in: '*.go' }
+  proto: { in: 'gen/**' }
+  warehouse: { in: 'warehouse/**' }
+  executor: { in: 'executor/**' }
+  # What several adapters share.
+  shared: { in: 'internal/**' }
+  webhookhmac: { in: 'webhookhmac/**' }
+  callbackkit: { in: 'callbackkit/**' }
+  providers:
+    in: 'providers/*'
+    isolated: true
+    because: an adapter stands alone; what two of them need goes to a package of internal/
+  catalog: { in: 'catalog/**' }
+  daemon: { in: 'cmd/**' }
+  testkit: { in: 'integrationstest/**' }
+  examples: { in: 'examples/**' }
+
+common: [proto]
+
+rules:
+  proto:
+    may_depend_on: []
+  contract:
+    may_depend_on: []
+    because: the contract is what an adapter and a caller are written against, so it knows neither the code that runs the adapters nor any adapter
+  warehouse:
+    may_depend_on: [contract]
+  executor:
+    may_depend_on: [contract, warehouse]
+    because: the executor runs whatever adapters it is given; package catalog says which
+  webhookhmac:
+    may_depend_on: []
+  shared:
+    may_depend_on: [contract, warehouse, webhookhmac]
+    because: what adapters share knows no adapter and not the executor
+  callbackkit:
+    may_depend_on: [contract, webhookhmac]
+  providers:
+    may_depend_on: [contract, warehouse, shared, webhookhmac]
+    because: an adapter is called by the executor and never calls it, so that it behaves the same embedded and behind gRPC
+  catalog:
+    may_depend_on: [contract, executor, providers]
+  daemon:
+    may_depend_on: [contract, executor, catalog]
+  testkit:
+    may_depend_on: [contract, warehouse, executor, callbackkit, webhookhmac, providers]
+  examples:
+    may_depend_on: [contract, callbackkit, webhookhmac]
+    because: an example is what someone outside this repository can write, so it uses public packages alone

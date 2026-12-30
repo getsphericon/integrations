@@ -6,7 +6,9 @@ retries and delivery records.
 
 The root package is the contract alone: `Provider`, `Executor`, the interfaces of the operations and their bounds.
 `executor/` runs the adapters (the registry, the remote client, the server, the checks of a manifest), and `warehouse/`
-describes the tables of a Warehouse feed. An adapter imports the contract and never `executor`.
+describes the tables of a Warehouse feed. An adapter imports the contract and never `executor`,
+nor another adapter: what two of them need goes to a package of `internal/`. `easement.yml` holds the boundaries
+(`mise run check:arch`).
 
 Each provider is one package under `providers/<name>/`, with its own tests, `testdata/` and `README.md`. What concerns
 one provider is written there: the root README holds the rules of all of them and lists none.
