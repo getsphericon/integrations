@@ -58,6 +58,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Maturity:   v1.Maturity_MATURITY_BETA,
 		Categories: []*v1.Category{integrations.CategoryCRM()},
 		DataSource: &v1.DataSourceDefinition{
+			WonDeals: true,
 			ImportStreams: []*v1.ImportStream{{
 				Id: contactsStream, DisplayName: "Contacts", Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},
 				ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour),

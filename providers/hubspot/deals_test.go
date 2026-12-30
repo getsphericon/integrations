@@ -1,6 +1,7 @@
 package hubspot_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"google.golang.org/protobuf/proto"
 )
@@ -334,4 +336,38 @@ func TestAKeyThatMayNotReadDeals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The stream is held to the contract of every CRM's won deals. A deal is added in the open stage and moved.
+func TestWonDeals(t *testing.T) {
+	integrationstest.WonDeals(t, integrationstest.DealCRM{}, func(t *testing.T, deal integrationstest.DealHistory) integrationstest.DealReport {
+		entries := []string{`{"value":"open","timestamp":"2026-12-01T10:00:00Z"}`}
+		for _, move := range slices.Concat(deal.Moves, deal.Later) {
+			stage := "later"
+			switch {
+			case move.Won && move.Elsewhere:
+				stage = "900"
+			case move.Won:
+				stage = "won"
+			}
+			entries = append(entries, fmt.Sprintf(`{"value":%q,"timestamp":%q}`, stage, move.At.Format(time.RFC3339Nano)))
+		}
+		slices.Reverse(entries)
+		properties, err := json.Marshal(map[string]string{"amount": deal.Amount, "deal_currency_code": deal.Currency})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hub := oneDeal(string(properties), "["+strings.Join(entries, ",")+"]")
+		hub["/account-info/2026-09/details"] = says(200, `{"companyCurrency":"USD","additionalCurrencies":["EUR"]}`)
+		if deal.Nobody {
+			hub[associationsPath] = says(207, `{"results":[]}`)
+		}
+		return integrationstest.DealReport{
+			Provider: hubspot.New(&http.Client{Transport: hub}),
+			Read: &v1.ReadImportPageRequest{
+				ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, AccountId: "42", StreamId: "deals", SyncMode: "backfill",
+				Credentials: map[string]string{"serviceKey": "example-key"},
+			},
+		}
+	})
 }
