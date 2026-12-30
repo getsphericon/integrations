@@ -415,6 +415,12 @@ The tables, their columns and their names are the same in every database. They a
 gives an adapter the values of a row in the order of the columns. To add a column, add a field, mark it `optional`
 and run `mise run generate`; the contract suite then asks for a value of it.
 
+A table that already stands follows the contract by the names of its columns alone. A load adds the columns it lacks and
+never renames, retypes or removes one. So a renamed column is a new one: it is empty in the rows that are there until
+they are sent again, and the old one stays beside it, no longer written. Whether a table that is loaded anew still has
+the old column depends on the database, and the adapter's README says it. So `contacts.source`, now `created_via`, is
+filled for every Contact by loading `contacts` anew.
+
 A view shows the Events of one action with their properties as ordinary columns. The caller describes it in the
 `views` of a load: its name, the action, whether it leaves out what software did, the columns of the table it shows
 and the properties, each a path and a type. The adapter makes it, and changes it when the description changed. A
@@ -427,6 +433,8 @@ What the caller does:
 - It names the feed in every load, always the same. The adapter marks the tables it makes with that name.
 - It sends removals and rows a bounded part at a time, and moves its own position after a success. After an error or
   an `issue` it sends the same load again: what was written may stay, and a load sent twice changes nothing in the end.
+- After it took a release of this module that added or renamed a column, it loads that table anew, which fills the
+  column in every row.
 - It gives every row a `version` that grows with each change of the row. Of two versions the newer one wins in
   whatever order they arrive. Rows with one id and one version are the same row.
 - It removes a row by its id, or by a Contact's id every row that carries it. A removal comes before the rows of the
@@ -457,8 +465,8 @@ To load a table anew, the caller sends the whole of it beside the present one an
 What an adapter does:
 
 - It makes the table when there is none, or answers `missing_table` when the load `continues` one, and adds the columns
-  it lacks. A view that is missing it makes in either case. Many databases hide a table from a user who has lost a
-  right on it, so an adapter that cannot see every table answers `PERMISSION_DENIED`, and neither `missing_table` nor
+  it lacks, taking none away. A view that is missing it makes in either case. Many databases hide a table from a user who
+  has lost a right on it, so an adapter that cannot see every table answers `PERMISSION_DENIED`, and neither `missing_table` nor
   `incomplete_reload`: the caller would send the whole history again. It never writes to a table that has no mark of
   this very feed, and answers `SETUP_REQUIRED` with `foreign_table`. It touches no other table.
 - It fills a table beside the present one for a load anew, and marks it with the feed, the name of the load and, once

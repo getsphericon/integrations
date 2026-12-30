@@ -173,6 +173,11 @@ projection, which makes ClickHouse
 A table that you drop, `events` or a `<name>__internal`, is not made again with the new rows alone: a load that
 `continues` it is refused with `missing_table`, and the whole table is loaded anew. A view that you drop is made again.
 
+A column that the feed's tables no longer have in the contract, as `contacts.source` since it became `created_via`, stays
+until its table is loaded anew, and the new table is without it. Until then the rows that stood keep its value, a new or
+changed row has it empty, and the new column is empty in the rows that were not sent since. Empty is an empty text in a
+column that takes no `NULL`, as these two are.
+
 A view of yours over any table reads the new one after a table was loaded anew. A materialized view of yours over
 `events` gets what is inserted there:
 

@@ -347,18 +347,18 @@ var warehouseSamples = map[string][2]warehouseSample{
 			Id: 1, Version: 5, CreatedAt: timestamppb.New(sampleTime), SubjectId: proto.String("user-1"), Email: proto.String("ann@example.com"),
 			Phone: proto.String("+15005550006"), FirstName: proto.String("Άννα"), LastName: proto.String("O'Neil"), TimeZone: proto.String("Europe/Athens"),
 			Country: proto.String("GR"), Locale: proto.String("el-GR"), Birthday: proto.String("1948-02-29"), City: proto.String("Αθήνα"),
-			Avatar: proto.String("https://example.com/ann.png"), Source: "api", CustomFields: sampleJSON, TagIds: []int64{sampleInteger, 7},
+			Avatar: proto.String("https://example.com/ann.png"), CreatedVia: "api", CustomFields: sampleJSON, TagIds: []int64{sampleInteger, 7},
 		}}}, map[string]any{
 			"id": int64(1), "version": int64(5), "created_at": sampleTime, "subject_id": "user-1", "email": "ann@example.com",
 			"phone": "+15005550006", "first_name": "Άννα", "last_name": "O'Neil", "time_zone": "Europe/Athens",
 			"country": "GR", "locale": "el-GR", "birthday": sampleDate, "city": "Αθήνα",
-			"avatar": "https://example.com/ann.png", "source": "api", "custom_fields": json.RawMessage(sampleJSON), "tag_ids": []int64{sampleInteger, 7},
+			"avatar": "https://example.com/ann.png", "created_via": "api", "custom_fields": json.RawMessage(sampleJSON), "tag_ids": []int64{sampleInteger, 7},
 		}},
 		{contactRow(2, 5), map[string]any{
 			"id": int64(2), "version": int64(5), "created_at": sampleTime, "subject_id": nil, "email": nil,
 			"phone": nil, "first_name": nil, "last_name": nil, "time_zone": nil,
 			"country": nil, "locale": nil, "birthday": nil, "city": nil,
-			"avatar": nil, "source": "import", "custom_fields": json.RawMessage(`{}`), "tag_ids": []int64{},
+			"avatar": nil, "created_via": "import", "custom_fields": json.RawMessage(`{}`), "tag_ids": []int64{},
 		}},
 	},
 	"orders": {
@@ -415,7 +415,7 @@ var warehouseSamples = map[string][2]warehouseSample{
 
 func contactRow(id, version int64) *v1.WarehouseRow {
 	return &v1.WarehouseRow{Row: &v1.WarehouseRow_Contact{Contact: &v1.WarehouseContact{
-		Id: id, Version: version, CreatedAt: timestamppb.New(sampleTime), Source: "import", CustomFields: "{}",
+		Id: id, Version: version, CreatedAt: timestamppb.New(sampleTime), CreatedVia: "import", CustomFields: "{}",
 	}}}
 }
 

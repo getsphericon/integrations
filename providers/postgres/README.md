@@ -183,6 +183,11 @@ or a view made again, a right that somebody granted on is one that the feed's us
 longer takes the second. Of the other ways, deleting and inserting the whole history in one transaction would double the
 table, and making your views again would need their ownership.
 
+- **A column that the contract no longer has**, as `contacts.source` since it became `created_via`, stays, also after a
+  load anew, for a view cannot lose a column that another view reads. The feed writes it no more: the rows that are there
+  keep its value until the table is loaded anew, and from then on it is `NULL`. To be rid of it, drop the view
+  `contacts` and the table `contacts__internal`, with all that you built on them: the load that follows answers
+  `missing_table`, the table is loaded anew, and it is made without the column.
 - **A view** works on, also one that names its columns. One made with `SELECT *` does not gain a column that is added
   later, as with any table.
 - **A materialized view** works on, and has the new rows after its next `REFRESH`.

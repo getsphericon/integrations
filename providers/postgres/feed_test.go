@@ -106,7 +106,7 @@ func with(properties string) func(*v1.WarehouseEvent) {
 }
 
 func contact(id int64, change func(*v1.WarehouseContact)) *v1.WarehouseRow {
-	row := &v1.WarehouseContact{Id: id, Version: 1, CreatedAt: timestamppb.New(morning), Source: "api", CustomFields: "{}"}
+	row := &v1.WarehouseContact{Id: id, Version: 1, CreatedAt: timestamppb.New(morning), CreatedVia: "api", CustomFields: "{}"}
 	if change != nil {
 		change(row)
 	}
@@ -340,6 +340,24 @@ func TestFillsAColumnThatWasAdded(t *testing.T) {
 		swap(t, executor, fewer)
 		db.answers(t, "SELECT id, city FROM NAME.contacts ORDER BY id", "3|null")
 		db.answers(t, "SELECT has_table_privilege('pg_monitor', 'NAME.contacts', 'SELECT')", "t")
+	})
+}
+
+// The table of a feed that stood before `source` became `created_via` in the contract.
+func TestKeepsAColumnThatTheContractNoLongerHas(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		imported := func(row *v1.WarehouseContact) { row.CreatedVia = "import" }
+		send(t, executor, db.target("contacts"), nil, contact(1, nil))
+		db.run("ALTER TABLE NAME.contacts__internal RENAME COLUMN created_via TO source")
+		db.run("ALTER VIEW NAME.contacts RENAME COLUMN created_via TO source")
+		const contacts = "SELECT id, source, created_via FROM NAME.contacts ORDER BY id"
+		send(t, executor, db.target("contacts"), nil, contact(2, imported))
+		db.answers(t, contacts, "1|api|null", "2|null|import")
+		send(t, executor, db.target("contacts"), nil, contact(1, nil))
+		db.answers(t, contacts, "1|api|api", "2|null|import")
+		anew := db.beside(t, executor, "contacts", "anew", contact(1, nil), contact(2, imported))
+		swap(t, executor, anew)
+		db.answers(t, contacts, "1|null|api", "2|null|import")
 	})
 }
 

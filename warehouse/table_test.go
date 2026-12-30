@@ -20,7 +20,7 @@ func TestTheTablesOfAFeedAreDescribedByTheirRows(t *testing.T) {
 	want := `events (contact in contact_id)
   id INTEGER, version INTEGER, action TEXT, occurred_at TIME, contact_id INTEGER?, broadcast_id INTEGER?, automation_id INTEGER?, channel TEXT?, machine BOOLEAN, properties JSON
 contacts (contact in id)
-  id INTEGER, version INTEGER, created_at TIME, subject_id TEXT?, email TEXT?, phone TEXT?, first_name TEXT?, last_name TEXT?, time_zone TEXT?, country TEXT?, locale TEXT?, birthday DATE?, city TEXT?, avatar TEXT?, source TEXT, custom_fields JSON, tag_ids INTEGER_LIST
+  id INTEGER, version INTEGER, created_at TIME, subject_id TEXT?, email TEXT?, phone TEXT?, first_name TEXT?, last_name TEXT?, time_zone TEXT?, country TEXT?, locale TEXT?, birthday DATE?, city TEXT?, avatar TEXT?, created_via TEXT, custom_fields JSON, tag_ids INTEGER_LIST
 orders (contact in contact_id)
   id INTEGER, version INTEGER, external_id TEXT, contact_id INTEGER?, currency TEXT, lines JSON_LIST, broadcast_id INTEGER?, automation_id INTEGER?, credited_channel TEXT?, credited_click_at TIME?
 order_movements (contact in )
@@ -80,7 +80,7 @@ func TestTheValuesOfARowFollowTheColumnsOfTheTable(t *testing.T) {
 	})
 	slices.Reverse(contacts.Columns)
 	values, err := warehouse.Values(contacts, &v1.WarehouseRow{Row: &v1.WarehouseRow_Contact{Contact: &v1.WarehouseContact{
-		Id: 1, Version: 5, CreatedAt: timestamppb.New(time.Unix(1_700_000_000, 0)), Source: "api", CustomFields: `{"plan":"pro"}`,
+		Id: 1, Version: 5, CreatedAt: timestamppb.New(time.Unix(1_700_000_000, 0)), CreatedVia: "api", CustomFields: `{"plan":"pro"}`,
 		Birthday: proto.String("1990-12-31"), TagIds: []int64{3, 1},
 	}}})
 	want := []any{[]int64{3, 1}, json.RawMessage(`{"plan":"pro"}`), time.Date(1990, time.December, 31, 0, 0, 0, 0, time.UTC), nil, int64(5), int64(1)}

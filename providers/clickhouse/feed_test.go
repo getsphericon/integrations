@@ -107,7 +107,7 @@ func with(properties string) func(*v1.WarehouseEvent) {
 }
 
 func contact(id int64, change func(*v1.WarehouseContact)) *v1.WarehouseRow {
-	row := &v1.WarehouseContact{Id: id, Version: 1, CreatedAt: timestamppb.New(morning), Source: "api", CustomFields: "{}"}
+	row := &v1.WarehouseContact{Id: id, Version: 1, CreatedAt: timestamppb.New(morning), CreatedVia: "api", CustomFields: "{}"}
 	if change != nil {
 		change(row)
 	}
@@ -476,6 +476,27 @@ func TestRepairsTheViewInFrontOfTheRows(t *testing.T) {
 		send(t, executor, fewer, nil)
 		// A load that names fewer columns takes none away.
 		db.answers(t, "SELECT id, city FROM contacts ORDER BY id", `1	\N`, "2	Athens")
+	})
+}
+
+// The table of a feed that stood before `source` became `created_via` in the contract.
+func TestKeepsAColumnThatTheContractNoLongerHas(t *testing.T) {
+	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+		imported := func(row *v1.WarehouseContact) { row.CreatedVia = "import" }
+		send(t, executor, db.target("contacts"), nil, contact(1, nil))
+		db.run("ALTER TABLE contacts__internal RENAME COLUMN created_via TO source")
+		const contacts = "SELECT id, source, created_via FROM contacts ORDER BY id"
+		send(t, executor, db.target("contacts"), nil, contact(2, imported))
+		db.answers(t, contacts, "1\tapi\t", "2\t\timport")
+		send(t, executor, db.target("contacts"), nil, contact(1, nil))
+		db.answers(t, contacts, "1\t\tapi", "2\t\timport")
+		anew := db.target("contacts")
+		anew.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
+		send(t, executor, anew, nil, contact(1, nil), contact(2, imported))
+		anew.Reload = &v1.WarehouseReload{Name: "anew"}
+		swap(t, executor, anew)
+		db.answers(t, "SELECT count() FROM system.columns WHERE database = currentDatabase() AND name = 'source'", "0")
+		db.answers(t, "SELECT id, created_via FROM contacts ORDER BY id", "1\tapi", "2\timport")
 	})
 }
 
