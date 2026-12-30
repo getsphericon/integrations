@@ -160,6 +160,8 @@ message EventReception {
   // and keeps it as long as the address: an answer that is lost then loses no secret. The settings
   // schema does not name it, for the Member never enters it.
   string address_secret_setting = 7;
+  // The Provider is a CRM that reports deals: a Track says by EventSourceTrack.deal that a deal was won or left Won.
+  bool won_deals = 8;
 }
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
@@ -1190,6 +1192,9 @@ message PermissionCheck {
 enum Permission {
   PERMISSION_UNSPECIFIED = 0;
   PERMISSION_ACCOUNT_BALANCE_READ = 1;
+  // What EventSourceTrack.deal is told from. An account without this right keeps its access and its Events, which then
+  // say nothing of a winning. A Provider that needs no right of its own for it leaves it out.
+  PERMISSION_WON_DEALS_READ = 2;
 }
 
 message AccountBalance {
@@ -1552,6 +1557,36 @@ message EventSourceTrack {
   bytes properties_json = 2;
   // Only a native direct adapter may supply evidence for this person's email.
   ConsentSubmission consent_submission = 3;
+  // What the Event says of a deal, whatever its action: a deal added as won is won too. Only a Provider that declares
+  // EventReception.won_deals sets it.
+  oneof deal {
+    DealWon deal_won = 4;
+    DealLeftWon deal_left_won = 5;
+  }
+}
+
+// A deal was won. The deal and won_at name the winning: every report of it has the same two, and the same message_id.
+// A deal that left Won and is won again has another. One that goes from the won stage of a pipeline to that of another
+// keeps its winning. A deal has one winning at a time, so a later one says that the
+// deal had left Won before, also when no DealLeftWon came.
+message DealWon {
+  // The deal's id at the CRM.
+  string external_id = 1;
+  google.protobuf.Timestamp won_at = 2;
+  // A positive decimal string in the main unit of the currency. Empty when the deal has none. Zero counts as none:
+  // a CRM keeps it for a deal nobody priced.
+  string amount = 3;
+  // Three capitals, as in ISO 4217. Empty when the CRM names none, or one of its own that is not written so.
+  string currency = 4;
+}
+
+// A deal is not won any more: it was reopened, lost or moved back. It ends the winning of this deal that has the
+// latest won_at not after left_at. One leaving can be reported by several Events, with the same left_at. The Track
+// comes without an Identify, and names nobody, when the deal's person cannot be told.
+message DealLeftWon {
+  // The deal's id at the CRM.
+  string external_id = 1;
+  google.protobuf.Timestamp left_at = 2;
 }
 
 message ConsentSubmission {

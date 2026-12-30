@@ -250,6 +250,14 @@ account, or writes by a name of its own, does not use it.
   adapter keeps no state and does not say what is new: compare it with what you know. Line quantities
   are decimal strings. Both executors refuse an order without `updated_at`, with a refund without an id
   or a positive amount, or with a quantity that is not positive.
+- A CRM that declares `won_deals` in its reception says of a deal, in the `deal` of a Track, that it was won
+  (`deal_won`) or is won no more (`deal_left_won`), whatever the action is: a deal added as won is won too. The deal's id
+  and `won_at` name the winning, and each report of it has both alike, with one `message_id`; a deal that is won
+  again has another. An amount or a currency that the CRM does not give is empty, never guessed. Zero counts as
+  none, since a CRM keeps it for a deal without a price. A later winning of the same deal ends the one before.
+  `deal_left_won` names the deal and ends its latest winning by then. It comes also when the deal's person cannot be told,
+  without an Identify. Both executors refuse a deal without an id or a time, or with an amount that is not positive.
+  Such an adapter's tests run `integrationstest.WonDeals`.
 - An import page names a record the adapter could not return as `skipped`, with its reason.
 
 `CAPABILITY_HOOK_SETUP` advertises hook inspection, registration, and release for an account or

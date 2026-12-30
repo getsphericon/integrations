@@ -1,14 +1,17 @@
 package pipedrive_test
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -240,16 +243,20 @@ func TestDealSubscription(t *testing.T) {
 	}
 }
 
-func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
-	t.Helper()
-	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+func callback(secret, body string) *v1.VerifyCallbackRequest {
+	return &v1.VerifyCallbackRequest{
 		ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook", Body: []byte(body),
 		Settings: map[string]string{"webhookPassword": password},
 		Headers: []*v1.CallbackHeader{
 			{Name: "Content-Type", Values: [][]byte{[]byte("application/json")}},
 			{Name: "Authorization", Values: [][]byte{[]byte("Basic " + base64.StdEncoding.EncodeToString([]byte("sphericon:"+secret)))}},
 		},
-	})
+	}
+}
+
+func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	reply, err := executor.VerifyCallback(t.Context(), callback(secret, body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +288,10 @@ func TestWhichChangesOfADealAreReported(t *testing.T) {
 		"stage":            {password, deal("change", "open", "7", `{"stage_id":4}`, 1), verified, "stage"},
 		"won":              {password, deal("change", "won", "7", `{"status":"open","stage_id":4}`, 1), verified, "won"},
 		"lost":             {password, deal("change", "lost", "7", `{"status":"open"}`, 1), verified, "lost"},
-		"reopened":         {password, deal("change", "open", "7", `{"status":"lost"}`, 1), unsupported, ""},
+		"a lost reopened":  {password, deal("change", "open", "7", `{"status":"lost"}`, 1), unsupported, ""},
+		"a won reopened":   {password, deal("change", "open", "7", `{"status":"won"}`, 1), verified, "reopened"},
+		"won, then lost":   {password, deal("change", "lost", "7", `{"status":"won"}`, 1), verified, "lost"},
+		"left by nobody":   {password, deal("change", "open", "null", `{"status":"won"}`, 1), verified, "reopened"},
 		"another edit":     {password, deal("change", "open", "7", `{"title":"Old"}`, 1), unsupported, ""},
 		"no person":        {password, deal("create", "open", "null", "null", 1), unsupported, ""},
 		"deleted":          {password, `{"meta":{"action":"delete","entity":"deal"},"data":null,"previous":{"id":12}}`, unsupported, ""},
@@ -433,6 +443,72 @@ func TestARefusedCursorStartsTheListingOver(t *testing.T) {
 	}, func(t *testing.T, executor integrations.Executor, c *company) {
 		if page := read(t, executor, "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || len(c.sent) != 2 {
 			t.Errorf("page = %v after %v", page, c.sent)
+		}
+	})
+}
+
+func TestWonDeals(t *testing.T) {
+	integrationstest.WonDeals(t, integrationstest.DealCRM{}, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+		status := func(won bool) string {
+			if won {
+				return "won"
+			}
+			return "open"
+		}
+		last, before := history.Moves[len(history.Moves)-1], false
+		if len(history.Moves) > 1 {
+			before = history.Moves[len(history.Moves)-2].Won
+		}
+		person, value, currency := "7", cmp.Or(history.Amount, "0"), "null"
+		if history.Nobody {
+			person = "null"
+		}
+		if history.Currency != "" {
+			currency = strconv.Quote(history.Currency)
+		}
+		previous := `{"stage_id":4}`
+		if last.Won != before {
+			previous = fmt.Sprintf(`{"status":%q}`, status(before))
+		}
+		updated, pipeline := last.At, 2
+		if last.Elsewhere {
+			previous, pipeline = `{"stage_id":4,"pipeline_id":2}`, 3
+		}
+		if history.Edited {
+			previous, updated = `{"value":1200}`, updated.Add(time.Hour)
+		}
+		// The webhook says all of the deal that the adapter takes, so the moves made later show nowhere.
+		body := fmt.Sprintf(`{"meta":{"action":"change","entity":"deal"},"previous":%s,"data":{"id":12,"person_id":%s,"stage_id":5,"pipeline_id":%d,
+			"value":%s,"currency":%s,"status":%q,"update_time":%q}}`, previous, person, pipeline, value, currency, status(last.Won), updated.Format(time.RFC3339))
+		return integrationstest.DealReport{
+			Provider: pipedrive.New(&http.Client{Transport: &company{answers: map[string]string{
+				"GET /api/v2/persons/7": `{"data":{"id":7,"emails":[{"value":"ada@example.com","primary":true}]}}`,
+				"GET /api/v2/stages/5":  `{"data":{"name":"Contract"}}`, "GET /api/v2/pipelines/2": `{"data":{"name":"Sales"}}`,
+			}}}),
+			Callback: callback(password, body),
+			Resolve: &v1.ResolveNotificationRequest{
+				ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token,
+			},
+		}
+	})
+}
+
+func TestADealAddedAsWonIsWon(t *testing.T) {
+	each(t, func() *company {
+		return &company{answers: map[string]string{
+			"GET /api/v2/persons/7": `{"data":{"id":7,"emails":[{"value":"ada@example.com","primary":true}]}}`,
+			"GET /api/v2/stages/5":  `{"data":{"name":"Contract"}}`, "GET /api/v2/pipelines/2": `{"data":{"name":"Sales"}}`,
+		}}
+	}, func(t *testing.T, executor integrations.Executor, _ *company) {
+		reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+			ProviderId: pipedrive.ID, SettingsVersion: pipedrive.SettingsVersion, AccountId: "42", Credentials: token,
+			Reference: named(deliver(t, executor, password, deal("create", "won", "7", "null", 1))),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if track := reply.GetOperations().GetItems()[1].GetTrack(); track.GetAction() != "Deal Created" || track.GetDealWon().GetAmount() != "300" {
+			t.Errorf("track = %v", track)
 		}
 	})
 }

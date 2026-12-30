@@ -58,6 +58,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
+				WonDeals:               true,
 				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"applicationToken":{"type":"string","title":"Application token","description":"The token Bitrix24 shows after you save the outbound webhook. Every deal event is checked against it.","minLength":16,"maxLength":128,"writeOnly":true}}}`,
 			},
 			ImportStreams: []*v1.ImportStream{{
@@ -145,7 +146,7 @@ func (a *Adapter) call(ctx context.Context, acc account, method string, input, o
 	return answer, err
 }
 
-// CheckConnection names the account by its host and reads one contact with the webhook.
+// CheckConnection names the account by its host and reads one contact and the stage history of deals with the webhook.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	acc, ok := accountOf(req.GetCredentials())
 	if !ok {
@@ -158,8 +159,21 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	}
 	switch said.Issue.GetKind() {
 	case v1.IssueKind_ISSUE_KIND_UNSPECIFIED:
+		var history struct{}
+		told, err := a.call(ctx, acc, "crm.stagehistory.list", map[string]any{"entityTypeId": 2, "select": []string{"ID"}}, &history)
+		if err != nil {
+			return nil, err
+		}
+		won := v1.CheckState_CHECK_STATE_AVAILABLE
+		switch {
+		case passing(told):
+			won = v1.CheckState_CHECK_STATE_UNKNOWN
+		case told.Issue != nil:
+			won = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		}
 		return &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: acc.host,
+			Permissions: []*v1.PermissionCheck{{Permission: v1.Permission_PERMISSION_WON_DEALS_READ, Availability: won}},
+			Access:      v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: acc.host,
 			ImportStreams: []*v1.ResourceAccess{{Id: contactsStream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
 		}, nil
 	case v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED:

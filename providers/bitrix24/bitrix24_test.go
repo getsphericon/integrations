@@ -1,12 +1,14 @@
 package bitrix24_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,6 +117,28 @@ func TestConnectionCheck(t *testing.T) {
 			each(t, map[string]reply{"crm.contact.list": test.reply}, func(t *testing.T, executor integrations.Executor, _ *portal) {
 				report := check(t, executor, credentials)
 				if report.GetIssue().GetKind() != test.issue || (test.issue == 0 && report.GetAccountId() != host) {
+					t.Errorf("report = %v", report)
+				}
+			})
+		})
+	}
+}
+
+func TestTheCheckSaysWhetherWonDealsCanBeTold(t *testing.T) {
+	for name, test := range map[string]struct {
+		history reply
+		state   v1.CheckState
+	}{
+		"told":     {stages(), v1.CheckState_CHECK_STATE_AVAILABLE},
+		"refused":  {reply{400, `{"error":"","error_description":"Access denied."}`}, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"too fast": {reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.CheckState_CHECK_STATE_UNKNOWN},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]reply{"crm.contact.list": result(`[]`), "crm.stagehistory.list": test.history}, func(t *testing.T, executor integrations.Executor, _ *portal) {
+				report := check(t, executor, credentials)
+				if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetPermissions()) != 1 ||
+					report.GetPermissions()[0].GetPermission() != v1.Permission_PERMISSION_WON_DEALS_READ ||
+					report.GetPermissions()[0].GetAvailability() != test.state {
 					t.Errorf("report = %v", report)
 				}
 			})
@@ -258,13 +282,17 @@ func event(name, token, id string) string {
 	return url.Values{"event": {name}, "data[FIELDS][ID]": {id}, "ts": {eventTime}, "auth[application_token]": {token}, "auth[domain]": {host}}.Encode()
 }
 
-func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
-	t.Helper()
-	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+func callback(secret, body string) *v1.VerifyCallbackRequest {
+	return &v1.VerifyCallbackRequest{
 		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"applicationToken": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
-	})
+	}
+}
+
+func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executor.VerifyCallback(t.Context(), callback(secret, body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,6 +496,165 @@ func TestAPageWithoutItsList(t *testing.T) {
 	each(t, map[string]reply{"crm.contact.list": result(`[]`)}, func(t *testing.T, executor integrations.Executor, _ *portal) {
 		if page := read(t, executor, host, "", nil); page.GetIssue() != nil || !page.GetComplete() {
 			t.Errorf("an empty list: %v", page)
+		}
+	})
+}
+
+// stages is the answer with the history of a deal, the latest stage first.
+func stages(records ...string) reply {
+	return result(`{"items":[` + strings.Join(records, ",") + `]}`)
+}
+
+func stageRecord(semantic string, at time.Time) string {
+	return fmt.Sprintf(`{"ID":1,"OWNER_ID":12,"STAGE_SEMANTIC_ID":%q,"CREATED_TIME":%q}`, semantic, at.Format(time.RFC3339))
+}
+
+func TestWonDeals(t *testing.T) {
+	integrationstest.WonDeals(t, integrationstest.DealCRM{}, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+		records := []string{stageRecord("P", history.Moves[0].At.AddDate(0, 0, -1))}
+		var semantic string
+		moves := slices.Concat(history.Moves, history.Later)
+		for _, move := range moves {
+			semantic = "P"
+			if move.Won {
+				semantic = "S"
+			}
+			records = append([]string{stageRecord(semantic, move.At)}, records...)
+		}
+		told, last, contact := history.Moves[len(history.Moves)-1].At.Add(time.Second), moves[len(moves)-1], "7"
+		if history.Edited {
+			told = told.Add(time.Hour)
+		}
+		category := 2
+		if last.Elsewhere {
+			category = 3
+		}
+		amount := cmp.Or(history.Amount, "0")
+		if !strings.Contains(amount, ".") {
+			amount += ".00"
+		}
+		if history.Nobody {
+			contact = "0"
+		}
+		replies := account(result(fmt.Sprintf(`{"ID":"12","CONTACT_ID":%q,"STAGE_ID":"C%d:X","CATEGORY_ID":"%d","STAGE_SEMANTIC_ID":%q,"OPPORTUNITY":%q,
+			"CURRENCY_ID":%q,"DATE_CREATE":"2026-11-01T10:00:00+00:00","MOVED_TIME":%q}`,
+			contact, category, category, semantic, amount, history.Currency, last.At.Format(time.RFC3339))))
+		replies["crm.stagehistory.list"] = stages(records...)
+		body := strings.Replace(event("ONCRMDEALUPDATE", applicationToken, "12"), eventTime, strconv.FormatInt(told.Unix(), 10), 1)
+		return integrationstest.DealReport{
+			Provider: bitrix24.New(&http.Client{Transport: &portal{replies: replies}}),
+			Callback: callback(applicationToken, body),
+			Resolve: &v1.ResolveNotificationRequest{
+				ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: host, Credentials: credentials,
+			},
+		}
+	})
+}
+
+func TestWhatADealEventSaysOfWinning(t *testing.T) {
+	moved, err := time.Parse(time.RFC3339, justMoved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, added := "2026-11-01T10:00:00+00:00", time.Date(2026, time.November, 1, 10, 0, 0, 0, time.UTC)
+	earlier := moved.Add(-time.Hour)
+	unread := reply{400, `{"error":"","error_description":"Access denied."}`}
+	for name, test := range map[string]struct {
+		semantic, moved, event string
+		history                reply
+		action                 string
+		won                    bool
+		left                   time.Time
+	}{
+		"added as won":            {"S", created, "ONCRMDEALADD", unread, "Deal Created", true, time.Time{}},
+		"added, won before read":  {"S", justMoved, "ONCRMDEALADD", unread, "Deal Created", false, time.Time{}},
+		"added as won, moved on":  {"S", justMoved, "ONCRMDEALADD", stages(stageRecord("S", moved), stageRecord("S", added)), "Deal Created", true, time.Time{}},
+		"added open, then won":    {"S", justMoved, "ONCRMDEALADD", stages(stageRecord("S", moved), stageRecord("P", added)), "Deal Created", false, time.Time{}},
+		"won since it was added":  {"S", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("S", moved), stageRecord("S", added)), "Deal Stage Changed", false, time.Time{}},
+		"lost":                    {"F", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("F", moved), stageRecord("S", earlier)), "Deal Lost", false, moved},
+		"moved on since it left":  {"P", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("P", moved), stageRecord("P", earlier), stageRecord("S", earlier.Add(-time.Hour))), "Deal Stage Changed", false, earlier},
+		"won in another pipeline": {"S", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("S", moved), stageRecord("S", earlier), stageRecord("P", earlier.Add(-time.Hour))), "Deal Stage Changed", false, time.Time{}},
+		"two records of one win":  {"S", justMoved, "ONCRMDEALUPDATE", stages(stageRecord("S", moved), stageRecord("S", moved), stageRecord("P", earlier)), "Deal Won", true, time.Time{}},
+		"won, history unread":     {"S", justMoved, "ONCRMDEALUPDATE", unread, "Deal Won", false, time.Time{}},
+		"moved, history unread":   {"P", justMoved, "ONCRMDEALUPDATE", unread, "Deal Stage Changed", false, time.Time{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replies := account(dealRecord(test.semantic, test.moved, "7"))
+			replies["crm.stagehistory.list"] = test.history
+			each(t, replies, func(t *testing.T, executor integrations.Executor, _ *portal) {
+				items := resolve(t, executor, test.event).GetOperations().GetItems()
+				if len(items) != 2 {
+					t.Fatalf("items = %v", items)
+				}
+				track := items[1].GetTrack()
+				if track.GetAction() != test.action || (track.GetDealWon() != nil) != test.won || (track.GetDealLeftWon() != nil) == test.left.IsZero() ||
+					(!test.left.IsZero() && !track.GetDealLeftWon().GetLeftAt().AsTime().Equal(test.left)) {
+					t.Errorf("track = %v", track)
+				}
+			})
+		})
+	}
+}
+
+func TestADealEventWaitsForItsHistory(t *testing.T) {
+	at := time.Date(2026, time.December, 1, 9, 59, 58, 0, time.UTC)
+	for name, test := range map[string]struct {
+		semantic string
+		history  reply
+		issue    v1.IssueKind
+	}{
+		"moved, too fast": {"P", reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"won, too fast":   {"S", reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"won, down":       {"S", reply{500, ``}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"won, not there":  {"S", stages(stageRecord("P", at.Add(-time.Hour))), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"left, not there": {"P", stages(stageRecord("S", at.Add(-time.Hour))), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replies := account(dealRecord(test.semantic, justMoved, "7"))
+			replies["crm.stagehistory.list"] = test.history
+			each(t, replies, func(t *testing.T, executor integrations.Executor, _ *portal) {
+				if response := resolve(t, executor, "ONCRMDEALUPDATE"); response.GetIssue().GetKind() != test.issue || response.GetResult() != nil {
+					t.Errorf("response = %v", response)
+				}
+			})
+		})
+	}
+}
+
+// A deal is won and an hour later moved to the won stage of another pipeline, while Bitrix24 tells the history or not.
+func TestARefusedHistoryMakesNoWinningOfItsOwn(t *testing.T) {
+	won := time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
+	moved := won.Add(time.Hour)
+	refused := reply{400, `{"error":"","error_description":"Access denied."}`}
+	atFirst := stages(stageRecord("S", won), stageRecord("P", won.Add(-time.Hour)))
+	atLast := stages(stageRecord("S", moved), stageRecord("S", won), stageRecord("P", won.Add(-time.Hour)))
+	each(t, nil, func(t *testing.T, executor integrations.Executor, p *portal) {
+		winnings := map[string]int{}
+		for _, step := range []struct {
+			event, last time.Time
+			history     reply
+			wins        bool
+		}{
+			{won, won, refused, false}, {won, won, atFirst, true},
+			{won, moved, refused, false}, {won, moved, atLast, true},
+			{moved, moved, refused, false}, {moved, moved, atLast, false},
+		} {
+			replies := account(dealRecord("S", step.last.Format(time.RFC3339), "7"))
+			replies["crm.stagehistory.list"] = step.history
+			p.replies = replies
+			wins := false
+			for _, item := range resolveAt(t, executor, step.event.Add(time.Second)) {
+				if deal := item.GetTrack().GetDealWon(); deal != nil {
+					wins = true
+					winnings[item.GetMessageId()+" "+deal.GetWonAt().AsTime().String()]++
+				}
+			}
+			if wins != step.wins {
+				t.Errorf("%+v tells of a winning: %v", step, wins)
+			}
+		}
+		if len(winnings) != 1 {
+			t.Errorf("winnings = %v, want one", winnings)
 		}
 	})
 }

@@ -31,6 +31,9 @@ func validateDataSource(manifest *v1.ProviderManifest) error {
 		if reception.GetNotificationReferences() && !directAccount {
 			return errors.New("notification references require a direct account source")
 		}
+		if reception.GetWonDeals() && !directAccount {
+			return errors.New("won deals require a direct account source")
+		}
 		if name := reception.GetAddressSecretSetting(); name != "" {
 			if len(definition.GetSubscriptionTopics()) == 0 {
 				return errors.New("a secret of the address requires subscription topics")

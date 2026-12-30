@@ -12,6 +12,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -21,10 +22,11 @@ const webhookUser = "sphericon"
 
 // The kinds of a reference to a change of a deal, each with the action it is recorded as.
 var dealActions = map[string]string{
-	"created": "Deal Created",
-	"stage":   "Deal Stage Changed",
-	"won":     "Deal Won",
-	"lost":    "Deal Lost",
+	"created":  "Deal Created",
+	"stage":    "Deal Stage Changed",
+	"won":      "Deal Won",
+	"lost":     "Deal Lost",
+	"reopened": "Deal Reopened",
 }
 
 type webhook struct {
@@ -79,13 +81,16 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 // dealFacts are what a webhook says of a deal, kept in the reference: a read made later would see the
 // deal as it has become. They hold no personal data. The deal is the reference's id.
 type dealFacts struct {
-	Deal     int64     `json:"-"`
-	Person   int64     `json:"p"`
-	Stage    int64     `json:"s,omitempty"`
-	Pipeline int64     `json:"l,omitempty"`
-	Value    float64   `json:"v,omitempty"`
-	Currency string    `json:"c,omitempty"`
-	At       time.Time `json:"t"`
+	Deal     int64       `json:"-"`
+	Person   int64       `json:"p"`
+	Stage    int64       `json:"s,omitempty"`
+	Pipeline int64       `json:"l,omitempty"`
+	Value    json.Number `json:"v,omitempty"`
+	Currency string      `json:"c,omitempty"`
+	At       time.Time   `json:"t"`
+	// The change won the deal, or took it out of Won.
+	Won  bool `json:"w,omitempty"`
+	Left bool `json:"x,omitempty"`
 }
 
 type dealChange struct {
@@ -95,13 +100,23 @@ type dealChange struct {
 		PersonID   int64 `json:"person_id"`
 		StageID    int64 `json:"stage_id"`
 		PipelineID int64 `json:"pipeline_id"`
-		Value      float64
+		Value      json.Number
 		Currency   string
 		Status     string
 		AddTime    time.Time `json:"add_time"`
 		UpdateTime time.Time `json:"update_time"`
 	}
 	Previous map[string]json.RawMessage
+}
+
+// won and left tell whether the change won the deal or took it out of Won.
+func (c dealChange) won() bool {
+	_, changed := c.Previous["status"]
+	return c.Data.Status == "won" && (changed || c.Meta.Action == "create")
+}
+
+func (c dealChange) left() bool {
+	return c.Data.Status != "won" && string(c.Previous["status"]) == `"won"`
 }
 
 // kind is which change of dealActions the webhook reports, empty for any other edit of the deal.
@@ -120,6 +135,8 @@ func (c dealChange) kind() string {
 		return c.Data.Status
 	case stageChanged:
 		return "stage"
+	case c.left():
+		return "reopened"
 	default:
 		return ""
 	}
@@ -136,8 +153,9 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if req.GetMethod() != http.MethodPost || json.Unmarshal(req.GetBody(), &change) != nil {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED}, nil
 	}
-	// Any other edit, a deletion, and a deal of a company alone are nothing to act on.
-	if change.Data == nil || change.kind() == "" || change.Data.PersonID == 0 {
+	// Any other edit, a deletion, and a deal of a company alone are nothing to act on. A deal that left Won is, whoever
+	// it is with.
+	if change.Data == nil || change.kind() == "" || (change.Data.PersonID == 0 && !change.left()) {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED}, nil
 	}
 	deal := change.Data
@@ -150,6 +168,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	facts, err := json.Marshal(dealFacts{
 		Person: deal.PersonID, Stage: deal.StageID, Pipeline: deal.PipelineID,
 		Value: deal.Value, Currency: deal.Currency, At: deal.UpdateTime.UTC(),
+		Won: change.won(), Left: change.left(),
 	})
 	if err != nil {
 		return nil, errResponse
@@ -188,12 +207,25 @@ func authentic(req *v1.VerifyCallbackRequest) bool {
 // ResolveNotification reads who the deal is with and what its stage is called. The person is named by
 // email alone: an id of Pipedrive's could be taken for an id of the caller's own.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	token := req.GetCredentials()[tokenSetting]
 	action, known := dealActions[req.GetReference().GetKind()]
 	id, err := strconv.ParseInt(req.GetReference().GetId(), 10, 64)
 	facts := dealFacts{Deal: id}
-	if !known || err != nil || id <= 0 || json.Unmarshal(req.GetReference().GetFacts(), &facts) != nil || facts.Person <= 0 {
+	if !known || err != nil || id <= 0 || json.Unmarshal(req.GetReference().GetFacts(), &facts) != nil ||
+		facts.Person < 0 || (facts.Person == 0 && !facts.Left) {
 		return nil, errResponse
+	}
+	message := fmt.Sprintf("%d:%s:%s", facts.Deal, req.GetReference().GetKind(), facts.At.Format(time.RFC3339Nano))
+	reply, err := a.describe(ctx, req.GetCredentials()[tokenSetting], action, message, facts)
+	if err != nil || !facts.Left {
+		return reply, err
+	}
+	return deals.Leaving{DealID: req.GetReference().GetId(), Action: action, MessageID: message, At: facts.At, Left: facts.At}.OrNobody(reply), nil
+}
+
+// describe is the change of the deal with its person and the names of its stage and pipeline.
+func (a *Adapter) describe(ctx context.Context, token, action, message string, facts dealFacts) (*v1.ResolveNotificationResponse, error) {
+	if facts.Person == 0 {
+		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	}
 	var contact struct{ Data person }
 	answer, err := a.call(ctx, token, http.MethodGet, "/api/v2/persons/"+strconv.FormatInt(facts.Person, 10), nil, &contact)
@@ -214,7 +246,8 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: "the deal's person has no email address"}},
 		}), nil
 	}
-	properties := map[string]any{"dealId": strconv.FormatInt(facts.Deal, 10), "value": facts.Value}
+	id := strconv.FormatInt(facts.Deal, 10)
+	properties := map[string]any{"dealId": id, "value": facts.Value}
 	if facts.Currency != "" {
 		properties["currency"] = facts.Currency
 	}
@@ -243,7 +276,13 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse
 	}
-	message, at := fmt.Sprintf("%d:%s:%s", facts.Deal, req.GetReference().GetKind(), facts.At.Format(time.RFC3339Nano)), timestamppb.New(facts.At)
+	at, track := timestamppb.New(facts.At), &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}
+	switch {
+	case facts.Won:
+		track.Deal = deals.Won(id, facts.At, facts.Value.String(), facts.Currency)
+	case facts.Left:
+		track.Deal = deals.Left(id, facts.At)
+	}
 	return operations(
 		&v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: at,
@@ -251,7 +290,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		},
 		&v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: at,
-			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
+			Operation: &v1.EventSourceResult_Track{Track: track},
 		},
 	), nil
 }

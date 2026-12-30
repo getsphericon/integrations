@@ -14,6 +14,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -29,6 +30,11 @@ const (
 	// delay. A longer time would record a move again at every later edit: the app knows a delivery by
 	// its reference, not by the message id. A move whose event is queued longer is lost.
 	movedWithin = 10 * time.Second
+
+	// The semantics of a stage that wins a deal.
+	wonSemantic = "S"
+
+	stageChanged = "Deal Stage Changed"
 )
 
 var eventKinds = map[string]string{
@@ -93,6 +99,25 @@ type deal struct {
 	Moved       string `json:"MOVED_TIME"`
 }
 
+// neverMoved tells whether the deal still has the stage it was added in.
+func (d deal) neverMoved() bool {
+	created, createdErr := time.Parse(time.RFC3339, d.Created)
+	moved, movedErr := time.Parse(time.RFC3339, d.Moved)
+	return createdErr == nil && movedErr == nil && !moved.After(created)
+}
+
+// addedAt tells whether the deal was added at the time, as nearly as Bitrix24 dates the two.
+func (d deal) addedAt(at time.Time) bool {
+	created, err := time.Parse(time.RFC3339, d.Created)
+	return err == nil && at.Sub(created).Abs() <= time.Second
+}
+
+// movedAfter tells whether the deal has changed stage since.
+func (d deal) movedAfter(at time.Time) bool {
+	moved, err := time.Parse(time.RFC3339, d.Moved)
+	return err == nil && moved.After(at)
+}
+
 // change is what the event of a deal is recorded as, empty when the deal did not change stage.
 func (d deal) change(kind string, at time.Time) (action, message string, occurred time.Time) {
 	created, createdErr := time.Parse(time.RFC3339, d.Created)
@@ -110,15 +135,46 @@ func (d deal) change(kind string, at time.Time) (action, message string, occurre
 		return "", "", time.Time{}
 	}
 	switch d.Semantic {
-	case "S":
+	case wonSemantic:
 		action = "Deal Won"
 	case "F":
 		action = "Deal Lost"
 	default:
-		action = "Deal Stage Changed"
+		action = stageChanged
 	}
 	// Another edit within movedWithin of the move gives the same id, but is recorded again.
 	return action, d.ID + ":" + d.StageID + ":" + moved.UTC().Format(time.RFC3339), moved
+}
+
+// stage is a record of a deal's stage history.
+type stage struct {
+	Semantic string    `json:"STAGE_SEMANTIC_ID"`
+	At       time.Time `json:"CREATED_TIME"`
+}
+
+// history are the stages the deal has had, the latest first and 50 at most. It is empty when Bitrix24 refuses it for
+// good; a failure that passes is an issue.
+func (a *Adapter) history(ctx context.Context, acc account, id int64) ([]stage, *v1.Issue, error) {
+	var found struct{ Items []stage }
+	said, err := a.call(ctx, acc, "crm.stagehistory.list", map[string]any{
+		"entityTypeId": 2, "order": map[string]string{"ID": "DESC"}, "filter": map[string]any{"OWNER_ID": id},
+	}, &found)
+	if err != nil || passing(said) {
+		return nil, said.Issue, err
+	}
+	return found.Items, nil, nil
+}
+
+// run is when the deal came to be won, or not to be, as it is by the latest record, and whether an earlier record
+// says that it was the opposite before.
+func run(history []stage, won bool) (start time.Time, changed bool) {
+	for i, record := range history {
+		if (record.Semantic == wonSemantic) != won {
+			return start, i > 0
+		}
+		start = record.At
+	}
+	return start, false
 }
 
 func ignored(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
@@ -174,16 +230,74 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if found.ID != reference.GetId() {
 		return nil, errResponse
 	}
-	action, message, at := found.change(kind, time.Unix(facts.At, 0).UTC())
-	if action == "" {
+	happened := time.Unix(facts.At, 0).UTC()
+	action, message, at := found.change(kind, happened)
+	won := found.Semantic == wonSemantic
+	// An event from before the last move of a won deal may be that of its winning.
+	if action == "" && (!won || !found.movedAfter(happened)) {
 		return skip("the deal's stage did not change"), nil
 	}
+	track := &v1.EventSourceTrack{Action: action}
+	if kind == createdKind && (!won || found.neverMoved()) {
+		if won {
+			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
+		}
+		return a.describe(ctx, acc, found, track, message, at)
+	}
+	history, issue, err := a.history(ctx, acc, id)
+	if err != nil || issue != nil {
+		return &v1.ResolveNotificationResponse{Issue: issue}, err
+	}
+	if len(history) != 0 && (history[0].Semantic == wonSemantic) != won {
+		// The deal moved between the two reads, or its last move is not in the history yet.
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
+	}
+	start, changed := run(history, won)
+	// Added in a won stage and in one ever since: the event of its adding tells of the winning, and no other does.
+	added := won && !changed && !start.IsZero() && found.addedAt(start)
+	switch {
+	case kind == createdKind:
+		if added {
+			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
+		}
+	case won && len(history) == 0:
+		// Without the history a move between pipelines looks like a winning, so the Event says nothing of one.
+		if action == "" {
+			return skip("the deal's stage did not change"), nil
+		}
+	case won:
+		since := happened.Sub(start)
+		switch {
+		case action == "" && (added || since < 0 || since > movedWithin):
+			return skip("the deal's stage did not change"), nil
+		case added || since > movedWithin:
+			// It went from the won stage of one pipeline to that of another, which is no second winning.
+			track.Action = stageChanged
+		default:
+			// The winning is named by when it began, wherever the deal has gone since.
+			track.Action, message, at = "Deal Won", found.ID+":won:"+start.UTC().Format(time.RFC3339), start
+			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
+		}
+	case changed:
+		// The deal may have moved on since it left Won, and the event of that move may be lost.
+		track.Deal = deals.Left(found.ID, start)
+		reply, err := a.describe(ctx, acc, found, track, message, at)
+		if err != nil {
+			return nil, err
+		}
+		return deals.Leaving{DealID: found.ID, Action: action, MessageID: message, At: at, Left: start}.OrNobody(reply), nil
+	}
+	return a.describe(ctx, acc, found, track, message, at)
+}
+
+// describe is the Event of track with the deal's primary contact and the names of its stage and pipeline.
+func (a *Adapter) describe(ctx context.Context, acc account, found deal, track *v1.EventSourceTrack, message string, at time.Time) (*v1.ResolveNotificationResponse, error) {
 	person, err := strconv.ParseInt(found.ContactID, 10, 64)
 	if err != nil || person <= 0 {
 		return skip("the deal has no contact"), nil
 	}
 	var row contact
-	said, err = a.call(ctx, acc, "crm.contact.get", map[string]any{"id": person}, &row)
+	said, err := a.call(ctx, acc, "crm.contact.get", map[string]any{"id": person}, &row)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +336,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse
 	}
+	track.PropertiesJson = recorded
 	occurred := timestamppb.New(at)
 	return operations(
 		&v1.EventSourceResult{
@@ -230,7 +345,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		},
 		&v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: occurred,
-			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
+			Operation: &v1.EventSourceResult_Track{Track: track},
 		},
 	), nil
 }

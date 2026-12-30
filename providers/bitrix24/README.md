@@ -33,4 +33,15 @@ records the same change again, and a move whose event Bitrix24 queues for longer
 stage is the one the deal has when it is read. Bitrix24 does not send a failed delivery again, and no
 stream recovers it.
 
+A stage whose [`STAGE_SEMANTIC_ID`](https://apidocs.bitrix24.com/api-reference/crm/deals/crm-deal-get.html) is `S` wins a
+deal. The event does not say what stage the deal had before, so the adapter reads its
+[stage history](https://apidocs.bitrix24.com/api-reference/crm/crm-stage-history-list.html), which needs no other permission.
+There it finds when the deal was won, which dates the winning, and when it left Won, also when the event of that very
+move was lost. A move from the won stage of one pipeline to that of another is no second winning, and does not hide the
+first when the deal is read after it. Won deals need this history: when Bitrix24 refuses it, the Events are still
+reported but say nothing of a winning or a leaving in `deal`, except for a deal added in a won stage and never moved.
+`CheckConnection` reads it too, and says so by `PERMISSION_WON_DEALS_READ`. A failure that passes, or a history that
+does not agree with the deal yet, makes the read wait. The amount and the currency are those of the deal when it is
+read. A deleted deal is not reported as one that left Won.
+
 Logo: [source](https://avatars.githubusercontent.com/u/67741229?v=4&s=96), converted to PNG
