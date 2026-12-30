@@ -22,8 +22,8 @@ const (
 
 // refusal ends a call before anything was written.
 type refusal struct {
-	foreignTable, incomplete, missing, missingSchema, denied bool
-	foreignViews                                             []string
+	foreignTable, incomplete, missing, missingSchema, denied, secured bool
+	foreignViews                                                      []string
 }
 
 func (refusal) Error() string { return "the tables in the schema do not allow the call" }
@@ -382,6 +382,12 @@ func (f *feed) exchange(ctx context.Context, t *transaction, present standing, s
 		if err := t.shut(ctx, f.place.plain); err != nil {
 			return err
 		}
+	}
+	// Nobody can turn it on any more, now that the table is shut.
+	if secured, err := t.secured(ctx, f.place.rows); err != nil {
+		return err
+	} else if secured {
+		return refusal{secured: true}
 	}
 	// A column that only the old table has stays, empty: a view cannot lose one that another view reads.
 	extra := lacking(full.columns, present.columns)

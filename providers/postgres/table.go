@@ -105,6 +105,15 @@ func (t *transaction) look(ctx context.Context, names []string) (map[string]stan
 	return stands, err
 }
 
+// secured tells whether one of the tables has row security. Its policies are not carried over to another table, which
+// would show a reader the rows that they keep from them.
+func (t *transaction) secured(ctx context.Context, tables ...string) (secured bool, err error) {
+	err = t.QueryRow(ctx, `
+		SELECT coalesce(bool_or(relrowsecurity), false) FROM pg_class
+		WHERE relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1::text) AND relname = ANY ($2::text[])`, string(t.namespace), tables).Scan(&secured)
+	return secured, err
+}
+
 // foreign tells whether one of the names a table needs is taken by what this feed did not make.
 func foreign(at place, stands map[string]standing, feed string) bool {
 	for _, name := range at.names() {

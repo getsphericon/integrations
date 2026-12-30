@@ -85,7 +85,8 @@ A database with a publication `FOR ALL TABLES` is refused, with the setting `dat
 every table that the feed makes. A
 [subscriber](https://www.postgresql.org/docs/current/logical-replication-subscription.html) that lacks them stops at the
 first row of one and tries again without end: the customer's own replication stands still, and the server keeps its
-write-ahead log for it. Give the feed another database, or have the publication name its tables or schemas, without the
+write-ahead log for it. A consumer that is no subscriber takes them, and the data of people goes on into the
+customer's stream, where no removal reaches it. Give the feed another database, or have the publication name its tables or schemas, without the
 feed's. The check sees this when it runs, and a load does not look for it.
 
 ### The tables
@@ -177,8 +178,10 @@ A view of one action gives each property its type. A value of another type, or o
 PostgreSQL ties a view to the table it was made over, not to the table's name. A table that is loaded anew is another
 one, so a view of yours over it would go on showing the old rows or keep it from being dropped. That is why the names
 you read are views of the feed: such a view [is given the new table](https://www.postgresql.org/docs/current/sql-createview.html)
-in place, and with it stay its grants, its options such as `security_invoker`, and all that you built on it. Of the other ways, deleting and inserting the whole
-history in one transaction would double the table, and making your views again would need their ownership.
+in place, and with it stay its grants, its options such as `security_invoker`, and all that you built on it. After a swap
+or a view made again, a right that somebody granted on is one that the feed's user granted, so revoking the first no
+longer takes the second. Of the other ways, deleting and inserting the whole history in one transaction would double the
+table, and making your views again would need their ownership.
 
 - **A view** works on, also one that names its columns. One made with `SELECT *` does not gain a column that is added
   later, as with any table.
@@ -189,13 +192,19 @@ history in one transaction would double the table, and making your views again w
 - **Nothing on a `<name>__internal`**: a view or a foreign key of yours there makes the swap fail with
   `SETUP_REQUIRED`, and an index is gone after it.
 
+Put no [row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) on the feed's tables. A policy
+belongs to one table, and the new one would show everybody the rows that it kept from them. So while a
+`<name>__internal` has row security, a swap changes nothing and answers `SETUP_REQUIRED`, and so does the check. Make a
+view of your own in another schema that shows the rows which a reader may see, and grant that one alone.
+
 Keep what you build in another schema. Do not change the comments of the feed's tables, by which it knows its own. A
 `<name>__internal` that you drop is loaded anew as a whole; a view that you drop is made again.
 
 ### What waits for what
 
 A load first takes out what is removed, in a transaction of its own, and then puts all of its rows in at once. Neither
-blocks a reader.
+blocks a reader. While a new column waits for the queries that run, an Event that outlives its erased person can be
+missing until the load succeeds: the removal goes first on purpose.
 
 To swap a table, or to change its columns or a view, the feed needs an
 [`ACCESS EXCLUSIVE`](https://www.postgresql.org/docs/current/explicit-locking.html) lock for a moment. It waits for the

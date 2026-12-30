@@ -1112,3 +1112,33 @@ func TestWritesToNoTableOfSomebodyElse(t *testing.T) {
 		}
 	})
 }
+
+// The policies of a table go with it, and a swap that did without them would show a reader what they were kept from.
+func TestSwapsNoTableWithRowSecurity(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		send(t, executor, db.target("events"), nil, event(1, 1, nil), event(2, 1, nil))
+		analyst := db.connect(db.analyst())
+		db.run("ALTER VIEW NAME.events SET (security_invoker = true); GRANT SELECT ON NAME.events, NAME.events__internal TO analyst_NAME")
+		db.run("ALTER TABLE NAME.events__internal ENABLE ROW LEVEL SECURITY; CREATE POLICY one ON NAME.events__internal FOR SELECT TO analyst_NAME USING (id = 1)")
+		seen := "SELECT id FROM NAME.events ORDER BY id"
+		db.answersTo(t, analyst, seen, "1")
+		target := db.beside(t, executor, "events", "anew", event(1, 1, nil), event(2, 1, nil), event(3, 1, nil))
+		stood := db.Tables()
+		response, err := executor.SwapWarehouseTable(t.Context(), target)
+		setup := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+		if err != nil || !proto.Equal(response, &v1.SwapWarehouseTableResponse{Issue: setup}) {
+			t.Errorf("a swap answers %v, %v", response, err)
+		}
+		db.answersTo(t, analyst, seen, "1")
+		db.answers(t, seen, "1", "2")
+		if got := db.Tables(); !slices.Equal(got, stood) {
+			t.Errorf("the refused swap left %v, want %v", got, stood)
+		}
+		if got := checkFeed(t, executor, db.credentials); got.GetAvailability() != v1.CheckState_CHECK_STATE_UNAVAILABLE || !proto.Equal(got.GetIssue(), setup) || got.GetForeignTables() != nil {
+			t.Errorf("the check says %v", got)
+		}
+		db.run("ALTER TABLE NAME.events__internal DISABLE ROW LEVEL SECURITY")
+		swap(t, executor, target)
+		db.answers(t, seen, "1", "2", "3")
+	})
+}

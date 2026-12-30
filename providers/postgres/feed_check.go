@@ -86,6 +86,12 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 		if err := t.findForeign(ctx, feed, feature); err != nil || feature.GetIssue() != nil {
 			return err
 		}
+		if secured, err := t.ownSecured(ctx); err != nil {
+			return err
+		} else if secured {
+			feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+			return nil
+		}
 		if !usage {
 			feature.MissingRights = append(feature.MissingRights, usageRight)
 		}
@@ -124,6 +130,15 @@ func (t *transaction) findForeign(ctx context.Context, feed string, feature *v1.
 		feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
 	return nil
+}
+
+// ownSecured tells whether a swap would be refused for the row security of a table.
+func (t *transaction) ownSecured(ctx context.Context) (bool, error) {
+	var tables []string
+	for _, table := range integrations.WarehouseTables() {
+		tables = append(tables, placeOf(table.GetName()).rows)
+	}
+	return t.secured(ctx, tables...)
 }
 
 // ownsAll tells whether all that the feed made belongs to the user: an account can have got another one since. A
