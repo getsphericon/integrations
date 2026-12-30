@@ -260,14 +260,14 @@ func (d *WarehouseDatabase) Tables() []string {
 func (d *WarehouseDatabase) Rows(table string) []map[string]any {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if view := d.views[table]; view != nil {
-		return view.read(d.tableRows(view.over))
-	}
-	return d.tableRows(table)
+	return d.rowsOf(table)
 }
 
-// tableRows runs with d.mu held.
-func (d *WarehouseDatabase) tableRows(table string) []map[string]any {
+// rowsOf runs with d.mu held.
+func (d *WarehouseDatabase) rowsOf(table string) []map[string]any {
+	if view := d.views[table]; view != nil {
+		return view.read(d.rowsOf(view.over))
+	}
 	held := d.tables[table]
 	if held == nil {
 		return nil
@@ -293,7 +293,7 @@ func (d *WarehouseDatabase) MakeTable(name string) {
 }
 
 // MakeView makes a view of somebody else's, in place of what has the name: the column `id` of every row that a
-// table holds at the time.
+// table or a view holds at the time.
 func (d *WarehouseDatabase) MakeView(name, table string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -1028,7 +1028,9 @@ message CheckConnectionRequest {
   // whose credentials reach several accounts answers for this one while they still reach it.
   string account_id = 9;
   // The Warehouse feed the database is checked for, named as in WarehouseTableTarget.feed. The answer has a
-  // FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check.
+  // FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check, as it should be for an
+  // account that has no feed and is to get none: what a feed needs beside the Provider's other uses, a right or
+  // a setting, would be reported as missing.
   string warehouse_feed = 10;
 }
 
@@ -1758,6 +1760,8 @@ message WarehouseTableTarget {
   // Contact's id.
   WarehouseTable table = 6;
   // The views to make over the table, or to change to this description. One that is not named stays as it is.
+  // So does one that a view of the customer's reads, where the database binds the two and refuses the change:
+  // that is no failure, and a later load changes it once the customer's view is gone.
   // A part of a load anew names none: they come with the swap.
   repeated WarehouseView views = 7;
   // Set for a part of a load anew and for its swap. A load without it goes to the present table.

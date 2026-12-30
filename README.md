@@ -377,13 +377,14 @@ A view shows the Events of one action with their properties as ordinary columns.
 `views` of a load: its name, the action, whether it leaves out what software did, the columns of the table it shows
 and the properties, each a path and a type. The adapter makes it, and changes it when the description changed. A
 property that is absent or of another type reads as empty and fails no query. A view that a load does not name stays
-as it is.
+as it is. So does one that a view of the customer's reads, where the database binds the two and refuses the change:
+neither is dropped, the load goes on, and a later one changes the view once the customer's is gone.
 
 What the caller does:
 
 - It names the feed in every load, always the same. The adapter marks the tables it makes with that name.
 - It sends removals and rows a bounded part at a time, and moves its own position after a success. After an error or
-  an `issue` it sends the same load again: what was written stays, and a load sent twice changes nothing in the end.
+  an `issue` it sends the same load again: what was written may stay, and a load sent twice changes nothing in the end.
 - It gives every row a `version` that grows with each change of the row. Of two versions the newer one wins in
   whatever order they arrive. Rows with one id and one version are the same row.
 - It removes a row by its id, or by a Contact's id every row that carries it. A removal comes before the rows of the
@@ -394,6 +395,8 @@ What the caller does:
   and writes nothing. The caller then loads the table anew: made again, it would hold the new rows alone.
 - When an answer is lost, it waits for the deadline it gave the call, 15 minutes when it gave none, before it loads
   that table again. Until then a statement of the lost call may still run and bring back a row removed since.
+- It names the feed in a `CheckConnection` when the account has one or is about to get one. A Provider that offers more
+  than a feed reports the rights and the settings that a feed needs as missing otherwise, which nobody asked for.
 - An error of its own that its lists yield ends the load and comes back as it is. A row that no table takes, or one past
   3 MiB, is `ErrInvalidRequest`.
 
@@ -427,7 +430,7 @@ What an adapter does:
 - It has a type of its database for every type of the contract, and reads a property of a view as each of them.
 - It gives each statement a limit at the server that ends by the deadline of the call.
 - It answers a `CheckConnection` that names a `warehouse_feed` with a `FeatureCheck` of the capability. The check tries
-  what the feed does on a table of its own, which it drops, lists in `foreign_tables` the names taken by tables
+  what the feed does on a table of its own, of which it leaves nothing, lists in `foreign_tables` the names taken by tables
   that are not the feed's, and in `missing_rights` what the user may not do, as the database names it.
 - Its tests run `integrationstest.WarehouseSuite` against its database, which holds it to all of this, embedded and over
   gRPC.

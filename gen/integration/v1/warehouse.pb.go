@@ -300,7 +300,8 @@ func (x *WarehouseColumn) GetNullable() bool {
 	return false
 }
 
-// A view over a table of Events, which shows those of one action with their properties as ordinary columns.
+// A view over a table of Events, which shows those of one action with their properties as ordinary columns. The
+// order of the columns is the adapter's own.
 type WarehouseView struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 to 63 lowercase letters, digits and single `_`, a letter first, as the names of its columns. No table of
