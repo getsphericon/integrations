@@ -87,6 +87,20 @@ func TestASubmissionIsAPersonAndAnEvent(t *testing.T) {
 	})
 }
 
+func TestAPhoneTypedWithoutItsPlus(t *testing.T) {
+	body := strings.Replace(submission, "%2B1+%28650%29+555-0123", "8+%28900%29+000-00-00", 1)
+	each(t, func(t *testing.T, executor integrations.CallbackExecutor) {
+		operations := callback(t, executor, request(body)).GetBusinessEvents().GetOperations()
+		if len(operations) != 2 {
+			t.Fatalf("operations = %v", operations)
+		}
+		if got, want := object(t, operations[0].GetIdentify().GetTraitsJson()),
+			`{"email":"laura@example.com","firstName":"Laura","lastName":"Palmer","phone":"+79000000000"}`; got != want {
+			t.Errorf("traits = %s", got)
+		}
+	})
+}
+
 func TestTheSetupRequestIsTakenAndDoesNothing(t *testing.T) {
 	for _, body := range []string{"test=test", "test=test&webhookKey=" + key} {
 		each(t, func(t *testing.T, executor integrations.CallbackExecutor) {

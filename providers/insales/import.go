@@ -155,7 +155,7 @@ func (a *Adapter) readCustomers(ctx context.Context, s shop, from, until time.Ti
 	}
 	for _, row := range rows {
 		// No subscription is reported: the service subscribes a new client unless told otherwise.
-		customer := &v1.Customer{ExternalId: strconv.FormatInt(row.ID, 10), Email: row.Email, Phone: phonenumber.Pick(row.Phone)}
+		customer := &v1.Customer{ExternalId: strconv.FormatInt(row.ID, 10), Email: row.Email, Phone: phonenumber.PickRegional(row.Phone)}
 		// The name of a legal entity is not a person's.
 		if row.Type != "Client::Juridical" {
 			customer.FirstName, customer.LastName = row.Name, row.Surname

@@ -280,7 +280,7 @@ func (r reader) readCustomers(ctx context.Context, changes bool, from, until tim
 			numbers = append(numbers, phone.Number)
 		}
 		customer := &v1.Customer{
-			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.Email, Phone: phonenumber.Pick(numbers...),
+			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.Email, Phone: phonenumber.PickRegional(numbers...),
 			FirstName: row.FirstName, LastName: row.LastName,
 		}
 		// A subscription's flag can be set by the system itself, so only the unsubscribe is reported.

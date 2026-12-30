@@ -3,7 +3,6 @@ package usedesk
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -14,20 +13,6 @@ import (
 
 // pageSize is what Usedesk returns of a list at most. An offset counts pages, not records.
 const pageSize = 100
-
-// plusless is a number in international format without its plus, of Russia, Kazakhstan and the countries around
-// them, whose codes and lengths leave no doubt. Usedesk takes a phone number as digits alone, so the plus is never
-// there, and the digits of any other country could be a national number.
-var plusless = regexp.MustCompile(`^(7[0-9]{10}|(375|380|992|994|995|996|998)[0-9]{9}|(373|374|993)[0-9]{8})$`)
-
-// plused is a number as Usedesk keeps it, with its plus when its country is known.
-func plused(number string) string {
-	number = strings.TrimSpace(number)
-	if plusless.MatchString(number) {
-		return "+" + number
-	}
-	return number
-}
 
 // namesOf splits the one name Usedesk keeps at its first space.
 func namesOf(name string) (first, last string) {
@@ -73,9 +58,9 @@ func (c client) email() string {
 func (c client) phone() string {
 	numbers := make([]string, len(c.Phones))
 	for i, row := range c.Phones {
-		numbers[i] = plused(row.Phone)
+		numbers[i] = strings.TrimSpace(row.Phone)
 	}
-	return phonenumber.Pick(numbers...)
+	return phonenumber.PickRegional(numbers...)
 }
 
 // place is the city and the country of the first address that names either. Both are of one address, so
@@ -132,7 +117,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		if id == "" {
 			return nil, errResponse
 		}
-		email, phone := strings.TrimSpace(row.Email), phonenumber.Pick(plused(row.Phone))
+		email, phone := strings.TrimSpace(row.Email), phonenumber.PickRegional(strings.TrimSpace(row.Phone))
 		if email == "" && phone == "" {
 			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{
 				ExternalId: id, Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID,

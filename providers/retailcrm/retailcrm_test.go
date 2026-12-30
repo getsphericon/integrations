@@ -232,7 +232,7 @@ func TestCustomersAreReadToTheEnd(t *testing.T) {
 		if query.Get("page") == "1" {
 			return reply{body: `{"success":true,"pagination":{"totalCount":101,"totalPageCount":2},"customers":[
 				{"id":5,"email":"laura@example.com","firstName":"Laura","lastName":"Smith","phones":[{"number":"8 900"},{"number":"+7 (900) 000-00-00"}],"customerSubscriptions":[{"subscribed":true}]},
-				{"id":6,"email":"ann@example.com","emailMarketingUnsubscribedAt":"2026-02-01 10:00:00"}]}`}
+				{"id":6,"email":"ann@example.com","phones":[{"number":"8 (900) 000-00-00"}],"emailMarketingUnsubscribedAt":"2026-02-01 10:00:00"}]}`}
 		}
 		return reply{body: `{"success":true,"pagination":{"totalCount":101,"totalPageCount":2},"customers":[{"id":7}]}`}
 	})
@@ -244,6 +244,9 @@ func TestCustomersAreReadToTheEnd(t *testing.T) {
 		laura, ann := first.Operations[0].GetCustomer(), first.Operations[1].GetCustomer()
 		if laura.EmailSubscription != nil || laura.Phone != "+79000000000" {
 			t.Fatal(laura)
+		}
+		if ann.Phone != "+79000000000" {
+			t.Fatal(ann)
 		}
 		if ann.EmailSubscription.GetState() != v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED ||
 			ann.EmailSubscription.GetRecordedAt().AsTime().Format("15:04") != "07:00" {

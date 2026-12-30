@@ -103,7 +103,7 @@ func customer(t table, row []any) (*v1.ImportOperation, error) {
 	}
 	phone := t.value(row, "Телефон")
 	if phone != "" {
-		phone = cut(phonenumber.Pick(phone), maxPhone)
+		phone = cut(phonenumber.PickRegional(phone), maxPhone)
 	}
 	return &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
 		ExternalId: id, Email: email, Phone: phone,

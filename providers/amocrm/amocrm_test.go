@@ -236,7 +236,8 @@ func TestContactsAreReadWithTheirFields(t *testing.T) {
 		 {"field_id":8,"field_name":"Born","field_type":"birthday","values":[{"value":689115600}]},
 		 {"field_id":9,"field_name":"Since","field_type":"date","values":[{"value":689115600}]},
 		 {"field_id":10,"field_name":"Call at","field_type":"date_time","values":[{"value":689115600}]}]}`,
-		`{"id":8,"account_id":42,"name":"Grace","updated_at":101}`, `{"id":9,"account_id":42,"name":"Call +7 000","updated_at":101}`,
+		`{"id":8,"account_id":42,"name":"Grace","updated_at":101,
+		 "custom_fields_values":[{"field_id":1,"field_name":"Телефон","field_code":"PHONE","values":[{"value":"8 (900) 000-00-00"}]}]}`, `{"id":9,"account_id":42,"name":"Call +7 000","updated_at":101}`,
 		`{"id":10,"account_id":42,"is_deleted":true,"updated_at":102}`)},
 		func(t *testing.T, executor integrations.Executor, c *crm) {
 			page := read(t, executor, "", nil)
@@ -247,6 +248,9 @@ func TestContactsAreReadWithTheirFields(t *testing.T) {
 			if person.GetExternalId() != "7" || person.GetEmail() != "ada@example.com" || person.GetPhone() != "+442079460958" ||
 				person.GetFirstName() != "Ada" || person.GetLastName() != "Lovelace" || person.GetEmailSubscription() != nil {
 				t.Errorf("person = %v", person)
+			}
+			if phone := page.GetOperations()[1].GetCustomer().GetPhone(); phone != "+79000000000" {
+				t.Errorf("phone typed without its plus = %q", phone)
 			}
 			got := map[string]any{}
 			for name, value := range person.GetProperties() {
