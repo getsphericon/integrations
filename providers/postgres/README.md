@@ -93,7 +93,7 @@ feed's. The check sees this when it runs, and a load does not look for it.
 
 | Name                                                                                   | What it is                                   |
 | -------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `events`, `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags` | A view of the rows, each once in its newest version |
+| `events`, `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags`, `ad_spend` | A view of the rows, each once in its newest version |
 | Any other                                                                              | A view of the Events of one action           |
 | `<name>__internal`                                                                     | Not for reading: the table behind the view   |
 | `<name>__new`                                                                          | Not for reading: a table that is loaded anew |

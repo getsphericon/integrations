@@ -26,7 +26,7 @@ func rowOf(table *v1.WarehouseTable, given *v1.WarehouseRow) (row, error) {
 	}
 	out := row{values: make([]*string, len(values))}
 	for i, column := range table.GetColumns() {
-		// PostgreSQL has no year 0. The column of a day is one that may be empty.
+		// PostgreSQL has no year 0, and none of the columns is NOT NULL.
 		if day, ok := values[i].(time.Time); values[i] == nil || ok && day.Year() == 0 {
 			continue
 		}

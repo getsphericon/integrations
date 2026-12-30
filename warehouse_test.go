@@ -35,6 +35,8 @@ automations (contact in )
   id INTEGER, version INTEGER, name TEXT
 tags (contact in )
   id INTEGER, version INTEGER, name TEXT
+ad_spend (contact in )
+  id INTEGER, version INTEGER, origin TEXT, account_id TEXT?, campaign_id TEXT?, campaign_name TEXT, day DATE, currency TEXT, spend DECIMAL, impressions INTEGER?, clicks INTEGER?
 `
 	var got strings.Builder
 	used := map[v1.WarehouseType]bool{}

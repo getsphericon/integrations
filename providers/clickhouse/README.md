@@ -56,7 +56,7 @@ other and drops all. It names what is missing in `missing_rights`.
 | Name                                                                         | What a query reads                          |
 | ---------------------------------------------------------------------------- | ------------------------------------------- |
 | `events`                                                                     | A table                                     |
-| `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags` | A view that shows the newest version of each row |
+| `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags`, `ad_spend` | A view that shows the newest version of each row |
 | `<name>__internal`                                                           | Not for reading: the rows behind such a view |
 | `<name>__new`                                                                | Not for reading: a table that is loaded anew |
 | `<name>__old`                                                                | Not for reading: the one it replaced, about to be dropped |
