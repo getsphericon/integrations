@@ -27,7 +27,8 @@ var readImportPage = operation[integrations.ImportStreamReader, *v1.ReadImportPa
 	check: invalidUnless(func(req *v1.ReadImportPageRequest) bool {
 		return req.GetAccountId() != "" && req.GetStreamId() != "" && req.GetSyncMode() != "" && len(req.GetCheckpoint()) <= 8192
 	}),
-	sound: validImportResult,
+	events: importedEvents,
+	sound:  validImportResult,
 }
 
 func (r *Registry) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
@@ -52,6 +53,16 @@ func validImportResult(result *v1.ReadImportPageResponse) bool {
 		}
 		return !validFacts(operation.GetEvent())
 	})
+}
+
+func importedEvents(result *v1.ReadImportPageResponse) []*v1.EventSourceResult {
+	var events []*v1.EventSourceResult
+	for _, operation := range result.GetOperations() {
+		if event := operation.GetEvent(); event != nil {
+			events = append(events, event)
+		}
+	}
+	return events
 }
 
 // asksForChanges says whether a window bounds a read by the time of a change.

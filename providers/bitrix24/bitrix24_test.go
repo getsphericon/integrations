@@ -604,11 +604,13 @@ func TestADealEventWaitsForItsHistory(t *testing.T) {
 		history  reply
 		issue    v1.IssueKind
 	}{
-		"moved, too fast": {"P", reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"won, too fast":   {"S", reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"won, down":       {"S", reply{500, ``}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"won, not there":  {"S", stages(stageRecord("P", at.Add(-time.Hour))), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"left, not there": {"P", stages(stageRecord("S", at.Add(-time.Hour))), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"moved, too fast":    {"P", reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"won, too fast":      {"S", reply{503, `{"error":"QUERY_LIMIT_EXCEEDED"}`}, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"won, down":          {"S", reply{500, ``}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"won, not there":     {"S", stages(stageRecord("P", at.Add(-time.Hour))), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"won, nothing yet":   {"S", stages(), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"moved, nothing yet": {"P", stages(), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"left, not there":    {"P", stages(stageRecord("S", at.Add(-time.Hour))), v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			replies := account(dealRecord(test.semantic, justMoved, "7"))

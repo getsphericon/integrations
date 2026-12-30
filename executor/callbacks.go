@@ -37,6 +37,9 @@ var verifyCallback = operation[integrations.CallbackExecutor, *v1.VerifyCallback
 		return len(req.GetBody()) <= maxCallbackBodyBytes &&
 			(req.GetOauth() == nil || (len(req.GetCredentials()) == 0 && len(req.GetSettings()) == 0))
 	}),
+	events: func(response *v1.VerifyCallbackResponse) []*v1.EventSourceResult {
+		return response.GetBusinessEvents().GetOperations()
+	},
 	sound: func(response *v1.VerifyCallbackResponse) bool {
 		return validBusinessEvents(response.GetBusinessEvents())
 	},

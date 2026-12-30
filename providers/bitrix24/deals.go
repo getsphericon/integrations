@@ -153,7 +153,7 @@ type stage struct {
 }
 
 // history are the stages the deal has had, the latest first and 50 at most. It is empty when Bitrix24 refuses it for
-// good; a failure that passes is an issue.
+// good; a failure that passes is an issue, and so is a history that has nothing of the deal yet.
 func (a *Adapter) history(ctx context.Context, acc account, id int64) ([]stage, *v1.Issue, error) {
 	var found struct{ Items []stage }
 	said, err := a.call(ctx, acc, "crm.stagehistory.list", map[string]any{
@@ -161,6 +161,10 @@ func (a *Adapter) history(ctx context.Context, acc account, id int64) ([]stage, 
 	}, &found)
 	if err != nil || passing(said) {
 		return nil, said.Issue, err
+	}
+	// Every deal has the stage it was added in, so an empty answer is one the history has not caught up with.
+	if said.Issue == nil && len(found.Items) == 0 {
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 	return found.Items, nil, nil
 }

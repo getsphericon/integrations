@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/getsphericon/integrations"
@@ -52,6 +53,9 @@ type operation[Adapter comparable, Request request, Response message] struct {
 	check func(Request) v1.Diagnostic
 	// sound says whether an answer that is there can be passed on.
 	sound func(Response) bool
+	// events are the operations of an answer that may say something of a deal. It is nil for an operation
+	// whose answer has none.
+	events func(Response) []*v1.EventSourceResult
 	// declared says whether a manifest declares the operation, which takes an adapter for it. It is nil
 	// for an operation that a manifest has no word for.
 	declared func(*v1.ProviderManifest) bool
@@ -108,7 +112,7 @@ func (op operation[Adapter, Request, Response]) run(ctx context.Context, registr
 	}
 	response, err := observe(ctx, registry.telemetry, req.GetProviderId(), op.name, func(ctx context.Context) (Response, error) {
 		response, err := op.method(adapter, ctx, req)
-		if err == nil && !op.passes(response) {
+		if err == nil && (!op.passes(response) || op.saysUndeclared(provider.Manifest, response)) {
 			err = errExecutorOperation
 		}
 		return response, err
@@ -200,6 +204,13 @@ func (op operation[Adapter, Request, Response]) defect(req Request) v1.Diagnosti
 func (op operation[Adapter, Request, Response]) passes(response Response) bool {
 	var none Response
 	return response != none && (op.sound == nil || op.sound(response))
+}
+
+// saysUndeclared tells whether an answer says something of a deal though its manifest declares no won deals. A
+// caller takes such facts only from a Provider that declares them.
+func (op operation[Adapter, Request, Response]) saysUndeclared(manifest *v1.ProviderManifest, response Response) bool {
+	return op.events != nil && !manifest.GetDataSource().GetWonDeals() &&
+		slices.ContainsFunc(op.events(response), func(event *v1.EventSourceResult) bool { return event.GetTrack().GetDeal() != nil })
 }
 
 // invalidUnless is the check of an operation that tells its bad requests apart no further.

@@ -38,8 +38,10 @@ func TestWhatATrackSaysOfADealIsChecked(t *testing.T) {
 		"left with no time":   {left(&v1.DealLeftWon{ExternalId: "12"}), true},
 	} {
 		result := &v1.EventSourceResult{OccurredAt: at, Operation: &v1.EventSourceResult_Track{Track: test.track}}
+		manifest := contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)
+		manifest.DataSource.WonDeals = true
 		provider := contractProvider{
-			manifest: contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT),
+			manifest: manifest,
 			callback: &v1.VerifyCallbackResponse{Result: &v1.VerifyCallbackResponse_BusinessEvents{
 				BusinessEvents: &v1.BusinessEvents{Operations: []*v1.EventSourceResult{result}},
 			}},
@@ -57,6 +59,53 @@ func TestWhatATrackSaysOfADealIsChecked(t *testing.T) {
 					t.Errorf("%s, %s %s: %v", name, mode, operation, err)
 				}
 			}
+		}
+	}
+}
+
+// A caller takes what a Track says of a deal from a Provider that declares won deals alone, however it tells.
+func TestADealOfAnUndeclaredProviderIsRefused(t *testing.T) {
+	at := &timestamppb.Timestamp{Seconds: 1000}
+	result := &v1.EventSourceResult{OccurredAt: at, Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{
+		Action: "Deal Lost", Deal: &v1.EventSourceTrack_DealLeftWon{DealLeftWon: &v1.DealLeftWon{ExternalId: "12", LeftAt: at}},
+	}}}
+	direct := contractProvider{
+		manifest: contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT),
+		callback: &v1.VerifyCallbackResponse{Result: &v1.VerifyCallbackResponse_BusinessEvents{
+			BusinessEvents: &v1.BusinessEvents{Operations: []*v1.EventSourceResult{result}},
+		}},
+		page: &v1.ReadImportPageResponse{Operations: []*v1.ImportOperation{{Effect: &v1.ImportOperation_Event{Event: result}}}},
+		resolved: &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{
+			Operations: &v1.NotificationOperations{Items: []*v1.EventSourceResult{result}},
+		}},
+	}
+	forwarded := contractProvider{
+		manifest:  contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED),
+		forwarded: &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{result}},
+	}
+	for mode, executor := range contractExecutors(t, direct) {
+		// A client of a server that checks nothing has no manifest to hold the answer to.
+		if mode == "unchecked server" {
+			continue
+		}
+		_, callbackErr := executor.VerifyCallback(t.Context(), contractCallback())
+		_, pageErr := executor.ReadImportPage(t.Context(), contractRead())
+		_, resolveErr := executor.ResolveNotification(t.Context(), contractResolve(nil))
+		for operation, err := range map[string]error{"callback": callbackErr, "import": pageErr, "resolve": resolveErr} {
+			if err == nil {
+				t.Errorf("%s %s passed a deal", mode, operation)
+			}
+		}
+	}
+	for mode, executor := range contractExecutors(t, forwarded) {
+		if mode == "unchecked server" {
+			continue
+		}
+		_, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
+			ProviderId: "contract", SettingsVersion: 1, Body: []byte(`{}`),
+		})
+		if err == nil {
+			t.Errorf("%s forwarded passed a deal", mode)
 		}
 	}
 }
