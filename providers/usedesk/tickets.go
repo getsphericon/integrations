@@ -6,9 +6,9 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/internal/exchange"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -212,14 +212,14 @@ func skipped(reason string) *v1.ResolveNotificationResponse {
 }
 
 // unread answers a record Usedesk did not give.
-func unread(answer exchange.Answer) *v1.ResolveNotificationResponse {
-	switch refusal(answer) {
+func unread(issue *v1.Issue) *v1.ResolveNotificationResponse {
+	switch issue.GetErrorCode() {
 	case unknownTicket, unknownClient:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)
 	case accessError:
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED)
 	default:
-		return &v1.ResolveNotificationResponse{Issue: answer.Issue}
+		return &v1.ResolveNotificationResponse{Issue: issue}
 	}
 }
 
@@ -229,7 +229,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	reference := req.GetReference()
 	action, known := ticketActions[reference.GetKind()]
 	var facts ticketFacts
-	if !known || reference.GetDeliveryId() == "" || idOf(json.Number(reference.GetId())) != reference.GetId() || reference.GetId() == "" ||
+	if !known || reference.GetDeliveryId() == "" || idOf(json.Number(reference.GetId())) != reference.GetId() ||
 		json.Unmarshal(reference.GetFacts(), &facts) != nil || reference.GetKind() == closed && facts.Change == "" {
 		return nil, errResponse
 	}
@@ -239,7 +239,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, err
 	}
 	if answer.Issue != nil {
-		return unread(answer), nil
+		return unread(answer.Issue), nil
 	}
 	said := found.whole()
 	if idOf(said.ID) != reference.GetId() {
@@ -265,8 +265,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			return skipped("the ticket's history has no such closing"), nil
 		}
 	}
-	at, ok := clock(happened)
-	if !ok {
+	// Usedesk writes a time in UTC and says no zone.
+	at, err := time.Parse(time.DateTime, happened)
+	if err != nil {
 		return nil, errResponse
 	}
 	person := idOf(said.ClientID)
@@ -283,7 +284,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, err
 	}
 	if answer.Issue != nil {
-		return unread(answer), nil
+		return unread(answer.Issue), nil
 	}
 	email := who.email()
 	var phone string

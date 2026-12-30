@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -77,32 +76,30 @@ const (
 	requestLimits = 121
 )
 
-// refusal is the code of an answer that refuses, zero for any other answer.
-func refusal(answer exchange.Answer) int {
-	var said struct{ Code int }
-	// A list, or a body of another shape, names no code.
-	_ = json.Unmarshal(answer.Body, &said)
-	return said.Code
-}
-
+// explain reads the code of a refusal.
 func explain(answer exchange.Answer) *v1.Issue {
 	if answer.Status < 200 || answer.Status >= 300 {
 		return nil
 	}
-	switch refusal(answer) {
+	var said struct{ Code int32 }
+	// A list, or a body of another shape, names no code.
+	_ = json.Unmarshal(answer.Body, &said)
+	issue := &v1.Issue{ErrorCode: said.Code}
+	switch said.Code {
 	case 0:
 		return nil
 	case invalidToken:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	case accessError:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+		issue.Kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 	case requestLimits:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
 	case unknownTicket, unknownClient:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}
+		issue.Kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 	default:
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+		issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	}
+	return issue
 }
 
 // call runs one method of the API. The token goes in the form, as Usedesk asks, and never in the address.
@@ -124,12 +121,6 @@ func idOf(id json.Number) string {
 	return strconv.FormatInt(value, 10)
 }
 
-// clock reads a time of the API, which is in UTC and says no zone.
-func clock(value string) (time.Time, bool) {
-	at, err := time.Parse(time.DateTime, value)
-	return at, err == nil
-}
-
 // CheckConnection reads the clients, and names the account by the company id. No method tells whose the
 // token is, so the id is that of a client, and of a group in an account that has no clients yet.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
@@ -138,35 +129,36 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil || answer.Issue != nil {
 		return unavailable(answer.Issue), err
 	}
-	var company string
+	var company json.Number
 	if len(listed) > 0 {
 		id := idOf(listed[0].ID)
 		if id == "" {
 			return nil, errResponse
 		}
-		var found client
-		if found, answer, err = a.client(ctx, req.GetCredentials(), id); err != nil || answer.Issue != nil {
+		found, answer, err := a.client(ctx, req.GetCredentials(), id)
+		if err != nil || answer.Issue != nil {
 			return unavailable(answer.Issue), err
 		}
-		if company = idOf(found.CompanyID); company == "" {
-			return nil, errResponse
-		}
+		company = found.CompanyID
 	} else {
 		var groups []struct {
 			CompanyID json.Number `json:"company_id"`
 		}
-		if answer, err = a.call(ctx, req.GetCredentials(), "groups", nil, &groups); err != nil || answer.Issue != nil {
+		answer, err := a.call(ctx, req.GetCredentials(), "groups", nil, &groups)
+		if err != nil || answer.Issue != nil {
 			return unavailable(answer.Issue), err
 		}
 		if len(groups) == 0 {
 			return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 		}
-		if company = idOf(groups[0].CompanyID); company == "" {
-			return nil, errResponse
-		}
+		company = groups[0].CompanyID
+	}
+	account := idOf(company)
+	if account == "" {
+		return nil, errResponse
 	}
 	return &v1.CheckConnectionResponse{
-		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: company,
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account,
 		ImportStreams: []*v1.ResourceAccess{{Id: clientsStream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
 	}, nil
 }
