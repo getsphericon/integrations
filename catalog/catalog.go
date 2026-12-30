@@ -61,6 +61,7 @@ import (
 	"github.com/getsphericon/integrations/providers/tilda"
 	"github.com/getsphericon/integrations/providers/twilio"
 	"github.com/getsphericon/integrations/providers/typeform"
+	"github.com/getsphericon/integrations/providers/usedesk"
 	"github.com/getsphericon/integrations/providers/vkads"
 	"github.com/getsphericon/integrations/providers/vonage"
 	"github.com/getsphericon/integrations/providers/webflow"
@@ -170,6 +171,7 @@ func bundled(options Options, deployment deploymentOptions) []integrations.Provi
 		tilda.New(),
 		twilio.New(options.HTTPClient, deployment.twilioEndpoint),
 		typeform.New(options.HTTPClient),
+		usedesk.New(options.HTTPClient),
 		vkads.New(options.HTTPClient),
 		vonage.New(options.HTTPClient, deployment.vonageEndpoint),
 		webflow.New(options.HTTPClient),
