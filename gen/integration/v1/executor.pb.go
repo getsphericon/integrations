@@ -7344,7 +7344,9 @@ type CheckConnectionRequest struct {
 	// whose credentials reach several accounts answers for this one while they still reach it.
 	AccountId string `protobuf:"bytes,9,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	// The Warehouse feed the database is checked for, named as in WarehouseTableTarget.feed. The answer has a
-	// FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check.
+	// FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check, as it should be for an
+	// account that has no feed and is to get none: what a feed needs beside the Provider's other uses, a right or
+	// a setting, would be reported as missing.
 	WarehouseFeed string `protobuf:"bytes,10,opt,name=warehouse_feed,json=warehouseFeed,proto3" json:"warehouse_feed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -11638,6 +11640,8 @@ type WarehouseTableTarget struct {
 	// Contact's id.
 	Table *WarehouseTable `protobuf:"bytes,6,opt,name=table,proto3" json:"table,omitempty"`
 	// The views to make over the table, or to change to this description. One that is not named stays as it is.
+	// So does one that a view of the customer's reads, where the database binds the two and refuses the change:
+	// that is no failure, and a later load changes it once the customer's view is gone.
 	// A part of a load anew names none: they come with the swap.
 	Views []*WarehouseView `protobuf:"bytes,7,rep,name=views,proto3" json:"views,omitempty"`
 	// Set for a part of a load anew and for its swap. A load without it goes to the present table.

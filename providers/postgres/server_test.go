@@ -89,14 +89,24 @@ func (s server) serve(conn net.Conn) {
 // selfSigned is a certificate of 127.0.0.1 and its PEM.
 func selfSigned(t *testing.T) (tls.Certificate, string) {
 	t.Helper()
+	return selfSignedFrom(t, time.Now().Add(-time.Hour))
+}
+
+// selfSignedFrom is one that is valid for two hours from then on.
+func selfSignedFrom(t *testing.T, from time.Time) (tls.Certificate, string) {
+	t.Helper()
+	return signed(t, &x509.Certificate{NotBefore: from, NotAfter: from.Add(2 * time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}})
+}
+
+// signed is the certificate of a template that is its own authority.
+func signed(t *testing.T, template *x509.Certificate) (tls.Certificate, string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-	}
+	template.SerialNumber, template.IsCA, template.BasicConstraintsValid = big.NewInt(1), true, true
+	template.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)

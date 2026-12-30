@@ -35,10 +35,10 @@ type TestedDatabase interface {
 	Rows(table string) []map[string]any
 	// MakeTable makes a table of somebody else's: an integer column `id` and one row, in which it is 7.
 	MakeTable(name string)
-	// MakeView makes a view of somebody else's with the column `id` of every row of table.
+	// MakeView makes a view of somebody else's with the column `id` of every row of a table or a view.
 	MakeView(name, table string)
 	// Drop deletes a table of the contract with its rows, as its owner does. A view that the adapter has in front
-	// of them stays.
+	// of them stays or goes with them, as the database has it.
 	Drop(table string)
 	// Hold makes the statements that change the rows of a table wait at the server until release, or until the
 	// limit that the adapter gave them ends them, as a lock or a busy server does.
@@ -88,6 +88,7 @@ var warehouseChecks = []warehouseCheck{
 	{"a view reads whole and fractional numbers", checkViewNumbers},
 	{"a view leaves out what software did", checkViewWithoutMachine},
 	{"a view follows its description", checkViewChanged},
+	{"a view that the customer's view reads is changed or stays", checkViewReadByAnother},
 	{"a view whose name is taken is refused", checkForeignView},
 	{"a table loaded anew is read after the swap", checkReload},
 	{"a table that is not there is loaded anew", checkReloadOfNoTable},
@@ -763,6 +764,35 @@ func checkViewChanged(t testing.TB, feed feedOf) {
 	changed := clicks(property("surface", text, "surface"), property("seats", integer, "seats"))
 	feed.loadWith(t, events, []*v1.WarehouseView{changed})
 	feed.shows(t, events, changed, map[string]any{"id": int64(1), "surface": "button", "seats": int64(3)})
+}
+
+// checkViewReadByAnother changes a view under one of the customer's. A database that binds the two may refuse the
+// change, which neither ends the load nor breaks the customer's view.
+func checkViewReadByAnother(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	text, integer := v1.WarehouseType_WAREHOUSE_TYPE_TEXT, v1.WarehouseType_WAREHOUSE_TYPE_INTEGER
+	feed.loadWith(t, events, []*v1.WarehouseView{clicks(property("url", text, "url"), property("seats", text, "seats"))},
+		eventWith(1, "message.clicked", `{"url":"https://example.com","seats":3,"surface":"button"}`))
+	feed.database.MakeView("own_clicks", "message_clicked")
+	reads := func(want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, row := range feed.database.Rows("own_clicks") {
+			got = append(got, row["id"].(int64))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the customer's view shows %v, want %v", got, want)
+		}
+	}
+	// A column more is no reason to leave the view as it is.
+	gained := clicks(property("surface", text, "surface"), property("url", text, "url"), property("seats", text, "seats"))
+	feed.loadWith(t, events, []*v1.WarehouseView{gained}, eventWith(2, "message.clicked", `{}`))
+	feed.shows(t, events, gained, map[string]any{"id": int64(1), "surface": "button", "seats": "3"}, map[string]any{"id": int64(2), "surface": nil})
+	reads(1, 2)
+	for id := range int64(2) {
+		feed.loadWith(t, events, []*v1.WarehouseView{clicks(property("seats", integer, "seats"))}, eventWith(id+3, "message.clicked", `{}`))
+	}
+	reads(1, 2, 3, 4)
 }
 
 func checkForeignView(t testing.TB, feed feedOf) {

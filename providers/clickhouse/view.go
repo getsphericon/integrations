@@ -1,12 +1,11 @@
 package clickhouse
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/warehousemark"
 )
 
 // eventRow names the table inside a view. ClickHouse lets the name of a view's column stand for its expression
@@ -19,18 +18,13 @@ type view struct {
 	name, query, text string
 }
 
-func (v view) digest() string {
-	sum := sha256.Sum256([]byte(v.query))
-	return hex.EncodeToString(sum[:8])
-}
-
 // create is a statement that makes the view, or puts it in the place of the present one.
 func (v view) create(feed string, replace bool) string {
 	verb := "CREATE VIEW "
 	if replace {
 		verb = "CREATE OR REPLACE VIEW "
 	}
-	return verb + identifier(v.name) + " AS " + v.query + " COMMENT " + literal(mark{feed: feed, view: v.digest()}.comment(v.text))
+	return verb + identifier(v.name) + " AS " + v.query + " COMMENT " + literal(warehousemark.Mark{Feed: feed, View: warehousemark.Digest(v.query)}.Comment(v.text))
 }
 
 // pairView is what readers have in front of the rows of a table. FINAL gives them the newest version of each:

@@ -15,9 +15,11 @@ import (
 // WarehouseFeedExecutor keeps the tables of a Warehouse feed in a database of the customer's own.
 type WarehouseFeedExecutor interface {
 	// LoadWarehouseTable makes the table of target, or adds the columns it lacks, makes its views or changes
-	// them to their descriptions, takes out what removals name and then puts the rows in. A table of that name
-	// without the mark of the feed is left alone and refused as foreign, and so is a view: an adapter looks at
-	// the marks before it writes anything.
+	// them to their descriptions, as far as what the customer built on them allows, and then puts the rows in.
+	// Out of a table that stands it first of all takes what removals name, before a column or a view is changed:
+	// nothing that refuses these keeps an erased person in the table. A table of that name without the mark of
+	// the feed is left alone and refused as foreign, and so is a view: an adapter looks at the marks before it
+	// writes anything.
 	//
 	// With a reload in target the load is a part of a load anew: all of it goes to a table beside the present
 	// one, which the adapter marks with the feed and the name of the reload, and as full once its last part is
@@ -30,8 +32,8 @@ type WarehouseFeedExecutor interface {
 	// A load that continues a table finds it, or is refused with missing_table before anything is written: made
 	// again, the table would hold the new rows alone. A view that is missing is made again all the same.
 	//
-	// What was written before a failure stays: the caller sends the same load again, and that changes
-	// nothing in the end. Of two versions of a row the newer one wins in whatever order they arrive.
+	// What was written before a failure may stay or not, as the database has it: the caller sends the same load
+	// again, and that changes nothing in the end. Of two versions of a row the newer one wins in whatever order they arrive.
 	//
 	// Nothing of a call runs on at the server past the deadline of ctx, which every call has: an adapter
 	// gives each of its statements a limit there. The end of ctx alone does not reach a statement whose

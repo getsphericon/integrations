@@ -66,9 +66,10 @@ type ExecutorV6ServiceClient interface {
 	ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error)
 	DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
-	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-	// or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
-	// rows in. What was done before a failure stays, and the caller sends the same load again.
+	// the last ones rows, until the caller closes the stream. In a table that stands, what is removed goes
+	// first of all, before a column or a view is changed: nothing that refuses these keeps an erased person there.
+	// The adapter chooses the other steps: it makes the table or adds the columns it lacks, makes the views or
+	// changes them, then puts the rows in. What was done before a failure stays, and the caller sends the same load again.
 	LoadWarehouseTable(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse], error)
 	// Puts a table that was loaded anew in the place of the present one, which is dropped. Until then readers have
 	// the present one, and after it every view over the table reads the new one. Asked again after it was done, it
@@ -373,9 +374,10 @@ type ExecutorV6ServiceServer interface {
 	ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error)
 	DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
-	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-	// or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
-	// rows in. What was done before a failure stays, and the caller sends the same load again.
+	// the last ones rows, until the caller closes the stream. In a table that stands, what is removed goes
+	// first of all, before a column or a view is changed: nothing that refuses these keeps an erased person there.
+	// The adapter chooses the other steps: it makes the table or adds the columns it lacks, makes the views or
+	// changes them, then puts the rows in. What was done before a failure stays, and the caller sends the same load again.
 	LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error
 	// Puts a table that was loaded anew in the place of the present one, which is dropped. Until then readers have
 	// the present one, and after it every view over the table reads the new one. Asked again after it was done, it

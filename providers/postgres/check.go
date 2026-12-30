@@ -7,7 +7,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CheckConnection signs in and names the database. Which table to read is a setting of the import.
+// CheckConnection signs in and names the database. Which table to read is a setting of the import. A feed is checked
+// only when the request names one: a Data source needs none of its rights.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	to, ok := a.accountOf(req.GetCredentials())
 	if !ok {
@@ -23,5 +24,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		return &v1.CheckConnectionResponse{Access: access, Issue: issue}, nil
 	}
-	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: to.id()}, nil
+	response := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: to.id()}
+	if feed := req.GetWarehouseFeed(); feed != "" {
+		response.Features = []*v1.FeatureCheck{a.checkFeed(ctx, to, feed)}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return response, nil
 }
