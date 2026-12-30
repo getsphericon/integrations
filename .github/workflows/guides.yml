@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# The group is named and not taken from github.workflow, which in a called workflow is the caller's: the
+# release would wait for itself. A newer run of the same ref supersedes the older one.
+concurrency:
+  group: guides-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   guides:
     runs-on: ubuntu-latest
