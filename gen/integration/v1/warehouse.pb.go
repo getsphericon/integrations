@@ -464,6 +464,7 @@ type WarehouseRow struct {
 	//	*WarehouseRow_Broadcast
 	//	*WarehouseRow_Automation
 	//	*WarehouseRow_Tag
+	//	*WarehouseRow_AdSpend
 	Row           isWarehouseRow_Row `protobuf_oneof:"row"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -569,6 +570,15 @@ func (x *WarehouseRow) GetTag() *WarehouseTag {
 	return nil
 }
 
+func (x *WarehouseRow) GetAdSpend() *WarehouseAdSpend {
+	if x != nil {
+		if x, ok := x.Row.(*WarehouseRow_AdSpend); ok {
+			return x.AdSpend
+		}
+	}
+	return nil
+}
+
 type isWarehouseRow_Row interface {
 	isWarehouseRow_Row()
 }
@@ -601,6 +611,10 @@ type WarehouseRow_Tag struct {
 	Tag *WarehouseTag `protobuf:"bytes,7,opt,name=tag,proto3,oneof"`
 }
 
+type WarehouseRow_AdSpend struct {
+	AdSpend *WarehouseAdSpend `protobuf:"bytes,8,opt,name=ad_spend,json=adSpend,proto3,oneof"`
+}
+
 func (*WarehouseRow_Event) isWarehouseRow_Row() {}
 
 func (*WarehouseRow_Contact) isWarehouseRow_Row() {}
@@ -614,6 +628,8 @@ func (*WarehouseRow_Broadcast) isWarehouseRow_Row() {}
 func (*WarehouseRow_Automation) isWarehouseRow_Row() {}
 
 func (*WarehouseRow_Tag) isWarehouseRow_Row() {}
+
+func (*WarehouseRow_AdSpend) isWarehouseRow_Row() {}
 
 // Something that happened, whatever its action.
 type WarehouseEvent struct {
@@ -1312,6 +1328,139 @@ func (x *WarehouseTag) GetName() string {
 	return ""
 }
 
+// What one campaign spent on one day, in one currency. A corrected figure is the same row in a newer version.
+type WarehouseAdSpend struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stays with the origin, the account, the campaign and the day.
+	Id      int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Version int64 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	// Where the figures came from.
+	Origin string `protobuf:"bytes,3,opt,name=origin,proto3" json:"origin,omitempty"`
+	// The ad account, empty for spend that is in none.
+	AccountId *string `protobuf:"bytes,4,opt,name=account_id,json=accountId,proto3,oneof" json:"account_id,omitempty"`
+	// The campaign's id at the platform, empty for a campaign that has only a name.
+	CampaignId   *string `protobuf:"bytes,5,opt,name=campaign_id,json=campaignId,proto3,oneof" json:"campaign_id,omitempty"`
+	CampaignName string  `protobuf:"bytes,6,opt,name=campaign_name,json=campaignName,proto3" json:"campaign_name,omitempty"`
+	// The ad account's own day, by its time zone.
+	Day string `protobuf:"bytes,7,opt,name=day,proto3" json:"day,omitempty"`
+	// ISO 4217, in capitals.
+	Currency string `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	// In the main unit of the currency.
+	Spend string `protobuf:"bytes,9,opt,name=spend,proto3" json:"spend,omitempty"`
+	// Empty where they are not known, which is not zero.
+	Impressions   *int64 `protobuf:"varint,10,opt,name=impressions,proto3,oneof" json:"impressions,omitempty"`
+	Clicks        *int64 `protobuf:"varint,11,opt,name=clicks,proto3,oneof" json:"clicks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseAdSpend) Reset() {
+	*x = WarehouseAdSpend{}
+	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseAdSpend) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseAdSpend) ProtoMessage() {}
+
+func (x *WarehouseAdSpend) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseAdSpend.ProtoReflect.Descriptor instead.
+func (*WarehouseAdSpend) Descriptor() ([]byte, []int) {
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *WarehouseAdSpend) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *WarehouseAdSpend) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *WarehouseAdSpend) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetAccountId() string {
+	if x != nil && x.AccountId != nil {
+		return *x.AccountId
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetCampaignId() string {
+	if x != nil && x.CampaignId != nil {
+		return *x.CampaignId
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetCampaignName() string {
+	if x != nil {
+		return x.CampaignName
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetDay() string {
+	if x != nil {
+		return x.Day
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetSpend() string {
+	if x != nil {
+		return x.Spend
+	}
+	return ""
+}
+
+func (x *WarehouseAdSpend) GetImpressions() int64 {
+	if x != nil && x.Impressions != nil {
+		return *x.Impressions
+	}
+	return 0
+}
+
+func (x *WarehouseAdSpend) GetClicks() int64 {
+	if x != nil && x.Clicks != nil {
+		return *x.Clicks
+	}
+	return 0
+}
+
 // What is to be taken out of a table.
 type WarehouseRemoval struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1326,7 +1475,7 @@ type WarehouseRemoval struct {
 
 func (x *WarehouseRemoval) Reset() {
 	*x = WarehouseRemoval{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1338,7 +1487,7 @@ func (x *WarehouseRemoval) String() string {
 func (*WarehouseRemoval) ProtoMessage() {}
 
 func (x *WarehouseRemoval) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1351,7 +1500,7 @@ func (x *WarehouseRemoval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseRemoval.ProtoReflect.Descriptor instead.
 func (*WarehouseRemoval) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{13}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WarehouseRemoval) GetRemoved() isWarehouseRemoval_Removed {
@@ -1460,7 +1609,7 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\x15WarehouseViewProperty\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1d.integration.v1.WarehouseTypeR\x04type\x12\x12\n" +
-	"\x04path\x18\x03 \x03(\tR\x04path\"\xd1\x03\n" +
+	"\x04path\x18\x03 \x03(\tR\x04path\"\x90\x04\n" +
 	"\fWarehouseRow\x126\n" +
 	"\x05event\x18\x01 \x01(\v2\x1e.integration.v1.WarehouseEventH\x00R\x05event\x12<\n" +
 	"\acontact\x18\x02 \x01(\v2 .integration.v1.WarehouseContactH\x00R\acontact\x126\n" +
@@ -1470,7 +1619,8 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\n" +
 	"automation\x18\x06 \x01(\v2#.integration.v1.WarehouseAutomationH\x00R\n" +
 	"automation\x120\n" +
-	"\x03tag\x18\a \x01(\v2\x1c.integration.v1.WarehouseTagH\x00R\x03tagB\x05\n" +
+	"\x03tag\x18\a \x01(\v2\x1c.integration.v1.WarehouseTagH\x00R\x03tag\x12=\n" +
+	"\bad_spend\x18\b \x01(\v2 .integration.v1.WarehouseAdSpendH\x00R\aadSpendB\x05\n" +
 	"\x03row\"\xbc\x03\n" +
 	"\x0eWarehouseEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
@@ -1580,7 +1730,28 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name:\n" +
 	"\xaa\xd9\x18\x06\n" +
-	"\x04tags\"W\n" +
+	"\x04tags\"\xa1\x03\n" +
+	"\x10WarehouseAdSpend\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x16\n" +
+	"\x06origin\x18\x03 \x01(\tR\x06origin\x12\"\n" +
+	"\n" +
+	"account_id\x18\x04 \x01(\tH\x00R\taccountId\x88\x01\x01\x12$\n" +
+	"\vcampaign_id\x18\x05 \x01(\tH\x01R\n" +
+	"campaignId\x88\x01\x01\x12#\n" +
+	"\rcampaign_name\x18\x06 \x01(\tR\fcampaignName\x12\x16\n" +
+	"\x03day\x18\a \x01(\tB\x04\xb0\xd9\x18\x05R\x03day\x12\x1a\n" +
+	"\bcurrency\x18\b \x01(\tR\bcurrency\x12\x1a\n" +
+	"\x05spend\x18\t \x01(\tB\x04\xb0\xd9\x18\x06R\x05spend\x12%\n" +
+	"\vimpressions\x18\n" +
+	" \x01(\x03H\x02R\vimpressions\x88\x01\x01\x12\x1b\n" +
+	"\x06clicks\x18\v \x01(\x03H\x03R\x06clicks\x88\x01\x01:\x0e\xaa\xd9\x18\n" +
+	"\n" +
+	"\bad_spendB\r\n" +
+	"\v_account_idB\x0e\n" +
+	"\f_campaign_idB\x0e\n" +
+	"\f_impressionsB\t\n" +
+	"\a_clicks\"W\n" +
 	"\x10WarehouseRemoval\x12\x17\n" +
 	"\x06row_id\x18\x01 \x01(\x03H\x00R\x05rowId\x12\x1f\n" +
 	"\n" +
@@ -1615,7 +1786,7 @@ func file_integration_v1_warehouse_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_warehouse_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_integration_v1_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_integration_v1_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_integration_v1_warehouse_proto_goTypes = []any{
 	(WarehouseType)(0),                  // 0: integration.v1.WarehouseType
 	(*WarehouseTableOptions)(nil),       // 1: integration.v1.WarehouseTableOptions
@@ -1631,10 +1802,11 @@ var file_integration_v1_warehouse_proto_goTypes = []any{
 	(*WarehouseBroadcast)(nil),          // 11: integration.v1.WarehouseBroadcast
 	(*WarehouseAutomation)(nil),         // 12: integration.v1.WarehouseAutomation
 	(*WarehouseTag)(nil),                // 13: integration.v1.WarehouseTag
-	(*WarehouseRemoval)(nil),            // 14: integration.v1.WarehouseRemoval
-	(*timestamppb.Timestamp)(nil),       // 15: google.protobuf.Timestamp
-	(*descriptorpb.MessageOptions)(nil), // 16: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),   // 17: google.protobuf.FieldOptions
+	(*WarehouseAdSpend)(nil),            // 14: integration.v1.WarehouseAdSpend
+	(*WarehouseRemoval)(nil),            // 15: integration.v1.WarehouseRemoval
+	(*timestamppb.Timestamp)(nil),       // 16: google.protobuf.Timestamp
+	(*descriptorpb.MessageOptions)(nil), // 17: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),   // 18: google.protobuf.FieldOptions
 }
 var file_integration_v1_warehouse_proto_depIdxs = []int32{
 	3,  // 0: integration.v1.WarehouseTable.columns:type_name -> integration.v1.WarehouseColumn
@@ -1648,19 +1820,20 @@ var file_integration_v1_warehouse_proto_depIdxs = []int32{
 	11, // 8: integration.v1.WarehouseRow.broadcast:type_name -> integration.v1.WarehouseBroadcast
 	12, // 9: integration.v1.WarehouseRow.automation:type_name -> integration.v1.WarehouseAutomation
 	13, // 10: integration.v1.WarehouseRow.tag:type_name -> integration.v1.WarehouseTag
-	15, // 11: integration.v1.WarehouseEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	15, // 12: integration.v1.WarehouseContact.created_at:type_name -> google.protobuf.Timestamp
-	15, // 13: integration.v1.WarehouseOrder.credited_click_at:type_name -> google.protobuf.Timestamp
-	15, // 14: integration.v1.WarehouseOrderMovement.occurred_at:type_name -> google.protobuf.Timestamp
-	16, // 15: integration.v1.warehouse_table:extendee -> google.protobuf.MessageOptions
-	17, // 16: integration.v1.warehouse_type:extendee -> google.protobuf.FieldOptions
-	1,  // 17: integration.v1.warehouse_table:type_name -> integration.v1.WarehouseTableOptions
-	0,  // 18: integration.v1.warehouse_type:type_name -> integration.v1.WarehouseType
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	17, // [17:19] is the sub-list for extension type_name
-	15, // [15:17] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	14, // 11: integration.v1.WarehouseRow.ad_spend:type_name -> integration.v1.WarehouseAdSpend
+	16, // 12: integration.v1.WarehouseEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	16, // 13: integration.v1.WarehouseContact.created_at:type_name -> google.protobuf.Timestamp
+	16, // 14: integration.v1.WarehouseOrder.credited_click_at:type_name -> google.protobuf.Timestamp
+	16, // 15: integration.v1.WarehouseOrderMovement.occurred_at:type_name -> google.protobuf.Timestamp
+	17, // 16: integration.v1.warehouse_table:extendee -> google.protobuf.MessageOptions
+	18, // 17: integration.v1.warehouse_type:extendee -> google.protobuf.FieldOptions
+	1,  // 18: integration.v1.warehouse_table:type_name -> integration.v1.WarehouseTableOptions
+	0,  // 19: integration.v1.warehouse_type:type_name -> integration.v1.WarehouseType
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	18, // [18:20] is the sub-list for extension type_name
+	16, // [16:18] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_warehouse_proto_init() }
@@ -1676,11 +1849,13 @@ func file_integration_v1_warehouse_proto_init() {
 		(*WarehouseRow_Broadcast)(nil),
 		(*WarehouseRow_Automation)(nil),
 		(*WarehouseRow_Tag)(nil),
+		(*WarehouseRow_AdSpend)(nil),
 	}
 	file_integration_v1_warehouse_proto_msgTypes[6].OneofWrappers = []any{}
 	file_integration_v1_warehouse_proto_msgTypes[7].OneofWrappers = []any{}
 	file_integration_v1_warehouse_proto_msgTypes[8].OneofWrappers = []any{}
-	file_integration_v1_warehouse_proto_msgTypes[13].OneofWrappers = []any{
+	file_integration_v1_warehouse_proto_msgTypes[13].OneofWrappers = []any{}
+	file_integration_v1_warehouse_proto_msgTypes[14].OneofWrappers = []any{
 		(*WarehouseRemoval_RowId)(nil),
 		(*WarehouseRemoval_ContactId)(nil),
 	}
@@ -1690,7 +1865,7 @@ func file_integration_v1_warehouse_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_warehouse_proto_rawDesc), len(file_integration_v1_warehouse_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 2,
 			NumServices:   0,
 		},

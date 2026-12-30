@@ -847,7 +847,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 			"order_movements": {
 				movement(1, "EUR", "10.10", morning), movement(2, "EUR", "-0.2", morning), movement(3, "JPY", "500", morning), movement(4, "EUR", "5", next),
 			},
-			"broadcasts": {broadcast(1, "Spring"), broadcast(2, "Summer")}, "automations": nil, "tags": {tag(1, "vip"), tag(2, "new")},
+			"broadcasts": {broadcast(1, "Spring"), broadcast(2, "Summer")}, "automations": nil, "tags": {tag(1, "vip"), tag(2, "new")}, "ad_spend": nil,
 		}
 		analyst := db.connect("analyst_" + db.schema)
 		defer func() {

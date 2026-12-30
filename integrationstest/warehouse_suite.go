@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -77,6 +78,7 @@ var warehouseChecks = []warehouseCheck{
 	{"many rows arrive once each", checkManyRows},
 	{"a load sent again changes nothing", checkSentAgain},
 	{"the newer version of a row wins in either order", checkNewerVersion},
+	{"a newer version replaces a row of every table", checkNewerVersionOfEveryTable},
 	{"a removal by id takes every version of the row", checkRemovalByID},
 	{"a removal by Contact takes every row of the person", checkRemovalByContact},
 	{"a table gains a column", checkAddedColumn},
@@ -391,6 +393,22 @@ var warehouseSamples = map[string][2]warehouseSample{
 		{tagRow(1, 5, sampleName), map[string]any{"id": int64(1), "version": int64(5), "name": sampleName}},
 		{tagRow(2, 5, ""), map[string]any{"id": int64(2), "version": int64(5), "name": ""}},
 	},
+	"ad_spend": {
+		{&v1.WarehouseRow{Row: &v1.WarehouseRow_AdSpend{AdSpend: &v1.WarehouseAdSpend{
+			Id: 1, Version: 5, Origin: "connection", AccountId: proto.String("123-456"), CampaignId: proto.String("9007199254740993"), CampaignName: sampleName,
+			Day: "2026-03-04", Currency: "EUR", Spend: "12345678901234567890123456789.123456789", Impressions: proto.Int64(sampleInteger), Clicks: proto.Int64(7),
+		}}}, map[string]any{
+			"id": int64(1), "version": int64(5), "origin": "connection", "account_id": "123-456", "campaign_id": "9007199254740993", "campaign_name": sampleName,
+			"day": time.Date(2026, time.March, 4, 0, 0, 0, 0, time.UTC), "currency": "EUR", "spend": "12345678901234567890123456789.123456789",
+			"impressions": sampleInteger, "clicks": int64(7),
+		}},
+		{&v1.WarehouseRow{Row: &v1.WarehouseRow_AdSpend{AdSpend: &v1.WarehouseAdSpend{
+			Id: 2, Version: 5, Origin: "file", CampaignName: "Billboard", Day: "2026-03-04", Currency: "JPY", Spend: "0",
+		}}}, map[string]any{
+			"id": int64(2), "version": int64(5), "origin": "file", "account_id": nil, "campaign_id": nil, "campaign_name": "Billboard",
+			"day": time.Date(2026, time.March, 4, 0, 0, 0, 0, time.UTC), "currency": "JPY", "spend": "0", "impressions": nil, "clicks": nil,
+		}},
+	},
 }
 
 func contactRow(id, version int64) *v1.WarehouseRow {
@@ -478,6 +496,30 @@ func checkNewerVersion(t testing.TB, feed feedOf) {
 		want = append(want, map[string]any{"id": id + 1, "version": int64(6), "name": "new"})
 	}
 	feed.holds(t, tags, want...)
+}
+
+// checkNewerVersionOfEveryTable gives the full row of each table the values of the other, and the older one again.
+func checkNewerVersionOfEveryTable(t testing.TB, feed feedOf) {
+	for _, table := range integrations.WarehouseTables() {
+		samples := warehouseSamples[table.GetName()]
+		newer, version := proto.CloneOf(samples[1].row), sampleInteger+1
+		row := newer.ProtoReflect()
+		fields := row.Mutable(row.WhichOneof(row.Descriptor().Oneofs().ByName("row"))).Message()
+		for name, value := range map[string]int64{table.GetKeyColumn(): 1, table.GetVersionColumn(): version} {
+			fields.Set(fields.Descriptor().Fields().ByName(protoreflect.Name(name)), protoreflect.ValueOfInt64(value))
+		}
+		want := maps.Clone(samples[1].want)
+		want[table.GetKeyColumn()], want[table.GetVersionColumn()] = int64(1), version
+		if event := newer.GetEvent(); event != nil {
+			// The versions of an Event share its action and its time.
+			event.Action = samples[0].row.GetEvent().GetAction()
+			want["action"] = event.GetAction()
+		}
+		feed.load(t, table, nil, samples[0].row)
+		feed.load(t, table, nil, newer)
+		feed.load(t, table, nil, samples[0].row)
+		feed.holds(t, table, want)
+	}
 }
 
 func checkRemovalByID(t testing.TB, feed feedOf) {
