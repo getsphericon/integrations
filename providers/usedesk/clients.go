@@ -20,15 +20,13 @@ const pageSize = 100
 // there, and the digits of any other country could be a national number.
 var plusless = regexp.MustCompile(`^(7[0-9]{10}|(375|380|992|994|995|996|998)[0-9]{9}|(373|374|993)[0-9]{8})$`)
 
-// phoneOf is the first number whose country is known, or the first one when none is.
-func phoneOf(typed ...string) string {
-	numbers := make([]string, len(typed))
-	for i, number := range typed {
-		if numbers[i] = strings.TrimSpace(number); plusless.MatchString(numbers[i]) {
-			numbers[i] = "+" + numbers[i]
-		}
+// plused is a number as Usedesk keeps it, with its plus when its country is known.
+func plused(number string) string {
+	number = strings.TrimSpace(number)
+	if plusless.MatchString(number) {
+		return "+" + number
 	}
-	return phonenumber.Pick(numbers...)
+	return number
 }
 
 // namesOf splits the one name Usedesk keeps at its first space.
@@ -71,12 +69,13 @@ func (c client) email() string {
 	return ""
 }
 
+// phone is the first number whose country is known, or the first one when none is.
 func (c client) phone() string {
 	numbers := make([]string, len(c.Phones))
 	for i, row := range c.Phones {
-		numbers[i] = row.Phone
+		numbers[i] = plused(row.Phone)
 	}
-	return phoneOf(numbers...)
+	return phonenumber.Pick(numbers...)
 }
 
 // place is the city and the country of the first address that names either. Both are of one address, so
@@ -133,7 +132,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		if id == "" {
 			return nil, errResponse
 		}
-		email, phone := strings.TrimSpace(row.Email), phoneOf(row.Phone)
+		email, phone := strings.TrimSpace(row.Email), phonenumber.Pick(plused(row.Phone))
 		if email == "" && phone == "" {
 			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{
 				ExternalId: id, Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID,

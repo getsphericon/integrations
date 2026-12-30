@@ -30,7 +30,6 @@ func refused(code int) string { return fmt.Sprintf(`{"code":%d,"error":"refused"
 // desk answers the methods of one account and keeps the forms it was sent.
 type desk struct {
 	replies map[string]string
-	sent    []string
 	forms   map[string]url.Values
 	down    bool
 }
@@ -45,7 +44,6 @@ func (d *desk) RoundTrip(req *http.Request) (*http.Response, error) {
 	method := strings.TrimPrefix(req.URL.Path, "/")
 	body, _ := io.ReadAll(req.Body)
 	form, _ := url.ParseQuery(string(body))
-	d.sent = append(d.sent, method)
 	if d.forms == nil {
 		d.forms = map[string]url.Values{}
 	}
@@ -114,6 +112,15 @@ func TestConnectionCheck(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestARefusalCarriesItsCode(t *testing.T) {
+	each(t, map[string]string{"clients": refused(121)}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+		read, err := executor.ReadImportPage(t.Context(), page(""))
+		if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || read.GetIssue().GetErrorCode() != 121 {
+			t.Errorf("page = %v, %v", read, err)
+		}
+	})
 }
 
 func TestATransportErrorKeepsTheKey(t *testing.T) {
@@ -241,7 +248,7 @@ func TestADeliveryIsCheckedByTheApplicationID(t *testing.T) {
 			each(t, nil, func(t *testing.T, executor integrations.Executor, d *desk) {
 				response := deliver(t, executor, test.setting, test.body)
 				references := response.GetBusinessEvents().GetNotificationReferences()
-				if response.GetOutcome() != test.outcome || (test.delivery == "") != (len(references) == 0) || len(d.sent) != 0 {
+				if response.GetOutcome() != test.outcome || (test.delivery == "") != (len(references) == 0) || len(d.forms) != 0 {
 					t.Fatalf("response = %v", response)
 				}
 				if test.delivery == "" {
@@ -287,12 +294,18 @@ func ticketOf(status, person, starter string) string {
 			{"id":204232,"changed_at":"2026-12-01 13:00:00","old_status":1,"new_status":2}]}}`, status, person, starter)
 }
 
-func resolve(t *testing.T, executor integrations.Executor, body, account string) *v1.ResolveNotificationResponse {
+// read delivers a body and resolves what it refers to.
+func read(t *testing.T, executor integrations.Executor, body, account string) (*v1.ResolveNotificationResponse, error) {
 	t.Helper()
 	reference := deliver(t, executor, applicationID, body).GetBusinessEvents().GetNotificationReferences()[0]
-	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, AccountId: account, Credentials: credentials, Reference: reference,
 	})
+}
+
+func resolve(t *testing.T, executor integrations.Executor, body, account string) *v1.ResolveNotificationResponse {
+	t.Helper()
+	response, err := read(t, executor, body, account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,24 +340,6 @@ func TestATicketEventIsAboutItsClient(t *testing.T) {
 	}
 }
 
-// traitsOf are the traits a closed ticket gives of a client with these addresses.
-func traitsOf(t *testing.T, addresses string) (found []map[string]any) {
-	t.Helper()
-	person := strings.Replace(ada, `"phones":`, `"addresses":`+addresses+`,"phones":`, 1)
-	each(t, map[string]string{"ticket": ticketOf("2", "2", "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-		items := resolve(t, executor, changed("1", "2"), company).GetOperations().GetItems()
-		if len(items) != 2 {
-			t.Fatalf("items = %v", items)
-		}
-		var traits map[string]any
-		if err := json.Unmarshal(items[0].GetIdentify().GetTraitsJson(), &traits); err != nil {
-			t.Fatal(err)
-		}
-		found = append(found, traits)
-	})
-	return found
-}
-
 func TestATicketEventTellsWhereItsClientLives(t *testing.T) {
 	for name, test := range map[string]struct {
 		addresses     string
@@ -357,6 +352,7 @@ func TestATicketEventTellsWhereItsClientLives(t *testing.T) {
 		"in English":              {`[{"country":"kazakhstan"}]`, nil, "KZ"},
 		"a code":                  {`[{"country":"by","city":"Минск"}]`, "Минск", "BY"},
 		"an everyday name":        {`[{"country":"США"}]`, nil, "US"},
+		"an abbreviation":         {`[{"country":"ОАЭ"}]`, nil, "AE"},
 		"an official name":        {`[{"country":"Российская Федерация"}]`, nil, "RU"},
 		"an unknown country":      {`[{"country":"Нарния","city":"Самара"}]`, "Самара", nil},
 		"no country's code":       {`[{"country":"ZZ"}]`, nil, nil},
@@ -368,11 +364,20 @@ func TestATicketEventTellsWhereItsClientLives(t *testing.T) {
 		"the first that says any": {`[{"country":"","city":""},{"city":"Казань"},{"city":"Самара"}]`, "Казань", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, traits := range traitsOf(t, test.addresses) {
+			person := strings.Replace(ada, `"phones":`, `"addresses":`+test.addresses+`,"phones":`, 1)
+			each(t, map[string]string{"ticket": ticketOf("2", "2", "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				items := resolve(t, executor, changed("1", "2"), company).GetOperations().GetItems()
+				if len(items) != 2 {
+					t.Fatalf("items = %v", items)
+				}
+				var traits map[string]any
+				if err := json.Unmarshal(items[0].GetIdentify().GetTraitsJson(), &traits); err != nil {
+					t.Fatal(err)
+				}
 				if traits["city"] != test.city || traits["country"] != test.country || traits["address"] != nil {
 					t.Errorf("traits = %v", traits)
 				}
-			}
+			})
 		})
 	}
 }
@@ -399,11 +404,7 @@ func TestATicketWithItsHistoryBesideIt(t *testing.T) {
 func TestATicketWithoutItsHistory(t *testing.T) {
 	each(t, map[string]string{"ticket": strings.Replace(ticketOf("2", "2", "client"), `"changes"`, `"history"`, 1), "client": ada},
 		func(t *testing.T, executor integrations.Executor, _ *desk) {
-			reference := deliver(t, executor, applicationID, changed("1", "2")).GetBusinessEvents().GetNotificationReferences()[0]
-			response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-				ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, AccountId: company, Credentials: credentials, Reference: reference,
-			})
-			if err == nil {
+			if response, err := read(t, executor, changed("1", "2"), company); err == nil {
 				t.Errorf("response = %v", response)
 			}
 		})
