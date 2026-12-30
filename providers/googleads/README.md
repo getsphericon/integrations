@@ -111,7 +111,8 @@ resource by `segments.date`.
 
 - **Every campaign that has a figure** on a day is read: nothing is filtered by status or type, so removed and
   paused campaigns and [Performance Max](https://developers.google.com/google-ads/api/performance-max/reporting)
-  are among them. A day on which a campaign's cost, impressions and clicks are all zero
+  are among them. The API, unlike the Google Ads UI,
+  [does not leave removed campaigns out](https://developers.google.com/google-ads/api/docs/reporting/uireports). A day on which a campaign's cost, impressions and clicks are all zero
   [has no row](https://developers.google.com/google-ads/api/docs/reporting/zero-metrics), and the caller takes that
   for zero. A day of impressions that cost nothing is told as `0`.
 - **The amount** is `metrics.cost_micros`, in millionths of the account's currency whatever its
@@ -124,10 +125,11 @@ resource by `segments.date`.
 - **One account is read**, that of `customerId`. A manager account has no figures of its own and is not expanded
   into its accounts: a read of one answers `SETUP_REQUIRED` naming `customerId`. Connect each account that runs
   ads, so none is counted twice.
-- **A page** is 1,000 rows. The adapter does not use Google's
-  [page tokens](https://developers.google.com/google-ads/api/docs/reporting/paging), which expire and are not said
-  to hold the figures still: the checkpoint is a day, at which the next page starts anew, or the last campaign of a
-  day longer than a page.
+- **A page** is 1,000 rows and one query of its own, which costs one of the project's daily operations. Google
+  caches the result of a query, and a page fetched by its
+  [token](https://developers.google.com/google-ads/api/docs/reporting/paging) costs none, but a token expires after
+  about two hours. The adapter pays for a query a page instead, so a checkpoint never expires: it is a day, at which
+  the next page starts anew, or the last campaign of a day longer than a page.
 - **A refusal**: a quota is `THROTTLED`, with the wait Google asks for; a server error or a lost answer is
   `TEMPORARILY_UNAVAILABLE`; a user without access to the account is `PERMISSION_DENIED`; an API not enabled, a
   project of Test access or an account that is closed is `SETUP_REQUIRED`.
@@ -161,7 +163,9 @@ resource by `segments.date`.
 - That a cost, a number of impressions or of clicks that is zero is written as `"0"`, not left out. A row without
   its cost fails its page.
 - That an answer of no rows names its `fieldMask`. An answer without one fails.
-- That removed campaigns come without being asked for, and that the figures add up to those of the Google Ads UI.
+- That the figures add up to those of the Google Ads UI, removed campaigns among them.
+- Whether a cost can be negative. Google documents none, the contract takes none, and such a row fails its page at
+  every read.
 - The codes of a refusal and of a quota in a REST answer.
 
 Logo: [source](https://avatars.githubusercontent.com/u/4551618?s=128&v=4)

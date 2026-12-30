@@ -2,6 +2,7 @@ package googleads_test
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,8 +63,8 @@ func (g *google) report(req *http.Request) (*http.Response, error) {
 		g.t.Errorf("a request %s %s", req.Method, req.URL.Path)
 		return answer(http.StatusTeapot, "")
 	}
-	if req.Header.Get("Authorization") != "Bearer example-token" || !strings.Contains(g.scope, "https://www.googleapis.com/auth/adwords") {
-		g.t.Errorf("a query with %q for %q", req.Header.Get("Authorization"), g.scope)
+	if req.Header.Get("Authorization") != "Bearer example-token" {
+		g.t.Errorf("a query with %q", req.Header.Get("Authorization"))
 	}
 	if req.Header.Get("login-customer-id") != g.ads.login || req.Header.Get("developer-token") != "" {
 		g.t.Errorf("a query with the headers %v", req.Header)
@@ -153,6 +154,7 @@ func spendRequest(settings map[string]string, first, last string) *v1.ReadAdSpen
 
 func (a *audiences) spend(first, last string, checkpoint []byte) *v1.ReadAdSpendResponse {
 	a.t.Helper()
+	defer a.google.asks(spendScope)()
 	req := spendRequest(a.settings, first, last)
 	req.Checkpoint = checkpoint
 	response, err := a.executor.ReadAdSpend(a.t.Context(), req)
@@ -165,7 +167,7 @@ func (a *audiences) spend(first, last string, checkpoint []byte) *v1.ReadAdSpend
 func TestSpendKeepsTheContract(t *testing.T) {
 	integrationstest.AdSpend(t, func(t *testing.T, service integrationstest.AdSpendService) integrationstest.AdSpendAccount {
 		g := newGoogle(t)
-		g.ads.rows = service.Rows
+		g.scope, g.ads.rows = spendScope, service.Rows
 		if status, ok := map[v1.IssueKind]int{throttled: 429, denied: 403, down: 503}[service.Refuse]; ok {
 			g.ads.status = status
 		}
@@ -261,7 +263,7 @@ func TestMicrosAreAnExactAmountOfAnyCurrency(t *testing.T) {
 		{"USD", "9223372036854775807", "9223372036854.775807"},
 	} {
 		g := newGoogle(t)
-		g.ads.raw = result(`"currencyCode":"`+tc.currency+`"`, `"costMicros":"`+tc.micros+`"`)
+		g.scope, g.ads.raw = spendScope, result(`"currencyCode":"`+tc.currency+`"`, `"costMicros":"`+tc.micros+`"`)
 		page, err := googleads.New(&http.Client{Transport: g}).AdSpend.ReadAdSpend(t.Context(), spendRequest(settings(), "2026-11-02", "2026-11-02"))
 		// Google told no name, no impressions and no clicks, which are not zero.
 		want := &v1.AdSpendRow{CampaignId: "7", Day: "2026-11-02", Currency: tc.currency, Spend: tc.want}
@@ -337,6 +339,38 @@ func TestARefusalOfSpendIsNamedAndLeavesTheAudiences(t *testing.T) {
 			api:  adsAPI{status: 400, body: failure(`"queryError":"REQUESTED_METRICS_FOR_MANAGER"`, "")},
 			want: setup, setting: "customerId", reads: unavailable,
 		},
+		"the API disabled for the project": {
+			api:  adsAPI{status: 403, body: failure(`"authorizationError":"PROJECT_DISABLED"`, "")},
+			want: setup, reads: unavailable,
+		},
+		"terms not signed": {
+			api:  adsAPI{status: 403, body: failure(`"authorizationError":"MISSING_TOS"`, "")},
+			want: setup, reads: unavailable,
+		},
+		"a sign-up not finished": {
+			api:  adsAPI{status: 403, body: failure(`"authorizationError":"INCOMPLETE_SIGNUP"`, "")},
+			want: setup, reads: unavailable,
+		},
+		"an organization not approved": {
+			api:  adsAPI{status: 401, body: failure(`"authenticationError":"ORGANIZATION_NOT_APPROVED"`, "")},
+			want: setup, reads: unavailable,
+		},
+		"an organization not recognized": {
+			api:  adsAPI{status: 401, body: failure(`"authenticationError":"ORGANIZATION_NOT_RECOGNIZED"`, "")},
+			want: setup, reads: unavailable,
+		},
+		"a manager ID of no account": {
+			api:  adsAPI{status: 400, body: failure(`"headerError":"INVALID_LOGIN_CUSTOMER_ID"`, "")},
+			want: setup, setting: "managerId", reads: unavailable,
+		},
+		"a manager that does not hold the account": {
+			api:  adsAPI{status: 403, body: failure(`"authorizationError":"INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION"`, "")},
+			want: setup, setting: "managerId", reads: unavailable,
+		},
+		"a customer ID of no account": {
+			api:  adsAPI{status: 401, body: failure(`"authenticationError":"CUSTOMER_NOT_FOUND"`, "")},
+			want: setup, setting: "customerId", reads: unavailable,
+		},
 		"a token that ended": {api: adsAPI{status: 401}, want: invalid, reads: unavailable},
 		"another refusal": {
 			api:  adsAPI{status: 400, body: failure(`"queryError":"BAD_FIELD_NAME"`, "")},
@@ -397,13 +431,43 @@ func TestTheCheckSaysWhetherSpendIsRead(t *testing.T) {
 func TestASlowGoogleAdsDoesNotFailTheCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGoogle(t)
-		g.ads.hang = true
+		g.scope, g.ads.hang = checkScope, true
 		provider := googleads.New(&http.Client{Transport: g})
 		report, err := provider.Connection.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Credentials: settings()})
 		if err != nil || report.GetAccess() != available || !reads(report, unknown) {
 			t.Errorf("answers %v, %v", report, err)
 		}
 	})
+}
+
+// delayed answers the token and the list after a while.
+type delayed struct {
+	*google
+	by time.Duration
+}
+
+func (d delayed) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != "googleads.googleapis.com" {
+		time.Sleep(d.by)
+	}
+	return d.google.RoundTrip(req)
+}
+
+func TestACheckNearItsDeadlineKeepsWhatItKnows(t *testing.T) {
+	// The executor gives a check 5 seconds. The token and the list take 3.5 of them, or nearly all.
+	for _, wait := range []time.Duration{1750 * time.Millisecond, 2400 * time.Millisecond} {
+		synctest.Test(t, func(t *testing.T) {
+			g := newGoogle(t)
+			g.scope, g.ads.hang = checkScope, true
+			provider := googleads.New(&http.Client{Transport: delayed{g, wait}})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			report, err := provider.Connection.CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: settings()})
+			if err != nil || ctx.Err() != nil || report.GetAccess() != available || !reads(report, unknown) {
+				t.Errorf("after %v a request answers %v, %v", wait, report, err)
+			}
+		})
+	}
 }
 
 func TestSpendOfSettingsOrACheckpointThatCannotBeReadAsksNothing(t *testing.T) {

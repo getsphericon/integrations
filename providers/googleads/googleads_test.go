@@ -46,6 +46,11 @@ const (
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
+	// Each operation asks for its own scope. A check reads both a list and a figure.
+	audienceScope = "https://www.googleapis.com/auth/datamanager"
+	spendScope    = "https://www.googleapis.com/auth/adwords"
+	checkScope    = audienceScope + " " + spendScope
+
 	audienceName = `Buyers "fixture" \ one`
 	customer     = "1234567890"
 	manager      = "9876543210"
@@ -134,7 +139,8 @@ type google struct {
 	removals []map[string]any
 	login    string
 	// ads is the Google Ads API, and scope is what the last token was asked for.
-	ads   adsAPI
+	ads adsAPI
+	// scope is what the token of the operation under way has to be asked for.
 	scope string
 }
 
@@ -177,9 +183,6 @@ func (g *google) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if call != tokens {
-		if !strings.Contains(g.scope, "https://www.googleapis.com/auth/datamanager") {
-			g.t.Errorf("%s with a token for %q", call, g.scope)
-		}
 		if req.Header.Get("Authorization") != "Bearer example-token" {
 			g.t.Errorf("%s is sent with %q", call, req.Header.Get("Authorization"))
 		}
@@ -308,8 +311,7 @@ func (g *google) statement(req *http.Request) {
 	token, err := jwt.ParseWithClaims(req.PostForm.Get("assertion"), claims, func(*jwt.Token) (any, error) { return &key.PublicKey, nil },
 		jwt.WithValidMethods([]string{"RS256"}), jwt.WithAudience("https://oauth2.googleapis.com/token"), jwt.WithIssuer(email),
 		jwt.WithExpirationRequired())
-	g.scope, _ = claims["scope"].(string)
-	if err != nil || token.Header["kid"] != "key-one" {
+	if err != nil || token.Header["kid"] != "key-one" || claims["scope"] != g.scope {
 		g.t.Errorf("a statement %v %v", claims, err)
 	}
 }
@@ -324,6 +326,13 @@ func (g *google) decode(req *http.Request) map[string]any {
 
 func (g *google) describe(id string) map[string]any {
 	return map[string]any{"id": id, "displayName": g.lists[id].name, "readOnly": g.lists[id].readOnly, "membershipStatus": "OPEN"}
+}
+
+// asks makes the tokens asked for from now on have to be for scope, until the returned func is called.
+func (g *google) asks(scope string) func() {
+	before := g.scope
+	g.scope = scope
+	return func() { g.scope = before }
 }
 
 // finish makes every request end in state.
@@ -354,7 +363,7 @@ func (g *google) count(call string) (count int) {
 func newGoogle(t *testing.T) *google {
 	return &google{
 		t: t, lists: map[string]*storedList{}, requests: map[string]string{}, fresh: "PROCESSING",
-		refusals: map[string]refused{}, after: map[string]int{}, lost: map[string]bool{},
+		refusals: map[string]refused{}, after: map[string]int{}, lost: map[string]bool{}, scope: audienceScope,
 	}
 }
 
@@ -444,6 +453,7 @@ func (a *audiences) remove(external string) v1.IssueKind {
 
 func (a *audiences) check(account string) *v1.CheckConnectionResponse {
 	a.t.Helper()
+	defer a.google.asks(checkScope)()
 	response, err := a.executor.CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: account, Credentials: a.settings,
 	})
@@ -1011,6 +1021,7 @@ func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
 
 func TestTheSavedSettingsAreRead(t *testing.T) {
 	g := newGoogle(t)
+	g.scope = checkScope
 	g.login, g.ads.login = "accountTypes/GOOGLE_ADS/accounts/"+manager, manager
 	registry := executor.NewRegistry()
 	if err := registry.Register(googleads.New(&http.Client{Transport: g})); err != nil {

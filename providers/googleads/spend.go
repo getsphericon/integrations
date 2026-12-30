@@ -31,15 +31,20 @@ const (
 	// spendPage is how many rows one page asks for. With names of the longest kind they stay within the 2 MiB
 	// of a response, and within one page of Google's, which holds 10,000.
 	spendPage = 1000
-	// probeTimeout leaves the check of a connection the rest of its time when Google Ads is slow.
+	// probeTimeout is the longest a check of a connection waits for Google Ads, and probeMargin what the probe
+	// leaves of the check's deadline, so that what is known by then is still answered.
 	probeTimeout = 2 * time.Second
+	probeMargin  = 500 * time.Millisecond
 )
 
 var (
 	// adsSetupReasons say that something is to be done at Google Cloud or Google Ads first: the API is to be
-	// enabled, the project is to get access to real accounts, or the account is not one that serves.
+	// enabled, terms are to be signed, the project or its organization is to get access to real accounts, or the
+	// account is not one that serves.
 	adsSetupReasons = []string{
-		"SERVICE_DISABLED", "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION", "CUSTOMER_NOT_ENABLED", "NOT_ADS_USER",
+		"SERVICE_DISABLED", "PROJECT_DISABLED", "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION",
+		"ORGANIZATION_NOT_APPROVED", "ORGANIZATION_NOT_RECOGNIZED", "MISSING_TOS", "INCOMPLETE_SIGNUP",
+		"CUSTOMER_NOT_ENABLED", "NOT_ADS_USER",
 	}
 
 	campaignID = regexp.MustCompile("^[0-9]{1,19}$")
@@ -82,8 +87,10 @@ func explainAds(answer exchange.Answer) *v1.Issue {
 	}
 	switch {
 	// A manager account has no figures of its own: the setting has to name an account that serves ads.
-	case named(reasons, "REQUESTED_METRICS_FOR_MANAGER"):
+	case named(reasons, "REQUESTED_METRICS_FOR_MANAGER", "CUSTOMER_NOT_FOUND"):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, Setting: customerSetting}
+	case named(reasons, "INVALID_LOGIN_CUSTOMER_ID", "INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION"):
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, Setting: managerSetting}
 	case named(reasons, adsSetupReasons...):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case answer.Status == http.StatusConflict, named(reasons, "TRANSIENT_ERROR", "INTERNAL_ERROR"):
@@ -274,7 +281,11 @@ func (a *Adapter) ReadAdSpend(ctx context.Context, req *v1.ReadAdSpendRequest) (
 // readsSpend says whether the account tells its spend, which costs one query. A failure that passes leaves
 // it unknown.
 func (s *session) readsSpend(ctx context.Context) v1.CheckState {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	end := time.Now().Add(probeTimeout)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Add(-probeMargin).Before(end) {
+		end = deadline.Add(-probeMargin)
+	}
+	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	_, err := s.report(ctx, "SELECT metrics.cost_micros FROM campaign WHERE segments.date DURING TODAY LIMIT 1")
 	refused, ok := errors.AsType[*refusal](err)
