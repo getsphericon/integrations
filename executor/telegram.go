@@ -8,7 +8,7 @@ import (
 )
 
 var sendTelegram = operation[integrations.TelegramExecutor, *v1.SendTelegramRequest, *v1.SendTelegramResponse]{
-	name: "SendTelegram", timeout: sendTimeout,
+	name: "SendTelegram", timeout: integrations.SendTimeout,
 	of:     func(p integrations.Provider) integrations.TelegramExecutor { return p.Telegram },
 	method: integrations.TelegramExecutor.SendTelegram, rpc: v1.ExecutorV6ServiceClient.SendTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
@@ -31,7 +31,7 @@ func (s *server) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) 
 }
 
 var acknowledgeTelegram = operation[integrations.TelegramExecutor, *v1.AcknowledgeTelegramRequest, *v1.AcknowledgeTelegramResponse]{
-	name: "AcknowledgeTelegram", timeout: sendTimeout,
+	name: "AcknowledgeTelegram", timeout: integrations.SendTimeout,
 	of:     func(p integrations.Provider) integrations.TelegramExecutor { return p.Telegram },
 	method: integrations.TelegramExecutor.AcknowledgeTelegram, rpc: v1.ExecutorV6ServiceClient.AcknowledgeTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),

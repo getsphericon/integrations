@@ -2,16 +2,13 @@ package executor
 
 import (
 	"context"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-const oauthTimeout = 10 * time.Second
-
 var oauth = operation[integrations.OAuthExecutor, *v1.OAuthRequest, *v1.OAuthResponse]{
-	name: "OAuth", timeout: oauthTimeout,
+	name: "OAuth", timeout: integrations.OAuthTimeout,
 	of:     func(p integrations.Provider) integrations.OAuthExecutor { return p.OAuth },
 	method: integrations.OAuthExecutor.OAuth, rpc: v1.ExecutorV6ServiceClient.OAuth,
 	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetOauth() != nil },

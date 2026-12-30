@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	// A check has 5 seconds, and should say that the server does not answer before they are over.
+	// A check that names no feed has 5 seconds, and should say that the server does not answer before they are over.
 	connectTimeout = 4 * time.Second
 	// What a server may send in one connection. The largest answer is a list of ids.
 	maxReceived = 64 << 20

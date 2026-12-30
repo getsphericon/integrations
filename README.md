@@ -65,6 +65,13 @@ without its adapter and an adapter for an operation the manifest does not declar
 and `MigrateSettings` need no declaration: the adapter in the field offers them. To change one operation of a
 provider, put another adapter in its field.
 
+## Time limits
+
+Every operation but `ListProviders` has a time limit, a constant of package `integrations`: those of
+[limits.go](limits.go), and `MaxCallDuration` for a load or a swap of a Warehouse feed and the replacement of an ad
+audience. The executor gives the call that long, embedded and over gRPC: a longer deadline of the caller does not extend
+it. A shorter one holds.
+
 ## Standalone use
 
 A release tag versions both the Go module and the Linux `amd64` and `arm64` container image.
@@ -438,7 +445,8 @@ What the caller does:
 - When an answer is lost, it waits for the deadline it gave the call, 15 minutes when it gave none, before it loads
   that table again. Until then a statement of the lost call may still run and bring back a row removed since.
 - It names the feed in a `CheckConnection` when the account has one or is about to get one. A Provider that offers more
-  than a feed reports the rights and the settings that a feed needs as missing otherwise, which nobody asked for.
+  than a feed reports the rights and the settings that a feed needs as missing otherwise, which nobody asked for. Such a
+  check has `FeedCheckTimeout`, 27 seconds, where any other has 5.
 - An error of its own that its lists yield ends the load and comes back as it is. A row that no table takes, or one past
   3 MiB, is `ErrInvalidRequest`.
 

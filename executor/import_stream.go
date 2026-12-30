@@ -3,17 +3,14 @@ package executor
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
 
-const importReadTimeout = 30 * time.Second
-
 var readImportPage = operation[integrations.ImportStreamReader, *v1.ReadImportPageRequest, *v1.ReadImportPageResponse]{
-	name: "ReadImportPage", timeout: importReadTimeout,
+	name: "ReadImportPage", timeout: integrations.ReadTimeout,
 	of:     func(p integrations.Provider) integrations.ImportStreamReader { return p.ImportStreams },
 	method: integrations.ImportStreamReader.ReadImportPage, rpc: v1.ExecutorV6ServiceClient.ReadImportPage,
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetDataSource().GetImportStreams()) != 0 },

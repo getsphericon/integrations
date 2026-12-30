@@ -9,7 +9,7 @@ import (
 )
 
 var resolveNotification = operation[integrations.NotificationResolver, *v1.ResolveNotificationRequest, *v1.ResolveNotificationResponse]{
-	name: "ResolveNotification", timeout: importReadTimeout,
+	name: "ResolveNotification", timeout: integrations.ReadTimeout,
 	of:     func(p integrations.Provider) integrations.NotificationResolver { return p.Notifications },
 	method: integrations.NotificationResolver.ResolveNotification, rpc: v1.ExecutorV6ServiceClient.ResolveNotification,
 	declared: func(manifest *v1.ProviderManifest) bool {

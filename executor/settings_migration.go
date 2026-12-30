@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor/internal/manifest"
@@ -10,10 +9,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const settingsMigrationTimeout = 3 * time.Second
-
 var migrateSettings = operation[integrations.SettingsMigrator, *v1.MigrateSettingsRequest, *v1.MigrateSettingsResponse]{
-	name: "MigrateSettings", timeout: settingsMigrationTimeout,
+	name: "MigrateSettings", timeout: integrations.SettingsMigrationTimeout,
 	of:     func(p integrations.Provider) integrations.SettingsMigrator { return p.Settings },
 	method: integrations.SettingsMigrator.MigrateSettings, rpc: v1.ExecutorV6ServiceClient.MigrateSettings,
 	// An adapter that reads one version may still offer it, and has nothing to translate.

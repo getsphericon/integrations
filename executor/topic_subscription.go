@@ -5,21 +5,18 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor/internal/manifest"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-const subscriptionTimeout = 15 * time.Second
-
 // addressSecret is a secret the caller made for an address. Adapters write it into addresses and send it
 // to services that bound its length.
 var addressSecret = regexp.MustCompile("^[A-Za-z0-9]{20,40}$")
 
 var setTopicSubscription = operation[integrations.TopicSubscriber, *v1.TopicSubscriptionRequest, *v1.TopicSubscriptionResponse]{
-	name: "TopicSubscription", timeout: subscriptionTimeout,
+	name: "TopicSubscription", timeout: integrations.SubscriptionTimeout,
 	of:     func(p integrations.Provider) integrations.TopicSubscriber { return p.Topics },
 	method: integrations.TopicSubscriber.SetTopicSubscription, rpc: v1.ExecutorV6ServiceClient.TopicSubscription,
 	declared: func(manifest *v1.ProviderManifest) bool {

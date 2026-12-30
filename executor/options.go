@@ -2,16 +2,13 @@ package executor
 
 import (
 	"context"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-const optionsTimeout = 5 * time.Second
-
 var listOptions = operation[integrations.OptionLister, *v1.ListOptionsRequest, *v1.ListOptionsResponse]{
-	name: "ListOptions", timeout: optionsTimeout,
+	name: "ListOptions", timeout: integrations.OptionsTimeout,
 	of:     func(p integrations.Provider) integrations.OptionLister { return p.Options },
 	method: integrations.OptionLister.ListOptions, rpc: v1.ExecutorV6ServiceClient.ListOptions,
 	unsaid: true,

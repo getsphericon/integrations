@@ -10,10 +10,14 @@ import (
 	"github.com/getsphericon/integrations/warehouse"
 )
 
-const connectionCheckTimeout = 5 * time.Second
-
 var checkConnection = operation[integrations.ConnectionChecker, *v1.CheckConnectionRequest, *v1.CheckConnectionResponse]{
-	name: "CheckConnection", timeout: connectionCheckTimeout,
+	name: "CheckConnection",
+	timeoutOf: func(req *v1.CheckConnectionRequest) time.Duration {
+		if req.GetWarehouseFeed() != "" {
+			return integrations.FeedCheckTimeout
+		}
+		return integrations.ConnectionCheckTimeout
+	},
 	of:     func(p integrations.Provider) integrations.ConnectionChecker { return p.Connection },
 	method: integrations.ConnectionChecker.CheckConnection, rpc: v1.ExecutorV6ServiceClient.CheckConnection,
 	// An adapter with any other account may offer the check too.

@@ -10,7 +10,7 @@ import (
 )
 
 var listConsentForms = operation[integrations.ConsentFormLister, *v1.ListConsentFormsRequest, *v1.ListConsentFormsResponse]{
-	name: "ListConsentForms", timeout: subscriptionTimeout,
+	name: "ListConsentForms", timeout: integrations.SubscriptionTimeout,
 	of:     func(p integrations.Provider) integrations.ConsentFormLister { return p.ConsentForms },
 	method: integrations.ConsentFormLister.ListConsentForms, rpc: v1.ExecutorV6ServiceClient.ListConsentForms,
 	declared: func(manifest *v1.ProviderManifest) bool {

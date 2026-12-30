@@ -9,15 +9,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor/internal/manifest"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
-
-const sendTimeout = 15 * time.Second
 
 var errExecutorOperation = errors.New("executor operation failed")
 
