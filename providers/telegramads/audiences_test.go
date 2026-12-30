@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/telegramads"
 )
@@ -39,7 +40,7 @@ func list(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
 	}
 }
 
-func replaceNamed(t *testing.T, executor executor, id, name string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
+func replaceNamed(t *testing.T, executor adExecutor, id, name string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
 		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
@@ -51,12 +52,12 @@ func replaceNamed(t *testing.T, executor executor, id, name string, members ...*
 	return response
 }
 
-func replace(t *testing.T, executor executor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
+func replace(t *testing.T, executor adExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	return replaceNamed(t, executor, id, audienceName, members...)
 }
 
-func made(t *testing.T, executor executor, count int) string {
+func made(t *testing.T, executor adExecutor, count int) string {
 	t.Helper()
 	response := replace(t, executor, "", crowd(count)...)
 	if response.GetState() != ready || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" {
@@ -65,7 +66,7 @@ func made(t *testing.T, executor executor, count int) string {
 	return response.GetExternalId()
 }
 
-func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse {
+func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
 		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
@@ -77,7 +78,7 @@ func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse
 	return response
 }
 
-func remove(t *testing.T, executor executor, id string) v1.IssueKind {
+func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
 		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
@@ -95,7 +96,7 @@ func hashed(value string) string {
 }
 
 func TestAListBecomesAnAudienceOfPhoneHashes(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		response := replace(t, executor, "",
 			&v1.AdAudienceMember{Email: "ann@example.com", Phone: "+14155550100"},
 			&v1.AdAudienceMember{Phone: "+79999999999"},
@@ -126,7 +127,7 @@ func TestAListBecomesAnAudienceOfPhoneHashes(t *testing.T) {
 
 func TestALongListGoesInBatches(t *testing.T) {
 	for count, want := range map[int][]int{10_000: {10_000}, 10_001: {10_000, 1}, 25_001: {10_000, 10_000, 5001}} {
-		eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+		eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 			id := made(t, executor, 1)
 			response := replace(t, executor, id, crowd(count)...)
 			if response.GetMembersSent() != int64(count) || !slices.Equal(m.batches, want) || len(m.only().phones) != count {
@@ -137,7 +138,7 @@ func TestALongListGoesInBatches(t *testing.T) {
 }
 
 func TestAnAudienceOfAnEmptyListIsEmptiedAndKept(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		nobody := &v1.AdAudienceMember{Email: "ann@example.com"}
 		if short := replace(t, executor, "", nobody); short.GetState() != small || short.GetExternalId() != "" || m.made != 0 {
 			t.Errorf("made %v of nobody", short)
@@ -163,7 +164,7 @@ func TestAnAudienceOfAnEmptyListIsEmptiedAndKept(t *testing.T) {
 
 // A size of 0 after a list was sent is not yet counted, as far as the replacement knows.
 func TestASizeOfZeroAfterAListIsStillProcessing(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		id := made(t, executor, 1)
 		m.edit = func(int) (*answer, bool) {
 			return new(ok(map[string]any{"audience_id": m.made + 2000, "title": audienceName, "size": 0})), false
@@ -175,7 +176,7 @@ func TestASizeOfZeroAfterAListIsStillProcessing(t *testing.T) {
 }
 
 func TestAnAudienceIsFoundByItsTitle(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		for i := range 25 {
 			m.add(fmt.Sprintf("%s %d", audienceName, i))
 		}
@@ -190,7 +191,7 @@ func TestAnAudienceIsFoundByItsTitle(t *testing.T) {
 }
 
 func TestALongNameIsCutToATitleOfItsOwn(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		long := strings.Repeat("Покупатели ", 10)
 		first := replaceNamed(t, executor, "", long+"1", crowd(1)...)
 		second := replaceNamed(t, executor, "", long+"2", crowd(1)...)
@@ -222,7 +223,7 @@ func TestALongNameIsCutToATitleOfItsOwn(t *testing.T) {
 }
 
 func TestAMakingWhoseAnswerWasLostMakesOneAudience(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		m.lost[createCall] = true
 		if lost := replace(t, executor, "", crowd(1)...); lost.GetIssue().GetKind() != down || lost.GetExternalId() != "" {
 			t.Fatalf("answers %v", lost)
@@ -243,7 +244,7 @@ func TestAMakingWhoseAnswerWasLostMakesOneAudience(t *testing.T) {
 }
 
 func TestAnAudienceIsMadeOfTheFirstBatch(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		m.refusals[editCall] = code("ACCESS_DENIED")
 		cut := replace(t, executor, "", crowd(10_001)...)
 		if cut.GetIssue().GetKind() != denied || !slices.Equal(m.created, []int{10_000}) || len(m.only().phones) != 10_000 {
@@ -267,7 +268,7 @@ func TestACallThatRunsOutOfTimeNamesTheAudience(t *testing.T) {
 	m := newTelegram(t)
 	id := strconv.FormatInt(m.add(audienceName), 10)
 	m.stall = func(call string) bool { return call == editCall }
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegramads.New(&http.Client{Transport: m})); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 		"too many numbers":          {new(code("ADD_PHONES_TOO_MANY")), false, 1, 1, rejected},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 				id := made(t, executor, 1)
 				sent := map[int]int{}
 				m.edit = func(batch int) (*answer, bool) {
@@ -363,7 +364,7 @@ func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
 }
 
 func TestAReplacementCutHalfwayLeavesAPartAndIsSentAgain(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		m.edit = func(batch int) (*answer, bool) {
 			if batch == 2 {
 				return new(code("FLOOD_WAIT_3600")), false
@@ -412,7 +413,7 @@ func TestAPauseEndsWithTheCall(t *testing.T) {
 
 func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
 	defer telegramads.Hurry(time.Millisecond, time.Millisecond, 50*time.Millisecond)()
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		id := made(t, executor, 1)
 		stalled := 0
 		m.stall = func(call string) bool {
@@ -428,7 +429,7 @@ func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
 }
 
 func TestAListThatBreaksOffChangesNothing(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		broken := errors.New("the list broke off")
 		_, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
 			ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(), Name: audienceName,
@@ -446,7 +447,7 @@ func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 
 func TestAListTooLongForAnAudienceIsNotSent(t *testing.T) {
 	defer telegramads.LimitLists(3)()
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		if long := replace(t, executor, "7", crowd(4)...); long.GetIssue().GetKind() != unsupported || long.GetExternalId() != "7" || len(m.calls) != 0 {
 			t.Errorf("answers %v after %v", long, m.calls)
 		}
@@ -455,7 +456,7 @@ func TestAListTooLongForAnAudienceIsNotSent(t *testing.T) {
 }
 
 func TestADeletedAudienceIsMissing(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		for _, id := range []string{"999", "not-an-id", "-1"} {
 			if reading := read(t, executor, id); reading.GetState() != missing || reading.GetIssue().GetKind() != unspecified {
 				t.Errorf("%s reads %v", id, reading)
@@ -502,7 +503,7 @@ func TestADeletedAudienceIsMissing(t *testing.T) {
 }
 
 func TestAnAudienceIsDeleted(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		id := made(t, executor, 2)
 		if issue := remove(t, executor, id); issue != unspecified || len(m.audiences) != 0 {
 			t.Errorf("answers %v, %d audiences stand", issue, len(m.audiences))
@@ -514,7 +515,7 @@ func TestAnAudienceIsDeleted(t *testing.T) {
 }
 
 func TestAnAudienceInUseIsEmptied(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		id := made(t, executor, 2)
 		m.only().ads = 1
 		if issue := remove(t, executor, id); issue != setup || len(m.only().phones) != 0 || m.count(deleteCall) != 0 {
@@ -555,7 +556,7 @@ func TestTheSecondReadingSettlesARefusedDeletion(t *testing.T) {
 		"it is not read": {func(m *telegram) { m.refusals[readCall] = code("FLOOD_WAIT_9") }, throttled, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 				id := made(t, executor, 2)
 				m.refusals[deleteCall] = code("SOMETHING_ODD")
 				m.deleting = func() { tc.then(m) }
@@ -593,7 +594,7 @@ func TestARefusedDeletionIsReadAgainByItsCode(t *testing.T) {
 		"disabled":                 {code("RETARGETING_DISABLED"), setup, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 				id := made(t, executor, 2)
 				m.calls = nil
 				m.refusals[deleteCall] = tc.reply
@@ -618,7 +619,7 @@ func TestADeletionThatWasNotAnsweredChangesNothingElse(t *testing.T) {
 		"disabled":  {code("RETARGETING_DISABLED"), setup},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 				id := made(t, executor, 2)
 				m.refusals[deleteCall] = tc.reply
 				if issue := remove(t, executor, id); issue != tc.want || len(m.only().phones) != 2 || m.count(deleteCall) != 1 {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/metaads"
@@ -311,7 +312,7 @@ func (m *meta) count(call string) (count int) {
 	return count
 }
 
-type executor interface {
+type adExecutor interface {
 	integrations.AdAudienceExecutor
 	integrations.ConnectionChecker
 }
@@ -323,18 +324,18 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func eachMeta(t *testing.T, run func(t *testing.T, executor executor, m *meta)) {
+func eachMeta(t *testing.T, run func(t *testing.T, executor adExecutor, m *meta)) {
 	t.Helper()
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
 			m := newMeta(t)
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(metaads.New(&http.Client{Transport: m})); err != nil {
 				t.Fatal(err)
 			}
-			var called executor = registry
+			var called adExecutor = registry
 			if remote {
-				called = integrationstest.Remote(t, registry).(executor)
+				called = integrationstest.Remote(t, registry).(adExecutor)
 			}
 			run(t, called, m)
 		})
@@ -345,7 +346,7 @@ func credentials() map[string]string {
 	return map[string]string{"adAccountId": "act_" + accountID, "accessToken": token}
 }
 
-func check(t *testing.T, executor executor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
+func check(t *testing.T, executor adExecutor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Credentials: settings, AccountId: saved,
@@ -390,7 +391,7 @@ func TestTheCheckReadsTheAdAccount(t *testing.T) {
 		"not JSON":                 {`<html>`, nil, "", unknown, down},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachMeta(t, func(t *testing.T, executor executor, m *meta) {
+			eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
 				m.account = tc.account
 				if tc.refusal != nil {
 					m.refusals[checkCall] = *tc.refusal
@@ -408,7 +409,7 @@ func TestTheCheckReadsTheAdAccount(t *testing.T) {
 }
 
 func TestSettingsThatNameNoAccountAskNothing(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor executor, m *meta) {
+	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
 		for _, settings := range []map[string]string{
 			nil, {"adAccountId": accountID}, {"accessToken": token},
 			{"adAccountId": "act_1/../me", "accessToken": token}, {"adAccountId": "me", "accessToken": token},
@@ -424,7 +425,7 @@ func TestSettingsThatNameNoAccountAskNothing(t *testing.T) {
 }
 
 func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	m := newMeta(t)
 	if err := registry.Register(metaads.New(&http.Client{Transport: m})); err != nil {
 		t.Fatal(err)
@@ -474,7 +475,7 @@ func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 }
 
 func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor executor, m *meta) {
+	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
 		id := m.add(audienceName)
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()

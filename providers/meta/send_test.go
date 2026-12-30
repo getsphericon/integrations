@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/meta"
@@ -217,7 +218,7 @@ func TestSendDoesNotReplayALostResponse(t *testing.T) {
 func TestASendThatFoundNoConnectionIsRefused(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(meta.New(nil, closed.URL)); err != nil {
 		t.Fatal(err)
 	}

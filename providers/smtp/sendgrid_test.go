@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smtp"
@@ -82,7 +83,7 @@ func (h relayHarness) sendgrid(t *testing.T, body string, at time.Time) *v1.Veri
 // same callbacks.
 func eachExecutor(t *testing.T, adapter integrations.Provider, check func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse)) {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, provider := range []integrations.Provider{
 		smtp.New(smtp.Connection{}, false), adapter,
 	} {

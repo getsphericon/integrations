@@ -13,8 +13,8 @@ import (
 
 	"code.dny.dev/ssrf"
 	gosmtp "github.com/emersion/go-smtp"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smtp"
@@ -121,7 +121,7 @@ func TestRelayTransportAndAcceptance(t *testing.T) {
 					}
 				})
 
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				if err := registry.Register(smtp.New(conn, tc.allowPrivate)); err != nil {
 					t.Fatal(err)
 				}

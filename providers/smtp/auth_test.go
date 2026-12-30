@@ -12,8 +12,8 @@ import (
 	"code.dny.dev/ssrf"
 	"github.com/emersion/go-sasl"
 	gosmtp "github.com/emersion/go-smtp"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smtp"
@@ -126,7 +126,7 @@ func TestRelayAuthMechanism(t *testing.T) {
 					}
 				})
 
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				if err := registry.Register(smtp.New(conn, !tc.startTLS)); err != nil {
 					t.Fatal(err)
 				}

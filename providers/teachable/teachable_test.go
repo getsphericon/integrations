@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/teachable"
@@ -87,7 +88,7 @@ func each(t *testing.T, change func(map[string]reply), run func(t *testing.T, ex
 			if change != nil {
 				change(s.replies)
 			}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(teachable.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -522,7 +523,7 @@ func TestWhatIsNotShownYetIsReadAgain(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(teachable.New(&http.Client{Transport: &api{replies: school()}})); err != nil {
 		t.Fatal(err)
 	}

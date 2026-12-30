@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
@@ -17,7 +18,7 @@ func TestTheChangingFeedReadsWhatChangedInAPeriod(t *testing.T) {
 			feed.ChangeCustomer(&v1.Customer{ExternalId: "person-1", Email: "one@example.com"}, day)
 			feed.ChangeCustomer(&v1.Customer{ExternalId: "person-2", Email: "two@example.com"}, day.Add(time.Hour))
 			feed.RecordEvent("event-1", "one@example.com", "Ticket Closed", day.Add(2*time.Hour))
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(feed.Provider()); err != nil {
 				t.Fatal(err)
 			}

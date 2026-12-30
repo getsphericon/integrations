@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	gosmtp "github.com/emersion/go-smtp"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smtp"
@@ -60,7 +60,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 					t.Errorf("relay: %v", err)
 				}
 			})
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(smtp.New(smtp.Connection{}, true)); err != nil {
 				t.Fatal(err)
 			}

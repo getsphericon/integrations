@@ -4,17 +4,16 @@ import (
 	"net/http"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
-	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"google.golang.org/protobuf/proto"
 )
 
 func verify(t *testing.T, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegram.New(http.DefaultClient, "http://unused.invalid")); err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/kajabi"
@@ -123,7 +124,7 @@ func each(t *testing.T, change func(map[string]reply), run func(t *testing.T, ex
 			if change != nil {
 				change(s.replies)
 			}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(kajabi.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -661,7 +662,7 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	s := &api{replies: account()}
 	if err := registry.Register(kajabi.New(&http.Client{Transport: s})); err != nil {
 		t.Fatal(err)

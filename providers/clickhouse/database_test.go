@@ -180,7 +180,7 @@ func (d *database) Rows(table string) []map[string]any {
 	return rows
 }
 
-// query reads rows with values of the types integrations.WarehouseValues names.
+// query reads rows with values of the types warehouse.Values names.
 func (d *database) query(statement string) ([]map[string]any, error) {
 	d.t.Helper()
 	answer, err := d.ask("", statement+" FORMAT JSONCompactEachRowWithNamesAndTypes")

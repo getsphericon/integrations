@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	"github.com/getsphericon/integrations/providers/acuity"
 	"github.com/getsphericon/integrations/providers/amocrm"
 	"github.com/getsphericon/integrations/providers/awssms"
@@ -90,12 +91,12 @@ type Options struct {
 
 // New builds a registry of the bundled providers and any additional external
 // adapters. Callers apply their availability policy at the executor boundary.
-func New(options Options, additional ...integrations.Provider) (*integrations.Registry, error) {
+func New(options Options, additional ...integrations.Provider) (*executor.Registry, error) {
 	deployment, err := parseDeploymentOptions(options.ProviderOptions)
 	if err != nil {
 		return nil, err
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, provider := range append(bundled(options, deployment), additional...) {
 		if err := registry.Register(provider); err != nil {
 			return nil, err

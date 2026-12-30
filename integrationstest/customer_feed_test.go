@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
 
 func TestCustomerFeedResume(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(integrationstest.CustomerFeed{}.Provider()); err != nil {
 		t.Fatal(err)
 	}

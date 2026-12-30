@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	"github.com/getsphericon/integrations/integrationstest"
 )
 
@@ -26,7 +27,7 @@ func TestEveryProviderOfThePackageRegisters(t *testing.T) {
 		"versioned mail 1":           integrationstest.NewVersionedMail(1).Provider(),
 		"versioned mail 2":           integrationstest.NewVersionedMail(2).Provider(),
 	} {
-		if err := integrations.NewRegistry().Register(provider); err != nil {
+		if err := executor.NewRegistry().Register(provider); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

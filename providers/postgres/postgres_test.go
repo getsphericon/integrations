@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/postgres"
@@ -81,9 +82,9 @@ func (d *database) request(table string) *v1.ReadImportPageRequest {
 	}
 }
 
-func registry(t *testing.T, allowPrivate bool) *integrations.Registry {
+func registry(t *testing.T, allowPrivate bool) *executor.Registry {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(postgres.New(allowPrivate)); err != nil {
 		t.Fatal(err)
 	}

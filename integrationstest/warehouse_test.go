@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -21,7 +22,7 @@ func TestTheWarehouseKeepsThePromisesOfAFeed(t *testing.T) {
 // warehouseFeeds are a feed of an empty database, embedded and remote.
 func warehouseFeeds(t *testing.T, warehouse *Warehouse) map[string]feedOf {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(warehouse.Provider()); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestAnAbandonedLoadCanBeCarriedOutUntilItsDeadline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				warehouse := &Warehouse{}
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				if err := registry.Register(warehouse.Provider()); err != nil {
 					t.Fatal(err)
 				}
@@ -207,7 +208,7 @@ func (d dateless) LoadWarehouseTable(
 
 func TestTheSuiteFailsAnAdapterThatLacksAType(t *testing.T) {
 	warehouse := dateless{&Warehouse{}}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(warehouse.provider()); err != nil {
 		t.Fatal(err)
 	}

@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	gosmtp "github.com/emersion/go-smtp"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
@@ -61,7 +61,7 @@ func TestUnisenderGoMessagesAlwaysAskForNoFooterAndNoTracking(t *testing.T) {
 				port := listener.Addr().(*net.TCPAddr).Port
 				mailPorts = append(slices.Clone(ports), uint16(port))
 
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				for _, provider := range []integrations.Provider{New(Connection{}, true), NewUnisenderGo(Connection{}, true)} {
 					if err := registry.Register(provider); err != nil {
 						t.Fatal(err)

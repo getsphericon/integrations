@@ -8,12 +8,13 @@ import (
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/examples/examplecdp"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
 
 func Example() {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(examplecdp.New()); err != nil {
 		panic(err)
 	}
@@ -54,7 +55,7 @@ func Example() {
 }
 
 func TestDeliveryContract(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(examplecdp.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestDeliveryContract(t *testing.T) {
 }
 
 func TestDeliveryRefusalsCarryACode(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(examplecdp.New()); err != nil {
 		t.Fatal(err)
 	}

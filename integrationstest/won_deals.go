@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -69,7 +70,7 @@ func WonDeals(t *testing.T, limits DealCRM, crm func(t *testing.T, history DealH
 		if !report.Provider.Manifest.GetDataSource().GetReceiveEvents().GetWonDeals() {
 			t.Fatal("the manifest does not declare won deals")
 		}
-		registry := integrations.NewRegistry()
+		registry := executor.NewRegistry()
 		if err := registry.Register(report.Provider); err != nil {
 			t.Fatal(err)
 		}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -28,7 +29,7 @@ var morning = time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 
 func tableOf(t testing.TB, name string) *v1.WarehouseTable {
 	t.Helper()
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		if table.GetName() == name {
 			return table
 		}

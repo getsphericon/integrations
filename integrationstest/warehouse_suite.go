@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -32,7 +34,7 @@ type TestedDatabase interface {
 	// among them, with `__` in its name.
 	Tables() []string
 	// Rows are the rows of a table or a view by their id as a query finds them that counts none twice, each with
-	// a value for every column of the types integrations.WarehouseValues names. A double is a float64.
+	// a value for every column of the types warehouse.Values names. A double is a float64.
 	Rows(table string) []map[string]any
 	// MakeTable makes a table of somebody else's: an integer column `id` and one row, in which it is 7.
 	MakeTable(name string)
@@ -53,7 +55,7 @@ func WarehouseSuite(t *testing.T, provider integrations.Provider, open func(test
 	for _, check := range warehouseChecks {
 		for _, mode := range []string{"embedded", "remote"} {
 			t.Run(check.name+"/"+mode, func(t *testing.T) {
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				if err := registry.Register(provider); err != nil {
 					t.Fatal(err)
 				}
@@ -276,7 +278,7 @@ func brokenAfter[Item any](items []Item, end error) iter.Seq2[Item, error] {
 
 func warehouseTableNamed(t testing.TB, name string) *v1.WarehouseTable {
 	t.Helper()
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		if table.GetName() == name {
 			return table
 		}
@@ -434,7 +436,7 @@ func automationRow(id int64, name string) *v1.WarehouseRow {
 // checkEveryColumn fails for a type of the contract that the adapter has no type of its database for: the
 // tables have a column of each.
 func checkEveryColumn(t testing.TB, feed feedOf) {
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		samples, there := warehouseSamples[table.GetName()]
 		if !there {
 			t.Fatalf("the suite has no rows of %s", table.GetName())
@@ -500,7 +502,7 @@ func checkNewerVersion(t testing.TB, feed feedOf) {
 
 // checkNewerVersionOfEveryTable gives the full row of each table the values of the other, and the older one again.
 func checkNewerVersionOfEveryTable(t testing.TB, feed feedOf) {
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		samples := warehouseSamples[table.GetName()]
 		newer, version := proto.CloneOf(samples[1].row), sampleInteger+1
 		row := newer.ProtoReflect()
@@ -571,7 +573,7 @@ func checkAddedColumn(t testing.TB, feed feedOf) {
 func checkOtherTables(t testing.TB, feed feedOf) {
 	feed.database.MakeTable("customers")
 	want := []string{"customers"}
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		feed.load(t, table, []*v1.WarehouseRemoval{byRow(7), byContact(7)}, warehouseSamples[table.GetName()][0].row)
 		want = append(want, table.GetName())
 	}
@@ -614,7 +616,7 @@ func checkTableOfAnotherFeed(t testing.TB, feed feedOf) {
 
 // checkMissingTable goes through every table: an adapter may keep some in another way.
 func checkMissingTable(t testing.TB, feed feedOf) {
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		samples := warehouseSamples[table.GetName()]
 		var views []*v1.WarehouseView
 		if table.GetName() == "events" {
@@ -949,7 +951,7 @@ func checkReload(t testing.TB, feed feedOf) {
 
 // checkReloadOfNoTable goes through every table: an adapter may keep some in another way.
 func checkReloadOfNoTable(t testing.TB, feed feedOf) {
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		samples := warehouseSamples[table.GetName()]
 		var views []*v1.WarehouseView
 		if table.GetName() == "events" {

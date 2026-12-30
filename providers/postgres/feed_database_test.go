@@ -153,7 +153,7 @@ func (d *feedDatabase) Tables() []string {
 	return names
 }
 
-// Rows has the values as integrations.WarehouseValues names them.
+// Rows has the values as warehouse.Values names them.
 func (d *feedDatabase) Rows(table string) []map[string]any {
 	d.t.Helper()
 	// A statement that was prepared would fail once a view has another column.

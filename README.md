@@ -4,6 +4,10 @@ A stateless Go module for running provider adapters in-process or on a gRPC exec
 The caller owns credentials, consent, delivery records and retry decisions. The executor
 receives only the configuration and message necessary for the operation.
 
+The root package is the contract: `Provider`, `Executor`, the interfaces of the operations and their bounds. Package
+[`executor`](executor) runs the adapters, embedded or behind gRPC, and [`warehouse`](warehouse) describes the tables
+of a Warehouse feed. An adapter needs the contract and never the package that runs it.
+
 The bundled adapters are the packages of [`providers/`](providers). The README of each says what its service
 needs, what it does and what it leaves out. `ListProviders` returns the same catalog to a program.
 
@@ -37,7 +41,7 @@ result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
 
 Use `catalog.Options` for transport policy and endpoint overrides. Its zero value keeps the
 adapters' defaults. A custom executor can assemble a different set with
-`integrations.NewRegistry` and the individual adapter constructors.
+`executor.NewRegistry` and the individual adapter constructors.
 
 A send has one of three outcomes:
 
@@ -120,13 +124,13 @@ To host the service in your own Go server, build the registry with `catalog.New`
 
 ```go
 server := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS)))
-integrations.RegisterServer(server, registry)
+executor.RegisterServer(server, registry)
 return server.Serve(listener)
 ```
 
 In the calling process, give `grpc.NewClient` the client certificate, server trust roots and expected
 server name through `grpc.WithTransportCredentials(credentials.NewTLS(clientTLS))`. Pass the
-connection to `integrations.NewRemote` to get the same `integrations.Executor`.
+connection to `executor.NewRemote` to get the same `integrations.Executor`.
 To run [several copies](#several-copies) of your server, register the standard
 [health service](https://pkg.go.dev/google.golang.org/grpc/health), call its `Shutdown` before
 `GracefulStop`, and set `keepalive.ServerParameters.MaxConnectionAge`. Set
@@ -402,7 +406,7 @@ chooses the steps.
 
 The tables, their columns and their names are the same in every database. They are written once, as the messages of
 [warehouse.proto](proto/integration/v1/warehouse.proto): a message is a row, a field is a column.
-`integrations.WarehouseTables` describes them with the types of the contract, and `integrations.WarehouseValues`
+`warehouse.Tables` describes them with the types of the contract, and `warehouse.Values`
 gives an adapter the values of a row in the order of the columns. To add a column, add a field, mark it `optional`
 and run `mise run generate`; the contract suite then asks for a value of it.
 
@@ -533,7 +537,7 @@ STOP, a stop request in a button or a marketing preference change to consent. A 
 
 ## Operations
 
-An operation is declared once, in the root file named after it: its request check, the part of a manifest that
+An operation is declared once, in the file of `executor/` named after it: its request check, the part of a manifest that
 declares it, its refusal, and the field and the method of its adapter. `operation.go` carries every operation out by its declaration,
 in the registry, in the remote client and in the server. A new one adds its RPC to the contract, its declaration
 to the list there and a call to the table in `operation_test.go`. The compiler asks for the rest: the server has to

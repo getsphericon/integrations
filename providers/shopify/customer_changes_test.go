@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -33,7 +34,7 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
 					`{"data":{"customers":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}`))}, nil
 			})}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}

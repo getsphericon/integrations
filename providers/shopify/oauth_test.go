@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -45,7 +46,7 @@ func testShopifyExchange(t *testing.T, mode string) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
 			`{"access_token":"example-access","refresh_token":"example-refresh","expires_in":3600,"refresh_token_expires_in":7776000,"scope":"read_customers,read_orders"}`))}, nil
 	})}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(shopify.New(client)); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func testShopifyExchange(t *testing.T, mode string) {
 }
 
 func TestShopifyAuthorizationURL(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(shopify.New(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func testShopifyVerifyCallback(t *testing.T, mode string) {
 	t.Helper()
 	const shop, secret, state = "sample-store.myshopify.com", "example-app-secret", "example-state"
 	var calls atomic.Int32
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(shopify.New(&http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
 		return nil, errors.New("a verification must send nothing")

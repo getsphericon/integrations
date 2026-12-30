@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/plivo"
@@ -55,7 +56,7 @@ func TestPlivoSendContract(t *testing.T) {
 				}
 			}))
 			defer fixture.Close()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(plivo.New(fixture.Client(), fixture.URL)); err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +80,7 @@ func TestPlivoSendContract(t *testing.T) {
 func TestPlivoRefusesASendThatFoundNoConnection(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(plivo.New(nil, closed.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestPlivoRefusesASendThatFoundNoConnection(t *testing.T) {
 }
 
 func TestPlivoDeliveryCallbackContract(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(plivo.New(nil, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestPlivoChecksAccountWithoutSending(t *testing.T) {
 		}
 	}))
 	defer fixture.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(plivo.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}

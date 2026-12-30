@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/yandexaudience"
@@ -187,13 +188,13 @@ func (s *service) refuse(call string, status int, kind string) {
 	s.refusals[call] = refusal{status, fmt.Sprintf(`{"error":%q,"errors":[{"error_type":%q,"message":"person@example.com"}]}`, kind, kind)}
 }
 
-type executor interface {
+type adExecutor interface {
 	integrations.AdAudienceExecutor
 	integrations.OAuthExecutor
 	integrations.ConnectionChecker
 }
 
-func each(t *testing.T, run func(t *testing.T, executor executor, yandex *service)) {
+func each(t *testing.T, run func(t *testing.T, executor adExecutor, yandex *service)) {
 	t.Helper()
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
@@ -201,12 +202,12 @@ func each(t *testing.T, run func(t *testing.T, executor executor, yandex *servic
 				t: t, login: "example-login", refusals: map[string]refusal{}, segments: map[int]*stored{},
 				tokens: `{"token_type":"bearer","access_token":"example-token","expires_in":31536000,"refresh_token":"example-refresh"}`,
 			}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(yandexaudience.New(&http.Client{Transport: yandex})); err != nil {
 				t.Fatal(err)
 			}
 			if remote {
-				run(t, integrationstest.Remote(t, registry).(executor), yandex)
+				run(t, integrationstest.Remote(t, registry).(adExecutor), yandex)
 				return
 			}
 			run(t, registry, yandex)
@@ -218,7 +219,7 @@ func connection() *v1.OAuthConnection {
 	return &v1.OAuthConnection{Account: "example-login", AccessToken: token}
 }
 
-func replace(t *testing.T, executor executor, id string, members integrations.AdAudienceList) *v1.ReplaceAdAudienceResponse {
+func replace(t *testing.T, executor adExecutor, id string, members integrations.AdAudienceList) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
 		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login",
@@ -230,7 +231,7 @@ func replace(t *testing.T, executor executor, id string, members integrations.Ad
 	return response
 }
 
-func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse {
+func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
 		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
@@ -241,7 +242,7 @@ func read(t *testing.T, executor executor, id string) *v1.ReadAdAudienceResponse
 	return response
 }
 
-func remove(t *testing.T, executor executor, id string) v1.IssueKind {
+func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
 		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
@@ -276,7 +277,7 @@ func hashed(value string) string {
 }
 
 func TestAListBecomesASegmentOfHashes(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		members := append(crowd(100),
 			&v1.AdAudienceMember{Email: " Person@Example.COM ", Phone: "+79995551111"},
 			&v1.AdAudienceMember{Email: "анна@example.com", Phone: "+15005550006"},
@@ -303,7 +304,7 @@ func TestAListBecomesASegmentOfHashes(t *testing.T) {
 }
 
 func TestAReplacementTakesThePlaceOfTheList(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		id := replace(t, executor, "", listOf(crowd(120)...)).GetExternalId()
 		if next := replace(t, executor, id, listOf(crowd(110)...)); next.GetExternalId() != id || next.GetState() != processing || next.GetMembersSent() != 110 {
 			t.Fatalf("replaced %v", next)
@@ -328,7 +329,7 @@ func TestAReplacementTakesThePlaceOfTheList(t *testing.T) {
 }
 
 func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		if made := replace(t, executor, "", listOf(crowd(99)...)); made.GetState() != small || made.GetExternalId() != "" {
 			t.Errorf("99 people make %v", made)
 		}
@@ -360,7 +361,7 @@ func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
 }
 
 func TestAnUploadThatIsNotConfirmedIsDeleted(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		yandex.refuse("POST /v1/management/segment/1/confirm", http.StatusServiceUnavailable, "backend_error")
 		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue().GetKind() != down || made.GetExternalId() != "" || len(yandex.segments) != 0 {
 			t.Errorf("an unconfirmed upload answers %v, %d segments stand", made, len(yandex.segments))
@@ -369,7 +370,7 @@ func TestAnUploadThatIsNotConfirmedIsDeleted(t *testing.T) {
 }
 
 func TestAnUploadThatCannotBeDeletedIsNoSuccess(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		yandex.refuse("POST /v1/management/segment/1/confirm", http.StatusTooManyRequests, "quota")
 		yandex.refuse("DELETE /v1/management/segment/1", http.StatusTooManyRequests, "quota")
 		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue().GetKind() != throttled || made.GetExternalId() != "" {
@@ -379,7 +380,7 @@ func TestAnUploadThatCannotBeDeletedIsNoSuccess(t *testing.T) {
 }
 
 func TestADeletionWhoseAnswerWasLostIsStillTooSmall(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, _ *service) {
+	each(t, func(t *testing.T, executor adExecutor, _ *service) {
 		if again := replace(t, executor, "1", listOf(crowd(40)...)); again.GetState() != small || again.GetExternalId() != "" {
 			t.Errorf("a short list for a deleted segment answers %v", again)
 		}
@@ -387,7 +388,7 @@ func TestADeletionWhoseAnswerWasLostIsStillTooSmall(t *testing.T) {
 }
 
 func TestASegmentOfSomeoneElseIsLeftAlone(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		yandex.segments[50] = &stored{name: "Buyers 7KQ2", status: "processed", kind: "lookalike"}
 		yandex.segments[51] = &stored{name: "Buyers 7KQ2", status: "processed", owner: "another-login"}
 		if empty := replace(t, executor, "", listOf()); empty.GetState() != small || len(yandex.segments) != 2 {
@@ -400,7 +401,7 @@ func TestASegmentOfSomeoneElseIsLeftAlone(t *testing.T) {
 }
 
 func TestAnAnswerAboutNoSegmentIsNoSuccess(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		target := &v1.AdAudienceTarget{
 			ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), Name: "Buyers 7KQ2",
 		}
@@ -417,7 +418,7 @@ func TestAnAnswerAboutNoSegmentIsNoSuccess(t *testing.T) {
 }
 
 func TestTheStateOfASegment(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		// The one asked for is on the second page.
 		for id := range 1200 {
 			yandex.segments[id+1] = &stored{name: "Other", status: "processed"}
@@ -438,7 +439,7 @@ func TestTheStateOfASegment(t *testing.T) {
 }
 
 func TestASegmentDeletedAtYandexIsMissing(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		for _, id := range []string{"7", "../accounts"} {
 			if got := replace(t, executor, id, listOf(crowd(100)...)); got.GetState() != missing || got.GetExternalId() != "" {
 				t.Errorf("replacing %q answers %v", id, got)
@@ -454,7 +455,7 @@ func TestASegmentDeletedAtYandexIsMissing(t *testing.T) {
 }
 
 func TestARefusalIsNamed(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		yandex.segments[1] = &stored{name: "Buyers 7KQ2", status: "processed"}
 		for status, want := range map[int]v1.IssueKind{
 			0: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied,
@@ -475,7 +476,7 @@ func TestARefusalIsNamed(t *testing.T) {
 	})
 }
 
-func oauth(t *testing.T, executor executor, account string, request *v1.OAuthRequest) *v1.OAuthResponse {
+func oauth(t *testing.T, executor adExecutor, account string, request *v1.OAuthRequest) *v1.OAuthResponse {
 	t.Helper()
 	request.ProviderId, request.SettingsVersion, request.Account = yandexaudience.ID, yandexaudience.SettingsVersion, account
 	request.ClientId, request.ClientSecret = "example-app", secret
@@ -493,7 +494,7 @@ func exchange(state, query string) *v1.OAuthRequest {
 }
 
 func TestAnAuthorizationStartsAtYandex(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, _ *service) {
+	each(t, func(t *testing.T, executor adExecutor, _ *service) {
 		response := oauth(t, executor, "example-login", &v1.OAuthRequest{Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{
 			State: "example-state", RedirectUri: "https://console.example.com/callback", CodeChallenge: "example-challenge",
 		}}})
@@ -512,7 +513,7 @@ func TestAnAuthorizationStartsAtYandex(t *testing.T) {
 }
 
 func TestACodeBringsTokensOfTheNamedAccountOnly(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		for query, want := range map[string]v1.IssueKind{
 			"code=c&state=s": unspecified, "code=c&state=other": invalid, "state=s": invalid, "code=c&code=d&state=s": invalid, "error=access_denied&state=s": invalid,
 		} {
@@ -540,7 +541,7 @@ func TestACodeBringsTokensOfTheNamedAccountOnly(t *testing.T) {
 }
 
 func TestATokenIsRefreshedLongBeforeItEnds(t *testing.T) {
-	each(t, func(t *testing.T, executor executor, yandex *service) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		refresh := func() *v1.OAuthResponse {
 			return oauth(t, executor, "example-login", &v1.OAuthRequest{Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "kept"}}})
 		}
@@ -564,7 +565,7 @@ func TestATokenIsRefreshedLongBeforeItEnds(t *testing.T) {
 }
 
 func TestACheckNamesTheAccount(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	yandex := &service{t: t, login: "example-login", refusals: map[string]refusal{}, segments: map[int]*stored{}}
 	if err := registry.Register(yandexaudience.New(&http.Client{Transport: yandex})); err != nil {
 		t.Fatal(err)
@@ -607,7 +608,7 @@ func TestAnAnswerWithoutTheSegmentsSaysNothingOfOne(t *testing.T) {
 		"empty":   {`{"segments":[]}`, unspecified, missing},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func(t *testing.T, executor executor, yandex *service) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 				yandex.refusals["GET /v1/management/segments"] = refusal{http.StatusOK, test.body}
 				if got := read(t, executor, "1"); got.GetIssue().GetKind() != test.want || got.GetState() != test.state {
 					t.Errorf("read = %v", got)

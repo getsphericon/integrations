@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/telnyx"
@@ -47,7 +48,7 @@ func executors(t *testing.T, handler http.HandlerFunc) map[string]integrations.E
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telnyx.New(&http.Client{Transport: redirect{address}})); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func TestCheckConnection(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":{"id":"`+message+`"}}`)
 	}))

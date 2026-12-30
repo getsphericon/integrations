@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/square"
@@ -119,7 +120,7 @@ func each(t *testing.T, make func() *api, run func(t *testing.T, executor integr
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := make()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(square.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -726,7 +727,7 @@ func TestSubscription(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(square.New(&http.Client{Transport: plain()})); err != nil {
 		t.Fatal(err)
 	}

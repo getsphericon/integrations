@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/magento"
@@ -121,7 +122,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &shop{answer: answer}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(magento.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -234,7 +235,7 @@ func TestTheDefaultClientRefusesAPrivateAddress(t *testing.T) {
 	reached := false
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	defer server.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(magento.New(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +497,7 @@ func TestAnOrderThatCannotBeRecordedIsSkipped(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(magento.New(&http.Client{Transport: &shop{answer: fixed(reply{body: empty})}})); err != nil {
 		t.Fatal(err)
 	}

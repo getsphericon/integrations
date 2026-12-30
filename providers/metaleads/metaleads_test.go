@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/metaleads"
@@ -209,7 +210,7 @@ func each(t *testing.T, open func() *graph, run func(t *testing.T, executor inte
 			if g.answers == nil {
 				g.answers = answers()
 			}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(metaleads.New(&http.Client{Transport: g})); err != nil {
 				t.Fatal(err)
 			}
@@ -626,7 +627,7 @@ func TestFormsThatCannotBeRead(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(metaleads.New(&http.Client{Transport: &graph{answers: answers()}})); err != nil {
 		t.Fatal(err)
 	}

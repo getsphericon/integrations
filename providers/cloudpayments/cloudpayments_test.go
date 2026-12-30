@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/cloudpayments"
@@ -89,7 +90,7 @@ func each(t *testing.T, open func() *service, run func(t *testing.T, executor in
 				s = open()
 			}
 			s.updates = map[string]string{}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(cloudpayments.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -143,7 +144,7 @@ func TestConnections(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(cloudpayments.New(&http.Client{Transport: &service{}})); err != nil {
 		t.Fatal(err)
 	}

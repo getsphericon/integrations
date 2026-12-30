@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 )
 
 // SettingsExample is what a caller stored for one account in one settings version: the account's
@@ -55,7 +56,7 @@ func LoadSettingsExample(t testing.TB, providerID string, version uint32) Settin
 // the manifest of providerID declares, embedded and over gRPC. It fails when a declared version has
 // no example.
 func SettingsVersions(
-	t *testing.T, registry *integrations.Registry, providerID string,
+	t *testing.T, registry *executor.Registry, providerID string,
 	run func(t *testing.T, executor integrations.Executor, version uint32, example SettingsExample),
 ) {
 	t.Helper()

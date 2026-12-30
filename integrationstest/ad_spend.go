@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -48,7 +49,7 @@ func AdSpend(t *testing.T, open func(t *testing.T, service AdSpendService) AdSpe
 
 	executorOf := func(t *testing.T, mode string, account AdSpendAccount) integrations.Executor {
 		t.Helper()
-		registry := integrations.NewRegistry()
+		registry := executor.NewRegistry()
 		if err := registry.Register(account.Provider); err != nil {
 			t.Fatal(err)
 		}

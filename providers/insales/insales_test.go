@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/insales"
@@ -76,7 +77,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &api{answer: answer}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(insales.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -432,7 +433,7 @@ func TestSubscription(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(insales.New(&http.Client{Transport: &api{answer: fixed(reply{body: `[]`})}})); err != nil {
 		t.Fatal(err)
 	}

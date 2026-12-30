@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/zendesk"
@@ -76,7 +77,7 @@ func each(t *testing.T, open func() *desk, run func(t *testing.T, executor integ
 
 func executorOf(t *testing.T, mode string, client *http.Client) integrations.Executor {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(zendesk.New(client)); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +389,7 @@ func TestATicketEventIsAboutItsRequester(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(zendesk.New(&http.Client{Transport: &desk{answers: map[string]string{me: `{"user":{"id":1,"role":"admin"}}`}}})); err != nil {
 		t.Fatal(err)
 	}

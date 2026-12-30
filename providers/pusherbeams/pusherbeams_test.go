@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/pusherbeams"
@@ -41,7 +42,7 @@ func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
-func registry(t *testing.T, handler http.HandlerFunc) *integrations.Registry {
+func registry(t *testing.T, handler http.HandlerFunc) *executor.Registry {
 	t.Helper()
 	fixture := httptest.NewServer(handler)
 	t.Cleanup(fixture.Close)
@@ -49,7 +50,7 @@ func registry(t *testing.T, handler http.HandlerFunc) *integrations.Registry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := integrations.NewRegistry()
+	out := executor.NewRegistry()
 	if err := out.Register(pusherbeams.New(&http.Client{Transport: redirect{address}})); err != nil {
 		t.Fatal(err)
 	}

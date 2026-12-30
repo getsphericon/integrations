@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/meta"
@@ -36,7 +37,7 @@ func each(t *testing.T, handler http.Handler, run func(t *testing.T, executor in
 	t.Helper()
 	fixture := httptest.NewServer(handler)
 	t.Cleanup(fixture.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(meta.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/vkads"
@@ -89,7 +90,7 @@ func each(t *testing.T, setup func() *service, run func(t *testing.T, executor i
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
 			vk := setup()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(vkads.New(&http.Client{Transport: vk})); err != nil {
 				t.Fatal(err)
 			}

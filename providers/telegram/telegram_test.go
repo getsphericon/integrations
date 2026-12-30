@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/telegram"
@@ -31,7 +32,7 @@ func TestTelegramIdentifiesBot(t *testing.T) {
 		}
 	}))
 	t.Cleanup(fixture.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 				_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"https://example.com/other"}}`))
 			}))
 			defer fixture.Close()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +149,7 @@ func TestTelegramChecksOnlyTheExpectedWebhook(t *testing.T) {
 				}
 			}))
 			defer fixture.Close()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 				t.Fatal(err)
 			}
@@ -195,7 +196,7 @@ func TestTelegramConfiguresItsWebhookThroughTheHookOperation(t *testing.T) {
 				}
 			}))
 			defer fixture.Close()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 				t.Fatal(err)
 			}
@@ -236,7 +237,7 @@ func TestTelegramCannotTakeAForeignHook(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true,"result":{"url":"https://other.example/hook"}}`))
 	}))
 	defer fixture.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
 }
 
 func TestTelegramSendChecksProviderAndVersion(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegram.New(http.DefaultClient, "http://127.0.0.1:1")); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +309,7 @@ func TestTelegramSendDoesNotReplayWhenTheResponseIsLost(t *testing.T) {
 		_ = conn.Close()
 	}))
 	t.Cleanup(fixture.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestTelegramAnswerThatSaysNothingLeavesASendUnconfirmed(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(fixture.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}

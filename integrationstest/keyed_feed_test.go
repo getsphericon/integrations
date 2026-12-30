@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
@@ -14,7 +15,7 @@ func TestAnAccountAuthorizesByItsOwnKeys(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			feed := &integrationstest.KeyedFeed{Limit: 1}
 			feed.RecordEvent("lead-1", "ada@example.com", "Lead submitted", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(feed.Provider()); err != nil {
 				t.Fatal(err)
 			}

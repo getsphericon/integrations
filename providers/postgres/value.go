@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 )
 
 // row has its values as PostgreSQL writes them, in the order of the columns. One that is empty is nil.
@@ -20,7 +20,7 @@ type row struct {
 }
 
 func rowOf(table *v1.WarehouseTable, given *v1.WarehouseRow) (row, error) {
-	values, err := integrations.WarehouseValues(table, given)
+	values, err := warehouse.Values(table, given)
 	if err != nil {
 		return row{}, err
 	}

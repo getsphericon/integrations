@@ -9,21 +9,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
+	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/providers/segment"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
-
-	"github.com/getsphericon/integrations"
-	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/integrationstest"
-	"github.com/getsphericon/integrations/providers/segment"
 )
 
 func TestSegmentExecutorNormalizesTrack(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(segment.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 		}},
 	}
 
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(segment.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestSegmentExecutorPreservesRecordedOperations(t *testing.T) {
 }
 
 func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(segment.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestSegmentExecutorDistinguishesMalformedInputFromTransportFailure(t *testi
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	res, err := integrations.NewRemote(conn).NormalizeEventSource(t.Context(), request)
+	res, err := executor.NewRemote(conn).NormalizeEventSource(t.Context(), request)
 	if res != nil || status.Code(err) != codes.Unavailable || status.Convert(err).Message() != "executor RPC failed" {
 		t.Fatal("expected a separate, sanitized transport failure")
 	}
@@ -220,7 +220,7 @@ func FuzzSegmentExecutorNormalization(f *testing.F) {
 	f.Add([]byte(`[{"type":"identify","messageId":"m","userId":"u"},null]`))
 	f.Add([]byte(`{"type":"track","userId":"u","timestamp":"not a time"}`))
 
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(segment.New()); err != nil {
 		f.Fatal(err)
 	}

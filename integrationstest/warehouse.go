@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -133,7 +134,7 @@ func (w *Warehouse) LoadWarehouseTable(
 		if err != nil {
 			return nil, err
 		}
-		values, err := integrations.WarehouseValues(table, row)
+		values, err := warehouse.Values(table, row)
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +257,7 @@ func (d *WarehouseDatabase) Tables() []string {
 }
 
 // Rows are those of a table or a view by their id, each with a value for every column, as
-// integrations.WarehouseValues gives it, and a float64 for a double. There are none when neither stands.
+// warehouse.Values gives it, and a float64 for a double. There are none when neither stands.
 func (d *WarehouseDatabase) Rows(table string) []map[string]any {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -383,7 +384,7 @@ func (d *WarehouseDatabase) foreign(feed string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var names []string
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		if d.taken(feed, table.GetName()) {
 			names = append(names, table.GetName())
 		}

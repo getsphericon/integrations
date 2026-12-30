@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/bitrix24"
@@ -71,7 +72,7 @@ func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executo
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			p := &portal{replies: replies}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(bitrix24.New(&http.Client{Transport: p})); err != nil {
 				t.Fatal(err)
 			}
@@ -163,7 +164,7 @@ func TestOnlyACloudWebhookIsCalled(t *testing.T) {
 }
 
 func TestATransportErrorKeepsTheSecret(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(bitrix24.New(&http.Client{Transport: &portal{down: true}})); err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +471,7 @@ func TestOneMoveIsNotRecordedByLaterEdits(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	p := &portal{replies: map[string]reply{"crm.contact.list": result(`[]`)}}
 	if err := registry.Register(bitrix24.New(&http.Client{Transport: p})); err != nil {
 		t.Fatal(err)

@@ -5,9 +5,9 @@ import (
 	"crypto/rand"
 	"strings"
 
-	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
+	"github.com/getsphericon/integrations/warehouse"
 )
 
 // oldestServer is the oldest that PostgreSQL supports: https://www.postgresql.org/support/versioning/
@@ -118,7 +118,7 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 }
 
 func (t *transaction) findForeign(ctx context.Context, feed string, feature *v1.FeatureCheck) error {
-	tables := integrations.WarehouseTables()
+	tables := warehouse.Tables()
 	var names []string
 	for _, table := range tables {
 		names = append(names, placeOf(table.GetName()).names()...)
@@ -141,7 +141,7 @@ func (t *transaction) findForeign(ctx context.Context, feed string, feature *v1.
 // ownSecured tells whether a swap would be refused for the row security of a table.
 func (t *transaction) ownSecured(ctx context.Context) (bool, error) {
 	var tables []string
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		tables = append(tables, placeOf(table.GetName()).rows)
 	}
 	return t.secured(ctx, tables...)
@@ -155,7 +155,7 @@ func (t *transaction) ownSecured(ctx context.Context) (bool, error) {
 // The view of the feed in front of a table lets go of it in a swap. The guide has the same query for a customer.
 func (t *transaction) held(ctx context.Context) (held bool, err error) {
 	var tables []string
-	for _, table := range integrations.WarehouseTables() {
+	for _, table := range warehouse.Tables() {
 		at := placeOf(table.GetName())
 		tables = append(tables, at.rows, at.beside)
 	}

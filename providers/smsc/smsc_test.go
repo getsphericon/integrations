@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/text/encoding/charmap"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smsc"
+	"golang.org/x/text/encoding/charmap"
 )
 
 const (
@@ -40,7 +40,7 @@ func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
-func registry(t *testing.T, handler http.HandlerFunc) *integrations.Registry {
+func registry(t *testing.T, handler http.HandlerFunc) *executor.Registry {
 	t.Helper()
 	fixture := httptest.NewServer(handler)
 	t.Cleanup(fixture.Close)
@@ -48,7 +48,7 @@ func registry(t *testing.T, handler http.HandlerFunc) *integrations.Registry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(smsc.New(&http.Client{Transport: redirect{address}})); err != nil {
 		t.Fatal(err)
 	}

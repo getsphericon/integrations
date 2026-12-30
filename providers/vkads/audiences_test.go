@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/vkads"
@@ -280,7 +281,7 @@ func eachAudience(t *testing.T, run func(t *testing.T, executor integrations.AdA
 			vk := &remarketing{
 				t: t, lists: map[int]*storedList{}, segments: map[int]*storedSegment{}, refusals: map[string]answer{}, lost: map[string]bool{},
 			}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(vkads.New(&http.Client{Transport: vk})); err != nil {
 				t.Fatal(err)
 			}

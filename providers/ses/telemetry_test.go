@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/ses"
@@ -133,7 +134,7 @@ func sendRecorded(t *testing.T, status int, errorType string, body map[string]st
 		_ = json.NewEncoder(w).Encode(body)
 	}))
 	t.Cleanup(endpoint.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
 		t.Fatal(err)
 	}

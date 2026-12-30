@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/awssms"
@@ -58,7 +59,7 @@ func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func both(t *testing.T, adapter integrations.Provider) map[string]integrations.Executor {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(adapter); err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +456,7 @@ func TestSettingsVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(awssms.New(&http.Client{Transport: redirect{address}})); err != nil {
 		t.Fatal(err)
 	}

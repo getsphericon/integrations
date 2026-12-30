@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/dialog360"
@@ -39,7 +40,7 @@ func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // newRegistry registers the adapter with the handler in 360dialog's place.
-func newRegistry(t *testing.T, handler http.HandlerFunc) *integrations.Registry {
+func newRegistry(t *testing.T, handler http.HandlerFunc) *executor.Registry {
 	t.Helper()
 	fixture := httptest.NewServer(handler)
 	t.Cleanup(fixture.Close)
@@ -47,7 +48,7 @@ func newRegistry(t *testing.T, handler http.HandlerFunc) *integrations.Registry 
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(dialog360.New(&http.Client{Transport: redirect{address}})); err != nil {
 		t.Fatal(err)
 	}

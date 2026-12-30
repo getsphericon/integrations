@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/helpscout"
@@ -101,9 +102,9 @@ func each(t *testing.T, open func() *api, run func(t *testing.T, executor integr
 	}
 }
 
-func registryOf(t *testing.T, a *api) *integrations.Registry {
+func registryOf(t *testing.T, a *api) *executor.Registry {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(helpscout.New(&http.Client{Transport: a})); err != nil {
 		t.Fatal(err)
 	}

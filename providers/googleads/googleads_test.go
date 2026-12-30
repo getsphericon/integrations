@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/googleads"
@@ -360,7 +361,7 @@ func each(t *testing.T, run func(t *testing.T, a *audiences)) {
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
 			g := newGoogle(t)
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(googleads.New(&http.Client{Transport: g})); err != nil {
 				t.Fatal(err)
 			}
@@ -1001,7 +1002,7 @@ func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
 func TestTheSavedSettingsAreRead(t *testing.T) {
 	g := newGoogle(t)
 	g.login = "accountTypes/GOOGLE_ADS/accounts/" + manager
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(googleads.New(&http.Client{Transport: g})); err != nil {
 		t.Fatal(err)
 	}

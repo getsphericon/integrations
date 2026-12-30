@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/chargebee"
@@ -59,7 +60,7 @@ func each(t *testing.T, open func() *site, run func(t *testing.T, executor integ
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := open()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(chargebee.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -420,7 +421,7 @@ func TestACustomerWithoutAnEmailIsIgnored(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(chargebee.New(&http.Client{Transport: working()})); err != nil {
 		t.Fatal(err)
 	}

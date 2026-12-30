@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/typeform"
@@ -88,7 +89,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := fresh()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(typeform.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -208,7 +209,7 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 }
 
 func TestAWrongTokenAnsweredWith403IsInvalid(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(`{"code":"AUTHENTICATION_ERROR"}`)), Request: req}, nil
 	})}
@@ -787,7 +788,7 @@ func TestTheLargestChangeFitsOneCall(t *testing.T) {
 			last, taken = time.Now(), taken+1
 			return s.RoundTrip(req)
 		})
-		registry := integrations.NewRegistry()
+		registry := executor.NewRegistry()
 		if err := registry.Register(typeform.New(&http.Client{Transport: limited})); err != nil {
 			t.Fatal(err)
 		}
@@ -943,7 +944,7 @@ func TestAnImportOfAFormThatIsGoneAsksForTheForms(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(typeform.New(&http.Client{Transport: open(map[string]string{"GET /workspaces": workspaces})})); err != nil {
 		t.Fatal(err)
 	}
