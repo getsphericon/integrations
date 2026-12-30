@@ -74,7 +74,7 @@ var operations = []interface {
 	sendSMS, sendEmail, sendWhatsApp, listWhatsAppTemplates, sendMobilePush, sendTelegram, acknowledgeTelegram,
 	verifyCallback, configureHook, inspectHook,
 	normalizeEventSource, resolveNotification, listConsentForms, setTopicSubscription, readImportPage,
-	replaceAdAudience, readAdAudience, deleteAdAudience, loadWarehouseTable, swapWarehouseTable,
+	replaceAdAudience, readAdAudience, deleteAdAudience, readAdSpend, loadWarehouseTable, swapWarehouseTable,
 }
 
 func (op operation[Adapter, Request, Response]) validate(provider Provider) error {

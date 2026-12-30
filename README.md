@@ -366,7 +366,32 @@ A platform that signs no OAuth callback declares `unsigned_callback`. Its `Excha
 the code brought and refuses those of any account but the one named. Declare it only for a service where a new
 grant leaves the earlier ones working.
 
-`integrationstest.AdPlatform` is a test adapter with both, for a caller's tests.
+`integrationstest.AdPlatform` is a test adapter with both, and with [ad spend](#ad-spend), for a caller's tests.
+
+## Ad spend
+
+An advertising platform that tells what an account spent declares `ad_spend` and has an `AdSpendReader` in `AdSpend`,
+beside its audiences or alone. The manifest says how many days back the platform goes and names the right that a read
+needs, as the platform's own console does.
+
+`ReadAdSpend` returns one page of the rows of a range of days, one row for each campaign and day: the campaign's id and
+name, the currency, the spend, the impressions and the clicks.
+
+- A day is the ad account's own, by its time zone. The caller need not know the zone: a day that has not begun there
+  has no rows.
+- The figures are those of now, since a platform corrects them for days after. The caller reads the same days again and
+  replaces what it has. A campaign and day that no page has any more is one the platform no longer reports. Only a
+  read to its last page (`complete`) says so.
+- So no read skips a row that the platform has all the while, whatever changes between two pages. A checkpoint
+  that counts the rows read does skip one when an earlier one goes. Name the last row read, or read a day at a time.
+- The spend is an exact decimal string, never a float on the way. An adapter does not put zero for a spend that the
+  platform left out, nor guess a currency: such a page is `TEMPORARILY_UNAVAILABLE`. Impressions and clicks that it does
+  not tell are empty.
+- `THROTTLED` is a limit, `PERMISSION_DENIED` the lack of the right that the manifest names, and
+  `TEMPORARILY_UNAVAILABLE` a failure that passes.
+- An account without the right keeps its audiences. A `CheckConnection` says what it lacks in `permissions`, by
+  `PERMISSION_AD_SPEND_READ`, and leaves `access` as it is.
+- An adapter's tests run `integrationstest.AdSpend`.
 
 ## Warehouse feeds
 

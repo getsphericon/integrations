@@ -1,14 +1,17 @@
 package integrationstest
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // AdPlatformID names the AdPlatform provider.
@@ -20,7 +23,14 @@ const (
 	// AdPlatformMinimum is the fewest people an audience of AdPlatform is used in ads with.
 	AdPlatformMinimum = 2
 
+	// AdPlatformHistoryDays is how far back AdPlatform declares its spend.
+	AdPlatformHistoryDays = 90
+	// AdPlatformSpendPermission is the right that AdPlatform names for reading its spend.
+	AdPlatformSpendPermission = "reports.read"
+
 	adPlatformToken = "fixture-ad-access"
+	// adSpendPage is how many rows of spend AdPlatform gives in one page.
+	adSpendPage = 3
 )
 
 // AdAudience is an audience of AdPlatform, with its people as they were sent.
@@ -31,11 +41,13 @@ type AdAudience struct {
 }
 
 // AdPlatform is an advertising platform that signs no OAuth callback. An audience is ready at once, or
-// too small.
+// too small. It tells its spend a few rows to a page.
 type AdPlatform struct {
 	mu        sync.Mutex
 	issue     *v1.Issue
 	made      int
+	spend     []*v1.AdSpendRow
+	unread    *v1.Issue
 	audiences map[string]*AdAudience
 }
 
@@ -44,6 +56,29 @@ func (p *AdPlatform) Refuse(issue *v1.Issue) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.issue = issue
+}
+
+// SetSpend makes rows all that the platform tells of its spend, in place of what it told before.
+func (p *AdPlatform) SetSpend(rows ...*v1.AdSpendRow) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.spend = make([]*v1.AdSpendRow, len(rows))
+	for i, row := range rows {
+		p.spend[i] = proto.CloneOf(row)
+	}
+	slices.SortFunc(p.spend, spendOrder)
+}
+
+func spendOrder(a, b *v1.AdSpendRow) int {
+	return cmp.Or(cmp.Compare(a.GetDay(), b.GetDay()), cmp.Compare(a.GetCampaignId(), b.GetCampaignId()))
+}
+
+// RefuseSpend makes every read of the spend answer issue until it is nil again. The audiences go on. With a
+// PERMISSION_DENIED the check of the account says that it lacks the right.
+func (p *AdPlatform) RefuseSpend(issue *v1.Issue) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unread = issue
 }
 
 // Audiences are the audiences that stand, by their external ID.
@@ -74,7 +109,7 @@ func (p *AdPlatform) Drop(id string) {
 }
 
 func (p *AdPlatform) Provider() integrations.Provider {
-	return integrations.Provider{Manifest: p.Manifest(), OAuth: p, AdAudiences: p, Connection: p}
+	return integrations.Provider{Manifest: p.Manifest(), OAuth: p, AdAudiences: p, AdSpend: p, Connection: p}
 }
 
 func (*AdPlatform) Manifest() *v1.ProviderManifest {
@@ -84,6 +119,7 @@ func (*AdPlatform) Manifest() *v1.ProviderManifest {
 		AccountSchemaJson: `{"type":"object","additionalProperties":false,"x-identity":["login"],"required":["login"],"properties":{"login":{"type":"string","title":"Login","minLength":1}}}`,
 		Oauth:             &v1.OAuthSetup{SupportsPkce: true, UnsignedCallback: true},
 		AdAudiences:       &v1.AdAudienceDefinition{MinimumMembers: AdPlatformMinimum},
+		AdSpend:           &v1.AdSpendDefinition{HistoryDays: AdPlatformHistoryDays, Permission: AdPlatformSpendPermission},
 	}
 }
 
@@ -106,13 +142,22 @@ func (*AdPlatform) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthResp
 	}}, nil
 }
 
-func (*AdPlatform) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
+func (p *AdPlatform) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	if req.GetOauth().GetAccessToken() != adPlatformToken || req.GetOauth().GetAccount() != AdPlatformAccount {
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
 	}
-	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: AdPlatformAccount}, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	reads := v1.CheckState_CHECK_STATE_AVAILABLE
+	if p.unread.GetKind() == v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
+		reads = v1.CheckState_CHECK_STATE_UNAVAILABLE
+	}
+	return &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: AdPlatformAccount,
+		Permissions: []*v1.PermissionCheck{{Permission: v1.Permission_PERMISSION_AD_SPEND_READ, Availability: reads}},
+	}, nil
 }
 
 // refusal is why an operation with oauth is not carried out. p.mu is held.
@@ -192,4 +237,33 @@ func (p *AdPlatform) DeleteAdAudience(_ context.Context, req *v1.DeleteAdAudienc
 	}
 	delete(p.audiences, req.GetExternalId())
 	return &v1.DeleteAdAudienceResponse{}, nil
+}
+
+// ReadAdSpend gives the rows of the days asked for. The checkpoint is the day and the campaign
+// of the last one read, so a row that goes between two pages takes no other with it.
+func (p *AdPlatform) ReadAdSpend(_ context.Context, req *v1.ReadAdSpendRequest) (*v1.ReadAdSpendResponse, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if req.GetOauth().GetAccessToken() != adPlatformToken || req.GetAccountId() != AdPlatformAccount {
+		return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
+	}
+	if p.unread != nil {
+		return &v1.ReadAdSpendResponse{Issue: proto.CloneOf(p.unread)}, nil
+	}
+	day, campaign, found := strings.Cut(string(req.GetCheckpoint()), " ")
+	if !found && len(req.GetCheckpoint()) != 0 {
+		return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}}, nil
+	}
+	last := &v1.AdSpendRow{Day: day, CampaignId: campaign}
+	var rows []*v1.AdSpendRow
+	for _, row := range p.spend {
+		if row.GetDay() >= req.GetFirstDay() && row.GetDay() <= req.GetLastDay() && spendOrder(row, last) > 0 {
+			rows = append(rows, proto.CloneOf(row))
+		}
+	}
+	if len(rows) <= adSpendPage {
+		return &v1.ReadAdSpendResponse{Rows: rows, Complete: true}, nil
+	}
+	last = rows[adSpendPage-1]
+	return &v1.ReadAdSpendResponse{Rows: rows[:adSpendPage], Checkpoint: []byte(last.GetDay() + " " + last.GetCampaignId())}, nil
 }

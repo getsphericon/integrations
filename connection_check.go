@@ -21,7 +21,7 @@ var checkConnection = operation[ConnectionChecker, *v1.CheckConnectionRequest, *
 	method: ConnectionChecker.CheckConnection, rpc: v1.ExecutorV6ServiceClient.CheckConnection,
 	// An adapter with any other account may offer the check too.
 	declared: func(manifest *v1.ProviderManifest) bool {
-		return usesDataSourceAccount(manifest) || manifest.GetAdAudiences() != nil ||
+		return usesDataSourceAccount(manifest) || manifest.GetAdAudiences() != nil || manifest.GetAdSpend() != nil ||
 			hasCapability(manifest, v1.Capability_CAPABILITY_TELEGRAM_BOT, v1.Capability_CAPABILITY_WAREHOUSE_FEED)
 	},
 	unsaid: true,

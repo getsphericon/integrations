@@ -58,7 +58,7 @@ func (p everyOperation) direct() integrations.Provider {
 	return integrations.Provider{
 		Manifest: directManifest(),
 		SMS:      p, Email: p, WhatsApp: p, WhatsAppTemplates: p, MobilePush: p, Telegram: p, Callbacks: p, Hooks: p, OAuth: p,
-		ConsentForms: p, ImportStreams: p, Topics: p, Notifications: p, AdAudiences: p, WarehouseFeed: p, Options: p, Connection: p, Settings: p,
+		ConsentForms: p, ImportStreams: p, Topics: p, Notifications: p, AdAudiences: p, AdSpend: p, WarehouseFeed: p, Options: p, Connection: p, Settings: p,
 	}
 }
 
@@ -151,6 +151,10 @@ func (p everyOperation) DeleteAdAudience(context.Context, *v1.DeleteAdAudienceRe
 	return answered(p, "DeleteAdAudience", &v1.DeleteAdAudienceResponse{})
 }
 
+func (p everyOperation) ReadAdSpend(context.Context, *v1.ReadAdSpendRequest) (*v1.ReadAdSpendResponse, error) {
+	return answered(p, "ReadAdSpend", &v1.ReadAdSpendResponse{Complete: true})
+}
+
 func (p everyOperation) ReplaceAdAudience(_ context.Context, _ *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
 	for _, err := range members {
 		if err != nil {
@@ -194,6 +198,7 @@ func directManifest() *v1.ProviderManifest {
 		AccountSchemaJson: `{}`,
 		Oauth:             &v1.OAuthSetup{},
 		AdAudiences:       &v1.AdAudienceDefinition{},
+		AdSpend:           &v1.AdSpendDefinition{Permission: "read"},
 		DataSource: &v1.DataSourceDefinition{
 			ReceiveEvents: &v1.EventReception{
 				Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT, NotificationReferences: true, AccountConsentForms: true,
@@ -285,6 +290,9 @@ var operationCalls = map[string]operationCall{
 	},
 	"ReadAdAudience": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
 		return executor.ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", Name: "Buyers", ExternalId: "1"})
+	},
+	"ReadAdSpend": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+		return executor.ReadAdSpend(ctx, &v1.ReadAdSpendRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "a", FirstDay: "2026-11-01", LastDay: "2026-11-01"})
 	},
 	"DeleteAdAudience": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
 		return executor.DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", Name: "Buyers", ExternalId: "1"})
