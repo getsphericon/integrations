@@ -11,8 +11,9 @@ off removes the webhook from whichever scope the token can list.
 
 Turning on the `meetings` topic creates one webhook of `invitee.created`, `invitee.canceled` and
 `invitee_no_show.created` at the address, signed with the caller's secret of the address, passed as
-`signingKey`. An active webhook with these events is kept, and one Calendly disabled is replaced. A plan that
-lacks a feature, or a webhook already at the address that cannot be replaced, is `SETUP_REQUIRED`.
+`signingKey`. An active webhook with these events is kept, and one Calendly disabled is replaced.
+Calendly offers these events on every plan, the free one too. If Calendly still asks for a paid
+plan, or a webhook already at the address cannot be replaced, the answer is `SETUP_REQUIRED`.
 
 A delivery becomes an `Identify` of the invitee and `Meeting Booked`, `Meeting Rescheduled`,
 `Meeting Canceled` or `Meeting No-Show`, with `eventTypeId`, `eventTypeName`, `startTime`, `endTime`

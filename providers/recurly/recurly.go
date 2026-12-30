@@ -71,11 +71,11 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Import the accounts of a Recurly site and react when trials are about to end, subscriptions start, change or are canceled, and invoices are paid or payments fail.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/recurly",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create a private API key", Body: "In Recurly, open Integrations, API Credentials and create a private API key, read-only if your site offers it. The key must be of one site. Choose the region your site is kept in. A sandbox site has keys of its own and is connected as an account of its own."},
+			{Title: "Create a private API key", Body: "In Recurly, find the API keys page and add a private API key. It is used only to read and must be of one site. Choose the region your site is kept in. A sandbox site has keys of its own and is connected as an account of its own."},
 			{Title: "Choose what to import", Body: "Import the accounts of the site. Recurly records no marketing consent, so they receive no marketing email until you record one."},
 			{Title: "Receive events", Body: "In Recurly, open Integrations, Webhooks and add an endpoint with the JSON format and the address shown for this source, since XML webhooks are not signed. Select the subscription events created, updated, canceled, expired, reactivated and trial expiring, the charge invoice event paid (the invoice event closed too, if your site has invoices from before credit invoices) and the payment event failed, then copy the endpoint's secret key here."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey","region"],"properties":{"apiKey":{"type":"string","title":"Private API key","description":"A private API key of the site. Create it in Recurly under API Credentials.","minLength":1,"maxLength":512,"writeOnly":true},"region":{"type":"string","title":"Region","description":"Where the site is kept.","oneOf":[{"const":"us","title":"United States"},{"const":"eu","title":"Europe"}]}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey","region"],"properties":{"apiKey":{"type":"string","title":"Private API key","description":"A private API key of the site. Create it in Recurly, on the API keys page.","minLength":1,"maxLength":512,"writeOnly":true},"region":{"type":"string","title":"Region","description":"Where the site is kept.","oneOf":[{"const":"us","title":"United States"},{"const":"eu","title":"Europe"}]}}}`,
 	}
 }
 

@@ -46,7 +46,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/google-lead-forms",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Ask for the email address", Body: "A lead form needs the Email or Work email question: a lead without an email address is ignored. Answers to other questions are not read."},
-			{Title: "Connect the webhook", Body: "Set a webhook key here and save. In Google Ads, edit the lead form asset, open Lead delivery option, and under Webhook integration enter the address shown for this source and the same key."},
+			{Title: "Connect the webhook", Body: "Set a webhook key here and save. In Google Ads, edit the lead form asset, open Export leads from Google Ads, then Other data integration options, and under Webhook integration enter the address shown for this source and the same key."},
 			{Title: "Send test data", Body: "Press the button that sends test data in the same place. Google Ads reports success; a test lead adds no person and no event."},
 			{Title: "No marketing consent", Body: "Google sends no consent answer, so a lead receives no marketing email until you record their consent."},
 		},
