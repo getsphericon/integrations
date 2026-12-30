@@ -79,7 +79,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return a.readDeals(ctx, key, req)
 	}
 	out := &v1.ReadImportPageResponse{}
-	ids, issue, err := a.page(ctx, key, contactRecords, req, out)
+	ids, issue, err := a.page(ctx, key, contactRecords, req.GetWindow(), req.GetCheckpoint(), out)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -112,22 +112,21 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 // record was last changed.
 type records struct {
 	path, modified string
-	size           int
 }
 
-var contactRecords = records{contactsPath, modifiedProperty, pageSize}
+var contactRecords = records{contactsPath, modifiedProperty}
 
 // page lists the ids of the next records: those changed in the window's period, or all of them.
-func (a *Adapter) page(ctx context.Context, key string, of records, req *v1.ReadImportPageRequest, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
-	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
-		return a.changed(ctx, key, of, window, req.GetCheckpoint(), out)
+func (a *Adapter) page(ctx context.Context, key string, of records, window *v1.ImportReadWindow, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
+	if window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
+		return a.changed(ctx, key, of, window, checkpoint, out)
 	}
-	return a.all(ctx, key, of, req.GetCheckpoint(), out)
+	return a.all(ctx, key, of, checkpoint, out)
 }
 
 // all lists a page of the records in the order of their ids.
 func (a *Adapter) all(ctx context.Context, key string, of records, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
-	query := url.Values{"limit": {strconv.Itoa(of.size)}}
+	query := url.Values{"limit": {strconv.Itoa(pageSize)}}
 	if len(checkpoint) != 0 {
 		query.Set("after", string(checkpoint))
 	}
@@ -201,7 +200,7 @@ func (a *Adapter) changed(ctx context.Context, key string, of records, window *v
 			{PropertyName: of.modified, Operator: "LT", Value: strconv.FormatInt(until.UnixMilli(), 10)},
 		}}},
 		Sorts:      []searchSort{{PropertyName: of.modified, Direction: "ASCENDING"}},
-		Properties: []string{of.modified}, Limit: of.size, After: position.After,
+		Properties: []string{of.modified}, Limit: pageSize, After: position.After,
 	}, &page)
 	if err != nil || answer.Issue != nil {
 		return nil, answer.Issue, err

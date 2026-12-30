@@ -244,31 +244,51 @@ func TestADealWithoutAContactToName(t *testing.T) {
 	}
 }
 
-// A page of deals whose histories are full fits the bounds of an import page.
-func TestAFullPageOfDealsFits(t *testing.T) {
+// Full histories hold more moves than a page takes, so the read goes on within its deals.
+func TestTheMovesOfAPageOfDealsSpanPages(t *testing.T) {
 	var stages []string
 	for i := range 20 {
 		stages = append(stages, []string{"open", "won"}[i%2])
 	}
 	hub := oneDeal(priced, "[]")
 	var rows, links []string
-	for id := range 10 {
+	for id := range 25 {
 		rows = append(rows, fmt.Sprintf(`{"id":"%d","properties":%s,"propertiesWithHistory":{"dealstage":%s}}`, id+1, priced, history(stages...)))
 		links = append(links, fmt.Sprintf(`{"from":{"id":"%d"},"to":[{"toObjectId":501}]}`, id+1))
 	}
 	hub[dealsPath] = func(req *http.Request, _ map[string]any) (int, string) {
-		if req.URL.Query().Get("limit") != "10" {
-			t.Errorf("limit = %s", req.URL.Query().Get("limit"))
+		if req.URL.Query().Get("after") != "" {
+			return 200, `{"results":[]}`
 		}
-		return 200, `{"results":[{"id":"1"}],"paging":{"next":{"after":"11"}}}`
+		var ids []string
+		for id := range 25 {
+			ids = append(ids, fmt.Sprintf(`{"id":"%d"}`, id+1))
+		}
+		return 200, `{"results":[` + strings.Join(ids, ",") + `],"paging":{"next":{"after":"26"}}}`
 	}
 	hub[dealsPath+"/batch/read"] = says(200, `{"results":[`+strings.Join(rows, ",")+`]}`)
 	hub[associationsPath] = says(200, `{"results":[`+strings.Join(links, ",")+`]}`)
 	each(t, hub, func(t *testing.T, executor integrations.Executor) {
-		page := readDeals(t, executor, nil)
-		if len(tracks(t, page)) != 190 || page.GetComplete() || string(page.GetCheckpoint()) != "11" {
-			t.Errorf("%d operations, checkpoint %q", len(page.GetOperations()), page.GetCheckpoint())
+		seen := map[string]bool{}
+		var checkpoint []byte
+		for range 10 {
+			page := readDeals(t, executor, func(req *v1.ReadImportPageRequest) { req.Checkpoint = checkpoint })
+			for _, event := range tracks(t, page) {
+				if seen[event.GetMessageId()] {
+					t.Errorf("%s is told twice", event.GetMessageId())
+				}
+				seen[event.GetMessageId()] = true
+			}
+			if page.GetComplete() {
+				// The oldest of each deal's 20 values says nothing.
+				if len(seen) != 25*19 {
+					t.Errorf("read %d moves of %d", len(seen), 25*19)
+				}
+				return
+			}
+			checkpoint = page.GetCheckpoint()
 		}
+		t.Fatal("the read does not end")
 	})
 }
 
@@ -277,7 +297,7 @@ func TestChangedDealsAreSearchedByTheirModification(t *testing.T) {
 	hub[dealsPath] = says(500, `{}`)
 	hub[dealsPath+"/search"] = func(_ *http.Request, body map[string]any) (int, string) {
 		filter := body["filterGroups"].([]any)[0].(map[string]any)["filters"].([]any)[0].(map[string]any)
-		if filter["propertyName"] != "hs_lastmodifieddate" || body["limit"] != float64(10) {
+		if filter["propertyName"] != "hs_lastmodifieddate" || body["limit"] != float64(25) {
 			t.Errorf("search = %v", body)
 		}
 		return 200, `{"results":[{"id":"7"}]}`
@@ -340,6 +360,7 @@ func TestAKeyThatMayNotReadDeals(t *testing.T) {
 
 // The stream is held to the contract of every CRM's won deals. A deal is added in the open stage and moved.
 func TestWonDeals(t *testing.T) {
+	hubspot.SetMovesPerPage(t, 1)
 	integrationstest.WonDeals(t, integrationstest.DealCRM{}, func(t *testing.T, deal integrationstest.DealHistory) integrationstest.DealReport {
 		entries := []string{`{"value":"open","timestamp":"2026-12-01T10:00:00Z"}`}
 		for _, move := range slices.Concat(deal.Moves, deal.Later) {

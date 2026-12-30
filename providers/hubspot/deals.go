@@ -16,9 +16,6 @@ import (
 
 const (
 	dealsPath = "/crm/objects/2026-09/deals"
-	// dealsPageSize keeps a page within the 500 operations of the contract: a deal has two for each of the 20
-	// stages its history can hold.
-	dealsPageSize = 10
 	// historyLimit is how many values of a deal's property HubSpot keeps.
 	// https://knowledge.hubspot.com/properties/export-property-history
 	historyLimit = 20
@@ -28,7 +25,21 @@ const (
 	currencyProperty = "deal_currency_code"
 )
 
-var dealRecords = records{dealsPath, "hs_lastmodifieddate", dealsPageSize}
+var dealRecords = records{dealsPath, "hs_lastmodifieddate"}
+
+// movesPerPage keeps a page within the 500 operations of the contract: a move has two, and the histories of a
+// page of deals can hold more moves than one page takes.
+var movesPerPage = 200
+
+// dealPosition is where a read of deals goes on: with the listed deals whose moves did not fit, after the last
+// one returned of the first of them, and then with the list.
+type dealPosition struct {
+	IDs   []string  `json:"ids,omitempty"`
+	After time.Time `json:"after,omitzero"`
+	// List is where the list goes on, unless it has ended.
+	List  []byte `json:"list,omitempty"`
+	Ended bool   `json:"ended,omitempty"`
+}
 
 // stage is a stage of a deal pipeline.
 type stage struct {
@@ -80,10 +91,12 @@ type change struct {
 // A stage that no pipeline has any more says nothing: what it meant cannot be told.
 func (r record) changes(stages map[string]stage) []change {
 	history := slices.Clone(r.PropertiesWithHistory[stageProperty])
-	slices.SortStableFunc(history, func(a, b version) int { return a.Timestamp.Compare(b.Timestamp) })
 	// A full history may have lost its beginning: what came before its oldest value is then unknown, so that
 	// value is not taken for the adding of the deal or for a winning.
 	cut := len(history) >= historyLimit
+	slices.SortStableFunc(history, func(a, b version) int { return a.Timestamp.Compare(b.Timestamp) })
+	// A moment names a change, so it has one.
+	history = slices.CompactFunc(history, func(a, b version) bool { return a.Timestamp.Equal(b.Timestamp) })
 	var out []change
 	var previous stage
 	var id string
@@ -113,46 +126,110 @@ func (r record) changes(stages map[string]stage) []change {
 	return out
 }
 
-// readDeals reads a page of deals and returns every change their stage histories hold. A change is named by
-// the deal and its moment, so that reading it again changes nothing.
+// readDeals reads a page of deals and returns the changes their stage histories hold, on several pages when they
+// are many. A change is named by the deal and its moment, so that reading it again changes nothing.
 func (a *Adapter) readDeals(ctx context.Context, key string, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	out := &v1.ReadImportPageResponse{}
 	failed := func(issue *v1.Issue, err error) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	ids, issue, err := a.page(ctx, key, dealRecords, req, out)
-	if err != nil || issue != nil {
-		return failed(issue, err)
+	var position dealPosition
+	if len(req.GetCheckpoint()) != 0 && json.Unmarshal(req.GetCheckpoint(), &position) != nil {
+		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
-	if len(ids) == 0 {
+	if len(position.IDs) == 0 {
+		listed := &v1.ReadImportPageResponse{}
+		ids, issue, err := a.page(ctx, key, dealRecords, req.GetWindow(), position.List, listed)
+		if err != nil || issue != nil {
+			return failed(issue, err)
+		}
+		position = dealPosition{IDs: ids, List: listed.GetCheckpoint(), Ended: listed.GetComplete()}
+	}
+	out := &v1.ReadImportPageResponse{}
+	if len(position.IDs) != 0 {
+		rest, issue, err := a.moves(ctx, key, position, out)
+		if err != nil || issue != nil {
+			return failed(issue, err)
+		}
+		position.IDs, position.After = rest.IDs, rest.After
+	}
+	if len(position.IDs) == 0 && position.Ended {
+		out.Complete = true
 		return out, nil
 	}
+	checkpoint, err := json.Marshal(position)
+	if err != nil {
+		return nil, errResponse
+	}
+	out.Checkpoint = checkpoint
+	return out, nil
+}
+
+// moves puts into out the changes of the position's deals, as many as a page takes, and says which are left.
+func (a *Adapter) moves(ctx context.Context, key string, position dealPosition, out *v1.ReadImportPageResponse) (dealPosition, *v1.Issue, error) {
+	var rest dealPosition
 	stages, issue, err := a.stages(ctx, key)
 	if err != nil || issue != nil {
-		return failed(issue, err)
+		return rest, issue, err
 	}
-	found, issue, err := a.batch(ctx, key, dealsPath, ids, []string{amountProperty, currencyProperty}, []string{stageProperty})
+	found, issue, err := a.batch(ctx, key, dealsPath, position.IDs, []string{amountProperty, currencyProperty}, []string{stageProperty})
 	if err != nil || issue != nil {
-		return failed(issue, err)
+		return rest, issue, err
 	}
 	currency, issue, err := a.onlyCurrency(ctx, key, found)
 	if err != nil || issue != nil {
-		return failed(issue, err)
+		return rest, issue, err
 	}
-	people, issue, err := a.contactsOf(ctx, key, ids)
+	people, issue, err := a.contactsOf(ctx, key, position.IDs)
 	if err != nil || issue != nil {
-		return failed(issue, err)
+		return rest, issue, err
 	}
-	for _, deal := range found {
-		operations, err := deal.operations(deal.changes(stages), people[deal.ID], cmp.Or(deal.text(currencyProperty), currency))
-		if err != nil {
-			return nil, err
+	room := movesPerPage
+	for i, id := range position.IDs {
+		// A deal deleted since it was listed is not returned.
+		at := slices.IndexFunc(found, func(one record) bool { return one.ID == id })
+		if at < 0 {
+			continue
 		}
-		for _, operation := range operations {
-			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Event{Event: operation}})
+		var after time.Time
+		if i == 0 {
+			after = position.After
+		}
+		if room == 0 {
+			return dealPosition{IDs: position.IDs[i:], After: after}, nil, nil
+		}
+		deal, person := found[at], people[id]
+		changes, reason := deal.changes(stages), person.unnamed()
+		if reason != "" {
+			// Without a contact to name, only that the deal is not won any more is still told.
+			all := len(changes)
+			changes = slices.DeleteFunc(changes, func(one change) bool { return !one.left })
+			if after.IsZero() && len(changes) < all {
+				out.Operations = append(out.Operations, event(&v1.EventSourceResult{
+					Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}},
+				}))
+			}
+		}
+		changes = slices.DeleteFunc(changes, func(one change) bool { return !one.at.After(after) })
+		taken := min(room, len(changes))
+		for _, one := range changes[:taken] {
+			results, err := deal.results(one, person, cmp.Or(deal.text(currencyProperty), currency))
+			if err != nil {
+				return rest, nil, err
+			}
+			for _, result := range results {
+				out.Operations = append(out.Operations, event(result))
+			}
+		}
+		room -= taken
+		if taken < len(changes) {
+			return dealPosition{IDs: position.IDs[i:], After: changes[taken-1].at}, nil, nil
 		}
 	}
-	return out, nil
+	return rest, nil, nil
+}
+
+func event(result *v1.EventSourceResult) *v1.ImportOperation {
+	return &v1.ImportOperation{Effect: &v1.ImportOperation_Event{Event: result}}
 }
 
 // onlyCurrency is the currency of an account that has no other, in which every deal's amount then is, asked for
@@ -218,72 +295,61 @@ func (a *Adapter) contactsOf(ctx context.Context, key string, ids []string) (map
 	return people, nil, nil
 }
 
-// operations are the Events of the deal's changes about its contact. Without a contact to name, only that the
-// deal is not won any more is still told.
-func (r record) operations(changes []change, person record, currency string) ([]*v1.EventSourceResult, error) {
-	email := person.text("email")
-	var reason string
+// unnamed is why a deal's Events cannot be about this contact, empty when they can.
+func (r record) unnamed() string {
 	switch {
-	case person.ID == "":
-		reason = "the deal has no contact"
-	case email == "":
-		reason = "the deal's contact has no email address"
+	case r.ID == "":
+		return "the deal has no contact"
+	case r.text("email") == "":
+		return "the deal's contact has no email address"
 	}
-	var claim []byte
-	if reason == "" {
-		traits := map[string]string{"email": email}
-		for name, property := range map[string]string{"firstName": "firstname", "lastName": "lastname"} {
-			if value := person.text(property); value != "" {
-				traits[name] = value
-			}
-		}
-		var err error
-		if claim, err = json.Marshal(traits); err != nil {
-			return nil, errResponse
+	return ""
+}
+
+// results are the Track of one change of the deal, after the Identify of its contact when there is one to name.
+func (r record) results(one change, person record, currency string) ([]*v1.EventSourceResult, error) {
+	// The amount stays the digits HubSpot gave.
+	properties := map[string]any{"dealId": r.ID}
+	if amount := json.Number(r.text(amountProperty)); json.Valid([]byte(amount)) {
+		properties["value"] = amount
+	}
+	for name, value := range map[string]string{"currency": currency, "stage": one.stage.name, "pipeline": one.stage.pipeline} {
+		if value != "" {
+			properties[name] = value
 		}
 	}
-	var out []*v1.EventSourceResult
-	ignored := false
-	for _, one := range changes {
-		if reason != "" && !one.left {
-			if !ignored {
-				out = append(out, &v1.EventSourceResult{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}})
-				ignored = true
-			}
-			continue
-		}
-		// The amount stays the digits HubSpot gave.
-		properties := map[string]any{"dealId": r.ID}
-		if amount := json.Number(r.text(amountProperty)); json.Valid([]byte(amount)) {
-			properties["value"] = amount
-		}
-		for name, value := range map[string]string{"currency": currency, "stage": one.stage.name, "pipeline": one.stage.pipeline} {
-			if value != "" {
-				properties[name] = value
-			}
-		}
-		recorded, err := json.Marshal(properties)
-		if err != nil {
-			return nil, errResponse
-		}
-		track := &v1.EventSourceTrack{Action: one.action, PropertiesJson: recorded}
-		switch {
-		case one.won:
-			track.Deal = deals.Won(r.ID, one.at, r.text(amountProperty), currency)
-		case one.left:
-			track.Deal = deals.Left(r.ID, one.at)
-		}
-		message, at := r.ID+":"+one.at.UTC().Format(time.RFC3339Nano), timestamppb.New(one.at)
-		if reason == "" {
-			out = append(out, &v1.EventSourceResult{
-				Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: at, Email: email,
-				Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: claim}},
-			})
-		}
-		out = append(out, &v1.EventSourceResult{
-			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: at, Email: email,
-			Operation: &v1.EventSourceResult_Track{Track: track},
-		})
+	recorded, err := json.Marshal(properties)
+	if err != nil {
+		return nil, errResponse
 	}
-	return out, nil
+	track := &v1.EventSourceTrack{Action: one.action, PropertiesJson: recorded}
+	switch {
+	case one.won:
+		track.Deal = deals.Won(r.ID, one.at, r.text(amountProperty), currency)
+	case one.left:
+		track.Deal = deals.Left(r.ID, one.at)
+	}
+	message, at := r.ID+":"+one.at.UTC().Format(time.RFC3339Nano), timestamppb.New(one.at)
+	result := &v1.EventSourceResult{
+		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: at,
+		Operation: &v1.EventSourceResult_Track{Track: track},
+	}
+	if person.unnamed() != "" {
+		return []*v1.EventSourceResult{result}, nil
+	}
+	result.Email = person.text("email")
+	traits := map[string]string{"email": result.Email}
+	for name, property := range map[string]string{"firstName": "firstname", "lastName": "lastname"} {
+		if value := person.text(property); value != "" {
+			traits[name] = value
+		}
+	}
+	claim, err := json.Marshal(traits)
+	if err != nil {
+		return nil, errResponse
+	}
+	return []*v1.EventSourceResult{{
+		Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: at, Email: result.Email,
+		Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{TraitsJson: claim}},
+	}, result}, nil
 }
