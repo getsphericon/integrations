@@ -19,11 +19,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
+      # The newest server, and below it the oldest that takes a feed of providers/postgres.
       postgres:
-        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        image: postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
         env:
           POSTGRES_PASSWORD: example-password
         ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+      postgres-oldest:
+        image: postgres:15@sha256:5d4ebd8c2a83b1322d09de54bbc5cf9aa452dad0437209204f6410603599b538
+        env:
+          POSTGRES_PASSWORD: example-password
+        ports: ['5433:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
       # The newest server, and below it the oldest that providers/clickhouse takes. The newer image has no shell,
@@ -41,7 +49,7 @@ jobs:
           CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
         ports: ['8124:8123']
     env:
-      # The tests of providers/postgres make a schema of their own there.
+      # The tests of providers/postgres make schemas, users and a database of their own there.
       POSTGRES_TEST_URL: postgres://postgres:example-password@127.0.0.1:5432/postgres?sslmode=disable
       # Those of providers/clickhouse make databases and users of their own.
       CLICKHOUSE_TEST_URL: http://default:example-password@127.0.0.1:8123
@@ -65,6 +73,10 @@ jobs:
             curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/ping"
           done
       - run: go test ./...
+      - name: Test providers/postgres against the oldest server
+        run: go test ./providers/postgres/...
+        env:
+          POSTGRES_TEST_URL: postgres://postgres:example-password@127.0.0.1:5433/postgres?sslmode=disable
       - name: Test providers/clickhouse against the oldest server
         run: go test ./providers/clickhouse/...
         env:

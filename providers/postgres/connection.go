@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"strings"
@@ -31,16 +32,10 @@ var errAddress = errors.New("the database's address is not allowed")
 
 // read runs a function in a read-only transaction on a connection of its own.
 func (a *Adapter) read(ctx context.Context, to account, run func(context.Context, pgx.Tx) error) error {
-	config, err := a.config(to)
-	if err != nil {
-		return err
-	}
 	// The end of this context also drops a server that keeps sending rows.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	connecting, connected := context.WithTimeout(ctx, connectTimeout)
-	conn, err := pgx.ConnectConfig(connecting, config)
-	connected()
+	conn, err := a.connect(ctx, to, "data source import")
 	if err != nil {
 		return err
 	}
@@ -58,6 +53,18 @@ func (a *Adapter) read(ctx context.Context, to account, run func(context.Context
 	return run(ctx, tx)
 }
 
+// connect opens a connection that the server shows under the name of its purpose.
+func (a *Adapter) connect(ctx context.Context, to account, purpose string) (*pgx.Conn, error) {
+	config, err := a.config(to)
+	if err != nil {
+		return nil, err
+	}
+	config.RuntimeParams = map[string]string{"application_name": purpose}
+	ctx, connected := context.WithTimeout(ctx, connectTimeout)
+	defer connected()
+	return pgx.ConnectConfig(ctx, config)
+}
+
 func (a *Adapter) config(to account) (*pgx.ConnConfig, error) {
 	// A config has to come from ParseConfig, which also reads the process's PG* variables and the files
 	// of its home directory: each value they could set is replaced here or below. PGSERVICE alone cannot be.
@@ -69,7 +76,6 @@ func (a *Adapter) config(to account) (*pgx.ConnConfig, error) {
 	}
 	config.Host, config.Port, config.Database, config.User, config.Password = to.host, to.port, to.database, to.user, to.password
 	config.Fallbacks, config.ValidateConnect, config.AfterConnect = nil, nil, nil
-	config.RuntimeParams = map[string]string{"application_name": "data source import"}
 	config.ConnectTimeout = connectTimeout
 	config.MaxProtocolMessageBodyLen = maxMessage
 	// A named prepared statement does not live through a connection pooler.
@@ -132,26 +138,29 @@ func issueOf(err error) *v1.Issue {
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		case server.Code == "42501":
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
-		// The database does not exist, or a class 42 or 22 error of the table, the view or its data.
-		case server.Code == "3D000", strings.HasPrefix(server.Code, "42"), strings.HasPrefix(server.Code, "22"):
+		case server.Code == "3D000":
+			return wrongSetting(databaseSetting)
+		// An error of the table, the view or its data.
+		case strings.HasPrefix(server.Code, "42"), strings.HasPrefix(server.Code, "22"):
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		}
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
-	if name, ok := errors.AsType[*net.DNSError](err); ok && name.IsNotFound {
+	name, unknown := errors.AsType[*net.DNSError](err)
+	_, otherHost := errors.AsType[x509.HostnameError](err)
+	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
+	_, refused := errors.AsType[*tls.CertificateVerificationError](err)
+	switch {
+	case unknown && name.IsNotFound, otherHost, errors.Is(err, ssrf.ErrProhibitedIP), errors.Is(err, ssrf.ErrProhibitedNetwork):
+		return wrongSetting(hostSetting)
+	// No authority that the member can give makes a certificate valid that has expired.
+	case invalid, errors.Is(err, errTable):
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	}
-	for _, setup := range []error{errAddress, databaseaccess.ErrCertificate, errTable, ssrf.ErrProhibitedIP, ssrf.ErrProhibitedNetwork} {
-		if errors.Is(err, setup) {
-			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-		}
-	}
-	// The library has no values for these two.
-	if text := err.Error(); strings.Contains(text, "server refused TLS connection") || strings.Contains(text, "authentication method requirement") {
-		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+	case refused, errors.Is(err, databaseaccess.ErrCertificate):
+		return wrongSetting(certificateSetting)
+	// The library has no values for the last two.
+	case errors.Is(err, errAddress), strings.Contains(err.Error(), "server refused TLS connection"), strings.Contains(err.Error(), "authentication method requirement"):
+		return wrongSetting(tlsSetting)
 	}
 	return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 }
