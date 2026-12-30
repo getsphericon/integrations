@@ -3,17 +3,14 @@ package postgres
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"net"
-	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"code.dny.dev/ssrf"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/databaseaccess"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -30,12 +27,7 @@ const (
 	maxReceived = 8 << 20
 )
 
-var (
-	errAddress     = errors.New("the database's address is not allowed")
-	errReceived    = errors.New("the database sent too much")
-	errCertificate = errors.New("the CA certificate cannot be read")
-	pemCertificate = regexp.MustCompile(`(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----`)
-)
+var errAddress = errors.New("the database's address is not allowed")
 
 // read runs a function in a read-only transaction on a connection of its own.
 func (a *Adapter) read(ctx context.Context, to account, run func(context.Context, pgx.Tx) error) error {
@@ -111,27 +103,8 @@ func (a *Adapter) dialer(unencrypted bool) pgconn.DialFunc {
 			_ = conn.Close()
 			return nil, errAddress
 		}
-		limited := &limitedConn{Conn: conn}
-		limited.left.Store(maxReceived)
-		return limited, nil
+		return databaseaccess.Limit(conn, maxReceived), nil
 	}
-}
-
-// limitedConn ends a connection that sends more than its limit.
-type limitedConn struct {
-	net.Conn
-	left atomic.Int64
-}
-
-func (c *limitedConn) Read(p []byte) (int, error) {
-	left := c.left.Load()
-	if left <= 0 {
-		_ = c.Close()
-		return 0, errReceived
-	}
-	n, err := c.Conn.Read(p[:min(int64(len(p)), left)])
-	c.left.Add(-int64(n))
-	return n, err
 }
 
 func (a account) tlsConfig() (*tls.Config, error) {
@@ -142,28 +115,11 @@ func (a account) tlsConfig() (*tls.Config, error) {
 		//nolint:gosec // The member chose it, and the password is not sent in clear then.
 		return &tls.Config{ServerName: a.host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}, nil
 	}
-	config := &tls.Config{ServerName: a.host, MinVersion: tls.VersionTLS12}
-	if strings.TrimSpace(a.certificate) == "" {
-		return config, nil
+	authorities, err := databaseaccess.Authorities(a.certificate)
+	if err != nil {
+		return nil, err
 	}
-	// A form's field can turn the line breaks of a pasted certificate into spaces.
-	config.RootCAs = x509.NewCertPool()
-	blocks := pemCertificate.FindAllStringSubmatch(a.certificate, -1)
-	for _, block := range blocks {
-		der, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(block[1]), ""))
-		if err != nil {
-			return nil, errCertificate
-		}
-		certificate, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, errCertificate
-		}
-		config.RootCAs.AddCert(certificate)
-	}
-	if len(blocks) == 0 {
-		return nil, errCertificate
-	}
-	return config, nil
+	return &tls.Config{ServerName: a.host, MinVersion: tls.VersionTLS12, RootCAs: authorities}, nil
 }
 
 // issueOf says what an error means for the member. Its text may hold values of the database, so it
@@ -188,7 +144,7 @@ func issueOf(err error) *v1.Issue {
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
-	for _, setup := range []error{errAddress, errCertificate, errTable, ssrf.ErrProhibitedIP, ssrf.ErrProhibitedNetwork} {
+	for _, setup := range []error{errAddress, databaseaccess.ErrCertificate, errTable, ssrf.ErrProhibitedIP, ssrf.ErrProhibitedNetwork} {
 		if errors.Is(err, setup) {
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		}
