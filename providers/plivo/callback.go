@@ -80,7 +80,7 @@ func validSignature(req *v1.VerifyCallbackRequest) bool {
 			nonces = append(nonces, h.GetValues()...)
 		}
 	}
-	token := req.GetCredentials()["authToken"]
+	token := req.GetAccount().GetCredentials().GetValues()["authToken"]
 	uri, _, _ := strings.Cut(req.GetUrl(), "?")
 	if len(signatures) != 1 || len(nonces) != 1 || len(nonces[0]) == 0 || token == "" || uri == "" {
 		return false

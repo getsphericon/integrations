@@ -24,21 +24,21 @@ func TestVersionedMail(t *testing.T) {
 			integrationstest.SettingsVersions(t, registry, integrationstest.VersionedMailProviderID,
 				func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 					checked, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-						ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Credentials: example.Account,
+						Account: &v1.Account{ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 					})
 					if err != nil || checked.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 						t.Fatalf("check: %v, %v", checked, err)
 					}
 					options, err := executor.ListOptions(t.Context(), &v1.ListOptionsRequest{
-						ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Source: "pools", Credentials: example.Account,
+						Account: &v1.Account{ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Source: "pools",
 					})
 					if err != nil || len(options.GetOptions()) == 0 {
 						t.Fatalf("options: %v, %v", options, err)
 					}
 					sent, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
-						ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version,
-						Credentials: example.Account, Settings: example.Sender,
-						Mime: []byte("Subject: hi\r\n\r\nhi"), EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"reader@example.com"},
+						Account:  &v1.Account{ProviderId: integrationstest.VersionedMailProviderID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
+						Settings: example.Sender,
+						Mime:     []byte("Subject: hi\r\n\r\nhi"), EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"reader@example.com"},
 					})
 					if err != nil || sent.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 						t.Fatalf("send: %v, %v", sent, err)

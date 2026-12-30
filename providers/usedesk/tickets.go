@@ -234,7 +234,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	var found ticketAnswer
-	answer, err := a.call(ctx, req.GetCredentials(), "ticket", map[string]string{"ticket_id": reference.GetId()}, &found)
+	answer, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), "ticket", map[string]string{"ticket_id": reference.GetId()}, &found)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	// The secret key was replaced by one of another account.
-	if idOf(said.CompanyID) != req.GetAccountId() {
+	if idOf(said.CompanyID) != req.GetAccount().GetId() {
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	happened := said.Published
@@ -279,7 +279,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	case person == "":
 		return skipped("the ticket has no client"), nil
 	}
-	who, answer, err := a.client(ctx, req.GetCredentials(), person)
+	who, answer, err := a.client(ctx, req.GetAccount().GetCredentials().GetValues(), person)
 	if err != nil {
 		return nil, err
 	}

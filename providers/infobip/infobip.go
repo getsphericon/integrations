@@ -110,9 +110,10 @@ type status struct {
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	name, key := host(req.GetCredentials()["baseUrl"]), req.GetCredentials()["apiKey"]
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	name, key := host(credentials["baseUrl"]), credentials["apiKey"]
 	from := req.GetSettings()["from"]
-	if name == "" || !validKey(key) || req.GetSettingsVersion() != 1 || !validSender(from) ||
+	if name == "" || !validKey(key) || req.GetAccount().GetSettingsVersion() != 1 || !validSender(from) ||
 		!number.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

@@ -127,7 +127,7 @@ func (a *Adapter) get(ctx context.Context, key, path string, output any) (exchan
 // CheckConnection names the account by its seller id, which stays the same when the key is replaced.
 // Sandbox data is named apart.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if _, ok := host(key); !ok {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

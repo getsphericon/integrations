@@ -25,8 +25,10 @@ func TestAnAccountAuthorizesByItsOwnKeys(t *testing.T) {
 			}
 			oauth := func(secret string, req *v1.OAuthRequest) *v1.OAuthResponse {
 				t.Helper()
-				req.ProviderId, req.SettingsVersion = integrationstest.KeyedFeedID, 1
-				req.Account, req.ClientId, req.ClientSecret = integrationstest.KeyedFeedClientID, integrationstest.KeyedFeedClientID, secret
+				req.Account = &v1.Account{
+					ProviderId: integrationstest.KeyedFeedID, SettingsVersion: 1, Id: integrationstest.KeyedFeedClientID,
+					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: integrationstest.KeyedFeedClientID, ClientSecret: secret}},
+				}
 				response, err := executor.OAuth(t.Context(), req)
 				if err != nil {
 					t.Fatal(err)
@@ -39,8 +41,10 @@ func TestAnAccountAuthorizesByItsOwnKeys(t *testing.T) {
 			read := func(token string) *v1.ReadImportPageResponse {
 				t.Helper()
 				page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-					ProviderId: integrationstest.KeyedFeedID, SettingsVersion: 1, AccountId: integrationstest.KeyedFeedClientID,
-					Oauth:    &v1.OAuthConnection{Account: integrationstest.KeyedFeedClientID, AccessToken: token},
+					Account: &v1.Account{
+						ProviderId: integrationstest.KeyedFeedID, SettingsVersion: 1, Id: integrationstest.KeyedFeedClientID,
+						Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: token}},
+					},
 					StreamId: integrationstest.ChangingFeedHistory, SyncMode: "all",
 				})
 				if err != nil {

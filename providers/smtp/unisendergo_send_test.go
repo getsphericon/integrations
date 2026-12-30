@@ -72,8 +72,10 @@ func TestUnisenderGoMessagesAlwaysAskForNoFooterAndNoTracking(t *testing.T) {
 					sender = integrationstest.Remote(t, registry)
 				}
 				out, err := sender.SendEmail(t.Context(), &v1.SendEmailRequest{
-					ProviderId: tc.provider, SettingsVersion: 1,
-					Credentials:  map[string]string{"server": "go1", "host": "127.0.0.1", "port": strconv.Itoa(port)},
+					Account: &v1.Account{
+						ProviderId: tc.provider, SettingsVersion: 1,
+						Access: integrations.ByCredentials(map[string]string{"server": "go1", "host": "127.0.0.1", "port": strconv.Itoa(port)}),
+					},
 					EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"member@example.com"}, Mime: []byte(tc.sent),
 				})
 				if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

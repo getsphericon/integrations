@@ -64,7 +64,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != responsesTopic {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return answer(issue)
 	}
@@ -204,7 +204,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if req.GetReference().GetKind() != responseKind || !ok {
 		return nil, errResponse
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}

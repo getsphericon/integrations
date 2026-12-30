@@ -322,7 +322,7 @@ func plans(list items) []string {
 // ResolveNotification reads the person's email and name and the plan's name. The person is named by
 // email alone: an id of Stripe's could be taken for an id of the caller's own.
 func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	action, known := billing.Action(req.GetReference().GetKind())
 	var found facts
 	if !known || json.Unmarshal(req.GetReference().GetFacts(), &found) != nil || found.Customer == "" || found.ID == "" {

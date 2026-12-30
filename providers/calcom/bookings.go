@@ -468,7 +468,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		json.Unmarshal(ref.GetFacts(), &said) != nil || (said.Email == "" && said.Phone == "") {
 		return nil, errResponse
 	}
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if key == "" {
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
@@ -557,7 +557,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if key == "" {
 		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}

@@ -76,7 +76,7 @@ var app = map[string]string{"domain": "example.my.salesforce.com", "consumerKey"
 func read(t *testing.T, executor integrations.Executor, change func(*v1.ReadImportPageRequest)) *v1.ReadImportPageResponse {
 	t.Helper()
 	req := &v1.ReadImportPageRequest{
-		ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, AccountId: organizationID, StreamId: "contacts", SyncMode: "all", Credentials: app,
+		Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Id: organizationID, Access: integrations.ByCredentials(app)}, StreamId: "contacts", SyncMode: "all",
 	}
 	if change != nil {
 		change(req)
@@ -406,7 +406,7 @@ func TestCheckConnection(t *testing.T) {
 					credentials["domain"] = test.domain
 				}
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Credentials: credentials,
+					Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 				})
 				if err != nil || report.GetIssue().GetKind() != test.issue {
 					t.Fatalf("check returned %v, %v", report, err)
@@ -425,7 +425,7 @@ func TestCheckConnection(t *testing.T) {
 // An app of another organization must not fill the one the records are kept under.
 func TestAnotherOrganizationIsRefused(t *testing.T) {
 	each(t, oneContact("", ""), func(t *testing.T, executor integrations.Executor) {
-		page := read(t, executor, func(req *v1.ReadImportPageRequest) { req.AccountId = "00Dxx0000009zzzEAA" })
+		page := read(t, executor, func(req *v1.ReadImportPageRequest) { req.Account.Id = "00Dxx0000009zzzEAA" })
 		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(page.GetOperations()) != 0 {
 			t.Errorf("page = %v", page)
 		}
@@ -442,7 +442,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, salesforce.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: salesforce.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

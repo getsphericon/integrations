@@ -115,13 +115,13 @@ func TestAWarehouseThatRefusesAnswersWithItsIssue(t *testing.T) {
 		} {
 			warehouse.Refuse(tc.refuse)
 			target := feed.target(warehouseTableNamed(t, "tags"))
-			target.Credentials["password"] = tc.password
+			target.Account.GetCredentials().GetValues()["password"] = tc.password
 			response, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, nil)
 			if err != nil || response.GetIssue().GetKind() != tc.want {
 				t.Errorf("%s, %s: a load answers %v, %v", mode, name, response, err)
 			}
 			check, err := feed.executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: WarehouseID, SettingsVersion: 1, Credentials: target.GetCredentials(), WarehouseFeed: "example-feed",
+				Account: target.GetAccount(), WarehouseFeed: "example-feed",
 			})
 			if err != nil || check.GetIssue().GetKind() != tc.want || check.GetAccess() != tc.access {
 				t.Errorf("%s, %s: the check answers %v, %v", mode, name, check, err)

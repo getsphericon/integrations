@@ -69,7 +69,7 @@ func account(region, key string) map[string]string {
 
 func sendRequest(settings map[string]string) *v1.SendSMSRequest {
 	return &v1.SendSMSRequest{
-		ProviderId: "bird", SettingsVersion: 1, Credentials: account("us1", apiKey),
+		Account:  &v1.Account{ProviderId: "bird", SettingsVersion: 1, Access: integrations.ByCredentials(account("us1", apiKey))},
 		Settings: settings, To: "+12025550101", Body: "Example", DeliveryCallbackUrl: callbackURL,
 	}
 }
@@ -106,7 +106,7 @@ func TestSendersAreSentAsBirdNamesThem(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				req := sendRequest(tc.settings)
-				req.Credentials = account(tc.region, tc.key)
+				req.Account.Access = integrations.ByCredentials(account(tc.region, tc.key))
 				response, err := executor.SendSMS(t.Context(), req)
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 					t.Fatalf("unexpected result: %v, %v", response, err)
@@ -168,11 +168,15 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 func TestBadSettingsAreRefusedWithoutARequest(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		for name, change := range map[string]func(*v1.SendSMSRequest){
-			"key of the other region": func(r *v1.SendSMSRequest) { r.Credentials = account("eu1", apiKey) },
-			"unknown region":          func(r *v1.SendSMSRequest) { r.Credentials = account("example.com/", apiKey) },
-			"key with a newline":      func(r *v1.SendSMSRequest) { r.Credentials = account("us1", "bk_us1_a\nb") },
-			"unknown category":        func(r *v1.SendSMSRequest) { r.Settings["category"] = "other" },
-			"short alphanumeric":      func(r *v1.SendSMSRequest) { r.Settings = map[string]string{"senderKind": "alphanumeric", "from": "ab"} },
+			"key of the other region": func(r *v1.SendSMSRequest) { r.Account.Access = integrations.ByCredentials(account("eu1", apiKey)) },
+			"unknown region": func(r *v1.SendSMSRequest) {
+				r.Account.Access = integrations.ByCredentials(account("example.com/", apiKey))
+			},
+			"key with a newline": func(r *v1.SendSMSRequest) {
+				r.Account.Access = integrations.ByCredentials(account("us1", "bk_us1_a\nb"))
+			},
+			"unknown category":   func(r *v1.SendSMSRequest) { r.Settings["category"] = "other" },
+			"short alphanumeric": func(r *v1.SendSMSRequest) { r.Settings = map[string]string{"senderKind": "alphanumeric", "from": "ab"} },
 			"digits as alphanumeric": func(r *v1.SendSMSRequest) {
 				r.Settings = map[string]string{"senderKind": "alphanumeric", "from": "12345"}
 			},
@@ -202,8 +206,11 @@ func signature(key, timestamp, body string) string {
 func signed(key string, at time.Time, body string) *v1.VerifyCallbackRequest {
 	timestamp := strconv.FormatInt(at.Unix(), 10)
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "bird", SettingsVersion: 1, Url: callbackURL, Method: http.MethodPost,
-		Credentials: map[string]string{"webhookSecret": "whsec_" + base64.StdEncoding.EncodeToString([]byte(secret))},
+		Account: &v1.Account{
+			ProviderId: "bird", SettingsVersion: 1,
+			Access: integrations.ByCredentials(map[string]string{"webhookSecret": "whsec_" + base64.StdEncoding.EncodeToString([]byte(secret))}),
+		},
+		Url: callbackURL, Method: http.MethodPost,
 		Headers: []*v1.CallbackHeader{
 			{Name: "Webhook-Id", Values: [][]byte{[]byte(eventID)}},
 			{Name: "Webhook-Timestamp", Values: [][]byte{[]byte(timestamp)}},
@@ -308,7 +315,7 @@ func TestCallbacks(t *testing.T) {
 			altered.Body = []byte(suppression("keyword_stop"))
 			verify(t, altered, unauthentic)
 			unset := signed("", time.Now(), reply)
-			unset.Credentials = nil
+			unset.Account.Access = integrations.ByCredentials(nil)
 			verify(t, unset, unauthentic)
 			for _, body := range []string{`{"type":`, `{}`, `{"type":"sms.delivered"}`, `{"type":"sms.received","data":{}}`,
 				`{"type":"sms_suppression.created","data":{"reason":"keyword_stop"}}`} {
@@ -344,7 +351,7 @@ func TestCheckConnection(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "bird", SettingsVersion: 1, Credentials: account("us1", apiKey),
+					Account: &v1.Account{ProviderId: "bird", SettingsVersion: 1, Access: integrations.ByCredentials(account("us1", apiKey))},
 				})
 				var feature v1.CheckState
 				if features := report.GetFeatures(); len(features) == 1 {
@@ -362,7 +369,7 @@ func TestCheckConnection(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		t.Run("key of the other region "+mode, func(t *testing.T) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "bird", SettingsVersion: 1, Credentials: account("eu1", apiKey),
+				Account: &v1.Account{ProviderId: "bird", SettingsVersion: 1, Access: integrations.ByCredentials(account("eu1", apiKey))},
 			})
 			if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Fatalf("unexpected report: %v, %v", report, err)
@@ -379,7 +386,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, versioned, "bird",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "bird", SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+				Account: &v1.Account{ProviderId: "bird", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

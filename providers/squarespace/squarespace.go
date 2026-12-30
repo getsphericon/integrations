@@ -96,7 +96,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		return &v1.CheckConnectionResponse{Access: access, Issue: issue}
 	}
-	key := keyOf(req.GetCredentials())
+	key := keyOf(req.GetAccount().GetCredentials().GetValues())
 	if key == "" {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

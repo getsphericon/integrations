@@ -32,7 +32,7 @@ func TestOnlyACheckOfAFeedHasTheLongerLimit(t *testing.T) {
 			"example-feed": integrations.FeedCheckTimeout,
 		} {
 			if _, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
-				ProviderId: "direct", SettingsVersion: 2, WarehouseFeed: feed,
+				Account: leastAccount("CheckConnection", 2), WarehouseFeed: feed,
 			}); err != nil {
 				t.Fatalf("%s, feed %q: %v", mode, feed, err)
 			}

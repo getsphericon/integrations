@@ -219,8 +219,8 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		json.Unmarshal(reference.GetFacts(), &facts) != nil || facts.At <= 0 {
 		return nil, errResponse
 	}
-	acc, ok := accountOf(req.GetCredentials())
-	if !ok || acc.host != req.GetAccountId() {
+	acc, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
+	if !ok || acc.host != req.GetAccount().GetId() {
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var found deal

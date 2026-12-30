@@ -110,7 +110,7 @@ func (a *Adapter) call(ctx context.Context, token, method, path string, query ur
 // CheckConnection names the account by the company id of the app's owner, which stays the same when
 // the app is replaced, and reads the customers to see that the owner may.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	token, issue, err := a.authorize(ctx, req.GetCredentials())
+	token, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err != nil {
 		return nil, err
 	}

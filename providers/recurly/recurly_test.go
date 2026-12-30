@@ -106,7 +106,7 @@ func working() *site {
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Credentials: account,
+		Account: &v1.Account{ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Access: integrations.ByCredentials(account)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +153,8 @@ func TestConnections(t *testing.T) {
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, AccountId: "e28zov4fw0v2", StreamId: "customers",
-		SyncMode: "all", Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Id: "e28zov4fw0v2", Access: integrations.ByCredentials(credentials)}, StreamId: "customers",
+		SyncMode: "all", Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -195,8 +195,7 @@ func TestTheKeyFollowsNoForeignCursor(t *testing.T) {
 		return &site{answers: map[string]string{"/accounts": `{"has_more":true,"next":"https://example.com/accounts?cursor=a","data":[]}`}}
 	}, func(t *testing.T, executor integrations.Executor, _ *site) {
 		_, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, AccountId: "e", StreamId: "customers", SyncMode: "all",
-			Credentials: credentials,
+			Account: &v1.Account{ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Id: "e", Access: integrations.ByCredentials(credentials)}, StreamId: "customers", SyncMode: "all",
 		})
 		if err == nil {
 			t.Error("a foreign next page was accepted")
@@ -240,7 +239,7 @@ func header(key string, at time.Time, body string) string {
 func deliver(t *testing.T, executor integrations.Executor, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
+		Account: &v1.Account{ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"signingSecret": secret},
 		Headers: []*v1.CallbackHeader{{Name: "recurly-signature", Values: [][]byte{[]byte(signature)}}},
 	})
@@ -378,7 +377,7 @@ func resolve(t *testing.T, executor integrations.Executor, body string) *v1.Reso
 	t.Helper()
 	reference := deliver(t, executor, header(secret, time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()[0]
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, AccountId: "e28zov4fw0v2", Credentials: credentials,
+		Account:   &v1.Account{ProviderId: recurly.ID, SettingsVersion: recurly.SettingsVersion, Id: "e28zov4fw0v2", Access: integrations.ByCredentials(credentials)},
 		Reference: reference,
 	})
 	if err != nil {
@@ -501,8 +500,10 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, recurly.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: recurly.ID, SettingsVersion: version,
-				Credentials: map[string]string{"apiKey": key, "region": example.Account["region"]},
+				Account: &v1.Account{
+					ProviderId: recurly.ID, SettingsVersion: version,
+					Access: integrations.ByCredentials(map[string]string{"apiKey": key, "region": example.Account["region"]}),
+				},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

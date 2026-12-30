@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
@@ -82,10 +83,10 @@ func TestUnisenderGoCallbacks(t *testing.T) {
 		}
 
 		rotated := signed(unknown)
-		rotated.Credentials = map[string]string{"apiKey": "new-api-key", "previousApiKey": "example-api-key"}
+		rotated.Account.Access = integrations.ByCredentials(map[string]string{"apiKey": "new-api-key", "previousApiKey": "example-api-key"})
 		assertNotices(t, verify(rotated), reported{id: bounce.GetEventId(), status: bounced, hard: true})
 		unset := signed(unknown)
-		unset.Credentials = nil
+		unset.Account.Access = integrations.ByCredentials(nil)
 		tampered := signed(unknown)
 		tampered.Body = []byte(strings.Replace(string(tampered.Body), "Member@", "other@", 1))
 		const unreadable = v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE
@@ -130,7 +131,7 @@ func TestUnisenderGoEchoHeader(t *testing.T) {
 // Unisender Go asks an address with an unsigned GET before it saves a webhook of it.
 func TestUnisenderGoAnswersTheRegistrationCheck(t *testing.T) {
 	eachExecutor(t, smtp.NewUnisenderGo(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
-		reply := verify(&v1.VerifyCallbackRequest{ProviderId: smtp.UnisenderGoID, SettingsVersion: 1, Method: "GET"})
+		reply := verify(&v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: smtp.UnisenderGoID, SettingsVersion: 1}, Method: "GET"})
 		if reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || reply.GetChallenge().GetStatusCode() != 200 ||
 			reply.GetNotices() != nil {
 			t.Errorf("the check is answered %v", reply)

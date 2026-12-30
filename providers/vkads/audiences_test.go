@@ -305,7 +305,7 @@ func crowd(count int) []*v1.AdAudienceMember {
 func replace(t *testing.T, executor integrations.AdAudienceExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"),
+		Account:    account("example-token"),
 		ExternalId: id, Name: audienceName,
 	}, func(yield func(*v1.AdAudienceMember, error) bool) {
 		for _, member := range members {
@@ -332,7 +332,7 @@ func made(t *testing.T, executor integrations.AdAudienceExecutor, count int) str
 func read(t *testing.T, executor integrations.AdAudienceExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"),
+		Account:    account("example-token"),
 		ExternalId: id, Name: audienceName,
 	})
 	if err != nil {
@@ -344,7 +344,7 @@ func read(t *testing.T, executor integrations.AdAudienceExecutor, id string) *v1
 func remove(t *testing.T, executor integrations.AdAudienceExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"),
+		Account:    account("example-token"),
 		ExternalId: id, Name: audienceName,
 	})
 	if err != nil {
@@ -637,7 +637,7 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"), ExternalId: id, Name: audienceName,
+			Account: account("example-token"), ExternalId: id, Name: audienceName,
 		}); err == nil {
 			t.Error("a call past its deadline has an answer")
 		}
@@ -802,7 +802,7 @@ func TestAListIsDeletedPastTheDeadlineOfItsRequest(t *testing.T) {
 			cancel()
 		}
 	}
-	_, err := vkads.New(&http.Client{Transport: vk}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Oauth: oauth("example-token"), Name: audienceName},
+	_, err := vkads.New(&http.Client{Transport: vk}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: account("example-token"), Name: audienceName},
 		func(yield func(*v1.AdAudienceMember, error) bool) {
 			for _, member := range crowd(100) {
 				if !yield(member, nil) {

@@ -62,7 +62,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if reference.GetKind() != orderReference || !orderID.MatchString(reference.GetId()) {
 		return nil, errResponse
 	}
-	s, issue := shopOf(req.GetCredentials())
+	s, issue := shopOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
@@ -106,12 +106,12 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != ordersTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	s, issue := shopOf(req.GetCredentials())
+	s, issue := shopOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
 	// The credentials must be of the connected store.
-	if s.host != req.GetAccountId() {
+	if s.host != req.GetAccount().GetId() {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	want := webhooks.Subscription{

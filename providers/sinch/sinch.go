@@ -121,9 +121,9 @@ func (a *Adapter) call(ctx context.Context, token, method, address string, input
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	account, ok := accountOf(req.GetCredentials())
+	account, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	from := req.GetSettings()["from"]
-	if !ok || req.GetSettingsVersion() != 1 || !sender.MatchString(from) ||
+	if !ok || req.GetAccount().GetSettingsVersion() != 1 || !sender.MatchString(from) ||
 		!phone.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

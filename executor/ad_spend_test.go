@@ -16,8 +16,10 @@ import (
 
 func spendRequest() *v1.ReadAdSpendRequest {
 	return &v1.ReadAdSpendRequest{
-		ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount,
-		Oauth:    &v1.OAuthConnection{Account: integrationstest.AdPlatformAccount, AccessToken: "fixture-ad-access"},
+		Account: &v1.Account{
+			ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, Id: integrationstest.AdPlatformAccount,
+			Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-ad-access"}},
+		},
 		FirstDay: "2026-11-01", LastDay: "2026-11-30",
 	}
 }
@@ -68,9 +70,7 @@ func TestAnAccountWithoutTheRightKeepsItsAudiences(t *testing.T) {
 	platform := &integrationstest.AdPlatform{}
 	platform.RefuseSpend(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED})
 	for mode, executor := range operationExecutors(t, platform.Provider()) {
-		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, Oauth: spendRequest().GetOauth(),
-		})
+		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: spendRequest().GetAccount()})
 		if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetPermissions()) != 1 ||
 			report.GetPermissions()[0].GetPermission() != v1.Permission_PERMISSION_AD_SPEND_READ ||
 			report.GetPermissions()[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
@@ -100,7 +100,7 @@ func TestSpendIsAskedForDaysOfAnAccount(t *testing.T) {
 			invalid bool
 		}{
 			"one day":               {func(r *v1.ReadAdSpendRequest) { r.LastDay = r.GetFirstDay() }, false},
-			"no account":            {func(r *v1.ReadAdSpendRequest) { r.AccountId = "" }, true},
+			"no account":            {func(r *v1.ReadAdSpendRequest) { r.Account.Id = "" }, true},
 			"no first day":          {func(r *v1.ReadAdSpendRequest) { r.FirstDay = "" }, true},
 			"a moment":              {func(r *v1.ReadAdSpendRequest) { r.LastDay = "2026-11-30T00:00:00Z" }, true},
 			"a day that is none":    {func(r *v1.ReadAdSpendRequest) { r.LastDay = "2026-11-31" }, true},

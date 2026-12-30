@@ -241,8 +241,8 @@ func TestWonDeals(t *testing.T) {
 					// Two operations are those of one change, so each page holds one.
 					Provider: salesforce.WithPageOperations(salesforce.New(&http.Client{Transport: withToken(crm(t, single, deal))}), 2),
 					Read: &v1.ReadImportPageRequest{
-						ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, AccountId: organizationID,
-						StreamId: "opportunities", SyncMode: "backfill", Credentials: app,
+						Account:  &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Id: organizationID, Access: integrations.ByCredentials(app)},
+						StreamId: "opportunities", SyncMode: "backfill",
 					},
 				}
 			})
@@ -623,7 +623,7 @@ func TestARefusedCurrencyIsNamedByTheReadAndTheCheck(t *testing.T) {
 	each(t, org, func(t *testing.T, executor integrations.Executor) {
 		page := read(t, executor, ofOpportunities)
 		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Credentials: app,
+			Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Access: integrations.ByCredentials(app)},
 		})
 		denied := v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 		if err != nil || page.GetIssue().GetKind() != denied || report.GetImportStreams()[2].GetIssue().GetKind() != denied ||
@@ -644,7 +644,7 @@ func TestTheCheckSaysWhetherWonDealsCanBeTold(t *testing.T) {
 		}}
 		each(t, org, func(t *testing.T, executor integrations.Executor) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Credentials: app,
+				Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Access: integrations.ByCredentials(app)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetPermissions()) != 1 {
 				t.Fatalf("check returned %v, %v", report, err)

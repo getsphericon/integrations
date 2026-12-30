@@ -79,7 +79,7 @@ func values(points []contactPoint) []string {
 func (p person) email() string { return cmp.Or(values(p.Emails)...) }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	token := req.GetCredentials()[tokenSetting]
+	token := req.GetAccount().GetCredentials().GetValues()[tokenSetting]
 	if token == "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

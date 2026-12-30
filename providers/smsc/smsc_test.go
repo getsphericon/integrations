@@ -71,7 +71,7 @@ func answer(status int, body string) http.HandlerFunc {
 
 func sendRequest() *v1.SendSMSRequest {
 	return &v1.SendSMSRequest{
-		ProviderId: "smsc", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
+		Account:  &v1.Account{ProviderId: "smsc", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"apiKey": apiKey})},
 		Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example",
 		DeliveryCallbackUrl: "https://example.com/hooks/example",
 	}
@@ -146,7 +146,7 @@ func TestSendOutcomes(t *testing.T) {
 func TestSendRefusesBadInputWithoutARequest(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		for name, change := range map[string]func(*v1.SendSMSRequest){
-			"no key":    func(r *v1.SendSMSRequest) { r.Credentials = nil },
+			"no key":    func(r *v1.SendSMSRequest) { r.Account.Access = integrations.ByCredentials(nil) },
 			"no sender": func(r *v1.SendSMSRequest) { r.Settings = nil },
 			"a list":    func(r *v1.SendSMSRequest) { r.To = "+12025550101,+12025550103" },
 			"long text": func(r *v1.SendSMSRequest) { r.Body = strings.Repeat("a", 1001) },
@@ -219,8 +219,8 @@ func TestSignedNonce(t *testing.T) {
 
 func callback(fields url.Values) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "smsc", SettingsVersion: 1, Method: http.MethodPost, Url: "https://example.com/hooks/example",
-		Credentials: map[string]string{"callbackSecret": secret}, Body: []byte(fields.Encode()),
+		Account: &v1.Account{ProviderId: "smsc", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"callbackSecret": secret})}, Method: http.MethodPost, Url: "https://example.com/hooks/example",
+		Body: []byte(fields.Encode()),
 	}
 }
 
@@ -310,9 +310,9 @@ func TestCallbackRefusals(t *testing.T) {
 	unsigned := status("1", "")
 	unsigned.Del("sha1")
 	other := callback(status("1", ""))
-	other.Credentials = map[string]string{"callbackSecret": "another-account-secret"}
+	other.Account.Access = integrations.ByCredentials(map[string]string{"callbackSecret": "another-account-secret"})
 	none := callback(status("1", ""))
-	none.Credentials = nil
+	none.Account.Access = integrations.ByCredentials(nil)
 	get := callback(status("1", ""))
 	get.Method = http.MethodGet
 	messenger := status("1", "")
@@ -332,7 +332,7 @@ func TestCallbackRefusals(t *testing.T) {
 			"other account": {other, unauthentic},
 			"no secret":     {none, unauthentic},
 			"get":           {get, malformed},
-			"not a form":    {&v1.VerifyCallbackRequest{ProviderId: "smsc", SettingsVersion: 1, Method: http.MethodPost, Body: []byte("%zz")}, malformed},
+			"not a form":    {&v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: "smsc", SettingsVersion: 1}, Method: http.MethodPost, Body: []byte("%zz")}, malformed},
 			"messenger":     {callback(messenger), verified},
 			"call":          {callback(url.Values{"waitcall": {"1"}, "phone": {"12025550101"}, "ts": {"1"}, "sha1": {sha("12025550101", "1")}}), verified},
 		} {
@@ -363,7 +363,7 @@ func TestCheckConnection(t *testing.T) {
 			answer(tc.status, tc.body)(w, r)
 		}) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "smsc", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
+				Account: &v1.Account{ProviderId: "smsc", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"apiKey": apiKey})},
 			})
 			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 				(tc.issue == 0 && (report.GetAccountBalance().GetAmount() != 250.8 || report.GetAccountBalance().GetCurrency() != "RUB")) {
@@ -379,7 +379,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, saved, "smsc",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "smsc", SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: "smsc", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

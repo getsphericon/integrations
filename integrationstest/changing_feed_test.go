@@ -30,8 +30,12 @@ func TestTheChangingFeedReadsWhatChangedInAPeriod(t *testing.T) {
 				var checkpoint []byte
 				for {
 					page, err := reader.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-						ProviderId: integrationstest.ChangingFeedID, SettingsVersion: 1, AccountId: "team-42", StreamId: stream, SyncMode: "all",
-						Credentials: map[string]string{"team": "example-team", "apiKey": "fixture-key"}, Window: window, Checkpoint: checkpoint,
+						Account: &v1.Account{
+							ProviderId: integrationstest.ChangingFeedID, SettingsVersion: 1, Id: "team-42",
+							Access: integrations.ByCredentials(map[string]string{"team": "example-team", "apiKey": "fixture-key"}),
+						},
+						StreamId: stream, SyncMode: "all",
+						Window: window, Checkpoint: checkpoint,
 					})
 					if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(page.GetOperations()) > 1 {
 						t.Fatalf("unexpected page %v %v", page, err)

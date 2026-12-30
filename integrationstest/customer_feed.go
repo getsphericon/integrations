@@ -36,8 +36,8 @@ func (CustomerFeed) ListOptions(ctx context.Context, req *v1.ListOptionsRequest)
 }
 
 func (CustomerFeed) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	account, err := (CustomerFeed{}).CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: req.GetCredentials()})
-	if err != nil || account.GetAccountId() != "team-42" || req.GetAccountId() != account.GetAccountId() {
+	account, err := (CustomerFeed{}).CheckConnection(ctx, &v1.CheckConnectionRequest{Account: req.GetAccount()})
+	if err != nil || account.GetAccountId() != "team-42" || req.GetAccount().GetId() != account.GetAccountId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, err
 	}
 	group := req.GetParameters()["group"]

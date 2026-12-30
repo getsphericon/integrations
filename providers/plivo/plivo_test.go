@@ -63,7 +63,7 @@ func TestPlivoSendContract(t *testing.T) {
 			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 				t.Run(mode, func(t *testing.T) {
 					response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-						ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),
+						Account:  &v1.Account{ProviderId: "plivo", SettingsVersion: 1, Access: integrations.ByCredentials(plivoCredentials())},
 						Settings: map[string]string{"from": "+12025550102"},
 						To:       "+12025550101", Body: "Example", DeliveryCallbackUrl: plivoCallback,
 					})
@@ -87,7 +87,7 @@ func TestPlivoRefusesASendThatFoundNoConnection(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),
+				Account:  &v1.Account{ProviderId: "plivo", SettingsVersion: 1, Access: integrations.ByCredentials(plivoCredentials())},
 				Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101", Body: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
@@ -106,8 +106,7 @@ func TestPlivoDeliveryCallbackContract(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			req := &v1.VerifyCallbackRequest{
-				ProviderId: "plivo", SettingsVersion: 1, Url: plivoCallback, Method: http.MethodPost,
-				Credentials: map[string]string{"authToken": plivoToken},
+				Account: &v1.Account{ProviderId: "plivo", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"authToken": plivoToken})}, Url: plivoCallback, Method: http.MethodPost,
 				Headers: []*v1.CallbackHeader{
 					{Name: "x-plivo-signature-v2", Values: [][]byte{[]byte("FY/coB3O7MVWam/gVlE4gpk8EHPzjS9prhiiiu/D66U=")}},
 					{Name: "X-Plivo-Signature-V2-Nonce", Values: [][]byte{[]byte("05429567804466091622")}},
@@ -162,7 +161,7 @@ func TestPlivoChecksAccountWithoutSending(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "plivo", SettingsVersion: 1, Credentials: plivoCredentials(),
+				Account: &v1.Account{ProviderId: "plivo", SettingsVersion: 1, Access: integrations.ByCredentials(plivoCredentials())},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("expected valid account access: %v, %v", report, err)

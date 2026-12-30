@@ -86,7 +86,7 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	if err != nil {
 		return nil, err
 	}
-	held, ok := a.account(target.GetCredentials(), target.GetAccountId())
+	held, ok := a.account(target.GetAccount().GetCredentials().GetValues(), target.GetAccount().GetId())
 	if !ok {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
@@ -151,7 +151,7 @@ func (a *account) replace(ctx context.Context, external, name string, people *pe
 }
 
 func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
+	held, ok := a.account(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		return &v1.ReadAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
@@ -169,7 +169,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 }
 
 func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
+	held, ok := a.account(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

@@ -18,7 +18,7 @@ func TestEveryOperationAcceptsEachVersionReadAndNoOther(t *testing.T) {
 				if version != 3 {
 					want = []string{operation}
 				}
-				response, err := call(t.Context(), executor, version)
+				response, err := call(t.Context(), executor, leastAccount(operation, version))
 				if got := adapter.calls.take(); !slices.Equal(got, want) || err != nil || unsupported(response) != (version == 3) {
 					t.Errorf("%s, %s at version %d reached %v and answered %v, %v", mode, operation, version, got, response, err)
 				}

@@ -88,7 +88,7 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if len(req.GetMime()) > integrations.MaxEmailMIMEBytes {
 		return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_TOO_LARGE, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-	credentials, ok := a.relay(req.GetProviderId(), req.GetSettingsVersion(), req.GetCredentials())
+	credentials, ok := a.relay(req.GetAccount().GetProviderId(), req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

@@ -394,7 +394,7 @@ func list(members []*v1.AdAudienceMember) integrations.AdAudienceList {
 
 func (a *audiences) target(external string) *v1.AdAudienceTarget {
 	return &v1.AdAudienceTarget{
-		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings,
+		Account:    &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)},
 		ExternalId: external, Name: audienceName,
 	}
 }
@@ -411,7 +411,7 @@ func (a *audiences) replace(external string, members []*v1.AdAudienceMember) *v1
 func (a *audiences) read(external, progress string) *v1.ReadAdAudienceResponse {
 	a.t.Helper()
 	response, err := a.executor.ReadAdAudience(a.t.Context(), &v1.ReadAdAudienceRequest{
-		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings,
+		Account:    &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)},
 		ExternalId: external, Name: audienceName, Progress: progress,
 	})
 	if err != nil {
@@ -423,7 +423,7 @@ func (a *audiences) read(external, progress string) *v1.ReadAdAudienceResponse {
 func (a *audiences) remove(external string) v1.IssueKind {
 	a.t.Helper()
 	response, err := a.executor.DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{
-		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings,
+		Account:    &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)},
 		ExternalId: external, Name: audienceName,
 	})
 	if err != nil {
@@ -435,7 +435,7 @@ func (a *audiences) remove(external string) v1.IssueKind {
 func (a *audiences) check(account string) *v1.CheckConnectionResponse {
 	a.t.Helper()
 	response, err := a.executor.CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: account, Credentials: a.settings,
+		Account: &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: account, Access: integrations.ByCredentials(a.settings)},
 	})
 	if err != nil {
 		a.t.Fatal(err)
@@ -822,7 +822,7 @@ func TestAListWithNothingUnderWayIsReadAsGoogleDescribesIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), tc.list}})
-			reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
+			reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1"})
 			if err != nil || reading.GetState() != tc.want {
 				t.Errorf("reads %v, %v", reading, err)
 			}
@@ -917,7 +917,7 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 
 func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), echo}})
-	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: settings(), AccountId: customer, ExternalId: "1"})
+	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1"})
 	if err != nil || reading.GetIssue().GetKind() != down || strings.Contains(reading.String(), echo) {
 		t.Errorf("reads %v, %v", reading, err)
 	}
@@ -928,7 +928,7 @@ func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := a.executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: a.settings, ExternalId: "1", Name: audienceName,
+			Account: &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)}, ExternalId: "1", Name: audienceName,
 		}); err == nil {
 			t.Error("has an answer")
 		}
@@ -985,7 +985,7 @@ func TestAListThatBreaksOffOrIsTooLongChangesNothing(t *testing.T) {
 
 func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
 	g := newGoogle(t)
-	response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: settings(), AccountId: customer},
+	response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}},
 		func(yield func(*v1.AdAudienceMember, error) bool) {
 			member := &v1.AdAudienceMember{Phone: "+14155550100"}
 			for range 1_000_001 {
@@ -1018,7 +1018,7 @@ func TestTheSavedSettingsAreRead(t *testing.T) {
 		settings := maps.Clone(example.Account)
 		settings["serviceAccountKey"] = string(key)
 		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: googleads.ID, SettingsVersion: version, Credentials: settings,
+			Account: &v1.Account{ProviderId: googleads.ID, SettingsVersion: version, Access: integrations.ByCredentials(settings)},
 		})
 		if err != nil || report.GetAccountId() != customer {
 			t.Errorf("answers %v, %v", report, err)
@@ -1162,7 +1162,7 @@ func TestAFinishedReplacementReadsTheList(t *testing.T) {
 	adapter := googleads.New(&http.Client{Transport: describing{closed, `{"id":"1","membershipStatus":"CLOSED"}`}})
 	closed.requests["r"] = "SUCCESS"
 	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		Credentials: settings(), AccountId: customer, ExternalId: "1",
+		Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1",
 		Progress: `{"version":1,"list":"1","since":"2026-01-01T00:00:00Z","step":2,"requests":["r"]}`,
 	})
 	if err != nil || reading.GetState() != failed {
@@ -1244,7 +1244,7 @@ func TestAListIsDiscardedPastTheDeadlineOfItsRequest(t *testing.T) {
 		}
 	}
 	_, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(ctx,
-		&v1.AdAudienceTarget{Credentials: settings(), AccountId: customer, Name: audienceName}, list(crowd(0, 100)))
+		&v1.AdAudienceTarget{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, Name: audienceName}, list(crowd(0, 100)))
 	if !errors.Is(err, context.Canceled) || g.made != 1 || len(g.lists) != 0 {
 		t.Errorf("%v, %d lists stand", err, len(g.lists))
 	}
@@ -1262,7 +1262,7 @@ func TestARequestIDThatDoesNotFitTheProgressIsRefused(t *testing.T) {
 			g := newGoogle(t)
 			g.request = func(int) string { return tc.id }
 			response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(),
-				&v1.AdAudienceTarget{Credentials: settings(), AccountId: customer, Name: audienceName}, list(crowd(0, 100)))
+				&v1.AdAudienceTarget{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, Name: audienceName}, list(crowd(0, 100)))
 			if tc.taken != (err == nil && response.GetProgress() != "") || tc.taken != (len(g.lists) == 1) {
 				t.Errorf("answers %v, %v", response, err)
 			}
@@ -1316,7 +1316,7 @@ func TestAReadingStartsNoQuestionAfterItsBudget(t *testing.T) {
 		since, _ := json.Marshal(time.Now().Add(-time.Hour))
 		list, _ := json.Marshal(requests)
 		reading, err := googleads.New(&http.Client{Transport: slow{g}}).AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-			Credentials: settings(), AccountId: customer, ExternalId: "1",
+			Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1",
 			Progress: fmt.Sprintf(`{"version":1,"list":"1","since":%s,"step":1,"requests":%s}`, since, list),
 		})
 		if err != nil || reading.GetState() != processing || g.count(status) != 4 || reading.GetProgress() == "" {

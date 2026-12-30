@@ -27,7 +27,7 @@ type reviewPage struct {
 // bound is applied to what is read. A review added meanwhile is not passed over, one deleted meanwhile
 // can move another past the pages already read.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
+	s, issue := boundShop(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}

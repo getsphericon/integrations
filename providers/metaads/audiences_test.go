@@ -40,7 +40,7 @@ func list(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
 func replace(t *testing.T, executor adExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: audienceName,
 	}, list(members...))
 	if err != nil {
@@ -61,7 +61,7 @@ func made(t *testing.T, executor adExecutor, count int) string {
 func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: audienceName,
 	})
 	if err != nil {
@@ -73,7 +73,7 @@ func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceRespon
 func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: audienceName,
 	})
 	if err != nil {
@@ -249,7 +249,7 @@ func TestAnAudienceIsDeletedPastTheDeadlineOfItsRequest(t *testing.T) {
 			cancel()
 		}
 	}
-	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
+	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...))
 	if !errors.Is(err, context.Canceled) || m.made != 1 || len(m.audiences) != 0 {
 		t.Errorf("%v, %d audiences stand of %d made", err, len(m.audiences), m.made)
 	}
@@ -259,7 +259,7 @@ func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
 		broken := errors.New("the list broke off")
 		_, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-			ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(), Name: audienceName,
+			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, Name: audienceName,
 		}, func(yield func(*v1.AdAudienceMember, error) bool) {
 			for _, member := range crowd(2000) {
 				yield(member, nil)
@@ -469,11 +469,11 @@ func TestAListOfAudiencesThatDoesNotEndIsNoAnswer(t *testing.T) {
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 			})}
 			adapter := metaads.New(client)
-			if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...)); err == nil || pages != tc.pages {
+			if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...)); err == nil || pages != tc.pages {
 				t.Errorf("answers %v after %d pages", response, pages)
 			}
 			pages = 0
-			if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: "7"}); err == nil || pages != tc.pages {
+			if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: "7"}); err == nil || pages != tc.pages {
 				t.Errorf("reads %v after %d pages", response, pages)
 			}
 		})
@@ -543,7 +543,7 @@ func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		response, err := executor.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{
-			ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(), ExternalId: id, Name: audienceName,
+			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName,
 		}, list(crowd(2)...))
 		if err != nil || response.GetIssue().GetKind() != unspecified || stalled != 2 {
 			t.Errorf("answers %v, %v after %d requests", response, err, stalled)
@@ -558,7 +558,7 @@ func TestThePauseBeforeABatchIsSentAgainEndsWithTheCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	m.upload = func(int) (*answer, bool) { return &answer{status: http.StatusBadGateway}, false }
-	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id}, list(crowd(1)...))
+	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}, list(crowd(1)...))
 	if !errors.Is(err, context.DeadlineExceeded) || m.count(uploadCall) != 1 {
 		t.Errorf("%v after %d requests", err, m.count(uploadCall))
 	}

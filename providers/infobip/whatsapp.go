@@ -124,9 +124,10 @@ func filename(link string) string {
 // SendWhatsApp sends one marketing template, on the endpoint of every template: Infobip routes a
 // marketing one itself. https://www.infobip.com/docs/whatsapp/mm-lite
 func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
-	name, key := host(req.GetCredentials()["baseUrl"]), req.GetCredentials()["apiKey"]
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	name, key := host(credentials["baseUrl"]), credentials["apiKey"]
 	from := req.GetSettings()["from"]
-	if name == "" || !validKey(key) || req.GetSettingsVersion() != 1 || !number.MatchString(from) {
+	if name == "" || !validKey(key) || req.GetAccount().GetSettingsVersion() != 1 || !number.MatchString(from) {
 		return refusedWhatsApp(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	t := req.GetTemplate()

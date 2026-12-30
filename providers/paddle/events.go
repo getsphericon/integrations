@@ -271,7 +271,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if !ok || facts.Read["customer"] == "" {
 		return nil, errResponse
 	}
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if facts.Read["history"] != "" {
 		kind, id, issue, err := a.updated(ctx, key, facts)
 		switch {

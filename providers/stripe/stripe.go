@@ -93,7 +93,7 @@ type productPage struct {
 // CheckConnection names the account by its id, which stays the same when the key is replaced. Test
 // data is named apart, since a test key answers with the id of the live account it belongs to.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if !restricted(key) {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

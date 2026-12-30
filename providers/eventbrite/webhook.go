@@ -181,7 +181,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if !slices.Contains(webhookActions, ref.GetKind()) || (ofOrder && !objectID.MatchString(ref.GetId())) || (!ofOrder && ticket == nil) {
 		return nil, errResponse
 	}
-	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
+	token, issue, err := a.bound(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
@@ -192,7 +192,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		if answer != nil || err != nil {
 			return answer, err
 		}
-		if elsewhere(found.Event, req.GetAccountId()) {
+		if elsewhere(found.Event, req.GetAccount().GetId()) {
 			return operations(nil, another), nil
 		}
 		var claims, tracks []*v1.EventSourceResult
@@ -230,7 +230,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if one.ID != ticket[2] || !objectID.MatchString(one.OrderID) {
 		return nil, errResponse
 	}
-	if elsewhere(one.Event, req.GetAccountId()) {
+	if elsewhere(one.Event, req.GetAccount().GetId()) {
 		return operations(nil, another), nil
 	}
 	if one.address() == "" {
@@ -285,11 +285,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != ticketsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
+	token, issue, err := a.bound(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	organization := "/organizations/" + req.GetAccountId() + "/webhooks/"
+	organization := "/organizations/" + req.GetAccount().GetId() + "/webhooks/"
 	want := webhooks.Subscription{
 		Address: req.GetUrl(), Active: req.GetActive(),
 		Token: webhooks.Token{Name: tokenParameter, Secret: req.GetVerificationSettings()[secretSetting]},

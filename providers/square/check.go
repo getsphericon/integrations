@@ -61,7 +61,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		return &v1.CheckConnectionResponse{Access: access, Issue: issue}, nil
 	}
-	s, ok := sellerOf(req.GetCredentials())
+	s, ok := sellerOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}

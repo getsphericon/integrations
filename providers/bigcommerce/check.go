@@ -12,7 +12,7 @@ import (
 // CheckConnection reads one order and one customer, and names the store by its hash, which stays the
 // same when the access token is replaced. Webhooks need no scope of their own.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, ok := storeOf(req.GetCredentials())
+	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

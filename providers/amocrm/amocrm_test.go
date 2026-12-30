@@ -96,7 +96,7 @@ func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executo
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Credentials: account,
+		Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Access: integrations.ByCredentials(account)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,8 +141,8 @@ func TestOnlyAnAccountOfTheServiceIsCalled(t *testing.T) {
 
 func request(account, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: account, StreamId: "contacts", SyncMode: "all",
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, StreamId: "contacts", SyncMode: "all",
+		Checkpoint: []byte(checkpoint), Window: window,
 	}
 }
 
@@ -394,8 +394,8 @@ func TestAnImportIsRefused(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool, token string) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", TopicId: "deals", Url: "https://example.com/hook",
-		Active: active, Credentials: credentials, VerificationSettings: map[string]string{"webhookToken": token},
+		Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Id: "42", Access: integrations.ByCredentials(credentials)}, TopicId: "deals", Url: "https://example.com/hook",
+		Active: active, VerificationSettings: map[string]string{"webhookToken": token},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -491,8 +491,8 @@ func TestATimedOutSubscriptionIsUnavailable(t *testing.T) {
 	defer stop()
 	transport := lostWrite{&crm{replies: map[string]reply{"GET /api/v4/webhooks": {204, ""}}}, stop}
 	response, err := amocrm.New(&http.Client{Transport: transport}).Topics.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
-		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", TopicId: "deals",
-		Url: "https://example.com/hook", Active: true, Credentials: credentials,
+		Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Id: "42", Access: integrations.ByCredentials(credentials)}, TopicId: "deals",
+		Url: "https://example.com/hook", Active: true,
 		VerificationSettings: map[string]string{"webhookToken": secret},
 	})
 	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE ||
@@ -503,7 +503,7 @@ func TestATimedOutSubscriptionIsUnavailable(t *testing.T) {
 
 func callback(token string, form url.Values) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Method: http.MethodPost,
+		Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion}, Method: http.MethodPost,
 		Url: "https://example.com/hook?token=" + token, Body: []byte(form.Encode()), Settings: map[string]string{"webhookToken": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
 	}
@@ -573,7 +573,7 @@ func resolve(t *testing.T, executor integrations.Executor, form url.Values) *v1.
 	t.Helper()
 	reference := deliver(t, executor, secret, form).GetBusinessEvents().GetNotificationReferences()[0]
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", Credentials: credentials, Reference: reference,
+		Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Id: "42", Access: integrations.ByCredentials(credentials)}, Reference: reference,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -705,7 +705,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, amocrm.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: amocrm.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "42" {
 				t.Fatalf("check returned %v, %v", report, err)
@@ -774,7 +774,7 @@ func TestWonDeals(t *testing.T) {
 			}}}),
 			Callback: callback(secret, form),
 			Resolve: &v1.ResolveNotificationRequest{
-				ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", Credentials: credentials,
+				Account: &v1.Account{ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Id: "42", Access: integrations.ByCredentials(credentials)},
 			},
 		}
 	})

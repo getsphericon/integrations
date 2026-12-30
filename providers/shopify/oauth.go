@@ -15,7 +15,7 @@ import (
 )
 
 func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	shop := req.GetAccount()
+	shop := req.GetAccount().GetId()
 	if !shopDomain.MatchString(shop) {
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
@@ -36,15 +36,15 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 }
 
 func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
-	begin := req.GetBegin()
-	if req.GetClientId() == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
+	clientID, begin := req.GetAccount().GetOauthClient().GetClientId(), req.GetBegin()
+	if clientID == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	query := url.Values{
-		"client_id": {req.GetClientId()}, "redirect_uri": {begin.GetRedirectUri()},
+		"client_id": {clientID}, "redirect_uri": {begin.GetRedirectUri()},
 		"state": {begin.GetState()}, "scope": {strings.Join(requiredScopes[:], ",")},
 	}
-	return &v1.OAuthResponse{AuthorizationUrl: "https://" + req.GetAccount() + "/admin/oauth/authorize?" + query.Encode()}
+	return &v1.OAuthResponse{AuthorizationUrl: "https://" + req.GetAccount().GetId() + "/admin/oauth/authorize?" + query.Encode()}
 }
 
 func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
@@ -65,10 +65,11 @@ func verifyCallback(req *v1.OAuthRequest) *v1.OAuthResponse {
 // authorizationCode is the code of a callback Shopify signed for the attempt of state and the shop of
 // req.
 func authorizationCode(req *v1.OAuthRequest, state, callbackQuery string) (string, bool) {
+	secret := req.GetAccount().GetOauthClient().GetClientSecret()
 	query, err := url.ParseQuery(callbackQuery)
-	if err != nil || req.GetClientSecret() == "" || state == "" ||
-		query.Get("state") != state || query.Get("shop") != req.GetAccount() ||
-		query.Get("timestamp") == "" || query.Get("code") == "" || !validCallback(query, req.GetClientSecret()) {
+	if err != nil || secret == "" || state == "" ||
+		query.Get("state") != state || query.Get("shop") != req.GetAccount().GetId() ||
+		query.Get("timestamp") == "" || query.Get("code") == "" || !validCallback(query, secret) {
 		return "", false
 	}
 	return query.Get("code"), true
@@ -91,12 +92,13 @@ func validCallback(query url.Values, secret string) bool {
 }
 
 func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Values) (*v1.OAuthResponse, error) {
-	if req.GetClientId() == "" || req.GetClientSecret() == "" ||
+	client := req.GetAccount().GetOauthClient()
+	if client.GetClientId() == "" || client.GetClientSecret() == "" ||
 		(form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == "") {
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	form.Set("client_id", req.GetClientId())
-	form.Set("client_secret", req.GetClientSecret())
+	form.Set("client_id", client.GetClientId())
+	form.Set("client_secret", client.GetClientSecret())
 	var response struct {
 		AccessToken      string `json:"access_token"`
 		RefreshToken     string `json:"refresh_token"`
@@ -104,7 +106,7 @@ func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Val
 		ExpiresIn        int64  `json:"expires_in"`
 		RefreshExpiresIn int64  `json:"refresh_token_expires_in"`
 	}
-	status, issue, err := a.call(a.service.Request(ctx).SetFormDataFromValues(form), req.GetAccount(), "/admin/oauth/access_token", "", &response)
+	status, issue, err := a.call(a.service.Request(ctx).SetFormDataFromValues(form), req.GetAccount().GetId(), "/admin/oauth/access_token", "", &response)
 	// The token endpoint answers 400 to a code or a refresh token it does not take (RFC 6749, 5.2).
 	if status == http.StatusBadRequest {
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}

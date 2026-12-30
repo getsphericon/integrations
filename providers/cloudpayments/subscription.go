@@ -61,7 +61,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != paymentsTopic {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
-	s, ok := siteOf(req.GetCredentials())
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}

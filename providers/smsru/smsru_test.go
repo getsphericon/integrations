@@ -119,7 +119,7 @@ func TestSend(t *testing.T) {
 				answer(tc.status, tc.body)(w, r)
 			}) {
 				response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-					ProviderId: "smsru", SettingsVersion: 1, Credentials: credentials(),
+					Account:  &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
 					Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example",
 					DeliveryCallbackUrl: "https://example.com/hooks/example",
 				})
@@ -139,15 +139,18 @@ func TestSend(t *testing.T) {
 	}
 }
 
+func account(credentials map[string]string) *v1.Account {
+	return &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}
+}
+
 func TestSendRefusesBadInputWithoutARequest(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		for name, req := range map[string]*v1.SendSMSRequest{
-			"no key":    {Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example"},
-			"no sender": {Credentials: credentials(), To: "+12025550101", Body: "Example"},
-			"number":    {Credentials: credentials(), Settings: map[string]string{"from": "Example"}, To: "+1,+2", Body: "Example"},
-			"no text":   {Credentials: credentials(), Settings: map[string]string{"from": "Example"}, To: "+12025550101"},
+			"no key":    {Account: account(nil), Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example"},
+			"no sender": {Account: account(credentials()), To: "+12025550101", Body: "Example"},
+			"number":    {Account: account(credentials()), Settings: map[string]string{"from": "Example"}, To: "+1,+2", Body: "Example"},
+			"no text":   {Account: account(credentials()), Settings: map[string]string{"from": "Example"}, To: "+12025550101"},
 		} {
-			req.ProviderId, req.SettingsVersion = "smsru", 1
 			response, err := executor.SendSMS(t.Context(), req)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
 				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
@@ -163,8 +166,8 @@ func callback(entries ...string) *v1.VerifyCallbackRequest {
 		form.Set("data["+strconv.Itoa(i)+"]", entry)
 	}
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "smsru", SettingsVersion: 1, Method: http.MethodPost, Url: "https://example.com/hooks/example",
-		Credentials: credentials(), Body: []byte(form.Encode()),
+		Account: &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())}, Method: http.MethodPost, Url: "https://example.com/hooks/example",
+		Body: []byte(form.Encode()),
 	}
 }
 
@@ -229,7 +232,7 @@ func TestCallbackIsAcknowledgedOnlyWhenEveryMessageIsSettled(t *testing.T) {
 func TestSenderIsAtMostElevenCharacters(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-			ProviderId: "smsru", SettingsVersion: 1, Credentials: credentials(),
+			Account:  &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
 			Settings: map[string]string{"from": "TwelveLetter"}, To: "+12025550101", Body: "Example",
 		})
 		if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
@@ -281,7 +284,7 @@ func TestCallbackIsNotAcknowledgedWithoutTheStatuses(t *testing.T) {
 
 func TestCallbackRefusals(t *testing.T) {
 	noKey := callback("sms_status\n1-1\n103")
-	noKey.Credentials = nil
+	noKey.Account.Access = integrations.ByCredentials(nil)
 	empty := callback()
 	get := callback("sms_status\n1-1\n103")
 	get.Method = http.MethodGet
@@ -324,7 +327,7 @@ func TestCheckConnection(t *testing.T) {
 			answer(tc.status, tc.body)(w, r)
 		}) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "smsru", SettingsVersion: 1, Credentials: credentials(),
+				Account: &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
 			})
 			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 				(tc.issue == 0 && report.GetAccountBalance().GetAmount() != 4762.58) {
@@ -340,7 +343,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, saved, "smsru",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "smsru", SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: "smsru", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

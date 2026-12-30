@@ -139,8 +139,10 @@ func TestRelayAuthMechanism(t *testing.T) {
 					t.Fatal(err)
 				}
 				report, err := sender.SendEmail(t.Context(), &v1.SendEmailRequest{
-					ProviderId: smtp.ID, SettingsVersion: 1,
-					Credentials:  map[string]string{"host": host, "port": port, "username": "relay-user", "password": password},
+					Account: &v1.Account{
+						ProviderId: smtp.ID, SettingsVersion: 1,
+						Access: integrations.ByCredentials(map[string]string{"host": host, "port": port, "username": "relay-user", "password": password}),
+					},
 					EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 					Mime: []byte("From: sender@example.com\r\nTo: recipient@example.com\r\n\r\nMessage\r\n"),
 				})

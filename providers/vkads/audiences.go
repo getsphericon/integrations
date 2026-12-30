@@ -146,7 +146,7 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	if err != nil {
 		return nil, err
 	}
-	held := &audience{Adapter: a, token: target.GetOauth().GetAccessToken(), name: target.GetName()}
+	held := &audience{Adapter: a, token: target.GetAccount().GetOauth().GetAccessToken(), name: target.GetName()}
 	response, err := held.replace(ctx, target.GetExternalId(), people)
 	issue, err := issueBeside(response.GetState(), err)
 	if err != nil {
@@ -160,7 +160,7 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 }
 
 func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	held := &audience{Adapter: a, token: req.GetOauth().GetAccessToken(), name: req.GetName()}
+	held := &audience{Adapter: a, token: req.GetAccount().GetOauth().GetAccessToken(), name: req.GetName()}
 	state, err := held.settle(ctx, idOf(req.GetExternalId()))
 	issue, err := issueBeside(state, err)
 	if err != nil {
@@ -170,7 +170,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 }
 
 func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	held := &audience{Adapter: a, token: req.GetOauth().GetAccessToken(), name: req.GetName()}
+	held := &audience{Adapter: a, token: req.GetAccount().GetOauth().GetAccessToken(), name: req.GetName()}
 	_, err := held.remove(ctx, idOf(req.GetExternalId()))
 	issue, err := issueIn(err)
 	if err != nil {

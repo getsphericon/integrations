@@ -54,14 +54,14 @@ type orderPosition struct {
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	s, ok := sellerOf(req.GetCredentials())
+	s, ok := sellerOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if req.GetStreamId() != customersStream && req.GetStreamId() != ordersStream {
 		return unsupported(), nil
 	}
-	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
+	if issue, err := a.bound(ctx, s, req.GetAccount().GetId()); err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	if req.GetStreamId() == customersStream {

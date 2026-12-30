@@ -17,7 +17,7 @@ const templatesPath = "/v27.0/" + messagingAccountID + "/message_templates"
 
 func templatesRequest() *v1.ListWhatsAppTemplatesRequest {
 	return &v1.ListWhatsAppTemplatesRequest{
-		ProviderId: "meta", SettingsVersion: 2, Credentials: credentials, Settings: settings,
+		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, Settings: settings,
 	}
 }
 
@@ -241,9 +241,9 @@ func TestListRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
 			issue  v1.IssueKind
 			mutate func(*v1.ListWhatsAppTemplatesRequest)
 		}{
-			"other provider":   {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.ProviderId = "other" }},
-			"version not read": {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.SettingsVersion = 1 }},
-			"no token":         {v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, func(r *v1.ListWhatsAppTemplatesRequest) { r.Credentials = nil }},
+			"other provider":   {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.ProviderId = "other" }},
+			"version not read": {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.SettingsVersion = 1 }},
+			"no token":         {v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.Access = integrations.ByCredentials(nil) }},
 			"no account": {v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, func(r *v1.ListWhatsAppTemplatesRequest) {
 				r.Settings = map[string]string{"phoneNumberId": numberID}
 			}},

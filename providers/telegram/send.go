@@ -9,7 +9,7 @@ import (
 )
 
 func (a *Adapter) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) (*v1.SendTelegramResponse, error) {
-	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	bot, ok := a.accountBot(req.GetAccount().GetCredentials().GetValues()["token"])
 	if !ok {
 		return &v1.SendTelegramResponse{
 			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: 401, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN,
@@ -71,7 +71,7 @@ func send(ctx context.Context, bot *telego.Bot, msg *v1.SendTelegramRequest) (in
 }
 
 func (a *Adapter) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeTelegramRequest) (*v1.AcknowledgeTelegramResponse, error) {
-	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	bot, ok := a.accountBot(req.GetAccount().GetCredentials().GetValues()["token"])
 	if !ok {
 		return &v1.AcknowledgeTelegramResponse{
 			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: 401, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN,

@@ -30,7 +30,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return refuse(issue)
 	}
@@ -52,10 +52,10 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		end = parsed
 	}
 	failed := func(status int, issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
-		issue, err := a.formIssue(ctx, acc, req.GetAccountId(), status, issue)
+		issue, err := a.formIssue(ctx, acc, req.GetAccount().GetId(), status, issue)
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	form, status, issue, err := a.form(ctx, acc, req.GetAccountId(), at.Form)
+	form, status, issue, err := a.form(ctx, acc, req.GetAccount().GetId(), at.Form)
 	if err != nil {
 		return nil, err
 	}

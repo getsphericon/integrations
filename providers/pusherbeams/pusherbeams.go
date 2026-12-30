@@ -117,8 +117,9 @@ func newPublication(req *v1.SendMobilePushRequest) publication {
 }
 
 func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequest) (*v1.SendMobilePushResponse, error) {
-	instance, key := req.GetCredentials()["instanceId"], req.GetCredentials()["secretKey"]
-	if req.GetSettingsVersion() != 1 || !instanceID.MatchString(instance) || len(key) > 4096 || !secretKey.MatchString(key) {
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	instance, key := credentials["instanceId"], credentials["secretKey"]
+	if req.GetAccount().GetSettingsVersion() != 1 || !instanceID.MatchString(instance) || len(key) > 4096 || !secretKey.MatchString(key) {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if req.GetTo() == "" || len(req.GetTo()) > maxUserID {

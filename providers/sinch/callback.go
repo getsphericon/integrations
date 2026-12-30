@@ -164,7 +164,7 @@ func validSignature(req *v1.VerifyCallbackRequest, now time.Time) bool {
 		}
 		return string(values[0])
 	}
-	key := req.GetCredentials()["webhookSecret"]
+	key := req.GetAccount().GetCredentials().GetValues()["webhookSecret"]
 	nonce, timestamp := header(nonceHeader), header(timestampHeader)
 	signature, err := base64.StdEncoding.DecodeString(header(signatureHeader))
 	if key == "" || nonce == "" || err != nil {

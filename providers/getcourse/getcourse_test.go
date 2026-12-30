@@ -107,8 +107,8 @@ func eachSet(t *testing.T, replies map[string]reply, settings []getcourse.Settin
 
 func request(stream string, checkpoint []byte) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: getcourse.ID, SettingsVersion: getcourse.SettingsVersion, AccountId: "example-school",
-		Credentials: credentials, StreamId: stream, SyncMode: "manual", Window: &v1.ImportReadWindow{}, Checkpoint: checkpoint,
+		Account:  &v1.Account{ProviderId: getcourse.ID, SettingsVersion: getcourse.SettingsVersion, Id: "example-school", Access: integrations.ByCredentials(credentials)},
+		StreamId: stream, SyncMode: "manual", Window: &v1.ImportReadWindow{}, Checkpoint: checkpoint,
 	}
 }
 
@@ -331,8 +331,8 @@ func TestAnUnreadableExportIsAnErrorWithoutTheKey(t *testing.T) {
 
 func TestAPageIsRefusedBeforeAnyRequest(t *testing.T) {
 	other, host, changes := request("users", nil), request("users", nil), request("users", nil)
-	other.AccountId = "another-school"
-	host.Credentials = map[string]string{"account": "example.com/x", "apiKey": "example-key"}
+	other.Account.Id = "another-school"
+	host.Account.Access = integrations.ByCredentials(map[string]string{"account": "example.com/x", "apiKey": "example-key"})
 	changes.Window = &v1.ImportReadWindow{UpdatedFrom: "2024-03-01T00:00:00Z"}
 	for name, tc := range map[string]struct {
 		request *v1.ReadImportPageRequest
@@ -363,7 +363,7 @@ func TestTheConnectionIsChecked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]reply{"fields": {body: tc.body}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: getcourse.ID, SettingsVersion: getcourse.SettingsVersion, Credentials: credentials,
+					Account: &v1.Account{ProviderId: getcourse.ID, SettingsVersion: getcourse.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 				})
 				if err != nil || report.GetIssue().GetKind() != tc.issue || (tc.issue == 0) != (report.GetAccountId() == "example-school") {
 					t.Fatalf("report = %v, %v", report, err)
@@ -382,7 +382,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, getcourse.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: getcourse.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: getcourse.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccountId() != "example-school" {
 				t.Fatalf("check returned %v, %v", report, err)

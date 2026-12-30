@@ -94,7 +94,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: bigcommerce.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -109,8 +109,8 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 		mode = "all"
 	}
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", StreamId: stream, SyncMode: mode,
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1, Id: "abc123", Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -448,8 +448,8 @@ func TestLinesArePagedAndPricedAsTheStoreSells(t *testing.T) {
 func TestOrdersOutOfOrderFailThePage(t *testing.T) {
 	each(t, shop(sampleOrder+","+orderWith(`"id": 100`, `"id": 99`), ""), func(t *testing.T, executor integrations.Executor, _ *api) {
 		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", StreamId: "orders", SyncMode: "backfill",
-			Credentials: credentials, Window: past,
+			Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1, Id: "abc123", Access: integrations.ByCredentials(credentials)}, StreamId: "orders", SyncMode: "backfill",
+			Window: past,
 		})
 		if err == nil {
 			t.Errorf("page = %v", page)
@@ -517,7 +517,7 @@ func TestTheTotalWithoutAGrossTotal(t *testing.T) {
 func deliver(t *testing.T, executor integrations.Executor, sent, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	result, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: bigcommerce.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address,
+		Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address,
 		Headers: []*v1.CallbackHeader{{Name: "x-webhook-secret", Values: [][]byte{[]byte(sent)}}},
 		Body:    []byte(body), Settings: map[string]string{"webhookSecret": secret},
 	})
@@ -565,7 +565,7 @@ func TestCallbacks(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor) *v1.ResolveNotificationResponse {
 	t.Helper()
 	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", Credentials: credentials,
+		Account:   &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1, Id: "abc123", Access: integrations.ByCredentials(credentials)},
 		Reference: &v1.NotificationReference{Kind: "order", Id: "100", DeliveryId: "order:x"},
 	})
 	if err != nil {
@@ -598,8 +598,8 @@ func TestResolvingAnOrder(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", TopicId: "orders", Url: address, Active: active,
-		Credentials: credentials, VerificationSettings: map[string]string{"webhookSecret": secret},
+		Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1, Id: "abc123", Access: integrations.ByCredentials(credentials)}, TopicId: "orders", Url: address, Active: active,
+		VerificationSettings: map[string]string{"webhookSecret": secret},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -670,8 +670,7 @@ func TestWebhooksOfEveryPageAndOneRemovedMeanwhile(t *testing.T) {
 func TestASubscriptionNeedsItsSecret(t *testing.T) {
 	each(t, fixed(reply{body: `{"data":[],"meta":{}}`}), func(t *testing.T, executor integrations.Executor, s *api) {
 		response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-			ProviderId: bigcommerce.ID, SettingsVersion: 1, AccountId: "abc123", TopicId: "orders", Url: address, Active: true,
-			Credentials: credentials,
+			Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1, Id: "abc123", Access: integrations.ByCredentials(credentials)}, TopicId: "orders", Url: address, Active: true,
 		})
 		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(s.calls) != 0 {
 			t.Errorf("%v, %v after %v", response, err, s.calls)
@@ -687,7 +686,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, bigcommerce.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: bigcommerce.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccountId() != "abc123" {
 				t.Fatalf("check returned %v, %v", report, err)

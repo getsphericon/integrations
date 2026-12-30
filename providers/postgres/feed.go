@@ -66,7 +66,7 @@ func (a *Adapter) SwapWarehouseTable(ctx context.Context, target *v1.WarehouseTa
 
 // feed does the work of a call. It returns an error where a statement may still run at the server.
 func (a *Adapter) feed(ctx context.Context, target *v1.WarehouseTableTarget, work func(*feed) error) (*v1.Issue, refusal, error) {
-	to, ok := a.accountOf(target.GetCredentials())
+	to, ok := a.accountOf(target.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, refusal{}, nil
 	}

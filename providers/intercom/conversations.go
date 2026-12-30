@@ -158,7 +158,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	var person contact
-	status, issue, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts/"+said.Contact, nil, &person)
+	status, issue, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), http.MethodGet, "/contacts/"+said.Contact, nil, &person)
 	if err != nil {
 		return nil, err
 	}

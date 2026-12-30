@@ -11,6 +11,7 @@ import (
 
 var migrateSettings = operation[integrations.SettingsMigrator, *v1.MigrateSettingsRequest, *v1.MigrateSettingsResponse]{
 	name: "MigrateSettings", timeout: integrations.SettingsMigrationTimeout,
+	to:     noAccount,
 	of:     func(p integrations.Provider) integrations.SettingsMigrator { return p.Settings },
 	method: integrations.SettingsMigrator.MigrateSettings, rpc: v1.ExecutorV6ServiceClient.MigrateSettings,
 	// An adapter that reads one version may still offer it, and has nothing to translate.

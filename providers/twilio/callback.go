@@ -27,7 +27,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		}
 	}
 	unauthentic := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
-	if !validSignature(req) || form.Get("AccountSid") != req.GetCredentials()["accountSid"] {
+	if !validSignature(req) || form.Get("AccountSid") != req.GetAccount().GetCredentials().GetValues()["accountSid"] {
 		return unauthentic, nil
 	}
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
@@ -101,7 +101,7 @@ func validSignature(req *v1.VerifyCallbackRequest) bool {
 		return false
 	}
 	for _, name := range []string{"authToken", "previousAuthToken"} {
-		if token := req.GetCredentials()[name]; token != "" {
+		if token := req.GetAccount().GetCredentials().GetValues()[name]; token != "" {
 			validator := client.NewRequestValidator(token)
 			if validator.ValidateBody(req.GetUrl(), req.GetBody(), string(signatures[0])) {
 				return true

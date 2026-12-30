@@ -11,13 +11,13 @@ import (
 
 var listConsentForms = operation[integrations.ConsentFormLister, *v1.ListConsentFormsRequest, *v1.ListConsentFormsResponse]{
 	name: "ListConsentForms", timeout: integrations.SubscriptionTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.ConsentFormLister { return p.ConsentForms },
 	method: integrations.ConsentFormLister.ListConsentForms, rpc: v1.ExecutorV6ServiceClient.ListConsentForms,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetAccountConsentForms()
 	},
 	refuse: withIssue(func(issue *v1.Issue) *v1.ListConsentFormsResponse { return &v1.ListConsentFormsResponse{Issue: issue} }),
-	check:  invalidUnless(func(req *v1.ListConsentFormsRequest) bool { return ofOneAccount(req) }),
 	sound:  validConsentFormsResult,
 }
 
@@ -31,17 +31,6 @@ func (r *remote) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsR
 
 func (s *server) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsRequest) (*v1.ListConsentFormsResponse, error) {
 	return listConsentForms.serve(ctx, s.executor, req)
-}
-
-// ofOneAccount tells whether a request names its account, and by one kind of credentials alone.
-func ofOneAccount(req interface {
-	GetAccountId() string
-	GetCredentials() map[string]string
-	GetOauth() *v1.OAuthConnection
-},
-) bool {
-	return req.GetAccountId() != "" &&
-		(req.GetOauth() == nil || (req.GetOauth().GetAccount() == req.GetAccountId() && len(req.GetCredentials()) == 0))
 }
 
 // validConsentFormsResult holds the forms of an account to what the caller shows and saves. Their ids

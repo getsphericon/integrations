@@ -10,7 +10,7 @@ import (
 // CheckConnection signs in and names the database. Which table to read is a setting of the import. A feed is checked
 // only when the request names one: a Data source needs none of its rights.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	to, ok := a.accountOf(req.GetCredentials())
+	to, ok := a.accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}

@@ -84,7 +84,8 @@ func verifySendGridSignature(req *v1.VerifyCallbackRequest) bool {
 		return false
 	}
 	digest := sha256.Sum256(append([]byte(timestamp), req.GetBody()...))
-	for _, encoded := range []string{req.GetCredentials()["verificationKey"], req.GetCredentials()["previousVerificationKey"]} {
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	for _, encoded := range []string{credentials["verificationKey"], credentials["previousVerificationKey"]} {
 		der, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 		if err != nil {
 			continue

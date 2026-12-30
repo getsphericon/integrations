@@ -140,7 +140,7 @@ func (a *Adapter) send(ctx context.Context, s session, method, path string, quer
 // CheckConnection names the account by its subdomain, which stays the same when the client is
 // replaced. Zendesk's API names no id of an account.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
+	s, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues(), readScope)
 	if err != nil {
 		return nil, err
 	}
@@ -172,13 +172,13 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	// Access is proven by now, so a failure of this request is the topic's alone: issue says which.
 	part, cancel := partOf(ctx)
 	defer cancel()
-	_, issue, _ = a.authorize(part, req.GetCredentials(), webhookScope)
+	_, issue, _ = a.authorize(part, req.GetAccount().GetCredentials().GetValues(), webhookScope)
 	if issue != nil {
 		refused := unavailable(issue)
 		topic.Availability, topic.Issue = refused.GetAccess(), issue
 	}
 	return &v1.CheckConnectionResponse{
-		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: req.GetCredentials()[subdomainSetting],
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: req.GetAccount().GetCredentials().GetValues()[subdomainSetting],
 		SubscriptionTopics: []*v1.ResourceAccess{topic},
 	}, nil
 }

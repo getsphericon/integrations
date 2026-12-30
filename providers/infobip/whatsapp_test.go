@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
 func whatsAppRequest() *v1.SendWhatsAppRequest {
 	return &v1.SendWhatsAppRequest{
-		ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": baseURL, "apiKey": apiKey},
+		Account:  &v1.Account{ProviderId: "infobip", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"baseUrl": baseURL, "apiKey": apiKey})},
 		Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101",
 		Template: &v1.WhatsAppTemplate{Name: "order_update", Language: "en_GB"},
 	}
@@ -125,8 +126,8 @@ func TestSendWhatsAppRefusalsAndUnknownAcceptance(t *testing.T) {
 func TestSendWhatsAppBadSettings(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		for name, change := range map[string]func(*v1.SendWhatsAppRequest){
-			"base URL":            func(r *v1.SendWhatsAppRequest) { r.Credentials["baseUrl"] = "example.com" },
-			"no key":              func(r *v1.SendWhatsAppRequest) { r.Credentials["apiKey"] = "" },
+			"base URL":            func(r *v1.SendWhatsAppRequest) { r.Account.GetCredentials().GetValues()["baseUrl"] = "example.com" },
+			"no key":              func(r *v1.SendWhatsAppRequest) { r.Account.GetCredentials().GetValues()["apiKey"] = "" },
 			"no sender":           func(r *v1.SendWhatsAppRequest) { r.Settings = nil },
 			"alphanumeric sender": func(r *v1.SendWhatsAppRequest) { r.Settings["from"] = "Example" },
 		} {

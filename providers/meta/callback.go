@@ -44,7 +44,7 @@ func challenge(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	if query.Get("hub.mode") != "subscribe" || !query.Has("hub.challenge") {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
-	want := req.GetCredentials()["verifyToken"]
+	want := req.GetAccount().GetCredentials().GetValues()["verifyToken"]
 	if want == "" || subtle.ConstantTimeCompare([]byte(query.Get("hub.verify_token")), []byte(want)) != 1 {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
@@ -54,7 +54,7 @@ func challenge(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 }
 
 func validSignature(req *v1.VerifyCallbackRequest) bool {
-	secret := req.GetCredentials()["appSecret"]
+	secret := req.GetAccount().GetCredentials().GetValues()["appSecret"]
 	var signatures [][]byte
 	for _, header := range req.GetHeaders() {
 		if strings.EqualFold(header.GetName(), signatureHeader) {

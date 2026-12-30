@@ -15,7 +15,7 @@ import (
 var numberSID = regexp.MustCompile(`^PN[0-9a-fA-F]{32}$`)
 
 func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
-	current, endpoint, kind, err := a.inspectHook(ctx, req.GetSettingsVersion(), req.GetCredentials(), req.GetSettings())
+	current, endpoint, kind, err := a.inspectHook(ctx, req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues(), req.GetSettings())
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 			"StatusCallback": {hook}, "UseInboundWebhookOnNumber": {"false"},
 		}
 	}
-	credentials, _ := auth(req.GetCredentials())
+	credentials, _ := auth(req.GetAccount().GetCredentials().GetValues())
 	var result struct {
 		SID string `json:"sid"`
 	}
@@ -52,7 +52,7 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 }
 
 func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
-	result, _, _, err := a.inspectHook(ctx, req.GetSettingsVersion(), req.GetCredentials(), req.GetSettings())
+	result, _, _, err := a.inspectHook(ctx, req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues(), req.GetSettings())
 	return result, err
 }
 

@@ -73,7 +73,7 @@ func answer(status int, body string) http.HandlerFunc {
 
 func sendRequest() *v1.SendWhatsAppRequest {
 	return &v1.SendWhatsAppRequest{
-		ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials, To: "+12025550101",
+		Account: &v1.Account{ProviderId: "360dialog", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, To: "+12025550101",
 		Template: &v1.WhatsAppTemplate{
 			Name: "order_update", Language: "en",
 			BodyParameters: []*v1.WhatsAppParameter{{Text: "Ann"}},
@@ -210,7 +210,7 @@ func TestSendRefusesBadSettingsWithoutACall(t *testing.T) {
 			{"phoneNumber": "12025550100", "apiKey": key},
 		} {
 			request := sendRequest()
-			request.Credentials = incomplete
+			request.Account.Access = integrations.ByCredentials(incomplete)
 			response, err := send(t, executor, request)
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
 				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
@@ -231,7 +231,7 @@ func sign(body []byte) string {
 
 func callbackRequest(method, body, signature string) *v1.VerifyCallbackRequest {
 	request := &v1.VerifyCallbackRequest{
-		ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials, Url: "https://example.com/hook",
+		Account: &v1.Account{ProviderId: "360dialog", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Url: "https://example.com/hook",
 		Method: method, Body: []byte(body),
 	}
 	if signature != "" {
@@ -257,7 +257,7 @@ func TestChecksWebhookSignatures(t *testing.T) {
 	body := change("messages", `{"statuses":[]}`)
 	signature := sign([]byte(body))
 	noSecret := callbackRequest(http.MethodPost, body, signature)
-	noSecret.Credentials = map[string]string{"apiKey": key}
+	noSecret.Account.Access = integrations.ByCredentials(map[string]string{"apiKey": key})
 	each(t, http.NotFound, func(t *testing.T, executor integrations.Executor) {
 		for name, tc := range map[string]struct {
 			request *v1.VerifyCallbackRequest
@@ -364,7 +364,7 @@ func TestChecksTheConnection(t *testing.T) {
 				answer(tc.status, tc.body)(w, r)
 			}, func(t *testing.T, executor integrations.Executor) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "360dialog", SettingsVersion: 1, Credentials: credentials,
+					Account: &v1.Account{ProviderId: "360dialog", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("want %v/%v, got %v, %v", tc.access, tc.issue, report, err)

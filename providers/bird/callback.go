@@ -53,7 +53,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	if req.GetMethod() != http.MethodPost {
 		return malformed, nil
 	}
-	secret, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(req.GetCredentials()["webhookSecret"], "whsec_"))
+	secret, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(req.GetAccount().GetCredentials().GetValues()["webhookSecret"], "whsec_"))
 	if err != nil || !scheme.Verify(req, string(secret), time.Now()) {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}, nil
 	}

@@ -75,7 +75,8 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 // OAuth issues and refreshes the token of the account's own keys. VK Ads revokes only every token of an
 // account at once, so none is revoked here.
 func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	form := url.Values{"client_id": {req.GetClientId()}, "client_secret": {req.GetClientSecret()}}
+	client := req.GetAccount().GetOauthClient()
+	form := url.Values{"client_id": {client.GetClientId()}, "client_secret": {client.GetClientSecret()}}
 	refresh := req.GetRefresh().GetRefreshToken()
 	switch {
 	case req.GetClientCredentials() != nil:
@@ -86,7 +87,7 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 	default:
 		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	if req.GetClientId() == "" || req.GetClientSecret() == "" || req.GetAccount() != req.GetClientId() {
+	if client.GetClientId() == "" || client.GetClientSecret() == "" || req.GetAccount().GetId() != client.GetClientId() {
 		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var tokens struct {
@@ -134,11 +135,11 @@ func (a *Adapter) leads(ctx context.Context, token string, query url.Values) ([]
 // CheckConnection reads one lead: an account may have a token and no right to its leads. The account is
 // named by its client ID.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	account := req.GetOauth().GetAccount()
-	if account == "" || req.GetOauth().GetAccessToken() == "" || (req.GetAccountId() != "" && req.GetAccountId() != account) {
+	token := req.GetAccount().GetOauth().GetAccessToken()
+	if token == "" {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	_, issue, err := a.leads(ctx, req.GetOauth().GetAccessToken(), url.Values{"limit": {"1"}})
+	_, issue, err := a.leads(ctx, token, url.Values{"limit": {"1"}})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -149,7 +150,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return unavailable(issue), nil
 	}
 	return &v1.CheckConnectionResponse{
-		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account,
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: req.GetAccount().GetId(),
 		ImportStreams: []*v1.ResourceAccess{{Id: leadsStream, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
 	}, nil
 }

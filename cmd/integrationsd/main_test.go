@@ -151,10 +151,9 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := &integrationv1.SendSMSRequest{
-		ProviderId: "twilio", SettingsVersion: 1,
-		Credentials: map[string]string{"accountSid": accountID, "authToken": "fixture-token"},
-		Settings:    map[string]string{"senderKind": "alphanumeric", "from": "Example"},
-		To:          "+447700900000", Body: "Fixture message",
+		Account:  &integrationv1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"accountSid": accountID, "authToken": "fixture-token"})},
+		Settings: map[string]string{"senderKind": "alphanumeric", "from": "Example"},
+		To:       "+447700900000", Body: "Fixture message",
 	}
 	response, err := remote.SendSMS(ctx, request)
 	if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != messageID {

@@ -1,7 +1,9 @@
 {
   "request": {
-    "providerId": "example-receive-only",
-    "settingsVersion": 1,
+    "account": {
+      "providerId": "example-receive-only",
+      "settingsVersion": 1
+    },
     "method": "POST",
     "url": "https://example.com/receive",
     "headers": [

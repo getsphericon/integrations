@@ -18,7 +18,7 @@ import (
 func check(t *testing.T, executor integrations.Executor, use map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: "meta", SettingsVersion: 2, Credentials: credentials, UseSettings: use,
+		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, UseSettings: use,
 	})
 	if err != nil {
 		t.Fatalf("check: %v", err)
@@ -183,7 +183,7 @@ func TestCheckCallsNothingForUnusableSettings(t *testing.T) {
 			t.Fatalf("want the sender to need setup, got %v", report)
 		}
 		without, err := executor.CheckConnection(t.Context(),
-			&v1.CheckConnectionRequest{ProviderId: "meta", SettingsVersion: 2})
+			&v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(nil)}})
 		if err != nil || without.GetAccess() != unavailable || without.GetIssue().GetKind() != badToken {
 			t.Fatalf("want invalid credentials, got %v, %v", without, err)
 		}

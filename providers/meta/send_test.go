@@ -26,7 +26,7 @@ const wantMarketing = `{"messaging_product":"whatsapp","recipient_type":"individ
 
 func sendRequest() *v1.SendWhatsAppRequest {
 	return &v1.SendWhatsAppRequest{
-		ProviderId: "meta", SettingsVersion: 2, Credentials: credentials, Settings: settings, To: "+12025550101",
+		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, Settings: settings, To: "+12025550101",
 		Template: &v1.WhatsAppTemplate{
 			Name: "spring_sale", Language: "en_US", BodyParameters: []*v1.WhatsAppParameter{{Text: "Ann"}, {Text: "20%"}},
 			Header: &v1.WhatsAppTemplate_HeaderMedia{HeaderMedia: &v1.WhatsAppMedia{
@@ -244,18 +244,20 @@ func TestSendRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
 			"no template":       {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Template = nil }},
 			"no name":           {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Template.Name = "" }},
 			"no language":       {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Template.Language = "" }},
-			"no provider":       {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.ProviderId = "" }},
-			"no version":        {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.SettingsVersion = 0 }},
+			"no provider":       {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Account.ProviderId = "" }},
+			"no version":        {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Account.SettingsVersion = 0 }},
 			"http media":        {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Template.GetHeaderMedia().Link = "http://example.com/a.png" }},
 			"no media kind":     {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Template.GetHeaderMedia().Kind = 0 }},
 			"named and unnamed": {v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, func(r *v1.SendWhatsAppRequest) { r.Template.BodyParameters[0].Name = "first_name" }},
 			"not UTF-8":         {v1.Diagnostic_DIAGNOSTIC_INVALID_UTF8, func(r *v1.SendWhatsAppRequest) { r.Template.BodyParameters = []*v1.WhatsAppParameter{{Text: "\xff"}} }},
-			"no token":          {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.SendWhatsAppRequest) { r.Credentials = map[string]string{"appId": appID} }},
+			"no token": {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.SendWhatsAppRequest) {
+				r.Account.Access = integrations.ByCredentials(map[string]string{"appId": appID})
+			}},
 			"no number": {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.SendWhatsAppRequest) {
 				r.Settings = map[string]string{"messagingAccountId": messagingAccountID}
 			}},
 			"number of the account": {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.SendWhatsAppRequest) {
-				r.Credentials = map[string]string{"accessToken": token, "phoneNumberId": numberID}
+				r.Account.Access = integrations.ByCredentials(map[string]string{"accessToken": token, "phoneNumberId": numberID})
 				r.Settings = nil
 			}},
 			"number with a path": {v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, func(r *v1.SendWhatsAppRequest) {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
@@ -18,9 +19,8 @@ func verify(t *testing.T, body string) *v1.VerifyCallbackResponse {
 		t.Fatal(err)
 	}
 	reply, err := integrationstest.Remote(t, registry).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: telegram.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body),
-		Credentials: map[string]string{"secret": "s"},
-		Headers:     []*v1.CallbackHeader{{Name: telegram.SecretHeader, Values: [][]byte{[]byte("s")}}},
+		Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"secret": "s"})}, Method: http.MethodPost, Body: []byte(body),
+		Headers: []*v1.CallbackHeader{{Name: telegram.SecretHeader, Values: [][]byte{[]byte("s")}}},
 	})
 	if err != nil {
 		t.Fatal(err)

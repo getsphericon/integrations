@@ -39,7 +39,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 			integrationstest.SettingsVersions(t, registry, id,
 				func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 					report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-						ProviderId: id, SettingsVersion: version, Credentials: example.Account,
+						Account: &v1.Account{ProviderId: id, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 					})
 					if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 						t.Fatalf("check returned %v, %v", report, err)

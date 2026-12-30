@@ -37,8 +37,11 @@ func TestSupportDeskNotificationReference(t *testing.T) {
 				t.Fatalf("verified reference: %v, %v", reply, err)
 			}
 			read := &v1.ResolveNotificationRequest{
-				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1,
-				AccountId: "desk-42", Credentials: map[string]string{"apiKey": "desk-key"}, Reference: batch.GetNotificationReferences()[0],
+				Account: &v1.Account{
+					ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-42",
+					Access: integrations.ByCredentials(map[string]string{"apiKey": "desk-key"}),
+				},
+				Reference: batch.GetNotificationReferences()[0],
 			}
 			for _, id := range []string{"stored", "current", "missing", "closed", "outage", "throttled"} {
 				read.Reference.Id = id

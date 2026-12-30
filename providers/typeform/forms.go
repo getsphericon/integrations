@@ -125,7 +125,7 @@ func (a *Adapter) form(ctx context.Context, acc account, id string) (definition,
 
 // ListConsentForms reads the forms of the account that have a question taking a yes or a no.
 func (a *Adapter) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsRequest) (*v1.ListConsentFormsResponse, error) {
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.ListConsentFormsResponse{Issue: issue}, nil
 	}

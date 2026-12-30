@@ -48,7 +48,7 @@ func each(t *testing.T, run func(t *testing.T, executor integrations.Executor, d
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string, feed string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: clickhouse.ID, SettingsVersion: clickhouse.SettingsVersion, Credentials: credentials, WarehouseFeed: feed,
+		Account: &v1.Account{ProviderId: clickhouse.ID, SettingsVersion: clickhouse.SettingsVersion, Access: integrations.ByCredentials(credentials)}, WarehouseFeed: feed,
 	})
 	if err != nil {
 		t.Fatal(err)

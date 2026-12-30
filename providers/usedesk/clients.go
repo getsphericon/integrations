@@ -107,7 +107,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return unsupported, nil
 	}
 	var rows []listedClient
-	answer, err := a.call(ctx, req.GetCredentials(), "clients", map[string]string{"offset": strconv.Itoa(at.Page)}, &rows)
+	answer, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), "clients", map[string]string{"offset": strconv.Itoa(at.Page)}, &rows)
 	if err != nil || answer.Issue != nil {
 		return &v1.ReadImportPageResponse{Issue: answer.Issue}, err
 	}

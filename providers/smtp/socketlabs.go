@@ -45,7 +45,7 @@ func verifySocketLabs(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse 
 	if err := json.Unmarshal(req.GetBody(), &sent); err != nil {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
-	credentials := req.GetCredentials()
+	credentials := req.GetAccount().GetCredentials().GetValues()
 	matched := subtle.ConstantTimeCompare([]byte(sent.SecretKey), []byte(credentials["secretKey"])) |
 		subtle.ConstantTimeCompare([]byte(sent.SecretKey), []byte(credentials["previousSecretKey"]))
 	if sent.SecretKey == "" || matched != 1 {

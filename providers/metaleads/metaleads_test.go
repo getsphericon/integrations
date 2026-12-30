@@ -242,7 +242,7 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph { return &graph{refusals: test.refusals} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: metaleads.ID, SettingsVersion: 1, Credentials: credentials,
+					Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 				})
 				if err != nil || report.GetAccess() != test.access {
 					t.Fatalf("report = %v, %v", report, err)
@@ -265,8 +265,8 @@ func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
 	t.Helper()
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: "1001", TopicId: "leads", Url: address, Active: active,
-		Credentials: credentials, VerificationSettings: verification,
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Id: "1001", Access: integrations.ByCredentials(credentials)}, TopicId: "leads", Url: address, Active: active,
+		VerificationSettings: verification,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +288,7 @@ func TestSubscribingAnswersMetasOwnCheckOfTheAddress(t *testing.T) {
 			} {
 				query := url.Values{"hub.mode": {"subscribe"}, "hub.challenge": {"1158201444"}, "hub.verify_token": {token}}
 				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-					ProviderId: metaleads.ID, SettingsVersion: 1, Method: http.MethodGet, Url: address + "?" + query.Encode(), Settings: verification,
+					Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1}, Method: http.MethodGet, Url: address + "?" + query.Encode(), Settings: verification,
 				})
 				if err != nil || reply.GetOutcome() != want {
 					t.Errorf("challenge: %v, %v", reply, err)
@@ -362,7 +362,7 @@ func deliver(t *testing.T, executor integrations.Executor, secret, body string) 
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: metaleads.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body), Settings: verification,
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body), Settings: verification,
 		Headers: []*v1.CallbackHeader{{Name: "X-Hub-Signature-256", Values: [][]byte{[]byte("sha256=" + hex.EncodeToString(mac.Sum(nil)))}}},
 	})
 	if err != nil {
@@ -417,7 +417,7 @@ func resolve(t *testing.T, executor integrations.Executor, account string) (*v1.
 	t.Helper()
 	reference := deliver(t, executor, appSecret, batch(change("4004"))).GetBusinessEvents().GetNotificationReferences()[0]
 	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials, Reference: reference,
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: reference,
 	})
 }
 
@@ -583,7 +583,7 @@ func retriedFor(issue v1.IssueKind) func(*testing.T, *v1.ResolveNotificationResp
 func listForms(t *testing.T, executor integrations.Executor) *v1.ListConsentFormsResponse {
 	t.Helper()
 	reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
-		ProviderId: metaleads.ID, SettingsVersion: 1, AccountId: "1001", Credentials: credentials,
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Id: "1001", Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -634,7 +634,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, metaleads.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: metaleads.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "1001" {
 				t.Fatalf("check returned %v, %v", report, err)

@@ -18,6 +18,7 @@ var checkConnection = operation[integrations.ConnectionChecker, *v1.CheckConnect
 		}
 		return integrations.ConnectionCheckTimeout
 	},
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.ConnectionChecker { return p.Connection },
 	method: integrations.ConnectionChecker.CheckConnection, rpc: v1.ExecutorV6ServiceClient.CheckConnection,
 	// An adapter with any other account may offer the check too.
@@ -30,8 +31,7 @@ var checkConnection = operation[integrations.ConnectionChecker, *v1.CheckConnect
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}
 	}),
 	check: invalidUnless(func(req *v1.CheckConnectionRequest) bool {
-		return (req.GetOauth() == nil || len(req.GetCredentials()) == 0) &&
-			(req.GetWarehouseFeed() == "" || warehouse.ValidName(req.GetWarehouseFeed()))
+		return req.GetWarehouseFeed() == "" || warehouse.ValidName(req.GetWarehouseFeed())
 	}),
 }
 

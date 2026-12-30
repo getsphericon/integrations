@@ -68,7 +68,7 @@ func updated(window *v1.ImportReadWindow) (url.Values, bool) {
 // ReadImportPage lists the customers, all of them or those changed in a period. Chargebee records no
 // marketing consent.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	s, ok := accountOf(req.GetCredentials())
+	s, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

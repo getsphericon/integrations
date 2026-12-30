@@ -62,7 +62,7 @@ func (f form) name() string { return cmp.Or(strings.TrimSpace(f.Name), f.ID) }
 
 // ListConsentForms reads the Page's active forms that have a consent checkbox.
 func (a *Adapter) ListConsentForms(ctx context.Context, req *v1.ListConsentFormsRequest) (*v1.ListConsentFormsResponse, error) {
-	p, answer, err := a.page(ctx, req.GetAccountId(), req.GetCredentials()[tokenSetting])
+	p, answer, err := a.page(ctx, req.GetAccount().GetId(), req.GetAccount().GetCredentials().GetValues()[tokenSetting])
 	if err != nil || !answer.ok() {
 		return &v1.ListConsentFormsResponse{Issue: answer.issue()}, err
 	}
@@ -155,10 +155,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if req.GetReference().GetKind() != leadKind || !ok || !objectID.MatchString(leadID) {
 		return nil, errResponse
 	}
-	if pageID != req.GetAccountId() {
+	if pageID != req.GetAccount().GetId() {
 		return skipped("the lead is of another Page"), nil
 	}
-	p, answer, err := a.page(ctx, pageID, req.GetCredentials()[tokenSetting])
+	p, answer, err := a.page(ctx, pageID, req.GetAccount().GetCredentials().GetValues()[tokenSetting])
 	if err != nil {
 		return nil, err
 	}

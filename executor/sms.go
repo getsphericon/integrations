@@ -9,6 +9,7 @@ import (
 
 var sendSMS = operation[integrations.SMSExecutor, *v1.SendSMSRequest, *v1.SendSMSResponse]{
 	name: "SendSMS", timeout: integrations.SendTimeout,
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.SMSExecutor { return p.SMS },
 	method: integrations.SMSExecutor.SendSMS, rpc: v1.ExecutorV6ServiceClient.SendSMS,
 	declared: withCapability(v1.Capability_CAPABILITY_SMS_SEND),

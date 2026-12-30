@@ -103,8 +103,11 @@ func each(t *testing.T, setup func() *service, run func(t *testing.T, executor i
 	}
 }
 
-func oauth(token string) *v1.OAuthConnection {
-	return &v1.OAuthConnection{Account: "example-client", AccessToken: token}
+func account(token string) *v1.Account {
+	return &v1.Account{
+		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Id: "example-client",
+		Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: token}},
+	}
 }
 
 func lead(id int, created string, contact map[string]any) map[string]any {
@@ -116,7 +119,7 @@ func person(email string) map[string]any { return map[string]any{"email": email}
 func pageOf(t *testing.T, executor integrations.Executor, window *v1.ImportReadWindow, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
 	reply, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: "example-client", Oauth: oauth("example-token"),
+		Account:  account("example-token"),
 		StreamId: "leads", SyncMode: "backfill", Window: window, Checkpoint: checkpoint,
 	})
 	if err != nil {
@@ -164,8 +167,11 @@ func TestTheKeysBringATokenAndARefreshReplacesIt(t *testing.T) {
 			each(t, func() *service { return &service{status: tc.status, body: tc.body} }, func(t *testing.T, executor integrations.Executor, vk *service) {
 				t.Helper()
 				request := &v1.OAuthRequest{
-					ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Account: "example-client", ClientId: "example-client",
-					ClientSecret: "example-secret", Operation: tc.request.GetOperation(),
+					Account: &v1.Account{
+						ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Id: "example-client",
+						Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-client", ClientSecret: "example-secret"}},
+					},
+					Operation: tc.request.GetOperation(),
 				}
 				reply, err := executor.OAuth(t.Context(), request)
 				if err != nil {
@@ -190,7 +196,10 @@ func TestAMalformedTokenAnswerIsNoToken(t *testing.T) {
 		each(t, func() *service { return &service{status: 200, body: body} }, func(t *testing.T, executor integrations.Executor, _ *service) {
 			t.Helper()
 			_, err := executor.OAuth(t.Context(), &v1.OAuthRequest{
-				ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Account: "example-client", ClientId: "example-client", ClientSecret: "example-secret",
+				Account: &v1.Account{
+					ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, Id: "example-client",
+					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-client", ClientSecret: "example-secret"}},
+				},
 				Operation: &v1.OAuthRequest_ClientCredentials{ClientCredentials: &v1.OAuthClientCredentials{}},
 			})
 			if err == nil || strings.Contains(err.Error(), "example-secret") {
@@ -203,28 +212,23 @@ func TestAMalformedTokenAnswerIsNoToken(t *testing.T) {
 func TestTheCheckReadsALead(t *testing.T) {
 	const available, unknown, refused = v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckState_CHECK_STATE_UNAVAILABLE
 	for name, tc := range map[string]struct {
-		vk      service
-		token   string
-		account string
-		access  v1.CheckState
-		issue   v1.IssueKind
+		vk     service
+		token  string
+		access v1.CheckState
+		issue  v1.IssueKind
 	}{
-		"a new account":        {service{}, "example-token", "", available, unspecified},
-		"the saved account":    {service{}, "example-token", "example-client", available, unspecified},
-		"another account":      {service{}, "example-token", "other-client", refused, invalid},
-		"an ended token":       {service{}, "old-token", "", refused, invalid},
-		"no token":             {service{}, "", "", refused, invalid},
-		"no right to leads":    {service{status: 403}, "example-token", "", refused, denied},
-		"throttled":            {service{status: 429}, "example-token", "", unknown, throttled},
-		"no answer":            {service{failure: errors.New("reset")}, "example-token", "", unknown, down},
-		"an answer of no list": {service{status: 200, body: `{}`}, "example-token", "", unknown, down},
+		"an account":           {service{}, "example-token", available, unspecified},
+		"an ended token":       {service{}, "old-token", refused, invalid},
+		"no token":             {service{}, "", refused, invalid},
+		"no right to leads":    {service{status: 403}, "example-token", refused, denied},
+		"throttled":            {service{status: 429}, "example-token", unknown, throttled},
+		"no answer":            {service{failure: errors.New("reset")}, "example-token", unknown, down},
+		"an answer of no list": {service{status: 200, body: `{}`}, "example-token", unknown, down},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { vk := tc.vk; return &vk }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				t.Helper()
-				reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: vkads.ID, SettingsVersion: vkads.SettingsVersion, AccountId: tc.account, Oauth: oauth(tc.token),
-				})
+				reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account(tc.token)})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -393,7 +397,7 @@ func TestARefusedPageNamesItsReason(t *testing.T) {
 func TestAPageThatSaysNoLeadsIsAnError(t *testing.T) {
 	read := func(vk *service, checkpoint string) error {
 		_, err := vkads.New(&http.Client{Transport: vk}).ImportStreams.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			AccountId: "example-client", Oauth: oauth("example-token"), StreamId: "leads", Checkpoint: []byte(checkpoint),
+			Account: account("example-token"), StreamId: "leads", Checkpoint: []byte(checkpoint),
 		})
 		return err
 	}

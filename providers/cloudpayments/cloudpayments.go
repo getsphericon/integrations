@@ -104,7 +104,7 @@ func (a *Adapter) call(ctx context.Context, s site, path string, input any) (env
 
 // CheckConnection names the account by the Public ID of the site.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, ok := siteOf(req.GetCredentials())
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

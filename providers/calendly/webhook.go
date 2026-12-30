@@ -47,7 +47,7 @@ func (o owner) webhookFilter() url.Values {
 
 // webhookService is the webhooks of the owner's scope, made with the key.
 func (a *Adapter) webhookService(req *v1.TopicSubscriptionRequest, o owner) webhooks.Service {
-	token := req.GetCredentials()[tokenSetting]
+	token := req.GetAccount().GetCredentials().GetValues()[tokenSetting]
 	return webhooks.Service{
 		List: func(ctx context.Context, cursor string) ([]webhooks.Hook, string, exchange.Answer, error) {
 			query := o.webhookFilter()
@@ -124,16 +124,16 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != meetingsTopic {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
-	token := req.GetCredentials()[tokenSetting]
+	token := req.GetAccount().GetCredentials().GetValues()[tokenSetting]
 	if token == "" {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
-	o, issue, err := a.owner(ctx, token, req.GetAccountId())
+	o, issue, err := a.owner(ctx, token, req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
 	// Another account's token cannot see the webhooks of this one, so it answers no success.
-	if o.accountID() != req.GetAccountId() {
+	if o.accountID() != req.GetAccount().GetId() {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	if !req.GetActive() {

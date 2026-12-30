@@ -180,14 +180,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	default:
 		return nil, errResponse
 	}
-	token, issue, err := a.authorize(ctx, req.GetCredentials())
+	token, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err == nil && issue == nil {
-		issue, err = a.bound(ctx, token, req.GetAccountId())
+		issue, err = a.bound(ctx, token, req.GetAccount().GetId())
 	}
 	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
-	r := &resolution{a: a, ctx: ctx, token: token, site: req.GetAccountId()}
+	r := &resolution{a: a, ctx: ctx, token: token, site: req.GetAccount().GetId()}
 	var fact billing.Fact
 	switch kind {
 	case purchaseEvent:

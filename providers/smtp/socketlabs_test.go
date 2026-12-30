@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
@@ -76,9 +77,9 @@ func TestSocketLabsCallbacks(t *testing.T) {
 		}
 
 		unset := socketlabs(socketlabsFailed)
-		unset.Credentials = nil
+		unset.Account.Access = integrations.ByCredentials(nil)
 		rotated := socketlabs(socketlabsFailed)
-		rotated.Credentials = map[string]string{"secretKey": "new", "previousSecretKey": "secret"}
+		rotated.Account.Access = integrations.ByCredentials(map[string]string{"secretKey": "new", "previousSecretKey": "secret"})
 		assertNotices(t, verify(rotated), reported{id: bounce.GetEventId(), status: bounced, hard: true})
 		const unreadable = v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE
 		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{

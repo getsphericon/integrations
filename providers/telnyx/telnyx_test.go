@@ -57,7 +57,7 @@ func executors(t *testing.T, handler http.HandlerFunc) map[string]integrations.E
 
 func sendRequest(settings map[string]string) *v1.SendSMSRequest {
 	return &v1.SendSMSRequest{
-		ProviderId: "telnyx", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
+		Account:  &v1.Account{ProviderId: "telnyx", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"apiKey": apiKey})},
 		Settings: settings, To: "+12025550101", Body: "Example", DeliveryCallbackUrl: callbackURL,
 	}
 }
@@ -155,9 +155,12 @@ func signed(private ed25519.PrivateKey, public ed25519.PublicKey, at time.Time, 
 	timestamp := strconv.FormatInt(at.Unix(), 10)
 	signature := ed25519.Sign(private, []byte(timestamp+"|"+body))
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "telnyx", SettingsVersion: 1, Url: callbackURL, Method: http.MethodPost,
-		Credentials: map[string]string{"publicKey": base64.StdEncoding.EncodeToString(public)},
-		Settings:    map[string]string{"senderKind": "number", "from": "+17735550002"},
+		Account: &v1.Account{
+			ProviderId: "telnyx", SettingsVersion: 1,
+			Access: integrations.ByCredentials(map[string]string{"publicKey": base64.StdEncoding.EncodeToString(public)}),
+		},
+		Url: callbackURL, Method: http.MethodPost,
+		Settings: map[string]string{"senderKind": "number", "from": "+17735550002"},
 		Headers: []*v1.CallbackHeader{
 			{Name: "telnyx-signature-ed25519", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(signature))}},
 			{Name: "Telnyx-Timestamp", Values: [][]byte{[]byte(timestamp)}},
@@ -315,7 +318,7 @@ func TestCheckConnection(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "telnyx", SettingsVersion: 1, Credentials: map[string]string{"apiKey": apiKey},
+					Account: &v1.Account{ProviderId: "telnyx", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"apiKey": apiKey})},
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 					report.GetAccountBalance().GetAmount() != tc.amount {
@@ -345,7 +348,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, "telnyx",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "telnyx", SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+				Account: &v1.Account{ProviderId: "telnyx", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

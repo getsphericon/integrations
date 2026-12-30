@@ -243,7 +243,7 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	if err != nil {
 		return nil, err
 	}
-	held, ok := accountOf(target.GetCredentials(), target.GetAccountId())
+	held, ok := accountOf(target.GetAccount().GetCredentials().GetValues(), target.GetAccount().GetId())
 	if !ok {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: external, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
@@ -461,7 +461,7 @@ func (s *session) emptied(ctx context.Context, under *progress) (v1.AdAudienceSt
 func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	// What is answered beside an issue keeps the progress: the caller stores the last one.
 	response := &v1.ReadAdAudienceResponse{Progress: req.GetProgress()}
-	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
+	held, ok := accountOf(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		response.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		return response, nil
@@ -506,7 +506,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 }
 
 func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
-	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
+	held, ok := accountOf(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		return &v1.DeleteAdAudienceResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

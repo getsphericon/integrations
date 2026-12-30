@@ -70,9 +70,8 @@ func noRequest(t *testing.T) http.HandlerFunc {
 
 func sendRequest() *v1.SendMobilePushRequest {
 	return &v1.SendMobilePushRequest{
-		ProviderId: "pusher-beams", SettingsVersion: 1,
-		Credentials: map[string]string{"instanceId": instance, "secretKey": secretKey},
-		To:          "user-001", Title: "Hello", Text: "Hello, world!",
+		Account: &v1.Account{ProviderId: "pusher-beams", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"instanceId": instance, "secretKey": secretKey})},
+		To:      "user-001", Title: "Hello", Text: "Hello, world!",
 	}
 }
 
@@ -176,11 +175,17 @@ func TestTransportFailureAndEndedContext(t *testing.T) {
 func TestRefusedWithoutARequest(t *testing.T) {
 	for mode, executor := range executors(t, noRequest(t)) {
 		for name, change := range map[string]func(*v1.SendMobilePushRequest){
-			"instance naming another host": func(r *v1.SendMobilePushRequest) { r.Credentials["instanceId"] = "example.com/" },
-			"instance with a suffix":       func(r *v1.SendMobilePushRequest) { r.Credentials["instanceId"] = instance + ".example.com" },
-			"instance with a newline":      func(r *v1.SendMobilePushRequest) { r.Credentials["instanceId"] = instance + "\n" },
-			"no key":                       func(r *v1.SendMobilePushRequest) { delete(r.Credentials, "secretKey") },
-			"key with a newline":           func(r *v1.SendMobilePushRequest) { r.Credentials["secretKey"] = "a\nb" },
+			"instance naming another host": func(r *v1.SendMobilePushRequest) {
+				r.Account.GetCredentials().GetValues()["instanceId"] = "example.com/"
+			},
+			"instance with a suffix": func(r *v1.SendMobilePushRequest) {
+				r.Account.GetCredentials().GetValues()["instanceId"] = instance + ".example.com"
+			},
+			"instance with a newline": func(r *v1.SendMobilePushRequest) {
+				r.Account.GetCredentials().GetValues()["instanceId"] = instance + "\n"
+			},
+			"no key":             func(r *v1.SendMobilePushRequest) { delete(r.Account.GetCredentials().GetValues(), "secretKey") },
+			"key with a newline": func(r *v1.SendMobilePushRequest) { r.Account.GetCredentials().GetValues()["secretKey"] = "a\nb" },
 		} {
 			t.Run(name+" "+mode, func(t *testing.T) {
 				req := sendRequest()
@@ -208,10 +213,9 @@ func signed(secret, body string) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha1.New, []byte(secret))
 	_, _ = mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "pusher-beams", SettingsVersion: 1, Url: callbackURL, Method: http.MethodPost,
-		Credentials: map[string]string{"webhookSecret": webhookSecret},
-		Headers:     []*v1.CallbackHeader{{Name: "webhook-signature", Values: [][]byte{[]byte(hex.EncodeToString(mac.Sum(nil)))}}},
-		Body:        []byte(body),
+		Account: &v1.Account{ProviderId: "pusher-beams", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"webhookSecret": webhookSecret})}, Url: callbackURL, Method: http.MethodPost,
+		Headers: []*v1.CallbackHeader{{Name: "webhook-signature", Values: [][]byte{[]byte(hex.EncodeToString(mac.Sum(nil)))}}},
+		Body:    []byte(body),
 	}
 }
 
@@ -299,7 +303,7 @@ func TestCallbacks(t *testing.T) {
 			unsigned.Headers = nil
 			verify(t, unsigned, unauthentic)
 			noSecret := signed("", good)
-			noSecret.Credentials = nil
+			noSecret.Account.Access = integrations.ByCredentials(nil)
 			verify(t, noSecret, unauthentic)
 			for _, age := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
 				verify(t, signed(webhookSecret, body("v1.PublishToUsersAttempt", time.Now().Add(age), attempt)), unauthentic)
@@ -319,7 +323,7 @@ func TestNoConnectionCheck(t *testing.T) {
 	for mode, executor := range executors(t, noRequest(t)) {
 		t.Run(mode, func(t *testing.T) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: "pusher-beams", SettingsVersion: 1, Credentials: sendRequest().GetCredentials(),
+				Account: sendRequest().GetAccount(),
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN ||
 				report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
@@ -336,7 +340,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, saved, "pusher-beams",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			response, err := send(t, executor, &v1.SendMobilePushRequest{
-				ProviderId: "pusher-beams", SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+				Account: &v1.Account{ProviderId: "pusher-beams", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "user-001", Title: "Hello", Text: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

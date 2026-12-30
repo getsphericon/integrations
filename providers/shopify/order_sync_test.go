@@ -42,8 +42,10 @@ func TestShopifyOrderPage(t *testing.T) {
 				executor = integrationstest.Remote(t, registry)
 			}
 			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com",
-				Oauth:    &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"},
+				Account: &v1.Account{
+					ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Id: "sample-store.myshopify.com",
+					Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+				},
 				StreamId: "orders", SyncMode: "backfill", Checkpoint: []byte("previous-page"),
 				Window: &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z", UpdatedUntil: "2026-12-02T00:00:00Z"},
 			})

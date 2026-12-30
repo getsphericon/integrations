@@ -11,6 +11,7 @@ import (
 
 var readImportPage = operation[integrations.ImportStreamReader, *v1.ReadImportPageRequest, *v1.ReadImportPageResponse]{
 	name: "ReadImportPage", timeout: integrations.ReadTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.ImportStreamReader { return p.ImportStreams },
 	method: integrations.ImportStreamReader.ReadImportPage, rpc: v1.ExecutorV6ServiceClient.ReadImportPage,
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetDataSource().GetImportStreams()) != 0 },
@@ -22,7 +23,7 @@ var readImportPage = operation[integrations.ImportStreamReader, *v1.ReadImportPa
 	},
 	refuse: withIssue(func(issue *v1.Issue) *v1.ReadImportPageResponse { return &v1.ReadImportPageResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ReadImportPageRequest) bool {
-		return req.GetAccountId() != "" && req.GetStreamId() != "" && req.GetSyncMode() != "" && len(req.GetCheckpoint()) <= 8192
+		return req.GetStreamId() != "" && req.GetSyncMode() != "" && len(req.GetCheckpoint()) <= 8192
 	}),
 	events: importedEvents,
 	sound:  validImportResult,

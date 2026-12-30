@@ -52,8 +52,10 @@ func TestSESSendsReturnTypedOutcomesWithoutRetrying(t *testing.T) {
 				t.Run(mode, func(t *testing.T) {
 					before := requests.Load()
 					got, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
-						ProviderId: ses.ID, SettingsVersion: 1,
-						Credentials:  map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+						Account: &v1.Account{
+							ProviderId: ses.ID, SettingsVersion: 1,
+							Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
+						},
 						EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 						Mime: []byte("Subject: private message\r\n\r\nPrivate body\r\n"),
 					})

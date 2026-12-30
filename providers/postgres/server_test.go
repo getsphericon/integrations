@@ -276,9 +276,12 @@ func TestTakesTheNamesOfAPrivateNetwork(t *testing.T) {
 		"db example":      v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
 	} {
 		page := read(t, executor, &v1.ReadImportPageRequest{
-			ProviderId: "postgres", SettingsVersion: 1, StreamId: "customers", SyncMode: "all", AccountId: "elsewhere:1/shop",
-			Credentials: map[string]string{"host": host, "port": "1", "database": "shop", "username": "sync", "password": "example-password", "tls": "verify"},
-			Parameters:  map[string]string{"table": "people"},
+			Account: &v1.Account{
+				ProviderId: "postgres", SettingsVersion: 1, Id: "elsewhere:1/shop",
+				Access: integrations.ByCredentials(map[string]string{"host": host, "port": "1", "database": "shop", "username": "sync", "password": "example-password", "tls": "verify"}),
+			},
+			StreamId: "customers", SyncMode: "all",
+			Parameters: map[string]string{"table": "people"},
 		})
 		if page.GetIssue().GetKind() != want {
 			t.Errorf("%q: %s", host, page.GetIssue().GetKind())
@@ -291,7 +294,7 @@ func TestStopsWithItsCaller(t *testing.T) {
 	credentials["tls"] = "disable"
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	_, err := registry(t, true).CheckConnection(ctx, &v1.CheckConnectionRequest{ProviderId: "postgres", SettingsVersion: 1, Credentials: credentials})
+	_, err := registry(t, true).CheckConnection(ctx, &v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: "postgres", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v", err)
 	}

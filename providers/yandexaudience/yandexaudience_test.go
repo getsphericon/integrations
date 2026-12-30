@@ -215,15 +215,18 @@ func each(t *testing.T, run func(t *testing.T, executor adExecutor, yandex *serv
 	}
 }
 
-func connection() *v1.OAuthConnection {
-	return &v1.OAuthConnection{Account: "example-login", AccessToken: token}
+func account() *v1.Account {
+	return &v1.Account{
+		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Id: "example-login",
+		Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: token}},
+	}
 }
 
 func replace(t *testing.T, executor adExecutor, id string, members integrations.AdAudienceList) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login",
-		Oauth: connection(), ExternalId: id, Name: "Buyers 7KQ2",
+		Account:    account(),
+		ExternalId: id, Name: "Buyers 7KQ2",
 	}, members)
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +237,7 @@ func replace(t *testing.T, executor adExecutor, id string, members integrations.
 func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
+		Name: "Buyers fixture", Account: account(), ExternalId: id,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +248,7 @@ func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceRespon
 func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		Name: "Buyers fixture", ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), ExternalId: id,
+		Name: "Buyers fixture", Account: account(), ExternalId: id,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -403,7 +406,7 @@ func TestASegmentOfSomeoneElseIsLeftAlone(t *testing.T) {
 func TestAnAnswerAboutNoSegmentIsNoSuccess(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		target := &v1.AdAudienceTarget{
-			ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, AccountId: "example-login", Oauth: connection(), Name: "Buyers 7KQ2",
+			Account: account(), Name: "Buyers 7KQ2",
 		}
 		yandex.refusals["POST /v1/management/segment/1/confirm"] = refusal{http.StatusOK, `{}`}
 		if made, err := executor.ReplaceAdAudience(t.Context(), target, listOf(crowd(100)...)); err == nil || len(yandex.segments) != 0 {
@@ -476,10 +479,12 @@ func TestARefusalIsNamed(t *testing.T) {
 	})
 }
 
-func oauth(t *testing.T, executor adExecutor, account string, request *v1.OAuthRequest) *v1.OAuthResponse {
+func oauth(t *testing.T, executor adExecutor, login string, request *v1.OAuthRequest) *v1.OAuthResponse {
 	t.Helper()
-	request.ProviderId, request.SettingsVersion, request.Account = yandexaudience.ID, yandexaudience.SettingsVersion, account
-	request.ClientId, request.ClientSecret = "example-app", secret
+	request.Account = &v1.Account{
+		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Id: login,
+		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app", ClientSecret: secret}},
+	}
 	response, err := executor.OAuth(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -571,27 +576,24 @@ func TestACheckNamesTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	integrationstest.SettingsVersions(t, registry, yandexaudience.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-		check := func(account, accountID string) *v1.CheckConnectionResponse {
-			response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: yandexaudience.ID, SettingsVersion: version, AccountId: accountID,
-				Oauth: &v1.OAuthConnection{Account: account, AccessToken: token},
-			})
+		check := func(login string) *v1.CheckConnectionResponse {
+			named := account()
+			named.SettingsVersion, named.Id = version, login
+			response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: named})
 			if err != nil {
 				t.Fatal(err)
 			}
 			return response
 		}
 		login := example.Account["login"]
-		if got := check(login, login); got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || got.GetAccountId() != login {
+		if got := check(login); got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || got.GetAccountId() != login {
 			t.Errorf("a working account answers %v", got)
 		}
-		for _, account := range [][2]string{{"another", ""}, {login, "another"}, {"", ""}} {
-			if got := check(account[0], account[1]); got.GetIssue().GetKind() != invalid || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
-				t.Errorf("%v answers %v", account, got)
-			}
+		if got := check("another"); got.GetIssue().GetKind() != invalid || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
+			t.Errorf("the token of another login answers %v", got)
 		}
 		yandex.refuse("GET /v1/management/segments", http.StatusForbidden, "access_denied")
-		if got := check(login, ""); got.GetIssue().GetKind() != denied || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
+		if got := check(login); got.GetIssue().GetKind() != denied || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
 			t.Errorf("a token with no right to the audiences answers %v", got)
 		}
 		clear(yandex.refusals)
@@ -613,9 +615,7 @@ func TestAnAnswerWithoutTheSegmentsSaysNothingOfOne(t *testing.T) {
 				if got := read(t, executor, "1"); got.GetIssue().GetKind() != test.want || got.GetState() != test.state {
 					t.Errorf("read = %v", got)
 				}
-				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Oauth: connection(),
-				})
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account()})
 				if err != nil || report.GetIssue().GetKind() != test.want {
 					t.Errorf("check = %v, %v", report, err)
 				}

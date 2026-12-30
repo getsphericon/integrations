@@ -16,7 +16,7 @@ import (
 func checkFeed(t testing.TB, executor integrations.Executor, credentials map[string]string) *v1.FeatureCheck {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: postgres.ID, SettingsVersion: postgres.SettingsVersion, Credentials: credentials, WarehouseFeed: example,
+		Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: postgres.SettingsVersion, Access: integrations.ByCredentials(credentials)}, WarehouseFeed: example,
 	})
 	if err != nil || response.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || response.GetIssue() != nil || len(response.GetFeatures()) != 1 {
 		t.Fatalf("the check answers %v, %v", response, err)
@@ -113,7 +113,7 @@ func TestAsksNothingOfADataSourceAlone(t *testing.T) {
 		db.run("CREATE VIEW NAME.contacts_sync AS SELECT 1 AS id, 'ann@example.com' AS email, now() AS updated_at; GRANT SELECT ON NAME.contacts_sync TO NAME")
 		credentials := maps.Clone(db.credentials)
 		delete(credentials, "schema")
-		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{ProviderId: postgres.ID, SettingsVersion: 1, Credentials: credentials})
+		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}})
 		want := &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: credentials["host"] + ":" + credentials["port"] + "/" + credentials["database"],
 		}
@@ -121,7 +121,7 @@ func TestAsksNothingOfADataSourceAlone(t *testing.T) {
 			t.Errorf("the check answers %v, %v, want %v", response, err, want)
 		}
 		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			ProviderId: postgres.ID, SettingsVersion: 1, StreamId: "customers", SyncMode: "all", Credentials: credentials, AccountId: want.GetAccountId(),
+			Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: 1, Id: want.GetAccountId(), Access: integrations.ByCredentials(credentials)}, StreamId: "customers", SyncMode: "all",
 			Parameters: map[string]string{"table": db.schema + ".contacts_sync"},
 		})
 		if err != nil || page.GetIssue() != nil || len(page.GetOperations()) != 1 {
@@ -130,7 +130,7 @@ func TestAsksNothingOfADataSourceAlone(t *testing.T) {
 		// A load that comes all the same names the setting, and so does a load of a schema that went away.
 		target := db.target("tags")
 		for _, schema := range []string{"", "example_missing"} {
-			target.Credentials = db.with(map[string]string{"schema": schema})
+			target.Account.Access = integrations.ByCredentials(db.with(map[string]string{"schema": schema}))
 			load, err := executor.LoadWarehouseTable(t.Context(), target, nil, nil)
 			if err != nil || load.GetIssue().GetSetting() != "schema" {
 				t.Errorf("a load into the schema %q answers %v, %v", schema, load, err)

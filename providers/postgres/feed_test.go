@@ -187,7 +187,7 @@ func TestDoesNotKnowTheOutcomeOfALostCommit(t *testing.T) {
 		send(t, executor, db.target("tags"), nil)
 		for _, arrives := range []bool{true, false} {
 			target := db.beside(t, executor, "events", fmt.Sprintf("arrives-%t", arrives), event(1, 1, nil))
-			target.Credentials = db.through(func(sent []byte) ([]byte, bool) {
+			target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) {
 				if !isCommit(sent) {
 					return sent, true
 				}
@@ -195,7 +195,7 @@ func TestDoesNotKnowTheOutcomeOfALostCommit(t *testing.T) {
 					return sent, false
 				}
 				return nil, false
-			})
+			}))
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			response, err := executor.SwapWarehouseTable(ctx, target)
 			if err == nil {
@@ -203,7 +203,7 @@ func TestDoesNotKnowTheOutcomeOfALostCommit(t *testing.T) {
 			}
 			<-ctx.Done()
 			cancel()
-			target.Credentials = db.credentials
+			target.Account.Access = integrations.ByCredentials(db.credentials)
 			swap(t, executor, target)
 			db.answers(t, "SELECT id FROM NAME.events", "1")
 			if got := db.Tables(); !slices.Equal(got, []string{"events", "events__internal", "tags", "tags__internal"}) {
@@ -220,7 +220,7 @@ func TestRemovesWhatALostCallStillWrites(t *testing.T) {
 		held, release, lost := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		commits := 0
 		target := db.target("events")
-		target.Credentials = db.through(func(sent []byte) ([]byte, bool) {
+		target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) {
 			// The first ends the look at the tables, the second the rows.
 			if isCommit(sent) {
 				if commits++; commits == 2 {
@@ -229,7 +229,7 @@ func TestRemovesWhatALostCallStillWrites(t *testing.T) {
 				}
 			}
 			return sent, true
-		})
+		}))
 		ctx, giveUp := context.WithCancel(t.Context())
 		go func() {
 			defer close(lost)
@@ -259,14 +259,14 @@ func TestLeavesNoTransactionOpenPastItsCall(t *testing.T) {
 		send(t, executor, db.target("events"), nil)
 		commits := 0
 		target := db.target("events")
-		target.Credentials = db.through(func(sent []byte) ([]byte, bool) {
+		target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) {
 			if isCommit(sent) {
 				if commits++; commits == 2 {
 					return nil, false
 				}
 			}
 			return sent, true
-		})
+		}))
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		if response, err := executor.LoadWarehouseTable(ctx, target, nil, listOf([]*v1.WarehouseRow{event(1, 1, nil)})); err == nil {
@@ -904,13 +904,13 @@ func TestKeepsReadersOutForSecondsOnly(t *testing.T) {
 		send(t, executor, db.target("events"), nil, event(1, 1, nil))
 		target := db.beside(t, executor, "events", "anew", event(2, 1, nil))
 		locked := false
-		target.Credentials = db.through(func(sent []byte) ([]byte, bool) {
+		target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) {
 			if locked {
 				return nil, false
 			}
 			locked = bytes.Contains(sent, []byte("LOCK TABLE"))
 			return sent, true
-		})
+		}))
 		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 		defer cancel()
 		if response, err := executor.SwapWarehouseTable(ctx, target); err == nil {
@@ -996,7 +996,7 @@ func TestAsksOnceForAllViews(t *testing.T) {
 			}
 			send(t, executor, target, nil)
 			messages := 0
-			target.Credentials = db.through(func(sent []byte) ([]byte, bool) { messages++; return sent, true })
+			target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) { messages++; return sent, true }))
 			send(t, executor, target, nil, event(1, 1, nil))
 			return messages
 		}

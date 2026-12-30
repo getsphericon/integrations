@@ -227,7 +227,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			*bound.into = parsed
 		}
 	}
-	token, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
+	token, issue, err := a.bound(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -241,7 +241,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	}
 	var page attendeePage
 	// The bound account is one of the token's organizations, so it is safe in a path.
-	got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+req.GetAccountId()+"/attendees/", query, nil, &page)
+	got, err := a.call(ctx, token, http.MethodGet, "/organizations/"+req.GetAccount().GetId()+"/attendees/", query, nil, &page)
 	if err == nil && got.Issue != nil && errorName(got) == badContinuation {
 		// Once: a continuation refused again would start the read over for ever.
 		if at.Restarted {

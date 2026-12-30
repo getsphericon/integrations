@@ -11,6 +11,7 @@ const maxEmailRequestBytes = 4 << 20
 
 var sendEmail = operation[integrations.EmailExecutor, *v1.SendEmailRequest, *v1.SendEmailResponse]{
 	name: "SendEmail", timeout: integrations.SendTimeout, limit: maxEmailRequestBytes,
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.EmailExecutor { return p.Email },
 	method: integrations.EmailExecutor.SendEmail, rpc: v1.ExecutorV6ServiceClient.SendEmail,
 	declared: withCapability(v1.Capability_CAPABILITY_EMAIL_SEND),

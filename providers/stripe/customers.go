@@ -39,7 +39,7 @@ func (a *Adapter) customers(ctx context.Context, key, cursor string) (page custo
 // ReadImportPage lists the customers, newest first. Stripe filters them by their creation and not by
 // their change, so the stream reads no changes. It records no marketing consent.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if !restricted(key) {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

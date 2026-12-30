@@ -80,7 +80,7 @@ func verifyUnisenderGo(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse
 	}
 	// A body of another shape is refused for its signature first.
 	err := json.Unmarshal(req.GetBody(), &body)
-	credentials := req.GetCredentials()
+	credentials := req.GetAccount().GetCredentials().GetValues()
 	signed := func(key string) int {
 		if key == "" || len(body.Auth) != hex.EncodedLen(md5.Size) {
 			return 0

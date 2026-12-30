@@ -99,7 +99,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 }
 
 func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
-	if req.GetProviderId() != ID {
+	if req.GetAccount().GetProviderId() != ID {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED}, nil
 	}
 	return a.feedback.VerifyCallback(ctx, req)
@@ -145,7 +145,7 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != 1 {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if len(req.GetMime()) > integrations.MaxEmailMIMEBytes {
@@ -154,7 +154,7 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if len(req.GetMime()) == 0 || req.GetEnvelopeFrom() == "" || len(req.GetEnvelopeTo()) == 0 {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-	client := a.clientFor(req.GetCredentials())
+	client := a.clientFor(req.GetAccount().GetCredentials().GetValues())
 	if client == nil {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

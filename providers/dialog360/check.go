@@ -11,7 +11,7 @@ import (
 // CheckConnection reads the health of the number the API key selects, without sending anything.
 // https://docs.360dialog.com/docs/messaging-api/api-reference/health
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != 1 {
 		return &v1.CheckConnectionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	unavailable := func(issue *v1.Issue) *v1.CheckConnectionResponse {
@@ -20,7 +20,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	unknown := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}
 	}
-	acct, ok := accountOf(req.GetCredentials())
+	acct, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

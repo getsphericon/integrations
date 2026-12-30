@@ -27,8 +27,11 @@ func adExecutors(t *testing.T, provider integrations.Provider) map[string]integr
 
 func adTarget(name, id string) *v1.AdAudienceTarget {
 	return &v1.AdAudienceTarget{
-		ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, Name: name, ExternalId: id,
-		Oauth: &v1.OAuthConnection{Account: integrationstest.AdPlatformAccount, AccessToken: "fixture-ad-access"},
+		Account: &v1.Account{
+			ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, Id: integrationstest.AdPlatformAccount,
+			Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-ad-access"}},
+		},
+		Name: name, ExternalId: id,
 	}
 }
 
@@ -69,7 +72,8 @@ func TestAnAudienceHoldsTheListAndNobodyElse(t *testing.T) {
 			t.Errorf("%s: the audience stands after its deletion, %v", mode, err)
 		}
 		read, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-			Name: "Buyers fixture", ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, ExternalId: id, Oauth: adTarget("", "").GetOauth(),
+			Name: "Buyers fixture", Account: adTarget("", "").GetAccount(),
+			ExternalId: id,
 		})
 		if err != nil || read.GetState() != v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING {
 			t.Errorf("%s: a deleted audience reads %v, %v", mode, read, err)
@@ -79,7 +83,8 @@ func TestAnAudienceHoldsTheListAndNobodyElse(t *testing.T) {
 
 func adRequest(id string) *v1.DeleteAdAudienceRequest {
 	return &v1.DeleteAdAudienceRequest{
-		Name: "Buyers fixture", ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, ExternalId: id, Oauth: adTarget("", "").GetOauth(),
+		Name: "Buyers fixture", Account: adTarget("", "").GetAccount(),
+		ExternalId: id,
 	}
 }
 
@@ -173,11 +178,11 @@ func TestAnAudienceNeedsAnAccountAndAName(t *testing.T) {
 			spoil   func(*v1.AdAudienceTarget)
 			invalid bool
 		}{
-			"no account":       {func(target *v1.AdAudienceTarget) { target.AccountId = "" }, true},
+			"no account":       {func(target *v1.AdAudienceTarget) { target.Account.Id = "" }, true},
 			"no name":          {func(target *v1.AdAudienceTarget) { target.Name = "" }, true},
 			"a long name":      {func(target *v1.AdAudienceTarget) { target.Name = strings.Repeat("ы", 201) }, true},
-			"another provider": {func(target *v1.AdAudienceTarget) { target.ProviderId = "other" }, false},
-			"another version":  {func(target *v1.AdAudienceTarget) { target.SettingsVersion = 2 }, false},
+			"another provider": {func(target *v1.AdAudienceTarget) { target.Account.ProviderId = "other" }, false},
+			"another version":  {func(target *v1.AdAudienceTarget) { target.Account.SettingsVersion = 2 }, false},
 		} {
 			target := adTarget("Buyers", "")
 			tc.spoil(target)
@@ -228,10 +233,10 @@ func TestTheProgressIsBoundedInARequestAndAnAnswer(t *testing.T) {
 			"a longer one in a request":      {sent: 64<<10 + 1, refused: true},
 		} {
 			platform.length = tc.answered
-			oauth := adTarget("", "").GetOauth()
+			oauth := adTarget("", "").GetAccount().GetOauth()
 			response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-				ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, AccountId: integrationstest.AdPlatformAccount, Name: "Buyers fixture",
-				ExternalId: "1", Oauth: oauth, Progress: strings.Repeat("a", tc.sent),
+				Account: &v1.Account{ProviderId: integrationstest.AdPlatformID, SettingsVersion: 1, Id: integrationstest.AdPlatformAccount, Access: &v1.Account_Oauth{Oauth: oauth}}, Name: "Buyers fixture",
+				ExternalId: "1", Progress: strings.Repeat("a", tc.sent),
 			})
 			if tc.refused != (err != nil) {
 				t.Errorf("%s, %s: answers %v, %v", mode, name, response.GetIssue().GetKind(), err)

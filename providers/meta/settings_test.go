@@ -27,7 +27,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, meta.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: meta.ID, SettingsVersion: version, Credentials: example.Account, UseSettings: example.Sender,
+				Account: &v1.Account{ProviderId: meta.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, UseSettings: example.Sender,
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetFeatures()) != 1 ||
 				report.GetFeatures()[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {

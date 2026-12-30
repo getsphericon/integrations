@@ -192,7 +192,7 @@ func (a *account) call(ctx context.Context, method, path string, params url.Valu
 // CheckConnection reads the ad account: whether the token reaches it, whether it is active and whether the
 // Custom Audience terms are accepted.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	held, ok := a.account(req.GetCredentials(), req.GetAccountId())
+	held, ok := a.account(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

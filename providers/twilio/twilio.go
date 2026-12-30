@@ -141,10 +141,10 @@ func SenderKind(from string) Sender {
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	credentials, ok := auth(req.GetCredentials())
+	credentials, ok := auth(req.GetAccount().GetCredentials().GetValues())
 	from := req.GetSettings()["from"]
 	kind := Sender(req.GetSettings()["senderKind"])
-	if !ok || req.GetSettingsVersion() != 1 || req.GetTo() == "" || req.GetBody() == "" ||
+	if !ok || req.GetAccount().GetSettingsVersion() != 1 || req.GetTo() == "" || req.GetBody() == "" ||
 		kind == "" || SenderKind(from) != kind {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

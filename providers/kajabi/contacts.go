@@ -127,11 +127,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if !ok {
 		return nil, errResponse
 	}
-	token, issue, err := a.authorize(ctx, req.GetCredentials())
+	token, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	site := req.GetAccountId()
+	site := req.GetAccount().GetId()
 	if issue, err := a.bound(ctx, token, site); err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}

@@ -55,7 +55,8 @@ type resendWebhook struct {
 
 func verifyResend(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	verified := false
-	for _, secret := range []string{req.GetCredentials()["signingSecret"], req.GetCredentials()["previousSigningSecret"]} {
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	for _, secret := range []string{credentials["signingSecret"], credentials["previousSigningSecret"]} {
 		key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(secret), "whsec_"))
 		verified = verified || err == nil && resendScheme.Verify(req, string(key), time.Now())
 	}

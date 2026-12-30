@@ -72,7 +72,7 @@ func (p *VersionedMail) read(version uint32, account map[string]string) (server,
 }
 
 func (p *VersionedMail) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	if _, key := p.read(req.GetSettingsVersion(), req.GetCredentials()); key == "" {
+	if _, key := p.read(req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues()); key == "" {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return &v1.CheckConnectionResponse{
@@ -82,14 +82,14 @@ func (p *VersionedMail) CheckConnection(_ context.Context, req *v1.CheckConnecti
 }
 
 func (p *VersionedMail) ListOptions(_ context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
-	if _, key := p.read(req.GetSettingsVersion(), req.GetCredentials()); key == "" || req.GetSource() != "pools" {
+	if _, key := p.read(req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues()); key == "" || req.GetSource() != "pools" {
 		return &v1.ListOptionsResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return &v1.ListOptionsResponse{Options: []*v1.ResourceOption{{Value: "shared", Label: "Shared pool"}}}, nil
 }
 
 func (p *VersionedMail) SendEmail(_ context.Context, req *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
-	server, key := p.read(req.GetSettingsVersion(), req.GetCredentials())
+	server, key := p.read(req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues())
 	if key == "" {
 		return &v1.SendEmailResponse{
 			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED,
@@ -99,8 +99,8 @@ func (p *VersionedMail) SendEmail(_ context.Context, req *v1.SendEmailRequest) (
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.deliveries = append(p.deliveries, VersionedDelivery{
-		Version: req.GetSettingsVersion(), Server: server, Key: key,
-		Address: req.GetSettings()[versionedNames[req.GetSettingsVersion()].address], To: req.GetEnvelopeTo()[0],
+		Version: req.GetAccount().GetSettingsVersion(), Server: server, Key: key,
+		Address: req.GetSettings()[versionedNames[req.GetAccount().GetSettingsVersion()].address], To: req.GetEnvelopeTo()[0],
 	})
 	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: req.GetEnvelopeTo()[0]}, nil
 }

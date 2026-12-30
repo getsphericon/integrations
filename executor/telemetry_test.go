@@ -52,7 +52,7 @@ func (telemetryProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendS
 }
 
 func (telemetryProvider) OAuth(_ context.Context, request *v1.OAuthRequest) (*v1.OAuthResponse, error) {
-	return nil, errors.New(request.GetClientSecret() + " " + request.GetExchange().GetCallbackQuery())
+	return nil, errors.New(request.GetAccount().GetOauthClient().GetClientSecret() + " " + request.GetExchange().GetCallbackQuery())
 }
 
 func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
@@ -98,14 +98,16 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			ctx, worker := traces.Tracer("test").Start(t.Context(), "send worker")
 			defer worker.End()
 			response, err := calls.SendSMS(ctx, &v1.SendSMSRequest{
-				ProviderId: "fixture", SettingsVersion: 1, To: "person@example.com", Body: "private-message",
-				Credentials: map[string]string{"password": fixtureCredential},
+				Account: &v1.Account{ProviderId: "fixture", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"password": fixtureCredential})}, To: "person@example.com", Body: "private-message",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
 				t.Fatalf("expected provider refusal, got %v", err)
 			}
 			_, err = calls.OAuth(ctx, &v1.OAuthRequest{
-				ProviderId: "fixture", SettingsVersion: 1, Account: "fixture-account", ClientSecret: fixtureCredential,
+				Account: &v1.Account{
+					ProviderId: "fixture", SettingsVersion: 1, Id: "fixture-account",
+					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: fixtureCredential}},
+				},
 				Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: callbackPayload}},
 			})
 			if err == nil {
@@ -184,9 +186,12 @@ func TestVerificationSettingsNeverReachTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err := registry.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
-		Credentials: map[string]string{"apiKey": "desk-key"}, TopicId: "ticket-closed",
-		Url: "https://example.com/callback", Active: true,
+		Account: &v1.Account{
+			ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-42",
+			Access: integrations.ByCredentials(map[string]string{"apiKey": "desk-key"}),
+		},
+		TopicId: "ticket-closed",
+		Url:     "https://example.com/callback", Active: true,
 	})
 	secret := response.GetVerificationSettings()["secret"]
 	if err != nil || secret == "" || len(recorder.Ended()) != 1 {
@@ -242,8 +247,8 @@ func TestTelemetryTellsWhatBecameOfACallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := registry.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-				ProviderId: "fixture", SettingsVersion: 1, Method: "POST", Url: "https://example.com/callback",
-				Credentials: map[string]string{"secret": fixtureCredential}, Body: []byte(callbackPayload),
+				Account: &v1.Account{ProviderId: "fixture", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"secret": fixtureCredential})}, Method: "POST", Url: "https://example.com/callback",
+				Body: []byte(callbackPayload),
 			}); (err != nil) != (result == "error") {
 				t.Fatal(err)
 			}

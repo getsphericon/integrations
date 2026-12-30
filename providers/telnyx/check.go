@@ -17,7 +17,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		report.Issue = issue
 		return report, nil
 	}
-	key := req.GetCredentials()["apiKey"]
+	key := req.GetAccount().GetCredentials().GetValues()["apiKey"]
 	if !validKey(key) {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}

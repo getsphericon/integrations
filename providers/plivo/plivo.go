@@ -76,9 +76,9 @@ func (a *Adapter) call(ctx context.Context, credentials map[string]string, metho
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	credentials := req.GetCredentials()
+	credentials := req.GetAccount().GetCredentials().GetValues()
 	from := req.GetSettings()["from"]
-	if !validCredentials(credentials) || req.GetSettingsVersion() != 1 ||
+	if !validCredentials(credentials) || req.GetAccount().GetSettingsVersion() != 1 ||
 		!sender.MatchString(from) || !number.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return &v1.SendSMSResponse{
 			Outcome:    v1.SendOutcome_SEND_OUTCOME_REFUSED,

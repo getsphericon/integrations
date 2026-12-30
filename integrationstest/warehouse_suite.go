@@ -158,9 +158,8 @@ func (f feedOf) tables() []string {
 // check asks what the connection check says of the feed, and wants it to name exactly the foreign tables.
 func (f feedOf) check(t testing.TB, foreign ...string) {
 	t.Helper()
-	account := f.database.Connection()
 	response, err := f.executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: account.GetProviderId(), SettingsVersion: account.GetSettingsVersion(), Credentials: account.GetCredentials(), Oauth: account.GetOauth(),
+		Account:       f.database.Connection().GetAccount(),
 		WarehouseFeed: f.name,
 	})
 	if err != nil || response.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || response.GetIssue() != nil {

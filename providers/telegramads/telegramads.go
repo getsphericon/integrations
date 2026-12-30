@@ -209,7 +209,7 @@ func waitOf(code string, answer exchange.Answer) int {
 // CheckConnection reads the account of the token, and asks for one audience: an account may have no
 // audiences enabled.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	held, ok := a.account(req.GetCredentials())
+	held, ok := a.account(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
@@ -221,7 +221,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		err = errResponse
 	}
 	// The token of another account than the saved one says nothing of the saved one.
-	if err == nil && req.GetAccountId() != "" && req.GetAccountId() != read.ID {
+	if err == nil && req.GetAccount().GetId() != "" && req.GetAccount().GetId() != read.ID {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	if err == nil {

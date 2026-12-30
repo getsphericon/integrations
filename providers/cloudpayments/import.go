@@ -122,7 +122,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if req.GetStreamId() != paymentsStream || err != nil || window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	s, ok := siteOf(req.GetCredentials())
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

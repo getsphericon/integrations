@@ -130,7 +130,7 @@ func (*AdPlatform) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthResp
 		return &v1.OAuthResponse{AuthorizationUrl: "https://ads.example.com/authorize?" + query.Encode()}, nil
 	case *v1.OAuthRequest_Exchange:
 		query, err := url.ParseQuery(req.GetExchange().GetCallbackQuery())
-		if err != nil || query.Get("code") == "" || query.Get("state") != req.GetExchange().GetState() || req.GetAccount() != AdPlatformAccount {
+		if err != nil || query.Get("code") == "" || query.Get("state") != req.GetExchange().GetState() || req.GetAccount().GetId() != AdPlatformAccount {
 			return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 		}
 	case *v1.OAuthRequest_Refresh:
@@ -143,7 +143,7 @@ func (*AdPlatform) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthResp
 }
 
 func (p *AdPlatform) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	if req.GetOauth().GetAccessToken() != adPlatformToken || req.GetOauth().GetAccount() != AdPlatformAccount {
+	if req.GetAccount().GetOauth().GetAccessToken() != adPlatformToken || req.GetAccount().GetId() != AdPlatformAccount {
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
@@ -161,7 +161,7 @@ func (p *AdPlatform) CheckConnection(_ context.Context, req *v1.CheckConnectionR
 }
 
 // refusal is why an operation with oauth is not carried out. p.mu is held.
-func (p *AdPlatform) refusal(oauth *v1.OAuthConnection) *v1.Issue {
+func (p *AdPlatform) refusal(oauth *v1.OAuthAccess) *v1.Issue {
 	if oauth.GetAccessToken() != adPlatformToken {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
@@ -178,7 +178,7 @@ func (p *AdPlatform) ReplaceAdAudience(_ context.Context, target *v1.AdAudienceT
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if issue := p.refusal(target.GetOauth()); issue != nil {
+	if issue := p.refusal(target.GetAccount().GetOauth()); issue != nil {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: target.GetExternalId(), Issue: issue}, nil
 	}
 	id := target.GetExternalId()
@@ -219,7 +219,7 @@ func (p *AdPlatform) named(name string) string {
 func (p *AdPlatform) ReadAdAudience(_ context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if issue := p.refusal(req.GetOauth()); issue != nil {
+	if issue := p.refusal(req.GetAccount().GetOauth()); issue != nil {
 		return &v1.ReadAdAudienceResponse{Issue: issue}, nil
 	}
 	audience := p.audiences[req.GetExternalId()]
@@ -232,7 +232,7 @@ func (p *AdPlatform) ReadAdAudience(_ context.Context, req *v1.ReadAdAudienceReq
 func (p *AdPlatform) DeleteAdAudience(_ context.Context, req *v1.DeleteAdAudienceRequest) (*v1.DeleteAdAudienceResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if issue := p.refusal(req.GetOauth()); issue != nil {
+	if issue := p.refusal(req.GetAccount().GetOauth()); issue != nil {
 		return &v1.DeleteAdAudienceResponse{Issue: issue}, nil
 	}
 	delete(p.audiences, req.GetExternalId())
@@ -244,7 +244,7 @@ func (p *AdPlatform) DeleteAdAudience(_ context.Context, req *v1.DeleteAdAudienc
 func (p *AdPlatform) ReadAdSpend(_ context.Context, req *v1.ReadAdSpendRequest) (*v1.ReadAdSpendResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if req.GetOauth().GetAccessToken() != adPlatformToken || req.GetAccountId() != AdPlatformAccount {
+	if req.GetAccount().GetOauth().GetAccessToken() != adPlatformToken || req.GetAccount().GetId() != AdPlatformAccount {
 		return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if p.unread != nil {

@@ -98,7 +98,7 @@ func validSignature(req *v1.VerifyCallbackRequest) bool {
 	for _, encoding := range []webhookhmac.Encoding{webhookhmac.Hex, webhookhmac.Base64} {
 		for _, prefix := range []string{"", "sha256="} {
 			scheme := webhookhmac.Scheme{SignatureHeader: signatureHeader, Encoding: encoding, Prefix: prefix, Input: webhookhmac.Body}
-			if scheme.Verify(req, req.GetCredentials()["webhookSecret"], time.Time{}) {
+			if scheme.Verify(req, req.GetAccount().GetCredentials().GetValues()["webhookSecret"], time.Time{}) {
 				return true
 			}
 		}

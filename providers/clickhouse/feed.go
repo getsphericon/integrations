@@ -70,7 +70,7 @@ func (a *Adapter) SwapWarehouseTable(ctx context.Context, target *v1.WarehouseTa
 
 // run looks at the marks and does the work. It returns an error where a statement may still run at the server.
 func (a *Adapter) run(ctx context.Context, target *v1.WarehouseTableTarget, work func(*feed) error) (*v1.Issue, refusal, error) {
-	to, wrong := accountOf(target.GetCredentials())
+	to, wrong := accountOf(target.GetAccount().GetCredentials().GetValues())
 	if wrong != "" {
 		return wrongSetting(wrong), refusal{}, nil
 	}

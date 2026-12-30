@@ -100,7 +100,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 func check(t *testing.T, executor integrations.Executor) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: squarespace.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: squarespace.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +115,8 @@ func page(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 		mode = "all"
 	}
 	return executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: squarespace.ID, SettingsVersion: 1, AccountId: siteID, StreamId: stream, SyncMode: mode,
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: squarespace.ID, SettingsVersion: 1, Id: siteID, Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 }
 
@@ -393,7 +393,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, squarespace.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: squarespace.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: squarespace.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccountId() != siteID {
 				t.Fatalf("check returned %v, %v", report, err)

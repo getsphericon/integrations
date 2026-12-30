@@ -77,8 +77,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		filter[">=DATE_MODIFY"] = from.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05-07:00")
 		filter["<DATE_MODIFY"] = until.UTC().Add(time.Second - time.Nanosecond).Truncate(time.Second).Format("2006-01-02T15:04:05-07:00")
 	}
-	acc, ok := accountOf(req.GetCredentials())
-	if !ok || acc.host != req.GetAccountId() {
+	acc, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
+	if !ok || acc.host != req.GetAccount().GetId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var rows []contact

@@ -127,7 +127,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
-	token := req.GetCredentials()[tokenSetting]
+	token := req.GetAccount().GetCredentials().GetValues()[tokenSetting]
 	if token == "" {
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
@@ -153,8 +153,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return nil, errResponse
 	case len(sites) == 1:
 		site = sites[0]
-	case slices.Contains(sites, req.GetAccountId()):
-		site = req.GetAccountId()
+	case slices.Contains(sites, req.GetAccount().GetId()):
+		site = req.GetAccount().GetId()
 	default:
 		// A token of several sites is not a site token.
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil

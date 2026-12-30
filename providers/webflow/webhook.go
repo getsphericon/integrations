@@ -43,7 +43,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != submissionsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	token, issue := access(req.GetCredentials(), req.GetAccountId())
+	token, issue := access(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
@@ -52,7 +52,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	return webhooks.Reconcile(ctx, want, webhooks.Service{
 		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
 			var list struct{ Webhooks []webhook }
-			status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodGet, "/webhooks", nil, &list)
+			status, issue, err := a.site(ctx, token, req.GetAccount().GetId(), http.MethodGet, "/webhooks", nil, &list)
 			var hooks []webhooks.Hook
 			for _, row := range list.Webhooks {
 				if !objectID.MatchString(row.ID) {
@@ -68,7 +68,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		},
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
 			var made webhook
-			status, issue, err := a.site(ctx, token, req.GetAccountId(), http.MethodPost, "/webhooks",
+			status, issue, err := a.site(ctx, token, req.GetAccount().GetId(), http.MethodPost, "/webhooks",
 				map[string]string{"triggerType": hook.Event, "url": hook.Address}, &made)
 			// Webflow takes no webhook of a site until it is published, which its 409 says.
 			answer := exchange.Answer{Status: status, Issue: issue}
@@ -191,18 +191,18 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if ref.GetKind() != submissionKind || json.Unmarshal(ref.GetFacts(), &kept) != nil || !objectID.MatchString(kept.ID) || kept.Email == "" {
 		return nil, errResponse
 	}
-	token, issue := access(req.GetCredentials(), req.GetAccountId())
+	token, issue := access(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
 	ignored := func(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
 	}
-	if kept.Site != req.GetAccountId() {
+	if kept.Site != req.GetAccount().GetId() {
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	}
 	// A refused list is of the token, not of this submission: it stays to be resolved.
-	forms, issue, err := a.forms(ctx, token, req.GetAccountId())
+	forms, issue, err := a.forms(ctx, token, req.GetAccount().GetId())
 	if err != nil {
 		return nil, err
 	}

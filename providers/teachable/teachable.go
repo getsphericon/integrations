@@ -166,11 +166,11 @@ func (a *Adapter) owner(ctx context.Context, key string, users []user) (int64, *
 // CheckConnection names the school by a user of it, which stays the same when the key is replaced,
 // as Teachable's API tells no id of the school itself.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	key, ok := keyOf(req.GetCredentials())
+	key, ok := keyOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	account := req.GetAccountId()
+	account := req.GetAccount().GetId()
 	if account != "" {
 		_, issue, err := a.bound(ctx, key, account)
 		if err != nil {

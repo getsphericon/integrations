@@ -72,7 +72,7 @@ func TestOnlyAStreamThatReadsChangesIsAskedForThem(t *testing.T) {
 					reader = integrationstest.Remote(t, registry)
 				}
 				page, err := reader.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-					ProviderId: "streams", SettingsVersion: 1, AccountId: "account", StreamId: "customers", SyncMode: "all",
+					Account: &v1.Account{ProviderId: "streams", SettingsVersion: 1, Id: "account", Access: integrations.ByCredentials(nil)}, StreamId: "customers", SyncMode: "all",
 					Window: &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z", UpdatedUntil: "2026-12-02T00:00:00Z"},
 				})
 				if err != nil {

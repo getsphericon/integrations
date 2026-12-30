@@ -145,8 +145,10 @@ func sendRecorded(t *testing.T, status int, errorType string, body map[string]st
 		modes[mode] = func() (*v1.SendEmailResponse, []sdktrace.ReadOnlySpan) {
 			before := len(recorder.Ended())
 			response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
-				ProviderId: ses.ID, SettingsVersion: 1,
-				Credentials:  map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+				Account: &v1.Account{
+					ProviderId: ses.ID, SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
+				},
 				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"person@example.com"},
 				Mime: []byte("Subject: private message\r\n\r\nPrivate body\r\n"),
 			})

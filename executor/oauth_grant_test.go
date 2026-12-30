@@ -59,7 +59,10 @@ func TestAProviderAnswersOnlyTheOperationsOfItsGrant(t *testing.T) {
 		}
 		for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 			for operation, req := range operations {
-				req.ProviderId, req.SettingsVersion, req.Account = "grants", 1, "account"
+				req.Account = &v1.Account{
+					ProviderId: "grants", SettingsVersion: 1, Id: "account",
+					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{}},
+				}
 				response, err := executor.OAuth(t.Context(), req)
 				if err != nil {
 					t.Fatal(err)

@@ -85,7 +85,7 @@ type position struct {
 
 // ReadImportPage reads the leads, the oldest first.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	if req.GetOauth().GetAccessToken() == "" || req.GetAccountId() != req.GetOauth().GetAccount() {
+	if req.GetAccount().GetOauth().GetAccessToken() == "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	from, err := bound(req.GetWindow().GetUpdatedFrom())
@@ -115,7 +115,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if !until.IsZero() {
 		query.Set("_created_at__lte", until.In(moscow).Format(timeLayout))
 	}
-	leads, issue, err := a.leads(ctx, req.GetOauth().GetAccessToken(), query)
+	leads, issue, err := a.leads(ctx, req.GetAccount().GetOauth().GetAccessToken(), query)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}

@@ -62,7 +62,7 @@ func executors(t *testing.T, handler http.HandlerFunc) map[string]integrations.E
 
 func sendRequest(base string) *v1.SendSMSRequest {
 	return &v1.SendSMSRequest{
-		ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": base, "apiKey": apiKey},
+		Account:  &v1.Account{ProviderId: "infobip", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"baseUrl": base, "apiKey": apiKey})},
 		Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101", Body: "Example",
 		DeliveryCallbackUrl: callbackURL,
 	}
@@ -152,7 +152,7 @@ func TestAPIKeyGoesOnlyToInfobip(t *testing.T) {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": base, "apiKey": apiKey},
+					Account: &v1.Account{ProviderId: "infobip", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"baseUrl": base, "apiKey": apiKey})},
 				})
 				if err != nil || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 					t.Fatalf("unexpected report: %v, %v", report, err)
@@ -170,11 +170,10 @@ func digest(body string) []byte {
 
 func callback(body, signature string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "infobip", SettingsVersion: 1, Url: callbackURL, Method: http.MethodPost,
-		Credentials: map[string]string{"webhookSecret": secret},
-		Settings:    map[string]string{"from": "+385916242493"},
-		Headers:     []*v1.CallbackHeader{{Name: "X-Hub-Signature", Values: [][]byte{[]byte(signature)}}},
-		Body:        []byte(body),
+		Account: &v1.Account{ProviderId: "infobip", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"webhookSecret": secret})}, Url: callbackURL, Method: http.MethodPost,
+		Settings: map[string]string{"from": "+385916242493"},
+		Headers:  []*v1.CallbackHeader{{Name: "X-Hub-Signature", Values: [][]byte{[]byte(signature)}}},
+		Body:     []byte(body),
 	}
 }
 
@@ -274,7 +273,7 @@ func TestCallbacks(t *testing.T) {
 			unsigned.Headers = nil
 			verify(t, unsigned, unauthentic)
 			noSecret := signed(reply)
-			noSecret.Credentials = nil
+			noSecret.Account.Access = integrations.ByCredentials(nil)
 			verify(t, noSecret, unauthentic)
 		})
 		t.Run("malformed "+mode, func(t *testing.T) {
@@ -334,7 +333,7 @@ func TestCheckConnection(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "infobip", SettingsVersion: 1, Credentials: map[string]string{"baseUrl": baseURL, "apiKey": apiKey},
+					Account: &v1.Account{ProviderId: "infobip", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"baseUrl": baseURL, "apiKey": apiKey})},
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
 					report.GetAccountBalance().GetAmount() != tc.amount {
@@ -363,7 +362,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, saved, "infobip",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "infobip", SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+				Account: &v1.Account{ProviderId: "infobip", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

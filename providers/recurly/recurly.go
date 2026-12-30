@@ -95,7 +95,7 @@ func (a *Adapter) get(ctx context.Context, s account, path string, output any) (
 // CheckConnection names the account by the id of the key's site, which stays the same when the key is
 // replaced. A sandbox is a site of its own.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, ok := accountOf(req.GetCredentials())
+	s, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return billing.Unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

@@ -42,8 +42,10 @@ func TestSESRawEmail(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
-				ProviderId: ses.ID, SettingsVersion: 1,
-				Credentials:  map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+				Account: &v1.Account{
+					ProviderId: ses.ID, SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
+				},
 				Settings:     map[string]string{"configurationSet": "verified-set"},
 				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 				Mime: raw,
@@ -69,10 +71,9 @@ func TestSESReports(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			request := &v1.VerifyCallbackRequest{
-				ProviderId: ses.ID, SettingsVersion: 1, Method: http.MethodPost,
-				Settings:    map[string]string{"adapter": "eventPublishing"},
-				Credentials: map[string]string{"user": "user", "password": password},
-				Headers:     []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(requestHeaders.Header.Get("Authorization"))}}},
+				Account: &v1.Account{ProviderId: ses.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"user": "user", "password": password})}, Method: http.MethodPost,
+				Settings: map[string]string{"adapter": "eventPublishing"},
+				Headers:  []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(requestHeaders.Header.Get("Authorization"))}}},
 			}
 			for _, scenario := range []struct {
 				event  string
@@ -150,8 +151,10 @@ func TestSESCheckWarnsOfAMissingConfigurationSet(t *testing.T) {
 				"known-set":   nil,
 			} {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: ses.ID, SettingsVersion: 1,
-					Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL},
+					Account: &v1.Account{
+						ProviderId: ses.ID, SettingsVersion: 1,
+						Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
+					},
 					UseSettings: map[string]string{"configurationSet": set},
 				})
 				if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetWarnings()) != len(want) {
@@ -217,8 +220,11 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 				} {
 					t.Run(scenario.domain+" "+service.name, func(t *testing.T) {
 						report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-							ProviderId: ses.ID, SettingsVersion: 1, EmailDomain: scenario.domain,
-							Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": service.endpoint},
+							Account: &v1.Account{
+								ProviderId: ses.ID, SettingsVersion: 1,
+								Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": service.endpoint}),
+							},
+							EmailDomain: scenario.domain,
 						})
 						if err != nil {
 							t.Fatal(err)
@@ -280,8 +286,10 @@ func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
 			} {
 				t.Run(scenario.name, func(t *testing.T) {
 					report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-						ProviderId: ses.ID, SettingsVersion: 1,
-						Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": scenario.key, "secretAccessKey": "fixture-secret", "endpoint": scenario.endpoint},
+						Account: &v1.Account{
+							ProviderId: ses.ID, SettingsVersion: 1,
+							Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": scenario.key, "secretAccessKey": "fixture-secret", "endpoint": scenario.endpoint}),
+						},
 					})
 					if err != nil || !proto.Equal(scenario.want, report) {
 						t.Fatalf("check returned %v, %v, want %v", report, err, scenario.want)

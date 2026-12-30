@@ -57,7 +57,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	case call:
 		signed = []string{"phone", "ts"}
 	}
-	signature, ok := validHash(form, signed, req.GetCredentials()["callbackSecret"])
+	signature, ok := validHash(form, signed, req.GetAccount().GetCredentials().GetValues()["callbackSecret"])
 	if !ok {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}, nil
 	}

@@ -96,7 +96,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	failed := func(issue *v1.Issue, err error) (*v1.ResolveNotificationResponse, error) {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
-	s, ok := storeOf(req.GetCredentials())
+	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
@@ -169,7 +169,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != ordersTopic {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
-	s, ok := storeOf(req.GetCredentials())
+	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}

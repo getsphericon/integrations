@@ -28,7 +28,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != reviewsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
+	s, issue := boundShop(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, nil
 	}
@@ -127,7 +127,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if req.GetReference().GetKind() != reviewKind || err != nil || id <= 0 {
 		return nil, errResponse
 	}
-	s, issue := boundShop(req.GetCredentials(), req.GetAccountId())
+	s, issue := boundShop(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}

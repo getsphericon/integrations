@@ -191,7 +191,7 @@ func readChanged[T record](ctx context.Context, r reader, path string, size int,
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}

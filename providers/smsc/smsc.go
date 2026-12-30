@@ -127,8 +127,8 @@ func (t *text) UnmarshalJSON(raw []byte) error {
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	key, from := req.GetCredentials()["apiKey"], req.GetSettings()["from"]
-	if !apiKey.MatchString(key) || req.GetSettingsVersion() != 1 || !sender.MatchString(from) {
+	key, from := req.GetAccount().GetCredentials().GetValues()["apiKey"], req.GetSettings()["from"]
+	if !apiKey.MatchString(key) || req.GetAccount().GetSettingsVersion() != 1 || !sender.MatchString(from) {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	if !number.MatchString(req.GetTo()) || req.GetBody() == "" {

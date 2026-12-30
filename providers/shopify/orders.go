@@ -186,10 +186,9 @@ func timestamp(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
 // for it nor which units an edit removed, so ResolveNotification reads the order.
 func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
-	oauth := req.GetOauth()
-	secret := oauth.GetClientSecret()
-	if req.GetMethod() != http.MethodPost || oauth.GetExpectedUrl() == "" || req.GetUrl() != oauth.GetExpectedUrl() ||
-		!shopDomain.MatchString(oauth.GetAccount()) || callbackHeader(req, "X-Shopify-Shop-Domain") != oauth.GetAccount() ||
+	shop, secret := req.GetAccount().GetId(), req.GetAccount().GetOauthClient().GetClientSecret()
+	if req.GetMethod() != http.MethodPost || req.GetExpectedUrl() == "" || req.GetUrl() != req.GetExpectedUrl() ||
+		!shopDomain.MatchString(shop) || callbackHeader(req, "X-Shopify-Shop-Domain") != shop ||
 		secret == "" || !validHMAC(req.GetBody(), callbackHeader(req, "X-Shopify-Hmac-Sha256"), secret) {
 		return response, nil
 	}

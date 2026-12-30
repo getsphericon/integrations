@@ -349,7 +349,7 @@ func credentials() map[string]string {
 func check(t *testing.T, executor adExecutor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Credentials: settings, AccountId: saved,
+		Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: saved, Access: integrations.ByCredentials(settings)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +432,7 @@ func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, metaads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: metaads.ID, SettingsVersion: version, Credentials: example.Account,
+			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 		})
 		if err != nil || response.GetAccountId() != accountID {
 			t.Errorf("answers %v, %v", response, err)
@@ -444,32 +444,32 @@ func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	m := newMeta(t)
 	m.refusals[createCall] = answer{200, `{"id":"` + token + `"}`}
 	adapter := metaads.New(&http.Client{Transport: m})
-	_, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
+	_, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...))
 	if err == nil || strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "example.com") {
 		t.Fatalf("error = %v", err)
 	}
 	id := m.add(audienceName)
 	// An answer that is not JSON may pass, and one that says nothing of what was asked is not one of Meta's.
 	m.refusals[uploadCall], m.refusals[deleteCall] = answer{200, `<html>`}, answer{200, `<html>`}
-	if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...)); err != nil || response.GetIssue().GetKind() != down {
+	if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...)); err != nil || response.GetIssue().GetKind() != down {
 		t.Errorf("answers %v, %v", response, err)
 	}
-	if response, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err != nil || response.GetIssue().GetKind() != down {
+	if response, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err != nil || response.GetIssue().GetKind() != down {
 		t.Errorf("answers %v, %v", response, err)
 	}
 	m.refusals[uploadCall], m.refusals[deleteCall] = answer{200, `{}`}, answer{200, `{}`}
-	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...)); err == nil {
+	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...)); err == nil {
 		t.Error("an upload of no audience is a success")
 	}
-	if _, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if _, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err == nil {
 		t.Error("an unconfirmed deletion is one")
 	}
 	m.refusals[listCall] = answer{200, `{}`}
-	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...)); err == nil {
+	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...)); err == nil {
 		t.Error("a page of no list is read")
 	}
 	m.refusals[listCall] = answer{200, `{"data":[],"paging":{"next":"more"}}`}
-	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...)); err == nil {
+	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...)); err == nil {
 		t.Error("a next page without a cursor is read")
 	}
 }
@@ -480,7 +480,7 @@ func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, AccountId: accountID, Credentials: credentials(), ExternalId: id, Name: audienceName,
+			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName,
 		}); err == nil {
 			t.Error("has an answer")
 		}

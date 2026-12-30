@@ -12,13 +12,14 @@ import (
 
 var readAdSpend = operation[integrations.AdSpendReader, *v1.ReadAdSpendRequest, *v1.ReadAdSpendResponse]{
 	name: "ReadAdSpend", timeout: integrations.ReadTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.AdSpendReader { return p.AdSpend },
 	method: integrations.AdSpendReader.ReadAdSpend, rpc: v1.ExecutorV6ServiceClient.ReadAdSpend,
 	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetAdSpend() != nil },
 	refuse:   withIssue(func(issue *v1.Issue) *v1.ReadAdSpendResponse { return &v1.ReadAdSpendResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ReadAdSpendRequest) bool {
 		// Dates of this form sort as text.
-		return req.GetAccountId() != "" && validDay(req.GetFirstDay()) && validDay(req.GetLastDay()) &&
+		return validDay(req.GetFirstDay()) && validDay(req.GetLastDay()) &&
 			req.GetFirstDay() <= req.GetLastDay() && len(req.GetCheckpoint()) <= 8192
 	}),
 	sound: validAdSpend,

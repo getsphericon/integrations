@@ -67,7 +67,8 @@ func (f *KeyedFeed) OAuth(_ context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 		delete(f.live, revoke.GetAccessToken())
 		return &v1.OAuthResponse{}, nil
 	}
-	if req.GetAccount() != KeyedFeedClientID || req.GetClientId() != KeyedFeedClientID || req.GetClientSecret() != KeyedFeedClientSecret {
+	client := req.GetAccount().GetOauthClient()
+	if req.GetAccount().GetId() != KeyedFeedClientID || client.GetClientId() != KeyedFeedClientID || client.GetClientSecret() != KeyedFeedClientSecret {
 		return &v1.OAuthResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if refresh := req.GetRefresh(); refresh != nil {
@@ -105,15 +106,15 @@ func (f *KeyedFeed) issue() *v1.OAuthTokens {
 	return tokens
 }
 
-func (f *KeyedFeed) admits(oauth *v1.OAuthConnection) bool {
+func (f *KeyedFeed) admits(account *v1.Account) bool {
 	f.tokensMu.Lock()
 	defer f.tokensMu.Unlock()
-	_, live := f.live[oauth.GetAccessToken()]
-	return live && oauth.GetAccount() == KeyedFeedClientID
+	_, live := f.live[account.GetOauth().GetAccessToken()]
+	return live && account.GetId() == KeyedFeedClientID
 }
 
 func (f *KeyedFeed) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	if !f.admits(req.GetOauth()) {
+	if !f.admits(req.GetAccount()) {
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		}, nil
@@ -122,7 +123,7 @@ func (f *KeyedFeed) CheckConnection(_ context.Context, req *v1.CheckConnectionRe
 }
 
 func (f *KeyedFeed) ReadImportPage(_ context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	if !f.admits(req.GetOauth()) || req.GetAccountId() != KeyedFeedClientID {
+	if !f.admits(req.GetAccount()) {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return f.page(req)

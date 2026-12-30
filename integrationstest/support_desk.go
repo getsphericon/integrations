@@ -156,7 +156,7 @@ func SupportDeskChallenge(secret, challenge string) *v1.VerifyCallbackRequest {
 func supportDeskRequest(secret, method, query string, body []byte) *v1.VerifyCallbackRequest {
 	address := url.URL{Scheme: "https", Host: "example.com", Path: "/receive", RawQuery: query}
 	return &v1.VerifyCallbackRequest{
-		ProviderId: SupportDeskProviderID, SettingsVersion: 1, Method: method, Url: address.String(), Body: body,
+		Account: &v1.Account{ProviderId: SupportDeskProviderID, SettingsVersion: 1}, Method: method, Url: address.String(), Body: body,
 		Headers:  []*v1.CallbackHeader{{Name: supportDeskSignatureHeader, Values: [][]byte{supportDeskSignature(secret, method, query, body)}}},
 		Settings: map[string]string{"secret": secret},
 	}

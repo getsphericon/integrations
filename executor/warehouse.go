@@ -24,6 +24,7 @@ const (
 // three callers below add.
 var loadWarehouseTable = operation[integrations.WarehouseFeedExecutor, *v1.WarehouseTableTarget, *v1.LoadWarehouseTableResponse]{
 	name: "LoadWarehouseTable", timeout: integrations.MaxCallDuration,
+	to:       reachedAccount,
 	of:       func(p integrations.Provider) integrations.WarehouseFeedExecutor { return p.WarehouseFeed },
 	declared: declaresWarehouseFeed,
 	refuse: withIssue(func(issue *v1.Issue) *v1.LoadWarehouseTableResponse {
@@ -41,6 +42,7 @@ var loadWarehouseTable = operation[integrations.WarehouseFeedExecutor, *v1.Wareh
 
 var swapWarehouseTable = operation[integrations.WarehouseFeedExecutor, *v1.WarehouseTableTarget, *v1.SwapWarehouseTableResponse]{
 	name: "SwapWarehouseTable", timeout: integrations.MaxCallDuration,
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.WarehouseFeedExecutor { return p.WarehouseFeed },
 	method: integrations.WarehouseFeedExecutor.SwapWarehouseTable,
 	rpc: func(client v1.ExecutorV6ServiceClient, ctx context.Context, target *v1.WarehouseTableTarget, options ...grpc.CallOption) (*v1.SwapWarehouseTableResponse, error) {

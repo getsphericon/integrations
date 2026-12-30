@@ -8,8 +8,8 @@ import (
 )
 
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	oauth := req.GetOauth()
-	if oauth.GetAccessToken() == "" {
+	shop := req.GetAccount()
+	if shop.GetOauth().GetAccessToken() == "" {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var response struct {
@@ -20,7 +20,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 	}
 	request := a.service.Request(ctx).SetBody(map[string]any{"query": "{ currentAppInstallation { accessScopes { handle } } }"})
-	_, issue, err := a.call(request, oauth.GetAccount(), graphqlPath, oauth.GetAccessToken(), &response)
+	_, issue, err := a.call(request, shop.GetId(), graphqlPath, shop.GetOauth().GetAccessToken(), &response)
 	if err != nil {
 		return nil, err
 	}

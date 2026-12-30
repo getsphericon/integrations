@@ -186,8 +186,8 @@ func (a *Adapter) readContacts(ctx context.Context, s site, p period, checkpoint
 // ReadImportPage reads the contacts, all or those changed in a period, and the paid orders of a
 // Backfill or of a period of changes.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	s, ok := siteOf(req.GetCredentials())
-	if !ok || s.id != req.GetAccountId() {
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
+	if !ok || s.id != req.GetAccount().GetId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	p, ok := periodOf(req.GetWindow())

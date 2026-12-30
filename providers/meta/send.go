@@ -57,9 +57,9 @@ func templateMessage(to string, t *v1.WhatsAppTemplate) whatsapp.TemplateMessage
 
 // SendWhatsApp sends one marketing template on the Marketing Messages API.
 func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
-	token := req.GetCredentials()["accessToken"]
+	token := req.GetAccount().GetCredentials().GetValues()["accessToken"]
 	from, ok := senderOf(req.GetSettings())
-	if !ok || token == "" || req.GetSettingsVersion() != settingsVersion {
+	if !ok || token == "" || req.GetAccount().GetSettingsVersion() != settingsVersion {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
 	traced, unsent := exchange.Trace(ctx)

@@ -17,6 +17,7 @@ const (
 
 var verifyCallback = operation[integrations.CallbackExecutor, *v1.VerifyCallbackRequest, *v1.VerifyCallbackResponse]{
 	name: "VerifyCallback", timeout: integrations.CallbackTimeout, limit: maxCallbackBodyBytes + maxRequestBytes,
+	to:     callbackAccount,
 	of:     func(p integrations.Provider) integrations.CallbackExecutor { return p.Callbacks },
 	method: integrations.CallbackExecutor.VerifyCallback, rpc: v1.ExecutorV6ServiceClient.VerifyCallback,
 	// The inbound adapters read callbacks too: those of the services behind a plain relay, which reports
@@ -33,7 +34,7 @@ var verifyCallback = operation[integrations.CallbackExecutor, *v1.VerifyCallback
 	},
 	check: invalidUnless(func(req *v1.VerifyCallbackRequest) bool {
 		return len(req.GetBody()) <= maxCallbackBodyBytes &&
-			(req.GetOauth() == nil || (len(req.GetCredentials()) == 0 && len(req.GetSettings()) == 0))
+			(req.GetAccount().GetOauthClient() == nil || len(req.GetSettings()) == 0)
 	}),
 	events: func(response *v1.VerifyCallbackResponse) []*v1.EventSourceResult {
 		return response.GetBusinessEvents().GetOperations()
@@ -47,7 +48,7 @@ func (r *Registry) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReq
 	op := verifyCallback
 	op.method = func(adapter integrations.CallbackExecutor, ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 		r.mu.RLock()
-		manifest := r.providers[req.GetProviderId()].Manifest
+		manifest := r.providers[req.GetAccount().GetProviderId()].Manifest
 		r.mu.RUnlock()
 		return adapter.VerifyCallback(ctx, declaredHeaders(req, manifest))
 	}

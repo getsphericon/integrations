@@ -41,10 +41,10 @@ func TestSMTPProviderFeedback(t *testing.T) {
 				eventID   string
 				messageID string
 			}{
-				{&v1.VerifyCallbackRequest{ProviderId: "postmark", SettingsVersion: 1, Method: "POST", Headers: []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(headers.Get("Authorization"))}}}, Credentials: map[string]string{"user": "callback", "password": secret}, Body: []byte(`{"RecordType":"Bounce","Type":"HardBounce","ID":42,"MessageID":"postmark-message","Email":"Member@example.com"}`)}, "42", "postmark-message"},
-				{&v1.VerifyCallbackRequest{ProviderId: "mailgun", SettingsVersion: 1, Method: "POST", Credentials: map[string]string{"signingKey": secret}, Body: []byte(mailgunBody)}, "mailgun-event", "<sent@example.com>"},
+				{&v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: "postmark", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"user": "callback", "password": secret})}, Method: "POST", Headers: []*v1.CallbackHeader{{Name: "Authorization", Values: [][]byte{[]byte(headers.Get("Authorization"))}}}, Body: []byte(`{"RecordType":"Bounce","Type":"HardBounce","ID":42,"MessageID":"postmark-message","Email":"Member@example.com"}`)}, "42", "postmark-message"},
+				{&v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: "mailgun", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"signingKey": secret})}, Method: "POST", Body: []byte(mailgunBody)}, "mailgun-event", "<sent@example.com>"},
 			} {
-				t.Run(scenario.request.ProviderId, func(t *testing.T) {
+				t.Run(scenario.request.Account.ProviderId, func(t *testing.T) {
 					for range 2 {
 						reply, err := executor.VerifyCallback(t.Context(), scenario.request)
 						if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(reply.GetNotices().GetNotices()) != 1 {
@@ -55,14 +55,14 @@ func TestSMTPProviderFeedback(t *testing.T) {
 							t.Fatalf("unexpected notice: %v", notice)
 						}
 					}
-					scenario.request.Credentials = nil
+					scenario.request.Account.Access = integrations.ByCredentials(nil)
 					reply, err := executor.VerifyCallback(t.Context(), scenario.request)
 					if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC || len(reply.GetNotices().GetNotices()) != 0 {
 						t.Fatalf("unverified result: %v %v", reply, err)
 					}
 				})
 			}
-			reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: "smtp", SettingsVersion: 1, Method: "POST"})
+			reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: "smtp", SettingsVersion: 1}, Method: "POST"})
 			if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
 				t.Fatalf("plain SMTP reports feedback: %v %v", reply, err)
 			}
@@ -88,8 +88,8 @@ func TestMailgunCallbackNamesItsSignedToken(t *testing.T) {
 		} {
 			t.Run(mode+"/"+test.name, func(t *testing.T) {
 				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-					ProviderId: smtp.MailgunID, SettingsVersion: 1, Method: "POST",
-					Credentials: map[string]string{"signingKey": test.key}, Body: []byte(test.body),
+					Account: &v1.Account{ProviderId: smtp.MailgunID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"signingKey": test.key})}, Method: "POST",
+					Body: []byte(test.body),
 				})
 				if err != nil || reply.GetSignedNonce() != test.want {
 					t.Fatalf("got %q %v, want %q", reply.GetSignedNonce(), err, test.want)
@@ -132,10 +132,9 @@ func TestMailgunCallbackAge(t *testing.T) {
 			for _, provider := range []string{smtp.MailgunID, smtp.ID} {
 				t.Run(mode+"/"+provider+"/"+test.name, func(t *testing.T) {
 					reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-						ProviderId: provider, SettingsVersion: 1, Method: "POST",
-						Settings:    map[string]string{"adapter": smtp.MailgunID},
-						Credentials: map[string]string{"signingKey": "key"},
-						Body:        []byte(signedMailgunBody("key", test.timestamp)),
+						Account: &v1.Account{ProviderId: provider, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"signingKey": "key"})}, Method: "POST",
+						Settings: map[string]string{"adapter": smtp.MailgunID},
+						Body:     []byte(signedMailgunBody("key", test.timestamp)),
 					})
 					if err != nil || reply.GetOutcome() != test.want {
 						t.Fatalf("got %v %v, want %v", reply.GetOutcome(), err, test.want)
@@ -235,12 +234,12 @@ func TestEmailUseSchemasShowASenderByItsFromAddressAndName(t *testing.T) {
 func TestARelayReadsAdapterCallbacksByTheAdapterSetting(t *testing.T) {
 	relay := smtp.New(smtp.Connection{}, false)
 	out, err := relay.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "eventPublishing"}, Method: "POST", Body: []byte(`{}`),
+		Account: &v1.Account{ProviderId: smtp.ID, SettingsVersion: 1}, Settings: map[string]string{"adapter": "eventPublishing"}, Method: "POST", Body: []byte(`{}`),
 	})
 	if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
 		t.Fatalf("an event without credentials: %v %v", out, err)
 	}
-	out, _ = relay.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{ProviderId: smtp.ID, SettingsVersion: 1, Settings: map[string]string{"adapter": "other"}})
+	out, _ = relay.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: smtp.ID, SettingsVersion: 1}, Settings: map[string]string{"adapter": "other"}})
 	if out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
 		t.Fatalf("an unknown adapter: %v", out)
 	}
@@ -282,8 +281,8 @@ func TestPostmarkRefusesARepeatedAuthorization(t *testing.T) {
 		"two headers": {{Name: "Authorization", Values: [][]byte{value}}, {Name: "authorization", Values: [][]byte{value}}},
 	} {
 		out, err := adapter.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-			ProviderId: smtp.PostmarkID, SettingsVersion: 1, Method: "POST", Headers: headers,
-			Credentials: map[string]string{"user": "callback", "password": "secret"}, Body: []byte(`{}`),
+			Account: &v1.Account{ProviderId: smtp.PostmarkID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"user": "callback", "password": "secret"})}, Method: "POST", Headers: headers,
+			Body: []byte(`{}`),
 		})
 		if err != nil || out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
 			t.Errorf("%s: %v %v", name, out, err)

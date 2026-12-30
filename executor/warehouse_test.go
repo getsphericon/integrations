@@ -134,7 +134,6 @@ func TestALoadNamesItsFeedAndATableOfTheContract(t *testing.T) {
 				target.Table.Columns = slices.Delete(target.Table.Columns, 1, 2)
 			},
 			"the Contact's id left out": func(target *v1.WarehouseTableTarget) { target.Table.Columns = target.Table.Columns[:4] },
-			"two ways to sign in":       func(target *v1.WarehouseTableTarget) { target.Oauth = &v1.OAuthConnection{Account: "example"} },
 		} {
 			target := feedTarget(database, warehouseTable(t, "events"))
 			spoil(target)
@@ -145,9 +144,7 @@ func TestALoadNamesItsFeedAndATableOfTheContract(t *testing.T) {
 		if got := database.Tables(); len(got) != 0 {
 			t.Errorf("%s: bad requests made the tables %v", mode, got)
 		}
-		check := &v1.CheckConnectionRequest{
-			ProviderId: integrationstest.WarehouseID, SettingsVersion: 1, Credentials: database.Connection().GetCredentials(), WarehouseFeed: "it's",
-		}
+		check := &v1.CheckConnectionRequest{Account: database.Connection().GetAccount(), WarehouseFeed: "it's"}
 		if response, err := executor.CheckConnection(t.Context(), check); !errors.Is(err, integrations.ErrInvalidRequest) {
 			t.Errorf("%s: a check for a feed with a quote answers %v, %v", mode, response, err)
 		}

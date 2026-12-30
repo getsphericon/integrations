@@ -10,6 +10,7 @@ import (
 
 var resolveNotification = operation[integrations.NotificationResolver, *v1.ResolveNotificationRequest, *v1.ResolveNotificationResponse]{
 	name: "ResolveNotification", timeout: integrations.ReadTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.NotificationResolver { return p.Notifications },
 	method: integrations.NotificationResolver.ResolveNotification, rpc: v1.ExecutorV6ServiceClient.ResolveNotification,
 	declared: func(manifest *v1.ProviderManifest) bool {
@@ -19,7 +20,7 @@ var resolveNotification = operation[integrations.NotificationResolver, *v1.Resol
 		return &v1.ResolveNotificationResponse{Issue: issue}
 	}),
 	check: invalidUnless(func(req *v1.ResolveNotificationRequest) bool {
-		return ofOneAccount(req) && integrations.ValidNotificationReference(req.GetReference())
+		return integrations.ValidNotificationReference(req.GetReference())
 	}),
 	events: func(result *v1.ResolveNotificationResponse) []*v1.EventSourceResult {
 		return result.GetOperations().GetItems()

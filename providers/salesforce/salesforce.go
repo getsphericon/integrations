@@ -165,7 +165,7 @@ func explain(answer exchange.Answer) *v1.Issue {
 // CheckConnection names the organization by its ID, which stays the same when the app is replaced,
 // and reads one record of each object with the field an import does not go without.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, issue, err := a.open(ctx, req.GetCredentials())
+	s, issue, err := a.open(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err != nil {
 		return nil, err
 	}

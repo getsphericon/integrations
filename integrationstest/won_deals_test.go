@@ -81,7 +81,7 @@ func TestWonDealsOfAnImportStream(t *testing.T) {
 				Connection: crm, ImportStreams: crm,
 			},
 			Read: &v1.ReadImportPageRequest{
-				ProviderId: "read-crm", SettingsVersion: 1, AccountId: "1", StreamId: "deals", SyncMode: "all",
+				Account: &v1.Account{ProviderId: "read-crm", SettingsVersion: 1, Id: "1", Access: integrations.ByCredentials(nil)}, StreamId: "deals", SyncMode: "all",
 			},
 		}
 	})
