@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"time"
 	"unicode/utf8"
 
 	"github.com/getsphericon/integrations"
@@ -13,7 +12,6 @@ import (
 )
 
 const (
-	adAudienceTimeout = 30 * time.Second
 	// maxAdAudienceProgress is in bytes.
 	maxAdAudienceProgress = 64 << 10
 	// maxAdAudienceName is in characters.
@@ -38,7 +36,7 @@ var replaceAdAudience = operation[integrations.AdAudienceExecutor, *v1.AdAudienc
 }
 
 var readAdAudience = operation[integrations.AdAudienceExecutor, *v1.ReadAdAudienceRequest, *v1.ReadAdAudienceResponse]{
-	name: "ReadAdAudience", timeout: adAudienceTimeout,
+	name: "ReadAdAudience", timeout: integrations.AdAudienceTimeout,
 	of:     func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
 	method: integrations.AdAudienceExecutor.ReadAdAudience, rpc: v1.ExecutorV6ServiceClient.ReadAdAudience,
 	declared: declaresAdAudiences,
@@ -50,7 +48,7 @@ var readAdAudience = operation[integrations.AdAudienceExecutor, *v1.ReadAdAudien
 }
 
 var deleteAdAudience = operation[integrations.AdAudienceExecutor, *v1.DeleteAdAudienceRequest, *v1.DeleteAdAudienceResponse]{
-	name: "DeleteAdAudience", timeout: adAudienceTimeout,
+	name: "DeleteAdAudience", timeout: integrations.AdAudienceTimeout,
 	of:     func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
 	method: integrations.AdAudienceExecutor.DeleteAdAudience, rpc: v1.ExecutorV6ServiceClient.DeleteAdAudience,
 	declared: declaresAdAudiences,

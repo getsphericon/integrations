@@ -12,7 +12,7 @@ import (
 var whatsAppPhone = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 
 var sendWhatsApp = operation[integrations.WhatsAppExecutor, *v1.SendWhatsAppRequest, *v1.SendWhatsAppResponse]{
-	name: "SendWhatsApp", timeout: sendTimeout,
+	name: "SendWhatsApp", timeout: integrations.SendTimeout,
 	of:     func(p integrations.Provider) integrations.WhatsAppExecutor { return p.WhatsApp },
 	method: integrations.WhatsAppExecutor.SendWhatsApp, rpc: v1.ExecutorV6ServiceClient.SendWhatsApp,
 	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_SEND),

@@ -3,16 +3,13 @@ package executor
 import (
 	"context"
 	"net/url"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-const hookSetupTimeout = 15 * time.Second
-
 var configureHook = operation[integrations.HookConfigurer, *v1.ConfigureHookRequest, *v1.ConfigureHookResponse]{
-	name: "ConfigureHook", timeout: hookSetupTimeout,
+	name: "ConfigureHook", timeout: integrations.HookSetupTimeout,
 	of:     func(p integrations.Provider) integrations.HookConfigurer { return p.Hooks },
 	method: integrations.HookConfigurer.ConfigureHook, rpc: v1.ExecutorV6ServiceClient.ConfigureHook,
 	declared: withCapability(v1.Capability_CAPABILITY_HOOK_SETUP),
@@ -21,7 +18,7 @@ var configureHook = operation[integrations.HookConfigurer, *v1.ConfigureHookRequ
 }
 
 var inspectHook = operation[integrations.HookConfigurer, *v1.InspectHookRequest, *v1.InspectHookResponse]{
-	name: "InspectHook", timeout: hookSetupTimeout,
+	name: "InspectHook", timeout: integrations.HookSetupTimeout,
 	of:     func(p integrations.Provider) integrations.HookConfigurer { return p.Hooks },
 	method: integrations.HookConfigurer.InspectHook, rpc: v1.ExecutorV6ServiceClient.InspectHook,
 	declared: withCapability(v1.Capability_CAPABILITY_HOOK_SETUP),

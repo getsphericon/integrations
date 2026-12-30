@@ -9,7 +9,7 @@ import (
 )
 
 var sendMobilePush = operation[integrations.MobilePushExecutor, *v1.SendMobilePushRequest, *v1.SendMobilePushResponse]{
-	name: "SendMobilePush", timeout: sendTimeout,
+	name: "SendMobilePush", timeout: integrations.SendTimeout,
 	of:     func(p integrations.Provider) integrations.MobilePushExecutor { return p.MobilePush },
 	method: integrations.MobilePushExecutor.SendMobilePush, rpc: v1.ExecutorV6ServiceClient.SendMobilePush,
 	declared: withCapability(v1.Capability_CAPABILITY_MOBILE_PUSH_SEND),

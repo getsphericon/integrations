@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor/internal/manifest"
@@ -13,12 +12,11 @@ import (
 )
 
 const (
-	callbackTimeout      = 5 * time.Second
 	maxCallbackBodyBytes = 1 << 20
 )
 
 var verifyCallback = operation[integrations.CallbackExecutor, *v1.VerifyCallbackRequest, *v1.VerifyCallbackResponse]{
-	name: "VerifyCallback", timeout: callbackTimeout, limit: maxCallbackBodyBytes + maxRequestBytes,
+	name: "VerifyCallback", timeout: integrations.CallbackTimeout, limit: maxCallbackBodyBytes + maxRequestBytes,
 	of:     func(p integrations.Provider) integrations.CallbackExecutor { return p.Callbacks },
 	method: integrations.CallbackExecutor.VerifyCallback, rpc: v1.ExecutorV6ServiceClient.VerifyCallback,
 	// The inbound adapters read callbacks too: those of the services behind a plain relay, which reports

@@ -11,7 +11,7 @@ import (
 )
 
 var readAdSpend = operation[integrations.AdSpendReader, *v1.ReadAdSpendRequest, *v1.ReadAdSpendResponse]{
-	name: "ReadAdSpend", timeout: importReadTimeout,
+	name: "ReadAdSpend", timeout: integrations.ReadTimeout,
 	of:     func(p integrations.Provider) integrations.AdSpendReader { return p.AdSpend },
 	method: integrations.AdSpendReader.ReadAdSpend, rpc: v1.ExecutorV6ServiceClient.ReadAdSpend,
 	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetAdSpend() != nil },

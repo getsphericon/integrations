@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// A check has 5 seconds, and should say that the server does not answer before they are over.
+	// A check that names no feed has 5 seconds, and should say that the server does not answer before they are over.
 	connectTimeout = 4 * time.Second
 	// The server gives up before the caller does, so that no query outlives its reader.
 	statementTimeout = "20s"

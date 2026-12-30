@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -10,14 +9,12 @@ import (
 )
 
 const (
-	// An account's list is read page by page, up to thousands of templates.
-	templatesTimeout = time.Minute
 	// Above gRPC's 4 MiB: 6000 templates, which Meta allows an account, pass it.
 	templatesResponseLimit = 32 << 20
 )
 
 var listWhatsAppTemplates = operation[integrations.WhatsAppTemplateLister, *v1.ListWhatsAppTemplatesRequest, *v1.ListWhatsAppTemplatesResponse]{
-	name: "ListWhatsAppTemplates", timeout: templatesTimeout,
+	name: "ListWhatsAppTemplates", timeout: integrations.TemplatesTimeout,
 	of:     func(p integrations.Provider) integrations.WhatsAppTemplateLister { return p.WhatsAppTemplates },
 	method: integrations.WhatsAppTemplateLister.ListWhatsAppTemplates, rpc: v1.ExecutorV6ServiceClient.ListWhatsAppTemplates,
 	options:  []grpc.CallOption{grpc.MaxCallRecvMsgSize(templatesResponseLimit)},
