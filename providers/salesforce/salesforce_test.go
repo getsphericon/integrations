@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,7 +232,11 @@ func people(t *testing.T, moments []time.Time) organization {
 			t.Errorf("query = %s", query)
 		}
 		var records []string
-		for _, row := range rows[:min(len(rows), 100)] {
+		limit, err := strconv.Atoi(query[strings.LastIndex(query, " ")+1:])
+		if err != nil {
+			t.Errorf("query = %s", query)
+		}
+		for _, row := range rows[:min(len(rows), limit)] {
 			records = append(records, fmt.Sprintf(`{"Id":%q,"SystemModstamp":%q}`, row.id, row.at.Format("2006-01-02T15:04:05.000-0700")))
 		}
 		return 200, `{"records":[` + strings.Join(records, ",") + `]}`
@@ -409,7 +414,7 @@ func TestCheckConnection(t *testing.T) {
 				if test.issue != 0 {
 					return
 				}
-				if report.GetAccountId() != organizationID || len(report.GetImportStreams()) != 2 || report.GetImportStreams()[0].GetIssue().GetKind() != test.stream {
+				if report.GetAccountId() != organizationID || len(report.GetImportStreams()) != 3 || report.GetImportStreams()[0].GetIssue().GetKind() != test.stream {
 					t.Errorf("report = %v", report)
 				}
 			})

@@ -260,8 +260,9 @@ account, or writes by a name of its own, does not use it.
   again has another. An amount or a currency that the CRM does not give is empty, never guessed. Zero counts as
   none, since a CRM keeps it for a deal without a price. A later winning of the same deal ends the one before.
   `deal_left_won` names the deal and ends its latest winning by then. It comes also when the deal's person cannot be told,
-  without an Identify. Both executors refuse a deal without an id or a time, with an amount that is not positive, or from
-  a Provider that did not declare `won_deals`.
+  without an Identify. Both executors refuse a deal without an id or a time, or with an amount that is not positive. The
+  registry that serves the Provider also refuses one of a Provider that did not declare `won_deals`, which a remote client
+  cannot tell.
   It tells of deals by a direct reception or by an Import stream of Events, and registration refuses one with neither.
   A read sees what a deal is and not how it changed, so an adapter that reads takes each winning and leaving, with its
   time, from the service's own history of the deal. Its Event occurred then, and every read gives it the same `message_id`.

@@ -1,4 +1,5 @@
-// Package salesforce imports the contacts and leads of a Salesforce organization.
+// Package salesforce imports the contacts and leads of a Salesforce organization, and what happens to its
+// opportunities.
 package salesforce
 
 import (
@@ -45,33 +46,40 @@ var (
 
 type Adapter struct {
 	service *exchange.Service
+	// pageOperations is maxOperations, but in a test.
+	pageOperations int
 }
 
 func New(client *http.Client) integrations.Provider {
-	adapter := &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain))}
+	adapter := &Adapter{service: exchange.New(client, exchange.EnteredAddress(), exchange.Explain(explain)), pageOperations: maxOperations}
 	return integrations.Provider{Manifest: adapter.Manifest(), Connection: adapter, ImportStreams: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
-	source := &v1.DataSourceDefinition{}
+	source := &v1.DataSourceDefinition{WonDeals: true}
 	for _, object := range objects {
 		source.ImportStreams = append(source.ImportStreams, &v1.ImportStream{
 			Id: object.stream, DisplayName: object.title, Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},
 			ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour), ParametersSchemaJson: consentSchema,
 		})
 	}
+	source.ImportStreams = append(source.ImportStreams, &v1.ImportStream{
+		Id: opportunities.stream, DisplayName: opportunities.title, Reader: v1.ImportReader_IMPORT_READER_EVENTS, SyncModes: []string{"backfill"},
+		ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour),
+	})
 	return &v1.ProviderManifest{
 		LogoPng:    []byte(logo),
 		ProviderId: ID, DisplayName: "Salesforce", SettingsVersion: SettingsVersion, SettingsVersionsRead: []uint32{SettingsVersion},
 		Maturity:         v1.Maturity_MATURITY_BETA,
 		Categories:       []*v1.Category{integrations.CategoryCRM()},
 		DataSource:       source,
-		Description:      "Import the contacts and leads of a Salesforce organization with their fields and email opt-outs.",
+		Description:      "Import the contacts and leads of a Salesforce organization with their fields and email opt-outs, and react when opportunities are created, change stage, or are won or lost.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/salesforce",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Create an external client app", Body: "In Salesforce Setup, open External Client App Manager and create an app with OAuth, the scope Manage user data via APIs (api) and the client credentials flow. In the app's policies, enable the client credentials flow too and choose the user it runs as."},
-			{Title: "Give the user access", Body: "The user needs the API Enabled permission and read access to contacts, leads and the fields to import. Email Opt Out must be readable: without it an import stops, since it could miss who opted out."},
+			{Title: "Give the user access", Body: "The user needs the API Enabled permission and read access to contacts, leads and the fields to import. Email Opt Out must be readable: without it an import stops, since it could miss who opted out. For opportunities it also needs read access to opportunities and their Amount and Stage fields, and sees only the opportunities that sharing shows it."},
 			{Title: "Choose what to import", Body: "Open the organization's contacts and leads and choose the fields to import. A converted lead goes on as a contact, so import both to learn of its later opt-out. If a checkbox records who agreed to marketing email, enter its API name. A person without a recorded consent is imported and receives no marketing email."},
+			{Title: "Follow opportunities", Body: "Turn on Opportunities. Their changes are read every hour from the stage history. An event is about the contact of the primary contact role, who needs an email address."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["domain","consumerKey","consumerSecret"],"properties":{"domain":{"type":"string","title":"My Domain","description":"The address that ends with .my.salesforce.com, such as example.my.salesforce.com, without https://. Find it in Salesforce Setup under My Domain.","maxLength":255},"consumerKey":{"type":"string","title":"Consumer key","description":"The key of the external client app. Find it in the app's OAuth settings.","minLength":1,"maxLength":512},"consumerSecret":{"type":"string","title":"Consumer secret","description":"The secret shown beside the consumer key.","minLength":1,"maxLength":512,"writeOnly":true}}}`,
 	}
@@ -172,6 +180,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		out.ImportStreams = append(out.ImportStreams, &v1.ResourceAccess{Id: object.stream, Availability: accessState(issue), Issue: issue})
 	}
+	issue, err = a.checkOpportunities(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	out.ImportStreams = append(out.ImportStreams, &v1.ResourceAccess{Id: opportunities.stream, Availability: accessState(issue), Issue: issue})
+	out.Permissions = []*v1.PermissionCheck{{Permission: v1.Permission_PERMISSION_WON_DEALS_READ, Availability: accessState(issue)}}
 	return out, nil
 }
 
