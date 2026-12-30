@@ -193,6 +193,32 @@ table, and making your views again would need their ownership.
   `SETUP_REQUIRED`. An index, a trigger, a rule and a security label, as extensions that mask columns use them, are gone
   after it, and a view that is made again loses its labels too. Mask a column in a view of your own.
 
+A table is held by all that `DROP TABLE` without `CASCADE` refuses to take along: a view, a materialized view, a foreign
+key, a function that names the table or its rows. While there is one, the check answers `SETUP_REQUIRED` without a name.
+This names each, with the table it holds:
+
+```sql
+WITH RECURSIVE dropped AS (
+  SELECT oid AS held, 'pg_class'::regclass::oid AS classid, oid AS objid
+  FROM pg_class
+  WHERE relnamespace = 'feed'::regnamespace AND relkind = 'r' AND relname ~ '__(internal|new)$'
+  UNION
+  SELECT held, d.classid, d.objid
+  FROM dropped JOIN pg_depend d ON d.refclassid = dropped.classid AND d.refobjid = dropped.objid
+  WHERE d.deptype <> 'n'
+)
+SELECT DISTINCT held::regclass AS held, pg_describe_object(coalesce(v.tableoid, d.classid), coalesce(v.oid, d.objid), 0) AS by
+FROM dropped
+JOIN pg_class t ON t.oid = held
+JOIN pg_depend d ON d.refclassid = dropped.classid AND d.refobjid = dropped.objid AND d.deptype = 'n'
+LEFT JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+LEFT JOIN pg_class v ON v.oid = r.ev_class
+WHERE (held, d.classid, d.objid) NOT IN (TABLE dropped)
+  AND (v.relnamespace, v.relname || '__internal') IS DISTINCT FROM (t.relnamespace, t.relname::text);
+```
+
+Drop what it names, or have it read the view `<name>` instead.
+
 Put no [row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) on the feed's tables. A policy
 belongs to one table, and the new one would show everybody the rows that it kept from them. So while a
 `<name>__internal` has row security, a swap changes nothing and answers `SETUP_REQUIRED`, and so does the check. Make a

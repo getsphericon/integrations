@@ -92,6 +92,12 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 			feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 			return nil
 		}
+		if held, err := t.held(ctx); err != nil {
+			return err
+		} else if held {
+			feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+			return nil
+		}
 		if !usage {
 			feature.MissingRights = append(feature.MissingRights, usageRight)
 		}
@@ -139,6 +145,38 @@ func (t *transaction) ownSecured(ctx context.Context) (bool, error) {
 		tables = append(tables, placeOf(table.GetName()).rows)
 	}
 	return t.secured(ctx, tables...)
+}
+
+// held tells whether something of the customer's keeps a table from being dropped, now or after it was swapped in.
+//
+// What depends on a table normally refuses its drop, and what does so in another way goes with it, as do its row
+// type and its indexes, which have dependents of their own:
+// https://www.postgresql.org/docs/current/catalog-pg-depend.html
+// The view of the feed in front of a table lets go of it in a swap. The guide has the same query for a customer.
+func (t *transaction) held(ctx context.Context) (held bool, err error) {
+	var tables []string
+	for _, table := range integrations.WarehouseTables() {
+		at := placeOf(table.GetName())
+		tables = append(tables, at.rows, at.beside)
+	}
+	err = t.QueryRow(ctx, `
+		WITH RECURSIVE dropped AS (
+			SELECT oid AS held, 'pg_class'::regclass::oid AS classid, oid AS objid FROM pg_class
+			WHERE relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1::text) AND relkind = 'r' AND relname = ANY ($2::text[])
+			UNION
+			SELECT held, d.classid, d.objid FROM dropped JOIN pg_depend d ON d.refclassid = dropped.classid AND d.refobjid = dropped.objid
+			WHERE d.deptype <> 'n'
+		)
+		SELECT EXISTS (
+			SELECT FROM dropped
+			JOIN pg_class t ON t.oid = held
+			JOIN pg_depend d ON d.refclassid = dropped.classid AND d.refobjid = dropped.objid AND d.deptype = 'n'
+			LEFT JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+			LEFT JOIN pg_class v ON v.oid = r.ev_class
+			WHERE (held, d.classid, d.objid) NOT IN (TABLE dropped)
+				AND (v.relnamespace, v.relname || '__internal') IS DISTINCT FROM (t.relnamespace, t.relname::text)
+		)`, string(t.namespace), tables).Scan(&held)
+	return held, err
 }
 
 // ownsAll tells whether all that the feed made belongs to the user: an account can have got another one since. A
