@@ -31,6 +31,7 @@ func (Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{Mode: v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED},
 		},
 		Maturity:          v1.Maturity_MATURITY_STABLE,
+		Categories:        []*v1.Category{integrations.CategoryCDP()},
 		DocumentationUrl:  "https://getsphericon.com/docs/integrations/rudderstack/",
 		IconUrl:           "https://cdn.jsdelivr.net/gh/gilbarbara/logos@875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/rudderstack-icon.svg",
 		LogoPng:           []byte(rudderstackLogo),

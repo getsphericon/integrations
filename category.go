@@ -44,4 +44,10 @@ func CategoryScheduling() *v1.Category { return category("scheduling", "Scheduli
 // CategoryDatabase is a database read for its data.
 func CategoryDatabase() *v1.Category { return category("database", "Database") }
 
+// CategoryCDP is a customer data platform, which forwards the events it collects.
+func CategoryCDP() *v1.Category { return category("cdp", "CDP") }
+
+// CategoryAutomation is a service that runs workflows between other services.
+func CategoryAutomation() *v1.Category { return category("automation", "Automation") }
+
 func category(id, title string) *v1.Category { return &v1.Category{Id: id, Title: title} }

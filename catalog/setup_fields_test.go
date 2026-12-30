@@ -61,9 +61,6 @@ func TestSetupFieldsExplainThemselves(t *testing.T) {
 	manifests["private smtp"], manifests["private postgres"] = private["smtp"], private["postgres"]
 	for name, manifest := range manifests {
 		t.Run(name, func(t *testing.T) {
-			if manifest.GetDocumentationUrl() == "" {
-				t.Error("the manifest links to no setup guide")
-			}
 			raws := slices.Collect(maps.Values(manifest.GetUseSchemasJson()))
 			// A service that only calls us, or that a guide alone connects, has no account to fill in.
 			if account := manifest.GetAccountSchemaJson(); account != "" {

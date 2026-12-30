@@ -19,8 +19,8 @@ func guide(id, name, description, instructions string) integrations.Provider {
 	return integrations.Provider{Manifest: &v1.ProviderManifest{
 		ProviderId: id, DisplayName: name, Description: description,
 		SettingsVersion: 1, SettingsVersionsRead: []uint32{1}, Maturity: v1.Maturity_MATURITY_STABLE,
-		DocumentationUrl: "https://getsphericon.com/docs/guide/api",
-		DataSource:       &v1.DataSourceDefinition{},
+		Categories: []*v1.Category{integrations.CategoryAutomation()},
+		DataSource: &v1.DataSourceDefinition{},
 		SetupSections: []*v1.SetupSection{
 			{Title: "Configure the HTTP action", Body: instructions},
 			{Title: "Check the request", Body: "Use the API URL and headers in the example. Store the token in a private credential. Run the workflow with a test contact and check the HTTP response before turning it on."},

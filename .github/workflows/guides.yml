@@ -1,0 +1,32 @@
+name: Check guides
+
+# Asks the site for the guide of every bundled adapter: each night, and before a release publishes its
+# image. It needs the network and fails for a page the site lost, so no pull request runs it.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_call:
+
+permissions:
+  contents: read
+
+# The group is named and not taken from github.workflow, which in a called workflow is the caller's: the
+# release would wait for itself. A newer run of the same ref supersedes the older one.
+concurrency:
+  group: guides-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guides:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -run '^TestEveryGuideAnswers$' ./catalog
+        env:
+          CHECK_GUIDES: '1'
