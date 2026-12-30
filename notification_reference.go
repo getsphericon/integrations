@@ -64,7 +64,7 @@ func validNotificationResult(result *v1.ResolveNotificationResponse) bool {
 		return true
 	}
 	items := result.GetOperations().GetItems()
-	if len(items) == 0 || len(items) > MaxEventSourceOperations || proto.Size(result) > maxCallbackBodyBytes || !validOrders(items) {
+	if len(items) == 0 || len(items) > MaxEventSourceOperations || proto.Size(result) > maxCallbackBodyBytes || !validFacts(items...) {
 		return false
 	}
 	for _, item := range items {

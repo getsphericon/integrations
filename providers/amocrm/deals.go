@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
 	"net/http"
@@ -33,13 +34,19 @@ const (
 	maxReferences = 100
 )
 
-// moveFacts are what a webhook says of a move, kept in the reference: a read made later would see the
-// deal as it has become. They hold no personal data.
+// moveFacts are what a webhook says of a move, or of the stage a deal was added in, kept in the reference: a read
+// made later would see the deal as it has become. They hold no personal data.
 type moveFacts struct {
 	Status   int64 `json:"s"`
 	Pipeline int64 `json:"l"`
 	At       int64 `json:"t"`
+	// From is the stage the deal had before, zero when the webhook does not name it.
+	From int64 `json:"f,omitempty"`
 }
+
+// left tells whether the move took the deal out of Won. The stage has one id in every pipeline, so a won deal that
+// goes to another pipeline can stay won.
+func (m moveFacts) left() bool { return m.From == wonStatus && m.Status != wonStatus }
 
 var (
 	webhookEvents = []string{"add_lead", "status_lead"}
@@ -155,20 +162,20 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 			return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 		}
 		kind, delivery := createdKind, fmt.Sprintf("%d:%s", id, createdKind)
-		var facts []byte
+		number := func(name string) int64 {
+			value, _ := strconv.ParseInt(form.Get("leads["+parts[1]+"]["+parts[2]+"]["+name+"]"), 10, 64)
+			return value
+		}
+		move := moveFacts{Status: number("status_id"), Pipeline: number("pipeline_id"), At: number("last_modified"), From: number("old_status_id")}
 		if parts[1] == statusKind {
-			number := func(name string) int64 {
-				value, _ := strconv.ParseInt(form.Get("leads[status]["+parts[2]+"]["+name+"]"), 10, 64)
-				return value
-			}
-			move := moveFacts{Status: number("status_id"), Pipeline: number("pipeline_id"), At: number("last_modified")}
 			if move.Status <= 0 || move.Pipeline <= 0 || move.At <= 0 {
 				return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 			}
-			if facts, err = json.Marshal(move); err != nil {
-				return nil, errResponse
-			}
 			kind, delivery = statusKind, fmt.Sprintf("%d:%s:%d:%d:%d", id, statusKind, move.Pipeline, move.Status, move.At)
+		}
+		facts, err := json.Marshal(move)
+		if err != nil {
+			return nil, errResponse
 		}
 		references = append(references, &v1.NotificationReference{Kind: kind, Id: strconv.FormatInt(id, 10), DeliveryId: delivery, Facts: facts})
 	}
@@ -180,7 +187,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 
 type lead struct {
 	ID         int64
-	Price      *float64
+	Price      json.Number
 	StatusID   int64 `json:"status_id"`
 	PipelineID int64 `json:"pipeline_id"`
 	CreatedAt  int64 `json:"created_at"`
@@ -208,10 +215,10 @@ func (l lead) contactID() int64 {
 
 // change is what a move of a deal is recorded as.
 func (m moveFacts) change(id int64) (action, message string) {
-	switch m.Status {
-	case wonStatus:
+	switch {
+	case m.Status == wonStatus && m.From != wonStatus:
 		return "Deal Won", fmt.Sprintf("%d:won:%d", id, m.At)
-	case lostStatus:
+	case m.Status == lostStatus:
 		return "Deal Lost", fmt.Sprintf("%d:lost:%d", id, m.At)
 	default:
 		return "Deal Stage Changed", fmt.Sprintf("%d:%d:%d:%d", id, m.Pipeline, m.Status, m.At)
@@ -256,10 +263,23 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	kind := reference.GetKind()
 	id, err := strconv.ParseInt(reference.GetId(), 10, 64)
 	var move moveFacts
-	if (kind != createdKind && kind != statusKind) || err != nil || id <= 0 ||
-		kind == statusKind && (json.Unmarshal(reference.GetFacts(), &move) != nil || move.Status <= 0 || move.At <= 0) {
+	if (kind != createdKind && kind != statusKind) || err != nil || id <= 0 || json.Unmarshal(reference.GetFacts(), &move) != nil ||
+		kind == statusKind && (move.Status <= 0 || move.At <= 0) {
 		return nil, errResponse
 	}
+	reply, err := a.describe(ctx, req, id, move)
+	if err != nil || kind != statusKind || !move.left() {
+		return reply, err
+	}
+	action, message := move.change(id)
+	at := time.Unix(move.At, 0).UTC()
+	return deals.Leaving{DealID: reference.GetId(), Action: action, MessageID: message, At: at, Left: at}.OrNobody(reply), nil
+}
+
+// describe is the change with the deal, its person and the names of its stage and pipeline.
+func (a *Adapter) describe(ctx context.Context, req *v1.ResolveNotificationRequest, id int64, move moveFacts) (*v1.ResolveNotificationResponse, error) {
+	reference := req.GetReference()
+	kind := reference.GetKind()
 	acc, info, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
 	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
@@ -274,8 +294,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if deal.IsDeleted {
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil
 	}
-	// A deal that has moved on is recorded by the event of its later move.
-	if kind == statusKind && (deal.StatusID != move.Status || deal.PipelineID != move.Pipeline) {
+	// A deal that has moved on is recorded by the event of its later move, but for one that left Won: the later event
+	// does not say so.
+	if kind == statusKind && !move.left() && (deal.StatusID != move.Status || deal.PipelineID != move.Pipeline) {
 		return skip("the deal has left that stage"), nil
 	}
 	person := deal.contactID()
@@ -291,7 +312,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return skip("the deal's contact has no email address"), nil
 	}
 	action, message, at := "Deal Created", fmt.Sprintf("%d:created", deal.ID), deal.CreatedAt
+	pipelineID, stageID := deal.PipelineID, deal.StatusID
 	if kind == statusKind {
+		pipelineID, stageID = move.Pipeline, move.Status
 		action, message = move.change(deal.ID)
 		at = move.At
 	}
@@ -299,8 +322,8 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	properties := map[string]any{"dealId": reference.GetId()}
-	if deal.Price != nil {
-		properties["value"] = *deal.Price
+	if deal.Price != "" {
+		properties["value"] = deal.Price
 	}
 	if info.Currency != "" {
 		properties["currency"] = info.Currency
@@ -314,7 +337,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 			}
 		} `json:"_embedded"`
 	}
-	stop, err := a.read(ctx, acc, "/api/v4/leads/pipelines/"+strconv.FormatInt(deal.PipelineID, 10), nil, &pipeline)
+	stop, err := a.read(ctx, acc, "/api/v4/leads/pipelines/"+strconv.FormatInt(pipelineID, 10), nil, &pipeline)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +349,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		properties["pipeline"] = pipeline.Name
 	}
 	for _, stage := range pipeline.Embedded.Statuses {
-		if stage.ID == deal.StatusID && stage.Name != "" {
+		if stage.ID == stageID && stage.Name != "" {
 			properties["stage"] = stage.Name
 		}
 	}
@@ -342,7 +365,14 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse
 	}
-	occurred := timestamppb.New(time.Unix(at, 0).UTC())
+	moment, track := time.Unix(at, 0).UTC(), &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}
+	switch {
+	case move.Status == wonStatus && (kind == createdKind || move.From != wonStatus):
+		track.Deal = deals.Won(reference.GetId(), moment, deal.Price.String(), info.Currency)
+	case kind == statusKind && move.left():
+		track.Deal = deals.Left(reference.GetId(), moment)
+	}
+	occurred := timestamppb.New(moment)
 	return operations(
 		&v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: occurred,
@@ -350,7 +380,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		},
 		&v1.EventSourceResult{
 			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: occurred,
-			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: action, PropertiesJson: recorded}},
+			Operation: &v1.EventSourceResult_Track{Track: track},
 		},
 	), nil
 }

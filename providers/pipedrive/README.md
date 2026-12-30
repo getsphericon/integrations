@@ -13,6 +13,15 @@ settings. It reports Deal Created, Deal Stage Changed, Deal Won and Deal Lost, e
 contact person. One change of a deal is one event: a deal added as won is Deal Created, and one that
 is won while it changes stage is Deal Won. The callback returns a Notification reference named by the deal, with what the webhook said of it
 in `facts`, and `ResolveNotification` reads the person's email and the names of the stage and pipeline.
+
+A [webhook](https://pipedrive.readme.io/docs/guide-for-webhooks-v2) carries the deal as of the change and, in
+`previous`, the fields that changed ([example](https://pipedrive.readme.io/docs/webhooks-v2-migration-guide)). A `status`
+that became `won`, or a deal added with it, is a winning, and one that was `won` tells that the deal left Won: a deal
+that is only reopened is then Deal Reopened. The winning is dated by the deal's `update_time` in that webhook, which a
+retry repeats. It is not `won_time`, since a user [can set that](https://support.pipedrive.com/en/article/how-can-i-edit-the-deal-won-time)
+to any day, and two winnings could then have one. The amount and the currency are those of that moment: a later change is
+not reported. A deleted deal is not reported as one that left Won.
+
 Pipedrive pauses a webhook that fails ten times and loses what happens in that half hour, and no
 stream recovers it.
 

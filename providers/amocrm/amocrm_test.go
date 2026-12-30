@@ -500,13 +500,17 @@ func TestATimedOutSubscriptionIsUnavailable(t *testing.T) {
 	}
 }
 
-func deliver(t *testing.T, executor integrations.Executor, token string, form url.Values) *v1.VerifyCallbackResponse {
-	t.Helper()
-	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+func callback(token string, form url.Values) *v1.VerifyCallbackRequest {
+	return &v1.VerifyCallbackRequest{
 		ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, Method: http.MethodPost,
 		Url: "https://example.com/hook?token=" + token, Body: []byte(form.Encode()), Settings: map[string]string{"webhookToken": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
-	})
+	}
+}
+
+func deliver(t *testing.T, executor integrations.Executor, token string, form url.Values) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executor.VerifyCallback(t.Context(), callback(token, form))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -720,4 +724,74 @@ func TestAPageWithoutItsList(t *testing.T) {
 			t.Errorf("an empty list: %v", page)
 		}
 	})
+}
+
+// movedFrom is the webhook of a move that names the stage before it.
+func movedFrom(from, status, at int) url.Values {
+	form := movedTo(status, at)
+	form.Set("leads[status][0][old_status_id]", strconv.Itoa(from))
+	return form
+}
+
+func TestWonDeals(t *testing.T) {
+	integrationstest.WonDeals(t, true, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+		status := func(won bool) int {
+			if won {
+				return 142
+			}
+			return 5
+		}
+		last, before := history.Moves[len(history.Moves)-1], 4
+		if len(history.Moves) > 1 {
+			before = status(history.Moves[len(history.Moves)-2].Won)
+		}
+		contacts := people
+		if history.Nobody {
+			contacts = ""
+		}
+		return integrationstest.DealReport{
+			Provider: amocrm.New(&http.Client{Transport: &crm{replies: map[string]reply{
+				"GET /api/v4/account": ok(fmt.Sprintf(`{"id":42,"currency":%q}`, history.Currency)),
+				leadPath: ok(fmt.Sprintf(`{"id":12,"price":%s,"status_id":%d,"pipeline_id":2,"created_at":1000,"_embedded":{"contacts":[%s]}}`,
+					cmp.Or(history.Amount, "0"), status(last.Won), contacts)),
+				contactPath: person, pipelinePath: ok(`{"id":2,"name":"Sales"}`),
+			}}}),
+			Callback: callback(secret, movedFrom(before, status(last.Won), int(last.At.Unix()))),
+			Resolve: &v1.ResolveNotificationRequest{
+				ProviderId: amocrm.ID, SettingsVersion: amocrm.SettingsVersion, AccountId: "42", Credentials: credentials,
+			},
+		}
+	})
+}
+
+func TestWhatADealEventSaysOfWinning(t *testing.T) {
+	addedAsWon := url.Values{"leads[add][0][id]": {"12"}, "leads[add][0][status_id]": {"142"}}
+	for name, test := range map[string]struct {
+		form   url.Values
+		status int
+		action string
+		won    int64
+		left   int64
+	}{
+		"added as won": {addedAsWon, 142, "Deal Created", 1000, 0},
+		"lost":         {movedFrom(142, 143, 1500), 143, "Deal Lost", 0, 1500},
+		// The stage has the same id in every pipeline.
+		"won in another pipeline":        {movedFrom(142, 142, 1500), 142, "Deal Stage Changed", 0, 0},
+		"left, and moved on before read": {movedFrom(142, 5, 1500), 6, "Deal Stage Changed", 0, 1500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]reply{leadPath: leadRecord(test.status, people), contactPath: person, pipelinePath: ok(`{"id":2,"name":"Sales"}`)},
+				func(t *testing.T, executor integrations.Executor, _ *crm) {
+					items := resolve(t, executor, test.form).GetOperations().GetItems()
+					if len(items) != 2 {
+						t.Fatalf("items = %v", items)
+					}
+					track := items[1].GetTrack()
+					if track.GetAction() != test.action || track.GetDealWon().GetWonAt().GetSeconds() != test.won ||
+						track.GetDealLeftWon().GetLeftAt().GetSeconds() != test.left {
+						t.Errorf("track = %v", track)
+					}
+				})
+		})
+	}
 }

@@ -81,9 +81,9 @@ func declaredHeaders(req *v1.VerifyCallbackRequest, manifest *v1.ProviderManifes
 }
 
 // validBusinessEvents tells whether a delivery holds either operations or references, each reference
-// by itself, and whether each order is whole.
+// by itself, and whether each order and deal is whole.
 func validBusinessEvents(delivery *v1.BusinessEvents) bool {
-	if !validOrders(delivery.GetOperations()) {
+	if !validFacts(delivery.GetOperations()...) {
 		return false
 	}
 	references := delivery.GetNotificationReferences()

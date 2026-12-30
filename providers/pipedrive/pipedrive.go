@@ -53,6 +53,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
+				WonDeals:               true,
 				SettingsSchemaJson:     `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["webhookPassword"],"properties":{"webhookPassword":{"type":"string","title":"Webhook password","description":"A long random value of your own. Pipedrive sends it with every deal event to prove where the event comes from.","minLength":16,"maxLength":128,"writeOnly":true}}}`,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: dealsTopic, DisplayName: "Deals"}},

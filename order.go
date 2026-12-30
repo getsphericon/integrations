@@ -15,15 +15,16 @@ func positiveDecimal(value string) bool {
 	return decimalAmount.MatchString(value) && strings.Trim(value, "0.") != ""
 }
 
-// validOrders tells whether every order among the operations has what a caller compares it by: the time
-// it was last changed, a positive quantity of each line, and an id and a positive amount of each refund.
-func validOrders(operations []*v1.EventSourceResult) bool {
+// validFacts tells whether every order and every deal among the operations is whole.
+func validFacts(operations ...*v1.EventSourceResult) bool {
 	return !slices.ContainsFunc(operations, func(operation *v1.EventSourceResult) bool {
 		order := operation.GetOrder()
-		return order != nil && !validOrder(order)
+		return (order != nil && !validOrder(order)) || !validDeal(operation.GetTrack())
 	})
 }
 
+// validOrder tells whether an order has what a caller compares it by: the time it was last changed, a positive
+// quantity of each line, and an id and a positive amount of each refund.
 func validOrder(order *v1.Order) bool {
 	if _, err := time.Parse(time.RFC3339Nano, order.GetUpdatedAt()); err != nil {
 		return false

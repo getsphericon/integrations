@@ -37,6 +37,14 @@ has moved on before it is read, that move is not recorded: the later one is. The
 currency. amoCRM waits two seconds for an answer and turns a webhook off after many failures; turning Deals
 off and on restores it, and no stream recovers what was lost.
 
+The won stage has the ID 142 in every pipeline. The
+[webhook of a move](https://www.amocrm.ru/developers/content/crm_platform/webhooks-format) names the stage, the one before
+(`old_status_id`) and `last_modified`, which dates a winning and is the same when the webhook is sent again. A move from 142 to
+another stage tells that the deal left Won, and is reported even when the deal has moved on since. A move from 142 to 142 is
+one between pipelines and no second winning. A webhook without `old_status_id` cannot tell that a deal left Won, and then
+nothing says so. A deal added in stage 142 is won at its `created_at`, when the webhook names its stage. The amount is
+the deal's budget (`price`) when it is read. A deleted deal is not reported as one that left Won.
+
 amoCRM allows 7 requests a second for an integration and blocks an address that keeps going over, which
 it answers with 403.
 

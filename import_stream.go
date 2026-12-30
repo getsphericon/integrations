@@ -54,8 +54,7 @@ func validImportResult(result *v1.ReadImportPageResponse) bool {
 		if skipped := operation.GetSkipped(); skipped != nil {
 			return skipped.GetReason() == v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED
 		}
-		order := operation.GetEvent().GetOrder()
-		return order != nil && !validOrder(order)
+		return !validFacts(operation.GetEvent())
 	})
 }
 

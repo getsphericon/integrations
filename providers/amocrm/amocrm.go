@@ -60,6 +60,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
+				WonDeals:               true,
 				AddressSecretSetting:   webhookToken,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: dealsTopic, DisplayName: "Deals"}},

@@ -137,3 +137,50 @@ func TestEveryProviderHasAREADME(t *testing.T) {
 		}
 	}
 }
+
+// The shared suite runs in each adapter's own package, so an adapter that records won deals and is not held to it
+// is caught here.
+func TestEveryAdapterWithWonDealsIsHeldToTheirContract(t *testing.T) {
+	packages, err := os.ReadDir("../providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := 0
+	for _, entry := range packages {
+		files, err := filepath.Glob("../providers/" + entry.Name() + "/*.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var records, tested bool
+		for _, file := range files {
+			source, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasSuffix(file, "_test.go") {
+				tested = tested || strings.Contains(string(source), "integrationstest.WonDeals(")
+			} else {
+				records = records || strings.Contains(string(source), `"Deal Won"`)
+			}
+		}
+		if records && !tested {
+			t.Errorf("providers/%s records Deal Won and does not run integrationstest.WonDeals", entry.Name())
+		}
+		if tested {
+			held++
+		}
+	}
+	registry, err := catalog.New(catalog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := 0
+	for _, manifest := range listByID(t, registry) {
+		if manifest.GetDataSource().GetReceiveEvents().GetWonDeals() {
+			declared++
+		}
+	}
+	if declared != held {
+		t.Errorf("%d providers declare won deals and %d run their suite", declared, held)
+	}
+}
