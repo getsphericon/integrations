@@ -1,7 +1,7 @@
 name: Check guides
 
-# Asks the site for the guide of every bundled adapter: each night, and before a release publishes
-# anything. It needs the network and fails for a page the site lost, so no pull request runs it.
+# Asks the site for the guide of every bundled adapter: each night, and before a release publishes its
+# image. It needs the network and fails for a page the site lost, so no pull request runs it.
 on:
   schedule:
     - cron: '23 3 * * *'

@@ -442,7 +442,7 @@ the app and the executor upgrade together. CI lints the schema with Buf.
 Tests against a live service are behind the `live` build tag. The README of an adapter that has one says
 how to run it and what it may cost.
 
-`CHECK_GUIDES=1 go test -run '^TestEveryGuideAnswers$' ./catalog` asks the site for the guide of every bundled
+`CHECK_GUIDES=1 go test -count=1 -run '^TestEveryGuideAnswers$' ./catalog` asks the site for the guide of every bundled
 adapter. CI runs it each night and on a release tag, where a guide that does not answer stops the image.
 
 Licensed under the [Elastic License 2.0](LICENSE).

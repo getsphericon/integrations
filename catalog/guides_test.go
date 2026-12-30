@@ -17,11 +17,9 @@ import (
 )
 
 // unguided are the adapters that name no guide, each with the reason.
-var unguided = map[string]string{
-	"make":   "the site has no page of its own for it, and the setup sections say what to do",
-	"n8n":    "the site has no page of its own for it, and the setup sections say what to do",
-	"zapier": "the site has no page of its own for it, and the setup sections say what to do",
-}
+var unguided = map[string]string{"make": setupOnly, "n8n": setupOnly, "zapier": setupOnly}
+
+const setupOnly = "the site has no page of its own for it, and the setup sections say what to do"
 
 // guidePage is the address of a guide: a caller shows no other.
 var guidePage = regexp.MustCompile(`^https://getsphericon\.com/docs/integrations/[a-z0-9-]+/?$`)
@@ -53,12 +51,14 @@ func TestEveryBundledProviderNamesAGuide(t *testing.T) {
 	}
 }
 
-// The site is asked over the network, so only where CHECK_GUIDES is set: on a release tag and nightly.
+// The site is asked over the network, so only where CHECK_GUIDES is set: on a release tag and nightly. An
+// environment variable and not the live build tag, so that every pull request still compiles the test.
 func TestEveryGuideAnswers(t *testing.T) {
 	if os.Getenv("CHECK_GUIDES") == "" {
 		t.Skip("set CHECK_GUIDES=1 to ask the site for every guide")
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	// Short enough that a site that hangs still has each guide named within the 10 minutes of go test.
+	client := &http.Client{Timeout: 5 * time.Second}
 	for id, manifest := range bundled(t, catalog.Options{}) {
 		address := manifest.GetDocumentationUrl()
 		if address == "" {
@@ -74,7 +74,7 @@ func TestEveryGuideAnswers(t *testing.T) {
 }
 
 // askGuide asks for the page at address and follows a redirect within its site only. A timeout or a 5xx
-// is asked again after pause, three times in all.
+// is asked again after pause, three times in all, so that a passing fault of the site stops no release.
 func askGuide(ctx context.Context, client *http.Client, address string, pause time.Duration) error {
 	inSite := *client
 	inSite.CheckRedirect = func(request *http.Request, via []*http.Request) error {
