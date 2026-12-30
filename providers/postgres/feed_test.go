@@ -348,8 +348,9 @@ func TestKeepsAColumnThatTheContractNoLongerHas(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		imported := func(row *v1.WarehouseContact) { row.CreatedVia = "import" }
 		send(t, executor, db.target("contacts"), nil, contact(1, nil))
-		db.run("ALTER TABLE NAME.contacts__internal RENAME COLUMN created_via TO source")
-		db.run("ALTER VIEW NAME.contacts RENAME COLUMN created_via TO source")
+		// In lower case, for run puts the schema where it finds NAME.
+		db.run("ALTER TABLE NAME.contacts__internal rename COLUMN created_via TO source")
+		db.run("ALTER VIEW NAME.contacts rename COLUMN created_via TO source")
 		const contacts = "SELECT id, source, created_via FROM NAME.contacts ORDER BY id"
 		send(t, executor, db.target("contacts"), nil, contact(2, imported))
 		db.answers(t, contacts, "1|api|null", "2|null|import")
