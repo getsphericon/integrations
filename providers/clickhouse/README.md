@@ -170,6 +170,9 @@ feed's tables as they are: do not change their comments, by which the feed knows
 projection, which makes ClickHouse
 [refuse to delete rows](https://clickhouse.com/docs/reference/statements/delete).
 
+A table that you drop, `events` or a `<name>__internal`, is not made again with the new rows alone: a load that
+`continues` it is refused with `missing_table`, and the whole table is loaded anew. A view that you drop is made again.
+
 A view of yours over any table reads the new one after a table was loaded anew. A materialized view of yours over
 `events` gets what is inserted there:
 

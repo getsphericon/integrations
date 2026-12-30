@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -239,6 +240,15 @@ func (d *database) MakeTable(name string) {
 func (d *database) MakeView(name, table string) {
 	d.t.Helper()
 	d.run("CREATE VIEW `" + name + "` AS SELECT id FROM `" + table + "`")
+}
+
+// Drop leaves the view in front of the rows, if there is one.
+func (d *database) Drop(table string) {
+	d.t.Helper()
+	if slices.Contains(d.Tables(), table+"__internal") {
+		table += "__internal"
+	}
+	d.run("DROP TABLE `" + table + "`")
 }
 
 // Hold has the server wait 2.8 seconds before each insert, as it does with too many parts to merge: longer than

@@ -1762,6 +1762,9 @@ message WarehouseTableTarget {
   repeated WarehouseView views = 7;
   // Set for a part of a load anew and for its swap. A load without it goes to the present table.
   WarehouseReload reload = 8;
+  // The caller had a success for an earlier load or swap of this table, so the table has to stand. When it does
+  // not, the answer is missing_table. Without it a table that is not there is made. Never beside a reload.
+  bool continues = 9;
 }
 
 // A load of the whole table anew, in parts, beside the present one.
@@ -1804,6 +1807,9 @@ message LoadWarehouseTableResponse {
   // The part goes on with a load that does not stand in the database: it was dropped, or never begun. Nothing was
   // written, and the issue beside it is REQUEST_REFUSED. The caller begins another load.
   bool incomplete_reload = 4;
+  // The load continues a table that does not stand in the database: it was dropped. Nothing was written, no view
+  // and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew.
+  bool missing_table = 5;
 }
 
 message SwapWarehouseTableRequest {

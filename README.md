@@ -389,6 +389,9 @@ What the caller does:
 - It removes a row by its id, or by a Contact's id every row that carries it. A removal comes before the rows of the
   same load, so a row that outlives the person can arrive again in it, without them. A removal by Contact takes
   nothing out of a table about nobody.
+- Once a load or a swap of a table was a success, it sets `continues` in the loads of that table from then on, those of
+  a load anew aside. When the customer has dropped the table, such a load is `REQUEST_REFUSED` with `missing_table`
+  and writes nothing. The caller then loads the table anew: made again, it would hold the new rows alone.
 - When an answer is lost, it waits for the deadline it gave the call, 15 minutes when it gave none, before it loads
   that table again. Until then a statement of the lost call may still run and bring back a row removed since.
 - An error of its own that its lists yield ends the load and comes back as it is. A row that no table takes, or one past
@@ -408,7 +411,8 @@ To load a table anew, the caller sends the whole of it beside the present one an
 
 What an adapter does:
 
-- It makes the table when there is none and adds the columns it lacks. It never writes to a table that has no mark of
+- It makes the table when there is none, or answers `missing_table` when the load `continues` one, and adds the columns
+  it lacks. A view that is missing it makes in either case. It never writes to a table that has no mark of
   this very feed, and answers `SETUP_REQUIRED` with `foreign_table`. It touches no other table.
 - It fills a table beside the present one for a load anew, and marks it with the feed, the name of the load and, once
   the last part is in, as full. A swap reads these marks, those of the present table first: when it came from this
@@ -428,7 +432,7 @@ What an adapter does:
 
 `integrationstest.Warehouse` is a server of databases in memory that passes the same suite, for a caller's tests. A
 `WarehouseDatabase` of it lists its tables and views and their rows, holds a table or a view of somebody else's, fails
-one table, loses an answer and makes writes and swaps wait.
+one table, loses an answer, drops a table and makes writes and swaps wait.
 
 ## RPC compatibility
 

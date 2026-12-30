@@ -37,6 +37,9 @@ type TestedDatabase interface {
 	MakeTable(name string)
 	// MakeView makes a view of somebody else's with the column `id` of every row of table.
 	MakeView(name, table string)
+	// Drop deletes a table of the contract with its rows, as its owner does. A view that the adapter has in front
+	// of them stays.
+	Drop(table string)
 	// Hold makes the statements that change the rows of a table wait at the server until release, or until the
 	// limit that the adapter gave them ends them, as a lock or a busy server does.
 	Hold(table string) (release func())
@@ -80,6 +83,7 @@ var warehouseChecks = []warehouseCheck{
 	{"the tables of others stay as they were", checkOtherTables},
 	{"a table without a mark is refused", checkUnmarkedTable},
 	{"a table of another feed is refused", checkTableOfAnotherFeed},
+	{"a load does not make a table again that it continues", checkMissingTable},
 	{"a view shows properties of each type as columns", checkViewColumns},
 	{"a view reads whole and fractional numbers", checkViewNumbers},
 	{"a view leaves out what software did", checkViewWithoutMachine},
@@ -563,6 +567,67 @@ func checkTableOfAnotherFeed(t testing.TB, feed feedOf) {
 	feed.refused(t, events, eventRow(1, 6, "b", nil))
 	feed.holds(t, events, map[string]any{"id": int64(1), "version": int64(5), "action": "a"})
 	other.load(t, events, nil, eventRow(2, 5, "c", nil))
+}
+
+// checkMissingTable goes through every table: an adapter may keep some in another way.
+func checkMissingTable(t testing.TB, feed feedOf) {
+	for _, table := range integrations.WarehouseTables() {
+		samples := warehouseSamples[table.GetName()]
+		var views []*v1.WarehouseView
+		if table.GetName() == "events" {
+			views = append(views, clicks())
+		}
+		target := feed.target(table)
+		target.Continues = true
+		send := func(rows ...*v1.WarehouseRow) (*v1.LoadWarehouseTableResponse, error) {
+			return feed.executor.LoadWarehouseTable(t.Context(), target, each([]*v1.WarehouseRemoval{byRow(99)}), each(rows))
+		}
+		missing := func() {
+			t.Helper()
+			before := feed.database.Tables()
+			target.Views = views
+			response, err := send(samples[1].row)
+			target.Views = nil
+			if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || !response.GetMissingTable() ||
+				response.GetForeignTable() || response.GetIncompleteReload() {
+				t.Errorf("a load that continues %s, which is not there, answers %v, %v", table.GetName(), response, err)
+			}
+			if got := feed.database.Tables(); !slices.Equal(got, before) {
+				t.Errorf("the refused load of %s left %v, want %v", table.GetName(), got, before)
+			}
+		}
+		missing()
+		feed.load(t, table, nil, samples[0].row)
+		if response, err := send(samples[1].row); err != nil || response.GetIssue() != nil {
+			t.Errorf("a load that continues %s answers %v, %v", table.GetName(), response, err)
+		}
+		feed.holds(t, table, samples[0].want, samples[1].want)
+
+		feed.database.Drop(table.GetName())
+		missing()
+		feed.part(t, table, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, samples[0].row)
+		// The table beside is not the one that was dropped, and the refusal does not take it away.
+		missing()
+		feed.swapped(t, table, "reload-1", views...)
+		if response, err := send(samples[1].row); err != nil || response.GetIssue() != nil {
+			t.Errorf("a load that continues %s after a swap answers %v, %v", table.GetName(), response, err)
+		}
+		feed.holds(t, table, samples[0].want, samples[1].want)
+	}
+	// A name that is taken is told first.
+	tags := warehouseTableNamed(t, "tags")
+	feed.database.Drop("tags")
+	other := feed
+	other.name = "another-feed"
+	target := other.target(warehouseTableNamed(t, "orders"))
+	target.Continues = true
+	response, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, nil)
+	if err != nil || !response.GetForeignTable() || response.GetMissingTable() {
+		t.Errorf("a load that continues a foreign table answers %v, %v", response, err)
+	}
+	// Without the word of the caller the table is made.
+	feed.load(t, tags, nil, tagRow(1, 5, "vip"))
+	feed.holds(t, tags, map[string]any{"id": int64(1), "name": "vip"})
 }
 
 func property(name string, kind v1.WarehouseType, path ...string) *v1.WarehouseViewProperty {

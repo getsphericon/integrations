@@ -540,7 +540,8 @@ func TestFinishesASwapThatWasCutOff(t *testing.T) {
 									t.Errorf("cut off after %d statements, %s holds %v", cut, c.table, got)
 								}
 							} else {
-								target.Reload = nil
+								// What a cut-off leaves is never a table that is missing.
+								target.Reload, target.Continues = nil, true
 								send(t, executor, target, nil)
 							}
 							if got := db.Tables(); !slices.Equal(got, stood) {

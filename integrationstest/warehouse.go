@@ -442,6 +442,9 @@ func (d *WarehouseDatabase) prepare(target *v1.WarehouseTableTarget) (*warehouse
 		}
 	}
 	name, beside := table.GetName(), table.GetName()+reloadedSuffix
+	if target.GetContinues() && d.tables[name] == nil {
+		return nil, &v1.LoadWarehouseTableResponse{MissingTable: true, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}}
+	}
 	if reload != nil {
 		name = beside
 		if held := d.tables[beside]; !reload.GetFirst() && (held == nil || held.reload != reload.GetName()) {

@@ -22,8 +22,8 @@ const (
 
 // refusal ends a call before anything was written.
 type refusal struct {
-	foreignTable, incomplete bool
-	foreignViews             []string
+	foreignTable, incomplete, missing bool
+	foreignViews                      []string
 }
 
 func (refusal) Error() string { return "the tables in the database do not allow the call" }
@@ -50,7 +50,8 @@ func (a *Adapter) LoadWarehouseTable(ctx context.Context, target *v1.WarehouseTa
 		return nil, err
 	}
 	return &v1.LoadWarehouseTableResponse{
-		Issue: issue, ForeignTable: refused.foreignTable, ForeignViews: refused.foreignViews, IncompleteReload: refused.incomplete,
+		Issue: issue, ForeignTable: refused.foreignTable, ForeignViews: refused.foreignViews,
+		IncompleteReload: refused.incomplete, MissingTable: refused.missing,
 	}, nil
 }
 
@@ -84,7 +85,7 @@ func (a *Adapter) run(ctx context.Context, target *v1.WarehouseTableTarget, work
 	}
 	if refused, ok := errors.AsType[refusal](err); ok {
 		kind := v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-		if refused.incomplete {
+		if refused.incomplete || refused.missing {
 			kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 		}
 		return &v1.Issue{Kind: kind}, refused, nil
@@ -138,6 +139,10 @@ func foreign(at place, stands map[string]standing, feed string) bool {
 
 func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalList, rows integrations.WarehouseRowList) error {
 	at, reload := f.place.rows, f.target.GetReload()
+	// A swap that was cut off leaves the present table or the new one under this name, never neither.
+	if _, stands := f.stands[at]; f.target.GetContinues() && !stands {
+		return refusal{missing: true}
+	}
 	beside, there := f.stands[f.place.beside]
 	if reload != nil && !reload.GetFirst() && (!there || beside.reload != reload.GetName()) {
 		return refusal{incomplete: true}

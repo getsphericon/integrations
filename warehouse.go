@@ -27,6 +27,9 @@ type WarehouseFeedExecutor interface {
 	// An adapter reads removals to the end before it reads the first of rows, and rows to the end before it
 	// reports a success. It returns the error that either yields. Neither can be read twice.
 	//
+	// A load that continues a table finds it, or is refused with missing_table before anything is written: made
+	// again, the table would hold the new rows alone. A view that is missing is made again all the same.
+	//
 	// What was written before a failure stays: the caller sends the same load again, and that changes
 	// nothing in the end. Of two versions of a row the newer one wins in whatever order they arrive.
 	//
@@ -79,9 +82,11 @@ var loadWarehouseTable = operation[WarehouseFeedExecutor, *v1.WarehouseTableTarg
 	check: invalidUnless(func(target *v1.WarehouseTableTarget) bool {
 		reload := target.GetReload()
 		return validWarehouseTarget(target) &&
-			(reload == nil || (warehouseFeedName.MatchString(reload.GetName()) && len(target.GetViews()) == 0))
+			(reload == nil || (warehouseFeedName.MatchString(reload.GetName()) && len(target.GetViews()) == 0 && !target.GetContinues()))
 	}),
-	sound: func(response *v1.LoadWarehouseTableResponse) bool { return soundWarehouseAnswer(response) },
+	sound: func(response *v1.LoadWarehouseTableResponse) bool {
+		return soundWarehouseAnswer(response, response.GetIncompleteReload() || response.GetMissingTable())
+	},
 }
 
 var swapWarehouseTable = operation[WarehouseFeedExecutor, *v1.WarehouseTableTarget, *v1.SwapWarehouseTableResponse]{
@@ -97,20 +102,23 @@ var swapWarehouseTable = operation[WarehouseFeedExecutor, *v1.WarehouseTableTarg
 	}),
 	check: invalidUnless(func(target *v1.WarehouseTableTarget) bool {
 		reload := target.GetReload()
-		return validWarehouseTarget(target) && warehouseFeedName.MatchString(reload.GetName()) && !reload.GetFirst() && !reload.GetLast()
+		return validWarehouseTarget(target) && warehouseFeedName.MatchString(reload.GetName()) && !reload.GetFirst() && !reload.GetLast() &&
+			!target.GetContinues()
 	}),
-	sound: func(response *v1.SwapWarehouseTableResponse) bool { return soundWarehouseAnswer(response) },
+	sound: func(response *v1.SwapWarehouseTableResponse) bool {
+		return soundWarehouseAnswer(response, response.GetIncompleteReload())
+	},
 }
 
-// soundWarehouseAnswer tells whether an answer that names its reason has the issue that goes with it.
+// soundWarehouseAnswer tells whether an answer that names its reason has the issue that goes with it. Refused
+// is one whose reason is a table that does not stand.
 func soundWarehouseAnswer(response interface {
 	GetIssue() *v1.Issue
 	GetForeignTable() bool
 	GetForeignViews() []string
-	GetIncompleteReload() bool
-}) bool {
+}, refused bool) bool {
 	kind := response.GetIssue().GetKind()
-	if response.GetIncompleteReload() && kind != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
+	if refused && kind != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
 		return false
 	}
 	foreign := response.GetForeignTable() || len(response.GetForeignViews()) != 0
