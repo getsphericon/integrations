@@ -8,6 +8,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/warehousemark"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -169,7 +170,7 @@ func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalL
 		return refusal{missing: true}
 	}
 	beside, there := f.stands[f.place.beside]
-	if reload != nil && !reload.GetFirst() && (!there || beside.reload != reload.GetName()) {
+	if reload != nil && !reload.GetFirst() && (!there || beside.Reload != reload.GetName()) {
 		return refusal{incomplete: true}
 	}
 	if reload == nil || reload.GetFirst() {
@@ -199,8 +200,8 @@ func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalL
 	if !reload.GetLast() {
 		return nil
 	}
-	full := mark{feed: f.target.GetFeed(), reload: reload.GetName(), full: true}
-	return f.write(ctx, "ALTER TABLE "+identifier(at)+" MODIFY COMMENT "+literal(full.comment(f.place.text())))
+	full := warehousemark.Mark{Feed: f.target.GetFeed(), Reload: reload.GetName(), Full: true}
+	return f.write(ctx, "ALTER TABLE "+identifier(at)+" MODIFY COMMENT "+literal(full.Comment(f.place.text())))
 }
 
 // shape makes the table, or adds the columns it lacks.
@@ -213,8 +214,8 @@ func (f *feed) shape(ctx context.Context, name string) error {
 	var statement string
 	switch {
 	case !there:
-		stands.mark = mark{feed: f.target.GetFeed(), reload: f.target.GetReload().GetName()}
-		statement = createTable(name, table, stands.comment(f.place.text()))
+		stands.Mark = warehousemark.Mark{Feed: f.target.GetFeed(), Reload: f.target.GetReload().GetName()}
+		statement = createTable(name, table, stands.Comment(f.place.text()))
 	case len(lacking) != 0:
 		statement = addColumns(name, lacking)
 	default:
@@ -239,7 +240,7 @@ func (f *feed) makeViews(ctx context.Context, columns []string) error {
 	}
 	for _, made := range views {
 		stands, there := f.stands[made.name]
-		if there && stands.view == made.digest() {
+		if there && stands.View == warehousemark.Digest(made.query) {
 			continue
 		}
 		if err := f.write(ctx, made.create(f.target.GetFeed(), there)); err != nil {
@@ -355,12 +356,12 @@ func (f *feed) fill(ctx context.Context, into string, rows integrations.Warehous
 // the old one. If it is the new one, it goes back beside the present one and the swap begins again.
 func (f *feed) swap(ctx context.Context) error {
 	name, at := f.target.GetReload().GetName(), f.place
-	complete := func(table string) bool { return f.stands[table].reload == name && f.stands[table].full }
+	complete := func(table string) bool { return f.stands[table].Reload == name && f.stands[table].Full }
 	for {
 		_, present := f.stands[at.rows]
 		_, beside := f.stands[at.beside]
 		switch {
-		case f.stands[at.rows].reload == name && beside:
+		case f.stands[at.rows].Reload == name && beside:
 			if err := f.discard(ctx, at.old); err != nil {
 				return err
 			}
@@ -370,7 +371,7 @@ func (f *feed) swap(ctx context.Context) error {
 			if err := f.see(ctx); err != nil {
 				return err
 			}
-		case f.stands[at.rows].reload == name:
+		case f.stands[at.rows].Reload == name:
 			if err := f.discard(ctx, at.old); err != nil {
 				return err
 			}

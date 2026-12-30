@@ -2,13 +2,13 @@ package clickhouse
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/warehousemark"
 )
 
 // eventsTable is the one table that is read as it is. It is the largest, FINAL would slow each query of it, and
@@ -48,53 +48,18 @@ func (p place) text() string {
 	return "What people did, one row for each event."
 }
 
-// mark is what the adapter keeps in the comment of each table and view it makes.
-type mark struct {
-	feed string
-	// reload is the load anew that made the table, empty for one that was made in place.
-	reload string
-	// full is set once the last part of that load is in.
-	full bool
-	// view is the digest of a view's description, empty for a table.
-	view string
-}
-
-var markText = regexp.MustCompile(`\[warehouse-feed feed=([A-Za-z0-9_-]{1,64})(?: reload=([A-Za-z0-9_-]{1,64})( full)?)?(?: view=([0-9a-f]+))?\]$`)
-
-func (m mark) comment(text string) string {
-	written := text + " Keep this comment, the feed knows its own by it. [warehouse-feed feed=" + m.feed
-	if m.reload != "" {
-		written += " reload=" + m.reload
-		if m.full {
-			written += " full"
-		}
-	}
-	if m.view != "" {
-		written += " view=" + m.view
-	}
-	return written + "]"
-}
-
-// markOf reads a comment. One without a mark has no feed.
-func markOf(comment string) mark {
-	found := markText.FindStringSubmatch(comment)
-	if found == nil {
-		return mark{}
-	}
-	return mark{feed: found[1], reload: found[2], full: found[3] != "", view: found[4]}
-}
-
 // standing is a table or a view that stands in the database.
 type standing struct {
-	mark
+	warehousemark.Mark
+
 	columns []string
 	isView  bool
 }
 
 // tableOf and viewOf tell whether it is one that the feed made. A table made `AS` one of the feed has its
 // comment too, so the kind has to fit as well.
-func (s standing) tableOf(feed string) bool { return s.feed == feed && s.view == "" && !s.isView }
-func (s standing) viewOf(feed string) bool  { return s.feed == feed && s.view != "" && s.isView }
+func (s standing) tableOf(feed string) bool { return s.Feed == feed && s.View == "" && !s.isView }
+func (s standing) viewOf(feed string) bool  { return s.Feed == feed && s.View != "" && s.isView }
 
 // look finds which of names stand in the database, and what they are.
 func (s *session) look(ctx context.Context, names []string) (map[string]standing, error) {
@@ -110,7 +75,7 @@ func (s *session) look(ctx context.Context, names []string) (map[string]standing
 			if err := row.Scan(&name, &engine, &comment, &columns); err != nil {
 				return err
 			}
-			stands[name] = standing{mark: markOf(comment), columns: columns, isView: engine == "View"}
+			stands[name] = standing{Mark: warehousemark.Of(comment), columns: columns, isView: engine == "View"}
 			return nil
 		})
 	return stands, err
