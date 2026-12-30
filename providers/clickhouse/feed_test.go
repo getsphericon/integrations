@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -620,6 +621,104 @@ func TestRefusesATableUnderEachOfItsNames(t *testing.T) {
 			db.answers(t, "SELECT id FROM "+name, "7")
 			db.run("DROP TABLE " + name)
 		}
+	})
+}
+
+// A person who was erased does not wait until the user of the feed has a right again that only a change needs.
+func TestRemovesBeforeItChangesAnything(t *testing.T) {
+	without := func(name string) func(*v1.WarehouseTableTarget) {
+		return func(target *v1.WarehouseTableTarget) {
+			target.Table.Columns = slices.DeleteFunc(target.GetTable().GetColumns(), func(column *v1.WarehouseColumn) bool { return column.GetName() == name })
+		}
+	}
+	part := func(target *v1.WarehouseTableTarget) { target.Reload = &v1.WarehouseReload{Name: "anew"} }
+	for name, c := range map[string]struct {
+		// before changes the load that brings the person, and after the one that takes them out.
+		before, after func(*v1.WarehouseTableTarget)
+		lost          string
+		leftover      bool
+		// nameless is a table that does not know whose its rows are.
+		nameless bool
+		in       string
+	}{
+		"a view": {
+			after: func(target *v1.WarehouseTableTarget) {
+				target.Views = []*v1.WarehouseView{{Name: "message_clicked", Action: "message.clicked", Columns: []string{"id"}}}
+			}, lost: "CREATE VIEW, CREATE TABLE", in: "events",
+		},
+		"a column": {before: without("channel"), lost: "ALTER ADD COLUMN", in: "events"},
+		"a column of a part": {before: func(target *v1.WarehouseTableTarget) {
+			without("channel")(target)
+			target.Reload = &v1.WarehouseReload{Name: "anew", First: true}
+		}, after: part, lost: "ALTER ADD COLUMN", in: "events__new"},
+		"the column of the Contact": {nameless: true, lost: "ALTER ADD COLUMN", in: "events"},
+		"what a load anew left":     {lost: "DROP TABLE", leftover: true, in: "events"},
+		"the removal itself":        {before: without("channel"), lost: "ALTER DELETE", in: "events"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				grant := "GRANT " + strings.Join(everyRight, ", ") + " ON " + db.name + ".* TO NAME"
+				user := db.user(grant)
+				db.credentials["username"], db.credentials["password"] = user, userPassword
+				target := func(change func(*v1.WarehouseTableTarget)) *v1.WarehouseTableTarget {
+					target := db.target("events")
+					if change != nil {
+						change(target)
+					}
+					return target
+				}
+				send(t, executor, target(c.before), nil, event(1, 1, by(10)), event(2, 1, by(11)))
+				if c.nameless {
+					db.run("ALTER TABLE events DROP INDEX by_contact, DROP COLUMN contact_id")
+				}
+				if c.leftover {
+					send(t, executor, target(func(target *v1.WarehouseTableTarget) {
+						target.Reload = &v1.WarehouseReload{Name: "anew", First: true}
+					}), nil)
+				}
+				db.run("REVOKE " + c.lost + " ON " + db.name + ".* FROM " + user)
+
+				removals := []*v1.WarehouseRemoval{removeRow(1), removeContact(11)}
+				response, err := executor.LoadWarehouseTable(t.Context(), target(c.after), listOf(removals), listOf([]*v1.WarehouseRow{event(3, 1, by(12))}))
+				denied := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 497}
+				if err != nil || !proto.Equal(response, &v1.LoadWarehouseTableResponse{Issue: denied}) {
+					t.Errorf("a load without the right answers %v, %v", response, err)
+				}
+				var left []string
+				if c.lost == "ALTER DELETE" || c.nameless {
+					left = []string{"1", "2"}
+				}
+				db.answers(t, "SELECT id FROM "+c.in+" ORDER BY id", left...)
+
+				db.run(strings.ReplaceAll(grant, "NAME", user))
+				send(t, executor, target(c.after), removals, event(3, 1, by(12)))
+				left = []string{"3"}
+				if c.nameless {
+					left = []string{"2", "3"}
+				}
+				db.answers(t, "SELECT id FROM "+c.in+" ORDER BY id", left...)
+			})
+		})
+	}
+}
+
+// The swap was given up, and its EXCHANGE comes while the next load is at work.
+func TestRemovesFromTheTableThatALateExchangePutsInPlace(t *testing.T) {
+	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+		send(t, executor, db.target("events"), nil, event(1, 1, by(10)))
+		full := db.target("events")
+		full.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
+		send(t, executor, full, nil, event(1, 1, by(10)), event(2, 1, by(11)))
+		var late sync.Once
+		target := db.target("events")
+		target.Credentials = db.through(func(statement string) (string, bool) {
+			if strings.HasPrefix(statement, "DROP TABLE") {
+				late.Do(func() { db.run("EXCHANGE TABLES events AND events__new") })
+			}
+			return "", true
+		})
+		send(t, executor, target, []*v1.WarehouseRemoval{removeContact(10)})
+		db.answers(t, "SELECT id FROM events", "2")
 	})
 }
 

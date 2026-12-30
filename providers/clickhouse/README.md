@@ -208,6 +208,9 @@ The setting [`min_age_to_force_merge_seconds`](https://clickhouse.com/docs/refer
 is not enough: it merges old parts with each other, and a table that is down to one part keeps its marked rows. The
 files of the part before stay for eight more minutes, the server's `old_parts_lifetime`. Mind your backups too.
 
+A load takes the rows out before it adds a column or makes a view, so a right that is missing for these does not keep a
+person who was erased in the table.
+
 Queries, inserts and deletes have a `max_execution_time` that ends before the call does. A delete that runs past it
 [goes on](https://clickhouse.com/docs/reference/statements/alter#mutations), and changes only the rows that were there when
 it began, so it takes out none that a later load brings back. ClickHouse does not end a statement that makes, renames,

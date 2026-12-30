@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -172,15 +173,33 @@ func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalL
 	if reload != nil && !reload.GetFirst() && (!there || beside.reload != reload.GetName()) {
 		return refusal{incomplete: true}
 	}
+	// What was left goes before a removal: an EXCHANGE that comes late could still put it in the place of the rows.
+	var left error
 	if reload == nil || reload.GetFirst() {
 		for _, name := range []string{f.place.beside, f.place.old} {
-			if err := f.discard(ctx, name); err != nil {
+			err := f.discard(ctx, name)
+			if _, lost := errors.AsType[lostError](err); lost {
 				return err
 			}
+			left = cmp.Or(left, err)
 		}
 	}
 	if reload != nil {
 		at = f.place.beside
+	}
+	// A person who was erased waits for no change, which a missing right could keep from being made on every retry.
+	// Only a table that lacks the column to find them by gets it first.
+	stands, removed := f.stands[at]
+	if contact := f.target.GetTable().GetContactColumn(); contact != "" && !slices.Contains(stands.columns, contact) {
+		removed = false
+	}
+	if removed {
+		if err := f.remove(ctx, at, removals); err != nil {
+			return err
+		}
+	}
+	if left != nil {
+		return left
 	}
 	if err := f.shape(ctx, at); err != nil {
 		return err
@@ -190,8 +209,11 @@ func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalL
 			return err
 		}
 	}
-	if err := f.remove(ctx, at, removals); err != nil {
-		return err
+	// The list can be read only once.
+	if !removed {
+		if err := f.remove(ctx, at, removals); err != nil {
+			return err
+		}
 	}
 	if err := f.fill(ctx, at, rows); err != nil {
 		return err
