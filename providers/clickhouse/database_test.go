@@ -59,7 +59,14 @@ func newDatabase(t testing.TB) *database {
 	}}
 	// The end of a call breaks its connection, which the proxy would write about.
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) }
-	db.credentials = secured(t, proxy)
+	db.credentials = secured(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// By default the front closes a request's body when its answer starts. The proxy may still have to read
+		// that body's end, and an error there makes it cut the server's answer short.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			t.Error(err)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
 	db.credentials["database"], db.credentials["username"], db.credentials["password"] = db.name, server.User.Username(), password
 	db.run("CREATE DATABASE " + db.name)
 	t.Cleanup(func() { db.run("DROP DATABASE " + db.name) })
