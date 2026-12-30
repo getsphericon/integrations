@@ -58,7 +58,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 		t.Fatalf("expected the email manifest: %v, %v", manifests, err)
 	}
 	check, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
-		ProviderId: id, SettingsVersion: 1,
+		Account: &v1.Account{ProviderId: id, SettingsVersion: 1, Access: integrations.ByCredentials(nil)},
 	})
 	if err != nil || check.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 		t.Fatalf("expected an available Connection: %v, %v", check, err)
@@ -74,7 +74,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 		{"revoked@example.com", v1.SendOutcome_SEND_OUTCOME_REFUSED, ""},
 	} {
 		request := &v1.SendEmailRequest{
-			ProviderId: id, SettingsVersion: 1, EnvelopeFrom: "sender@example.com",
+			Account: &v1.Account{ProviderId: id, SettingsVersion: 1, Access: integrations.ByCredentials(nil)}, EnvelopeFrom: "sender@example.com",
 			EnvelopeTo: []string{scenario.destination}, Mime: []byte("Subject: Welcome\r\n\r\nWelcome."),
 		}
 		sent, sendErr := executor.SendEmail(ctx, request)
@@ -92,7 +92,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 	}
 
 	report := &v1.VerifyCallbackRequest{
-		ProviderId: id, SettingsVersion: 1, Credentials: map[string]string{"secret": "fixture"},
+		Account: &v1.Account{ProviderId: id, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"secret": "fixture"})},
 	}
 	rejected, err := executor.VerifyCallback(ctx, report)
 	if err != nil || rejected.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {

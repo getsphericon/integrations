@@ -30,9 +30,11 @@ if err != nil {
 
 var executor integrations.Executor = registry
 result, err := executor.SendSMS(ctx, &integrationv1.SendSMSRequest{
-    ProviderId: "vonage",
-    SettingsVersion: 1,
-    Credentials: map[string]string{"apiKey": apiKey, "apiSecret": apiSecret},
+    Account: &integrationv1.Account{
+        ProviderId:      "vonage",
+        SettingsVersion: 1,
+        Access:          integrations.ByCredentials(map[string]string{"apiKey": apiKey, "apiSecret": apiSecret}),
+    },
     Settings: map[string]string{"from": approvedSender},
     To:         recipient,
     Body:       message,
@@ -167,9 +169,9 @@ that text. An HTTP workflow can declare an empty `data_source` section with setu
 authorization or executable operation. See `providers/workflows` for examples.
 
 A store using OAuth declares its account identifier as one required string in the account schema.
-The property name identifies that account in check credentials and callback settings. Return the optional delivery identifier
-in `Orders.delivery_id` after verifying the callback. Callers still compare the order facts since
-a delivery identifier can come from an unsigned header.
+Its value is the `id` of the [account](#the-account-of-a-request) in every request, and is not repeated in any
+settings. Return the optional delivery identifier in `Orders.delivery_id` after verifying the callback. Callers still
+compare the order facts since a delivery identifier can come from an unsigned header.
 
 `OAuth` with `verify_callback` checks the callback of an authorization as the exchange does, without
 exchanging its code: nothing is sent to the Provider and no token is returned. Only
@@ -179,8 +181,8 @@ does not sign its callback answers `UNSUPPORTED`.
 
 A Provider whose accounts have keys of their own sets `grant` to `O_AUTH_GRANT_CLIENT_CREDENTIALS`.
 Nobody is sent to the Provider: a member enters `clientId` and `clientSecret`, which the account schema
-requires, and `OAuth` with `client_credentials` issues the token. Pass the token in `oauth` as for any
-OAuth account, and keep the keys out of `credentials`. Keep one token and refresh it. Ask for another
+requires, and `OAuth` with `client_credentials` issues the token. Pass the token in the account's `oauth` as for any
+OAuth account, not the keys in its `credentials`. Keep one token and refresh it. Ask for another
 with the keys only when the Provider refuses the refresh, or gave no refresh token: many Providers
 limit the tokens an account has at once, and answer `SETUP_REQUIRED` at the limit.
 
@@ -255,8 +257,8 @@ account, or writes by a name of its own, does not use it.
   that address and pass them back. Keep them when the answer has an `issue` too. They are secrets:
   keep them out of logs and telemetry. `previous_parameters` lists every set of parameters asked for
   since the last success, each once.
-- `account_id` of a connection check is the account the Connection is bound to. An adapter whose
-  credentials reach several answers for that one while they still reach it.
+- A connection check returns the `account_id` to store as the account's `id`. An adapter whose credentials reach
+  several accounts answers for the one that the request names while they still reach it.
 - An order is the paid order as it stands now, with `updated_at`, `cancelled_at` and `refunds`. An
   adapter keeps no state and does not say what is new: compare it with what you know. Line quantities
   are decimal strings. Both executors refuse an order without `updated_at`, with a refund without an id
@@ -290,6 +292,36 @@ or sender that has no callback to set. A registration answered with `REQUEST_REF
 `registered: false`, leaves setup to the operator too.
 The settings version identifies the stored configuration format independently of the RPC package
 version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
+
+## The account of a request
+
+Every operation on an account names it by one message, `Account`: the provider, the settings version, the `id` and
+what reaches the account. What belongs to a sender or to a use of the account, such as `settings`, stands beside it.
+`MigrateSettings` and `NormalizeEventSource` work on no account and name the provider and the version themselves.
+
+An account has one kind of access, and the message has room for no second one:
+
+| `access`       | What it is                                                                        | Who takes it                            |
+| -------------- | --------------------------------------------------------------------------------- | --------------------------------------- |
+| `credentials`  | What a Member entered, by the account schema (`integrations.ByCredentials` in Go) | Every operation but `OAuth`             |
+| `oauth`        | The token of an account that authorized by OAuth                                  | All but `OAuth` and `VerifyCallback`    |
+| `oauth_client` | The app, or the account's own keys, that a grant is asked for with                | `OAuth` and `VerifyCallback`            |
+
+`VerifyCallback` also takes an account with no access, for a Data source that has none. It takes the app's secret and
+not a token, since that is what a service signs the callbacks of an app with.
+
+An account reached by credentials always sets `credentials`, even when none are filled in: the adapter then answers
+`INVALID_CREDENTIALS`, while an account with no access is a bad request.
+
+The `id` is that of the account at the service. An account that authorizes by OAuth has it from the start, and it is
+required beside `oauth` and `oauth_client`. When a saved account is authorized again, compare the new `id` with the
+saved one before the check: a request names one account, and not every service tells whose token it was given. Any
+other account gets it from its first connection check. It is required to import, to read consent forms, to subscribe
+to a topic, to resolve a Notification reference and for ad audiences and ad spend, and may be empty elsewhere.
+
+Both executors check this in one place, `executor/account.go`, and answer a request that breaks it as
+[any other bad one](#why-an-operation-was-not-carried-out). An adapter relies on it: it finds an `id` wherever
+one is required.
 
 ## Settings versions
 

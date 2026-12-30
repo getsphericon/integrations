@@ -120,8 +120,10 @@ func TestExecutorRefusesInvalidUTF8BeforeDispatch(t *testing.T) {
 			name string
 			set  func(*integrationv1.SendSMSRequest, string)
 		}{
-			{"provider_id", func(req *integrationv1.SendSMSRequest, value string) { req.ProviderId = value }},
-			{"credentials", func(req *integrationv1.SendSMSRequest, value string) { req.Credentials["apiKey"] = value }},
+			{"provider_id", func(req *integrationv1.SendSMSRequest, value string) { req.Account.ProviderId = value }},
+			{"credentials", func(req *integrationv1.SendSMSRequest, value string) {
+				req.Account.GetCredentials().GetValues()["apiKey"] = value
+			}},
 			{"settings", func(req *integrationv1.SendSMSRequest, value string) { req.Settings["from"] = value }},
 			{"to", func(req *integrationv1.SendSMSRequest, value string) { req.To = value }},
 			{"body", func(req *integrationv1.SendSMSRequest, value string) { req.Body = value }},
@@ -154,8 +156,12 @@ func TestExecutorDistinguishesMissingSettingsFromMissingInput(t *testing.T) {
 			clear func(*integrationv1.SendSMSRequest)
 			code  integrationv1.Diagnostic
 		}{
-			{"apiKey", func(req *integrationv1.SendSMSRequest) { delete(req.GetCredentials(), "apiKey") }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
-			{"apiSecret", func(req *integrationv1.SendSMSRequest) { delete(req.GetCredentials(), "apiSecret") }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+			{"apiKey", func(req *integrationv1.SendSMSRequest) {
+				delete(req.GetAccount().GetCredentials().GetValues(), "apiKey")
+			}, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+			{"apiSecret", func(req *integrationv1.SendSMSRequest) {
+				delete(req.GetAccount().GetCredentials().GetValues(), "apiSecret")
+			}, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
 			{"from", func(req *integrationv1.SendSMSRequest) { delete(req.GetSettings(), "from") }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
 			{"to", func(req *integrationv1.SendSMSRequest) { req.To = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST},
 			{"body", func(req *integrationv1.SendSMSRequest) { req.Body = "" }, integrationv1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST},
@@ -202,7 +208,7 @@ func TestExecutorRedactsProviderErrors(t *testing.T) {
 			} {
 				t.Run(mode.name, func(t *testing.T) {
 					req := testRequest()
-					req.ProviderId = "test-provider"
+					req.Account.ProviderId = "test-provider"
 					response, err := mode.executor.SendSMS(t.Context(), req)
 					if response != nil || err == nil || strings.Contains(err.Error(), privateDetail) ||
 						errors.Is(err, tc.err) || (tc.want != nil && !errors.Is(err, tc.want)) {
@@ -358,7 +364,10 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 
 func testRequest() *integrationv1.SendSMSRequest {
 	return &integrationv1.SendSMSRequest{
-		ProviderId: "vonage", SettingsVersion: 1, Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},
+		Account: &integrationv1.Account{
+			ProviderId: "vonage", SettingsVersion: 1,
+			Access: integrations.ByCredentials(map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"}),
+		},
 		Settings: map[string]string{"from": "Example"}, To: "+447700900000", Body: "Hello",
 	}
 }

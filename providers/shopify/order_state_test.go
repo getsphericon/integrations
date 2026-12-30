@@ -104,15 +104,18 @@ func adminAPI(t *testing.T, answer func(query string, variables map[string]any) 
 
 func data(value map[string]any) any { return map[string]any{"data": value} }
 
-var connection = &v1.OAuthConnection{Account: "fixture.myshopify.com", AccessToken: "fixture-access"}
+var shop = &v1.Account{
+	ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+	Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+}
 
 // readStream returns what the import makes of a page of a stream.
 func readStream(t *testing.T, mode, stream, syncMode string, answer func(query string, variables map[string]any) any) []*v1.ImportOperation {
 	t.Helper()
 	executor := executorFor(t, mode, adminAPI(t, answer))
 	result, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", StreamId: stream, SyncMode: syncMode,
-		Oauth: connection, Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
+		Account: shop, StreamId: stream, SyncMode: syncMode,
+		Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
 	})
 	if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 		t.Fatalf("page = %v, %v", result, err)
@@ -131,7 +134,7 @@ func resolve(t *testing.T, mode string, answer func(query string, variables map[
 	t.Helper()
 	executor := executorFor(t, mode, adminAPI(t, answer))
 	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", Oauth: connection,
+		Account:   shop,
 		Reference: &v1.NotificationReference{Kind: "order", Id: "gid://shopify/Order/42", DeliveryId: "order:1"},
 	})
 	if err != nil {
@@ -263,8 +266,12 @@ func deliver(t *testing.T, mode, topic, body string) *v1.VerifyCallbackResponse 
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(body))
 	response, err := executorFor(t, mode, nil).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(body), Url: url,
-		Oauth: &v1.OAuthCallback{Account: "fixture.myshopify.com", ClientSecret: secret, ExpectedUrl: url},
+		Account: &v1.Account{
+			ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
+		},
+		ExpectedUrl: url,
+		Method:      http.MethodPost, Body: []byte(body), Url: url,
 		Headers: []*v1.CallbackHeader{
 			{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
 			{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},

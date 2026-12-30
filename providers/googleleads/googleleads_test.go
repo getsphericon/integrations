@@ -34,7 +34,7 @@ var columns = strings.Join([]string{
 
 func request(body string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: googleleads.ID, SettingsVersion: googleleads.SettingsVersion, Method: http.MethodPost,
+		Account: &v1.Account{ProviderId: googleleads.ID, SettingsVersion: googleleads.SettingsVersion}, Method: http.MethodPost,
 		Url: "https://app.example.com/hooks/example", Body: []byte(body), Settings: map[string]string{"webhookKey": key},
 	}
 }
@@ -179,7 +179,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, googleleads.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			req := request(payload("", columns))
-			req.SettingsVersion, req.Settings = version, example.Account
+			req.Account.SettingsVersion, req.Settings = version, example.Account
 			if reply := callback(t, executor, req); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 				t.Fatalf("reply = %v", reply)
 			}

@@ -23,7 +23,7 @@ const key = "example-webhook-key"
 
 func request(body string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: tilda.ID, SettingsVersion: tilda.SettingsVersion, Method: http.MethodPost,
+		Account: &v1.Account{ProviderId: tilda.ID, SettingsVersion: tilda.SettingsVersion}, Method: http.MethodPost,
 		Url: "https://app.example.com/hooks/example", Body: []byte(body), Settings: map[string]string{"webhookKey": key},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
 	}
@@ -173,7 +173,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, tilda.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			req := request(submission)
-			req.SettingsVersion, req.Settings = version, example.Account
+			req.Account.SettingsVersion, req.Settings = version, example.Account
 			if reply := callback(t, executor, req); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
 				t.Fatalf("reply = %v", reply)
 			}

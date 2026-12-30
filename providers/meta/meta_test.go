@@ -48,7 +48,7 @@ func each(t *testing.T, handler http.Handler, run func(t *testing.T, executor in
 
 func callbackRequest(method, rawURL string, body []byte, signature string) *v1.VerifyCallbackRequest {
 	request := &v1.VerifyCallbackRequest{
-		ProviderId: "meta", SettingsVersion: 2, Credentials: credentials, Url: rawURL, Method: method, Body: body,
+		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, Url: rawURL, Method: method, Body: body,
 	}
 	if signature != "" {
 		request.Headers = []*v1.CallbackHeader{{Name: "X-Hub-Signature-256", Values: [][]byte{[]byte(signature)}}}

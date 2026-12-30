@@ -58,7 +58,7 @@ func newRelayHarness(t *testing.T) relayHarness {
 
 func callback(provider string, credentials map[string]string, body string, headers ...string) *v1.VerifyCallbackRequest {
 	req := &v1.VerifyCallbackRequest{
-		ProviderId: provider, SettingsVersion: 1, Method: "POST", Credentials: credentials, Body: []byte(body),
+		Account: &v1.Account{ProviderId: provider, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Method: "POST", Body: []byte(body),
 	}
 	for i := 0; i < len(headers); i += 2 {
 		req.Headers = append(req.Headers, &v1.CallbackHeader{Name: headers[i], Values: [][]byte{[]byte(headers[i+1])}})
@@ -97,8 +97,8 @@ func eachExecutor(t *testing.T, adapter integrations.Provider, check func(t *tes
 			check(t, func(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 				t.Helper()
 				if mode == "relay" {
-					req.Settings, req.ProviderId = map[string]string{"adapter": req.ProviderId}, smtp.ID
-					defer func() { req.ProviderId = req.Settings["adapter"] }()
+					req.Settings, req.Account.ProviderId = map[string]string{"adapter": req.Account.ProviderId}, smtp.ID
+					defer func() { req.Account.ProviderId = req.Settings["adapter"] }()
 				}
 				out, err := executor.VerifyCallback(t.Context(), req)
 				if err != nil {
@@ -161,7 +161,7 @@ func TestSendGridCallbacks(t *testing.T) {
 		forged := h.sendgrid(t, sendgridBatch, time.Now())
 		forged.Body = []byte(strings.Replace(sendgridBatch, "delivered-1", "delivered-2", 1))
 		otherKey := newRelayHarness(t).sendgrid(t, `[]`, time.Now())
-		otherKey.Credentials = map[string]string{"verificationKey": h.sendgridPub}
+		otherKey.Account.Access = integrations.ByCredentials(map[string]string{"verificationKey": h.sendgridPub})
 		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
 			forged: unauthentic,
 			h.sendgrid(t, sendgridBatch, time.Now().Add(-26*time.Hour)):  unauthentic,

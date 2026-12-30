@@ -83,7 +83,7 @@ func (c record) text(name string) string {
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if key == "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

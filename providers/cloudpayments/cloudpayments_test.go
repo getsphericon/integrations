@@ -106,7 +106,7 @@ func each(t *testing.T, open func() *service, run func(t *testing.T, executor in
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Credentials: account,
+		Account: &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Access: integrations.ByCredentials(account)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +151,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, cloudpayments.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: cloudpayments.ID, SettingsVersion: version,
-				Credentials: map[string]string{"publicId": public, "apiSecret": secret},
+				Account: &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: version, Access: integrations.ByCredentials(map[string]string{"publicId": public, "apiSecret": secret})},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || example.Account["publicId"] == "" {
 				t.Fatalf("check returned %v, %v", report, err)
@@ -169,7 +168,7 @@ func sign(body, key string) string {
 func callback(t *testing.T, executor integrations.Executor, body, signature string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Method: http.MethodPost, Url: address,
+		Account: &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion}, Method: http.MethodPost, Url: address,
 		Body: []byte(body), Settings: map[string]string{"apiSecret": secret},
 		Headers: []*v1.CallbackHeader{
 			{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}},
@@ -280,8 +279,8 @@ func TestRefusedCallbacks(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, reference *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, AccountId: public,
-		Credentials: credentials, Reference: reference,
+		Account:   &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Id: public, Access: integrations.ByCredentials(credentials)},
+		Reference: reference,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -453,8 +452,8 @@ func TestConfirm(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, AccountId: public,
-		TopicId: "payments", Url: address, Active: active, Credentials: credentials,
+		Account: &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Id: public, Access: integrations.ByCredentials(credentials)},
+		TopicId: "payments", Url: address, Active: active,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -520,7 +519,7 @@ func TestSubscriptions(t *testing.T) {
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
 	reply, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, AccountId: public, Credentials: credentials,
+		Account:  &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Id: public, Access: integrations.ByCredentials(credentials)},
 		StreamId: "payments", SyncMode: "all", Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2026-06-01T00:00:00Z"},
 	})
@@ -734,7 +733,7 @@ func TestAPageWithoutItsList(t *testing.T) {
 	}
 	each(t, listing(`{"Success":true}`), func(t *testing.T, executor integrations.Executor, _ *service) {
 		reply, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, AccountId: public, Credentials: credentials,
+			Account:  &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Id: public, Access: integrations.ByCredentials(credentials)},
 			StreamId: "payments", SyncMode: "all", Window: &v1.ImportReadWindow{OccurredBefore: "2026-06-01T00:00:00Z"},
 		})
 		if err == nil || reply.GetComplete() {

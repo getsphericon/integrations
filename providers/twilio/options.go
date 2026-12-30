@@ -36,12 +36,12 @@ type service struct {
 }
 
 func (a *Adapter) ListOptions(ctx context.Context, req *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
-	credentials, ok := auth(req.GetCredentials())
+	credentials, ok := auth(req.GetAccount().GetCredentials().GetValues())
 	kind, selected := Sender(req.GetDependencies()["senderKind"]), req.GetSelectedValue()
 	if !ok {
 		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	if req.GetSettingsVersion() != 1 || req.GetSource() != "senders" ||
+	if req.GetAccount().GetSettingsVersion() != 1 || req.GetSource() != "senders" ||
 		len(req.GetDependencies()) != 1 || (kind != SenderNumber && kind != SenderService) {
 		return optionsIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}

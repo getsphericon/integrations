@@ -36,12 +36,13 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 				executor = integrationstest.Remote(t, registry)
 			}
 			req := &v1.VerifyCallbackRequest{
-				ProviderId: shopify.ID, SettingsVersion: 1, Method: http.MethodPost, Body: []byte(original),
-				Url: "https://app.example.com/hooks/commerce/fixture-key",
-				Oauth: &v1.OAuthCallback{
-					Account: "fixture.myshopify.com", ClientSecret: secret,
-					ExpectedUrl: "https://app.example.com/hooks/commerce/fixture-key",
+				Account: &v1.Account{
+					ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
 				},
+				ExpectedUrl: "https://app.example.com/hooks/commerce/fixture-key",
+				Method:      http.MethodPost, Body: []byte(original),
+				Url: "https://app.example.com/hooks/commerce/fixture-key",
 				Headers: []*v1.CallbackHeader{
 					{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(sig)}},
 					{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},
@@ -100,8 +101,12 @@ func TestShopifySubscriptionThatIsGone(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := registry.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-			ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", TopicId: "orders",
-			Oauth: &v1.OAuthConnection{AccessToken: "fixture-access"}, Url: url, Active: active,
+			Account: &v1.Account{
+				ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+				Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+			},
+			TopicId: "orders",
+			Url:     url, Active: active,
 		})
 		if err != nil || result.GetIssue() != nil || !slices.Equal(writes, want) {
 			t.Errorf("active=%v: %v, %v after %v", active, result, err, writes)
@@ -185,8 +190,12 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 				}
 				set := func(active bool) {
 					result, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-						ProviderId: shopify.ID, SettingsVersion: 1, AccountId: "fixture.myshopify.com", TopicId: "orders",
-						Oauth: &v1.OAuthConnection{AccessToken: "fixture-access"}, Url: url, Active: active,
+						Account: &v1.Account{
+							ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+							Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+						},
+						TopicId: "orders",
+						Url:     url, Active: active,
 					})
 					if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 						t.Fatalf("set active=%v failed, issue=%v error=%v", active, result.GetIssue().GetKind(), err)
@@ -227,8 +236,12 @@ func TestShopifyPaidOrderFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := &v1.VerifyCallbackRequest{
-		ProviderId: shopify.ID, SettingsVersion: 1, Method: fixture.Method, Body: body, Url: url,
-		Oauth: &v1.OAuthCallback{Account: "fixture.myshopify.com", ClientSecret: secret, ExpectedUrl: url},
+		Account: &v1.Account{
+			ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
+		},
+		ExpectedUrl: url,
+		Method:      fixture.Method, Body: body, Url: url,
 	}
 	for name, values := range fixture.Header {
 		request.Headers = append(request.Headers, &v1.CallbackHeader{Name: name, Values: [][]byte{[]byte(values[0])}})

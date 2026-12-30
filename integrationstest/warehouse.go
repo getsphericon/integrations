@@ -88,7 +88,7 @@ func (w *Warehouse) open(credentials map[string]string) (*WarehouseDatabase, *v1
 }
 
 func (w *Warehouse) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	database, issue := w.open(req.GetCredentials())
+	database, issue := w.open(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		access := v1.CheckState_CHECK_STATE_UNKNOWN
 		if issue.GetKind() == v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
@@ -174,7 +174,7 @@ func (w *Warehouse) SwapWarehouseTable(ctx context.Context, target *v1.Warehouse
 
 // reach is the database of target, or why a load or a swap of its table cannot be carried out there.
 func (w *Warehouse) reach(target *v1.WarehouseTableTarget) (*WarehouseDatabase, *v1.Issue) {
-	database, issue := w.open(target.GetCredentials())
+	database, issue := w.open(target.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return nil, issue
 	}
@@ -234,7 +234,7 @@ type warehouseTable struct {
 // Connection is a load's target with the account of the database and without a feed and a table.
 func (d *WarehouseDatabase) Connection() *v1.WarehouseTableTarget {
 	return &v1.WarehouseTableTarget{
-		ProviderId: WarehouseID, SettingsVersion: 1, Credentials: map[string]string{"database": d.name, "password": warehousePassword},
+		Account: &v1.Account{ProviderId: WarehouseID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"database": d.name, "password": warehousePassword})},
 	}
 }
 

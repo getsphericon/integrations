@@ -22,15 +22,15 @@ func TestManagedSupportDeskCoversTheContract(t *testing.T) {
 			ctx := t.Context()
 			credentials := map[string]string{"apiKey": "desk-key"}
 			check, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
-				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Credentials: credentials, AccountId: "desk-43",
+				Account: &v1.Account{ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-43", Access: integrations.ByCredentials(credentials)},
 			})
 			if err != nil || check.GetAccountId() != "desk-43" {
 				t.Fatalf("bound account: %v, %v", check, err)
 			}
 
 			subscribed, err := executor.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
-				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
-				Credentials: credentials, TopicId: "ticket-closed", Url: "https://example.com/callback", Active: true,
+				Account: &v1.Account{ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-42", Access: integrations.ByCredentials(credentials)},
+				TopicId: "ticket-closed", Url: "https://example.com/callback", Active: true,
 				Parameters:         map[string]string{"queue": "general"},
 				PreviousParameters: []*v1.TopicParameters{{Values: map[string]string{"queue": "priority"}}},
 			})
@@ -50,16 +50,16 @@ func TestManagedSupportDeskCoversTheContract(t *testing.T) {
 				t.Fatalf("reference: %v, %v", verified, err)
 			}
 			resolved, err := executor.ResolveNotification(ctx, &v1.ResolveNotificationRequest{
-				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
-				Credentials: credentials, Reference: references[0],
+				Account:   &v1.Account{ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-42", Access: integrations.ByCredentials(credentials)},
+				Reference: references[0],
 			})
 			if items := resolved.GetOperations().GetItems(); err != nil || len(items) != 1 || items[0].GetEmail() != "person@example.com" {
 				t.Fatalf("resolved: %v, %v", resolved, err)
 			}
 
 			page, err := executor.ReadImportPage(ctx, &v1.ReadImportPageRequest{
-				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, AccountId: "desk-42",
-				Credentials: credentials, StreamId: "orders", SyncMode: "backfill",
+				Account:  &v1.Account{ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-42", Access: integrations.ByCredentials(credentials)},
+				StreamId: "orders", SyncMode: "backfill",
 			})
 			if err != nil || len(page.GetOperations()) != 2 {
 				t.Fatalf("orders: %v, %v", page, err)

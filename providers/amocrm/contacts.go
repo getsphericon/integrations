@@ -121,14 +121,14 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		at = next
 	}
-	acc, ok := accountOf(req.GetCredentials())
+	acc, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	if until > 0 {
-		return a.readChanges(ctx, req.GetAccountId(), acc, at, until)
+		return a.readChanges(ctx, req.GetAccount().GetId(), acc, at, until)
 	}
-	return a.readAll(ctx, req.GetAccountId(), acc, at)
+	return a.readAll(ctx, req.GetAccount().GetId(), acc, at)
 }
 
 // readAll reads a page of every contact. Ids only grow, so the contacts that moved to the page before are

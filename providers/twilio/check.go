@@ -9,7 +9,7 @@ import (
 
 // CheckConnection inspects account and sender access without creating a message.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	credentials, ok := auth(req.GetCredentials())
+	credentials, ok := auth(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{
 			Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},

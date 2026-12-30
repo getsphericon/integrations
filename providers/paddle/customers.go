@@ -41,7 +41,7 @@ func (a *Adapter) customers(ctx context.Context, key, cursor string) (page custo
 // ReadImportPage lists the active customers. Paddle does not filter them by their change, so the
 // stream reads no changes.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	key := req.GetCredentials()[keySetting]
+	key := req.GetAccount().GetCredentials().GetValues()[keySetting]
 	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}

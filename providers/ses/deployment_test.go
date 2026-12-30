@@ -49,8 +49,10 @@ func TestSESCheckUsesOnlyConfiguredAccount(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: ses.ID, SettingsVersion: 1,
-				Credentials: map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret"},
+				Account: &v1.Account{
+					ProviderId: ses.ID, SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret"}),
+				},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("account check returned %v, %v", report, err)

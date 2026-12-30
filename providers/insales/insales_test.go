@@ -93,7 +93,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: insales.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: insales.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -108,8 +108,8 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 		mode = "all"
 	}
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, StreamId: stream, SyncMode: mode,
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: insales.ID, SettingsVersion: 1, Id: host, Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestAPageOutOfOrderOrWithNothingNewFails(t *testing.T) {
 	} {
 		each(t, fixed(reply{body: body}), func(t *testing.T, executor integrations.Executor, _ *api) {
 			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-				ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, StreamId: "customers", SyncMode: "all", Credentials: credentials,
+				Account: &v1.Account{ProviderId: insales.ID, SettingsVersion: 1, Id: host, Access: integrations.ByCredentials(credentials)}, StreamId: "customers", SyncMode: "all",
 				Checkpoint: []byte(`{"u":"2026-03-01T10:00:00Z","i":1}`),
 			})
 			if err == nil && page.Issue.GetKind() == 0 {
@@ -309,7 +309,7 @@ func TestPastOrders(t *testing.T) {
 
 func callback(url, body string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: insales.ID, SettingsVersion: 1, Method: http.MethodPost, Url: url, Body: []byte(body),
+		Account: &v1.Account{ProviderId: insales.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: url, Body: []byte(body),
 		Settings: map[string]string{"webhookToken": secret},
 	}
 }
@@ -348,7 +348,7 @@ func TestResolvingAnOrder(t *testing.T) {
 	resolve := func(t *testing.T, executor integrations.Executor) *v1.ResolveNotificationResponse {
 		t.Helper()
 		response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-			ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, Credentials: credentials,
+			Account:   &v1.Account{ProviderId: insales.ID, SettingsVersion: 1, Id: host, Access: integrations.ByCredentials(credentials)},
 			Reference: &v1.NotificationReference{Kind: "order", Id: "71", DeliveryId: "order:1"},
 		})
 		if err != nil {
@@ -383,8 +383,8 @@ func TestResolvingAnOrder(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: insales.ID, SettingsVersion: 1, AccountId: host, TopicId: "orders", Url: hook, Active: active,
-		Credentials: credentials, VerificationSettings: settings,
+		Account: &v1.Account{ProviderId: insales.ID, SettingsVersion: 1, Id: host, Access: integrations.ByCredentials(credentials)}, TopicId: "orders", Url: hook, Active: active,
+		VerificationSettings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -93,8 +93,8 @@ func (a *Adapter) manage(ctx context.Context, token, method, path string, query 
 // CheckConnection reads whose token it is and one segment, since an authorization may lack the rights
 // to the audiences.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	account, token := req.GetOauth().GetAccount(), req.GetOauth().GetAccessToken()
-	if account == "" || token == "" || (req.GetAccountId() != "" && req.GetAccountId() != account) {
+	account, token := req.GetAccount().GetId(), req.GetAccount().GetOauth().GetAccessToken()
+	if token == "" {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	owner, issue, err := a.owner(ctx, token)

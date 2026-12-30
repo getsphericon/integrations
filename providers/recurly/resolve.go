@@ -78,7 +78,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if !ok || !identifier.MatchString(object) {
 		return nil, errResponse
 	}
-	s, ok := accountOf(req.GetCredentials())
+	s, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

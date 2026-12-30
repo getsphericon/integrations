@@ -261,7 +261,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return billing.Ignore("the customer has no email address"), nil
 	}
 	if price := facts.Read["price"]; price != "" {
-		s, ok := accountOf(req.GetCredentials())
+		s, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 		if !ok {
 			return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 		}

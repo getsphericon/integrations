@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/clickhouse"
@@ -159,7 +160,7 @@ func (d *database) run(statement string) string {
 }
 
 func (d *database) Connection() *v1.WarehouseTableTarget {
-	return &v1.WarehouseTableTarget{ProviderId: clickhouse.ID, SettingsVersion: clickhouse.SettingsVersion, Credentials: d.credentials}
+	return &v1.WarehouseTableTarget{Account: &v1.Account{ProviderId: clickhouse.ID, SettingsVersion: clickhouse.SettingsVersion, Access: integrations.ByCredentials(d.credentials)}}
 }
 
 func (d *database) Tables() []string {

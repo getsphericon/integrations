@@ -53,7 +53,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	unavailable := func(issue *v1.Issue) (*v1.CheckConnectionResponse, error) {
 		return &v1.CheckConnectionResponse{Access: stateOf(issue), Issue: issue}, nil
 	}
-	to, wrong := accountOf(req.GetCredentials())
+	to, wrong := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if wrong != "" {
 		return unavailable(wrongSetting(wrong))
 	}

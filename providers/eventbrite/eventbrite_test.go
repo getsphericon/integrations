@@ -119,7 +119,7 @@ func guest(t *testing.T, replacements ...string) string {
 
 func delivery(action, object, with string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: eventbrite.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address + "?token=" + with,
+		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address + "?token=" + with,
 		Settings: map[string]string{"webhookToken": secret},
 		Body:     []byte(`{"api_url":"https://www.eventbriteapi.com/v3/` + object + `","config":{"action":"` + action + `"}}`),
 	}
@@ -147,7 +147,7 @@ func reference(t *testing.T, executor integrations.Executor, action, object stri
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference, bound string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: eventbrite.ID, SettingsVersion: 1, AccountId: bound, Credentials: credentials, Reference: ref,
+		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: bound, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -356,7 +356,7 @@ func TestResolveRefusals(t *testing.T) {
 
 func importRequest(stream, mode string, checkpoint []byte, window *v1.ImportReadWindow) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: eventbrite.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials,
+		Account:  &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)},
 		StreamId: stream, SyncMode: mode, Checkpoint: checkpoint, Window: window,
 	}
 }
@@ -417,7 +417,7 @@ func TestImport(t *testing.T) {
 			t.Errorf("%s: the end is not exclusive: %v", kind, none)
 		}
 		other := importRequest("attendees", "all", nil, nil)
-		other.AccountId = "200"
+		other.Account.Id = "200"
 		if got := read(t, executor, other); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("%s: %v", kind, got)
 		}
@@ -427,7 +427,7 @@ func TestImport(t *testing.T) {
 func check(t *testing.T, executor integrations.Executor, values map[string]string, bound string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: eventbrite.ID, SettingsVersion: 1, Credentials: values, AccountId: bound,
+		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: bound, Access: integrations.ByCredentials(values)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -484,8 +484,8 @@ func TestSubscription(t *testing.T) {
 		executor := s.executors(t)[kind]
 		set := func(active bool, url string, settings map[string]string) *v1.TopicSubscriptionResponse {
 			response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-				ProviderId: eventbrite.ID, SettingsVersion: 1, AccountId: account, TopicId: "tickets", Url: url,
-				Active: active, Credentials: credentials, VerificationSettings: settings,
+				Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "tickets", Url: url,
+				Active: active, VerificationSettings: settings,
 			})
 			if err != nil {
 				t.Fatal(err)

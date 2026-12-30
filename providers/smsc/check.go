@@ -15,7 +15,7 @@ var currency = regexp.MustCompile(`^[A-Z]{3}$`)
 // whether the account is in test mode: SMSC has no method that says so.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
-	key := req.GetCredentials()["apiKey"]
+	key := req.GetAccount().GetCredentials().GetValues()["apiKey"]
 	if !apiKey.MatchString(key) {
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}

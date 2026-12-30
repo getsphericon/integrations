@@ -33,7 +33,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 // validSignature checks the lowercase hex HMAC-SHA256 of the raw body, keyed with the platform secret.
 // https://docs.360dialog.com/partner/onboarding/webhook-events-and-setup/signature-validation
 func validSignature(req *v1.VerifyCallbackRequest) bool {
-	secret := req.GetCredentials()["webhookSecret"]
+	secret := req.GetAccount().GetCredentials().GetValues()["webhookSecret"]
 	var signatures [][]byte
 	for _, header := range req.GetHeaders() {
 		if strings.EqualFold(header.GetName(), signatureHeader) {

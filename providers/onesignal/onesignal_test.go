@@ -63,8 +63,8 @@ func account() map[string]string {
 
 func sendRequest() *v1.SendMobilePushRequest {
 	return &v1.SendMobilePushRequest{
-		ProviderId: "onesignal", SettingsVersion: 1, Credentials: account(),
-		To: "customer-1", Title: "Title", Text: "Text",
+		Account: &v1.Account{ProviderId: "onesignal", SettingsVersion: 1, Access: integrations.ByCredentials(account())},
+		To:      "customer-1", Title: "Title", Text: "Text",
 	}
 }
 
@@ -191,7 +191,7 @@ func TestBadAccountIsRefusedWithoutARequest(t *testing.T) {
 		for name, value := range map[string]string{"appId": "../apps", "apiKey": "key\nX: y"} {
 			t.Run(name+" "+mode, func(t *testing.T) {
 				req := sendRequest()
-				req.Credentials[name] = value
+				req.Account.GetCredentials().GetValues()[name] = value
 				if response := send(t, executor, req); response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v", response)
 				}
@@ -203,9 +203,8 @@ func TestBadAccountIsRefusedWithoutARequest(t *testing.T) {
 // callback is an event as the prescribed template renders it.
 func callback(kind, messageID string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "onesignal", SettingsVersion: 1, Url: "https://example.com/hooks/fixture", Method: http.MethodPost,
-		Credentials: map[string]string{"webhookToken": token},
-		Headers:     []*v1.CallbackHeader{{Name: "authorization", Values: [][]byte{[]byte("Bearer " + token)}}},
+		Account: &v1.Account{ProviderId: "onesignal", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"webhookToken": token})}, Url: "https://example.com/hooks/fixture", Method: http.MethodPost,
+		Headers: []*v1.CallbackHeader{{Name: "authorization", Values: [][]byte{[]byte("Bearer " + token)}}},
 		Body: []byte(`{"kind": "` + kind + `", "id": "` + eventID + `", "message_id": "` + messageID +
 			`", "external_id": "customer-1"}`),
 	}
@@ -257,7 +256,7 @@ func TestCallbacks(t *testing.T) {
 			bare.Headers = nil
 			verify(t, bare, unauthentic)
 			unset := callback("message.push.received", message)
-			unset.Credentials, unset.Headers[0].Values = nil, [][]byte{[]byte("Bearer ")}
+			unset.Account.Access, unset.Headers[0].Values = integrations.ByCredentials(nil), [][]byte{[]byte("Bearer ")}
 			verify(t, unset, unauthentic)
 			for _, body := range []string{`{"kind":`, `{}`, `{"kind":"message.push.clicked","message_id":"` + message + `"}`} {
 				req := callback("", "")
@@ -313,7 +312,7 @@ func TestCheckConnection(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "onesignal", SettingsVersion: 1, Credentials: account(),
+					Account: &v1.Account{ProviderId: "onesignal", SettingsVersion: 1, Access: integrations.ByCredentials(account())},
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("unexpected report: %v, %v", report, err)
@@ -333,7 +332,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, saved, "onesignal",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			req := sendRequest()
-			req.SettingsVersion, req.Credentials, req.Settings = version, example.Account, example.Sender
+			req.Account.SettingsVersion, req.Account.Access, req.Settings = version, integrations.ByCredentials(example.Account), example.Sender
 			if response := send(t, executor, req); response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send returned %v", response)
 			}

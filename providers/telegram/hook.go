@@ -11,10 +11,10 @@ import (
 
 // ConfigureHook registers the callback or releases it while it points at the expected URL.
 func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != 1 {
 		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	bot, ok := a.accountBot(req.GetAccount().GetCredentials().GetValues()["token"])
 	if !ok {
 		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, ErrorCode: 401}}, nil
 	}
@@ -48,10 +48,10 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 }
 
 func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != 1 {
 		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	bot, ok := a.accountBot(req.GetCredentials()["token"])
+	bot, ok := a.accountBot(req.GetAccount().GetCredentials().GetValues()["token"])
 	if !ok {
 		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, ErrorCode: 401}}, nil
 	}

@@ -88,7 +88,7 @@ func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executo
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Credentials: account,
+		Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Access: integrations.ByCredentials(account)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestATransportErrorKeepsTheSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := registry.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Credentials: credentials,
+		Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 	})
 	if strings.Contains(fmt.Sprint(report, err), code) || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 		t.Errorf("report = %v, %v", report, err)
@@ -179,8 +179,8 @@ func TestATransportErrorKeepsTheSecret(t *testing.T) {
 func read(t *testing.T, executor integrations.Executor, account, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: account, StreamId: "contacts", SyncMode: "all",
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, StreamId: "contacts", SyncMode: "all",
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -253,8 +253,8 @@ func TestAFullPageGoesOnFromItsLastContact(t *testing.T) {
 		}
 		// A list that does not move past the checkpoint is not read again.
 		if _, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			ProviderId: bitrix24.ID, SettingsVersion: 1, AccountId: host, StreamId: "contacts", SyncMode: "all",
-			Credentials: credentials, Checkpoint: []byte("500"),
+			Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: 1, Id: host, Access: integrations.ByCredentials(credentials)}, StreamId: "contacts", SyncMode: "all",
+			Checkpoint: []byte("500"),
 		}); err == nil {
 			t.Error("a list behind the checkpoint was accepted")
 		}
@@ -285,7 +285,7 @@ func event(name, token, id string) string {
 
 func callback(secret, body string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
+		Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"applicationToken": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Content-Type", Values: [][]byte{[]byte("application/x-www-form-urlencoded")}}},
 	}
@@ -335,7 +335,7 @@ func resolve(t *testing.T, executor integrations.Executor, name string) *v1.Reso
 	t.Helper()
 	reference := deliver(t, executor, applicationToken, event(name, applicationToken, "12")).GetBusinessEvents().GetNotificationReferences()[0]
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: host, Credentials: credentials, Reference: reference,
+		Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Id: host, Access: integrations.ByCredentials(credentials)}, Reference: reference,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func resolveAt(t *testing.T, executor integrations.Executor, at time.Time) []*v1
 	body := strings.Replace(event("ONCRMDEALUPDATE", applicationToken, "12"), eventTime, strconv.FormatInt(at.Unix(), 10), 1)
 	reference := deliver(t, executor, applicationToken, body).GetBusinessEvents().GetNotificationReferences()[0]
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: host, Credentials: credentials, Reference: reference,
+		Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Id: host, Access: integrations.ByCredentials(credentials)}, Reference: reference,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +479,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, bitrix24.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: bitrix24.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != host {
 				t.Fatalf("check returned %v, %v", report, err)
@@ -546,7 +546,7 @@ func TestWonDeals(t *testing.T) {
 			Provider: bitrix24.New(&http.Client{Transport: &portal{replies: replies}}),
 			Callback: callback(applicationToken, body),
 			Resolve: &v1.ResolveNotificationRequest{
-				ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, AccountId: host, Credentials: credentials,
+				Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Id: host, Access: integrations.ByCredentials(credentials)},
 			},
 		}
 	})

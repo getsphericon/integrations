@@ -16,12 +16,12 @@ import (
 )
 
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	client := a.clientFor(req.GetCredentials())
-	if client == nil || req.GetProviderId() != ID || req.GetSettingsVersion() != 1 {
+	client := a.clientFor(req.GetAccount().GetCredentials().GetValues())
+	if client == nil || req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != 1 {
 		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	// A set endpoint means an SES-compatible service, which may lack calls and records of Amazon SES.
-	compatible := req.GetCredentials()["endpoint"] != ""
+	compatible := req.GetAccount().GetCredentials().GetValues()["endpoint"] != ""
 	result := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE}
 	switch domain := req.GetEmailDomain(); {
 	case domain != "":
@@ -29,7 +29,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if err != nil {
 			return checkError(err), nil
 		}
-		region := req.GetCredentials()["region"]
+		region := req.GetAccount().GetCredentials().GetValues()["region"]
 		if compatible {
 			region = ""
 		}

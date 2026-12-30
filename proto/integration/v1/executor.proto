@@ -60,6 +60,50 @@ message ListProvidersResponse {
   uint32 protocol_version = 2;
 }
 
+// The account an operation works on, and what reaches it. Every operation on an account takes this message. What
+// belongs to a sender or to a use of the account stands beside it in the request.
+message Account {
+  string provider_id = 1;
+  // The version that the settings of the whole request are written in: those of the account, and those of a sender
+  // or a use beside it.
+  uint32 settings_version = 2;
+  // The Provider's stable, non-secret identifier of the account. An account that authorizes by OAuth has it from the
+  // start: it is the identifier in account_schema_json. A caller that authorizes a saved account again
+  // compares the two itself, since a request names one. Any other account gets it from
+  // CheckConnectionResponse.account_id, and an operation that needs none, such as a send, takes the account without it.
+  string id = 3;
+  // An account has one kind of access. Every operation takes credentials or oauth, but two: OAuth takes oauth_client
+  // alone, and VerifyCallback takes credentials, oauth_client or none.
+  oneof access {
+    Credentials credentials = 4;
+    OAuthAccess oauth = 5;
+    // OAuth makes a grant and VerifyCallback checks what the caller's app is sent, so neither uses a grant.
+    OAuthClient oauth_client = 6;
+  }
+}
+
+// What a Member entered of the account, by the properties of the account schema.
+message Credentials {
+  map<string, string> values = 1;
+}
+
+// The grant of an account that authorized by OAuth.
+message OAuthAccess {
+  string access_token = 1;
+  // Settings other than the account identifier, declared by the Provider's account schema and supplied when the
+  // account authorized.
+  map<string, string> settings = 2;
+}
+
+// Who asks for a grant: the caller's app at the Provider, or the account itself where it has keys of its own
+// (OAuthGrant).
+message OAuthClient {
+  string client_id = 1;
+  string client_secret = 2;
+  // As in OAuthAccess.
+  map<string, string> settings = 3;
+}
+
 message ProviderManifest {
   string provider_id = 1;
   string display_name = 2;
@@ -181,11 +225,7 @@ message EventReception {
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
 message ListConsentFormsRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
+  Account account = 1;
 }
 
 message ListConsentFormsResponse {
@@ -328,13 +368,12 @@ message Category {
 // SendEmail transports app-rendered MIME without rewriting its headers or body. An adapter may put a header
 // of its Provider's own before them, for what the Provider reads from the message alone.
 message SendEmailRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  string envelope_from = 4;
-  repeated string envelope_to = 5;
-  bytes mime = 6;
-  map<string, string> settings = 7;
+  Account account = 1;
+  // The sender's values, as the use schema describes them.
+  map<string, string> settings = 2;
+  string envelope_from = 3;
+  repeated string envelope_to = 4;
+  bytes mime = 5;
 }
 
 message SendEmailResponse {
@@ -357,25 +396,22 @@ enum HookAction {
 
 // ConfigureHook registers or releases the caller's hook URL for one sender.
 message ConfigureHookRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  // The account's authorization.
-  map<string, string> credentials = 3;
+  Account account = 1;
   // The sender's values, as the use schema of the capability describes them. A provider that also
   // keeps an address for the whole account reads a request without them as about that one.
-  map<string, string> settings = 4;
-  Capability capability = 5;
-  HookAction action = 6;
-  string url = 7;
+  map<string, string> settings = 2;
+  Capability capability = 3;
+  HookAction action = 4;
+  string url = 5;
   // What the provider sends back with each callback, for the caller to tell it is the provider's.
   // Empty when the provider takes none.
-  string secret = 8;
+  string secret = 6;
   // Register only: drop what the provider queued for the sender before, which the first connect
   // of a sender does.
-  bool discard_pending = 9;
+  bool discard_pending = 7;
   // On rotation the adapter may move only this prior URL. An empty value allows registration
   // only when the hook is free or already matches url.
-  string previous_url = 10;
+  string previous_url = 8;
 }
 
 message ConfigureHookResponse {
@@ -390,12 +426,10 @@ message ConfigureHookResponse {
 
 // InspectHook reads an account's or sender's callback configuration without changing it.
 message InspectHookRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
+  Account account = 1;
   // As in ConfigureHookRequest.
-  map<string, string> settings = 4;
-  Capability capability = 5;
+  map<string, string> settings = 2;
+  Capability capability = 3;
 }
 
 message InspectHookResponse {
@@ -409,15 +443,13 @@ message InspectHookResponse {
 }
 
 message SendSMSRequest {
-  string provider_id = 1;
+  Account account = 1;
   reserved 2, 3, 4;
   reserved "api_key", "api_secret", "from";
   string to = 5;
   string body = 6;
   string delivery_callback_url = 7;
-  uint32 settings_version = 8;
-  map<string, string> credentials = 9;
-  map<string, string> settings = 10;
+  map<string, string> settings = 8;
 }
 
 message SendSMSResponse {
@@ -435,13 +467,11 @@ message SendSMSResponse {
 // SendWhatsApp sends one approved marketing template. Outside the 24-hour customer
 // service window a business may send only a template.
 message SendWhatsAppRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  map<string, string> settings = 4;
+  Account account = 1;
+  map<string, string> settings = 2;
   // E.164 with the leading +.
-  string to = 5;
-  WhatsAppTemplate template = 6;
+  string to = 3;
+  WhatsAppTemplate template = 4;
 }
 
 // An approved template and the values that fill its placeholders.
@@ -502,10 +532,8 @@ message SendWhatsAppResponse {
 // ListWhatsAppTemplates reads every template of the Messaging account that the sender's settings name,
 // of every status and category.
 message ListWhatsAppTemplatesRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  map<string, string> settings = 4;
+  Account account = 1;
+  map<string, string> settings = 2;
 }
 
 message ListWhatsAppTemplatesResponse {
@@ -715,29 +743,22 @@ enum FailureKind {
 }
 
 message VerifyCallbackRequest {
-  string provider_id = 1;
-  // Only the credentials needed to verify the callback.
-  map<string, string> credentials = 2;
+  // It carries only the credentials needed to verify the callback. For an account that authorized the caller's
+  // OAuth app they are the app's own, in oauth_client. A Data source without an account carries neither.
+  Account account = 1;
   // The receiving address with the query of the request, which can carry a verification challenge.
-  string url = 3;
-  string method = 4;
-  repeated CallbackHeader headers = 5;
-  bytes body = 6;
-  map<string, string> settings = 7;
-  // For OAuth-managed accounts, in place of credentials and settings.
-  OAuthCallback oauth = 8;
-  // The settings version of the account, one the adapter reads.
-  uint32 settings_version = 9;
+  string url = 2;
+  string method = 3;
+  repeated CallbackHeader headers = 4;
+  bytes body = 5;
+  // Empty beside oauth_client.
+  map<string, string> settings = 6;
+  // Beside oauth_client, the address that the caller registered at the Provider.
+  string expected_url = 7;
   // The use whose address received the callback, such as CAPABILITY_WHATSAPP_SEND. An adapter that sends
   // on several Channels reads it where the Provider's callback does not name the Channel. Unspecified
   // means SMS to such an adapter.
-  Capability use = 10;
-}
-
-message OAuthCallback {
-  string account = 1;
-  string client_secret = 2;
-  string expected_url = 3;
+  Capability use = 8;
 }
 
 message CallbackHeader {
@@ -825,12 +846,8 @@ message NotificationPerson {
 }
 
 message ResolveNotificationRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
-  NotificationReference reference = 6;
+  Account account = 1;
+  NotificationReference reference = 2;
 }
 
 message ResolveNotificationResponse {
@@ -935,18 +952,16 @@ enum DeliveryStatus {
 // SendMobilePush sends one notification to every device a person uses the customer's app on, through a
 // push service that holds the devices. Unknown acceptance must not be replayed.
 message SendMobilePushRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  map<string, string> settings = 4;
+  Account account = 1;
+  map<string, string> settings = 2;
   // The customer's own id of the person, which their app gives the push service.
-  string to = 5;
-  string title = 6;
-  string text = 7;
+  string to = 3;
+  string title = 4;
+  string text = 5;
   // An absolute URL opened by a tap: https, or the app's own scheme. Empty opens the app.
-  string link = 8;
+  string link = 6;
   // An https URL. Empty sends no image.
-  string image_url = 9;
+  string image_url = 7;
 }
 
 message SendMobilePushResponse {
@@ -966,15 +981,13 @@ message SendMobilePushResponse {
 
 // SendTelegram sends one Telegram chat message. Unknown acceptance must not be replayed.
 message SendTelegramRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  string chat_id = 4;
-  string text = 5;
-  string image_url = 6;
-  repeated TelegramButton buttons = 7;
-  bool no_link_preview = 8;
-  string unsubscribe_button = 9;
+  Account account = 1;
+  string chat_id = 2;
+  string text = 3;
+  string image_url = 4;
+  repeated TelegramButton buttons = 5;
+  bool no_link_preview = 6;
+  string unsubscribe_button = 7;
 }
 
 message TelegramButton {
@@ -995,10 +1008,8 @@ message SendTelegramResponse {
 
 // AcknowledgeTelegram answers an incoming Telegram button query.
 message AcknowledgeTelegramRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  string callback_id = 4;
+  Account account = 1;
+  string callback_id = 2;
 }
 
 message AcknowledgeTelegramResponse {
@@ -1027,36 +1038,23 @@ message TelegramUpdate {
 // registering callbacks or changing provider settings. A check for a Warehouse feed may try what the feed
 // does on a table of its own, which it drops again.
 message CheckConnectionRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  // Only credentials needed by the read-only operation.
-  map<string, string> credentials = 3;
-  reserved 4;
-  reserved "configuration_set";
+  // Its id is empty before the first check of an account reached by credentials: the answer returns it. An
+  // adapter whose credentials reach several accounts answers for the one named while they still reach it.
+  Account account = 1;
   // Absent for account access, sending availability and quota.
-  string email_domain = 5;
+  string email_domain = 2;
   // The URL the Provider's callbacks are expected to reach, when the caller knows one. Compare in
   // the adapter so a URL registered on the Provider's side never leaves it.
-  string expected_hook_url = 6;
+  string expected_hook_url = 3;
+  reserved 4;
+  reserved "configuration_set";
   // The values of the sender use the account is checked for, keyed by its use schema's properties.
-  map<string, string> use_settings = 7;
-  // For OAuth-managed accounts, in place of credentials.
-  OAuthConnection oauth = 8;
-  // The account_id an earlier check of this Connection returned, empty before the first. An adapter
-  // whose credentials reach several accounts answers for this one while they still reach it.
-  string account_id = 9;
+  map<string, string> use_settings = 5;
   // The Warehouse feed the database is checked for, named as in WarehouseTableTarget.feed. The answer has a
   // FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check, as it should be for an
   // account that has no feed and is to get none: what a feed needs beside the Provider's other uses, a right or
   // a setting, would be reported as missing.
-  string warehouse_feed = 10;
-}
-
-message OAuthConnection {
-  string account = 1;
-  string access_token = 2;
-  // Provider-declared settings supplied when the account authorized.
-  map<string, string> settings = 3;
+  string warehouse_feed = 6;
 }
 
 message CheckConnectionResponse {
@@ -1222,16 +1220,14 @@ message AccountBalance {
 
 // ListOptions reads account resources without changing provider state.
 message ListOptionsRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
+  Account account = 1;
   // Stable source declared by the selected use's setup schema.
-  string source = 3;
-  map<string, string> credentials = 4;
-  map<string, string> dependencies = 5;
-  string search = 6;
-  string page_token = 7;
+  string source = 2;
+  map<string, string> dependencies = 3;
+  string search = 4;
+  string page_token = 5;
   // Exact authorization check. This excludes search and pagination.
-  string selected_value = 8;
+  string selected_value = 6;
 }
 
 message ListOptionsResponse {
@@ -1248,21 +1244,16 @@ message ResourceOption {
 
 // OAuth exchanges provider authorization. The caller owns state, PKCE and storage.
 message OAuthRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account = 3;
-  string client_id = 4;
-  string client_secret = 5;
+  // The account to authorize, reached by oauth_client: it has no grant yet, or the operation carries it.
+  Account account = 1;
   oneof operation {
-    OAuthBegin begin = 6;
-    OAuthExchange exchange = 7;
-    OAuthRefresh refresh = 8;
-    OAuthRevoke revoke = 9;
-    OAuthVerifyCallback verify_callback = 11;
-    OAuthClientCredentials client_credentials = 12;
+    OAuthBegin begin = 2;
+    OAuthExchange exchange = 3;
+    OAuthRefresh refresh = 4;
+    OAuthRevoke revoke = 5;
+    OAuthVerifyCallback verify_callback = 6;
+    OAuthClientCredentials client_credentials = 7;
   }
-  // Settings other than the account identifier, declared by the Provider's account schema.
-  map<string, string> settings = 10;
 }
 
 message OAuthBegin {
@@ -1294,7 +1285,7 @@ message OAuthVerifyCallback {
   string callback_query = 2;
 }
 
-// Issues a token for the account's own keys: account and client_id are the client ID, client_secret
+// Issues a token for the account's own keys: the account's id and client_id are the client ID, client_secret
 // is its secret. Only a Provider whose grant is CLIENT_CREDENTIALS answers it.
 //
 // A Provider may limit how many tokens an account has at once, so a caller keeps one token, refreshes
@@ -1353,16 +1344,12 @@ enum OAuthGrant {
 
 // Read one page without changing provider state. The caller owns retries and checkpoints.
 message ReadImportPageRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
-  string stream_id = 6;
-  string sync_mode = 7;
-  map<string, string> parameters = 8;
-  bytes checkpoint = 9;
-  ImportReadWindow window = 10;
+  Account account = 1;
+  string stream_id = 2;
+  string sync_mode = 3;
+  map<string, string> parameters = 4;
+  bytes checkpoint = 5;
+  ImportReadWindow window = 6;
 }
 
 // Caller-owned time bounds that stay fixed across pages. Values are RFC3339 timestamps.
@@ -1443,22 +1430,18 @@ enum EmailSubscriptionState {
 // Reconcile a topic subscription for this exact URL. Repeating the same
 // settings or removing a missing subscription succeeds without duplication.
 message TopicSubscriptionRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  string topic_id = 4;
-  string url = 5;
-  bool active = 6;
-  map<string, string> parameters = 7;
-  map<string, string> credentials = 8;
-  OAuthConnection oauth = 9;
+  Account account = 1;
+  string topic_id = 2;
+  string url = 3;
+  bool active = 4;
+  map<string, string> parameters = 5;
   // The reception settings, with the secret of the address and what an earlier answer returned for this
   // topic over them.
-  map<string, string> verification_settings = 10;
+  map<string, string> verification_settings = 6;
   // Every set of parameters asked for since the last success, that one's included, so that what an
   // earlier call registered and parameters no longer names can be removed. The caller leaves out a set
   // it has listed already. Empty on the first call. The whole request is at most 256 KiB.
-  repeated TopicParameters previous_parameters = 11;
+  repeated TopicParameters previous_parameters = 7;
 }
 
 message TopicParameters {
@@ -1688,17 +1671,13 @@ message EventSourceRefusal {
 
 // The audience a list is for.
 message AdAudienceTarget {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
+  Account account = 1;
   // The audience to replace, as an earlier answer named it. Empty makes a new one.
-  string external_id = 6;
+  string external_id = 2;
   // What a new audience is called at the platform. The caller gives each audience of an account a name
   // of its own and never another: an audience that already has the name is one whose making was cut
   // short, and the adapter takes it instead of making a second.
-  string name = 7;
+  string name = 3;
 }
 
 // One person of the list. The adapter writes each identifier the way the platform does before it
@@ -1743,16 +1722,12 @@ message ReplaceAdAudienceResponse {
 }
 
 message ReadAdAudienceRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
-  string external_id = 6;
+  Account account = 1;
+  string external_id = 2;
   // The name the audience was made with. A platform that builds an audience of lists has them under it.
-  string name = 7;
+  string name = 3;
   // The progress of the last answer about this audience, of a replacement or of a reading.
-  string progress = 8;
+  string progress = 4;
 }
 
 // The adapter may finish a replacement here: once the platform has processed the new list, the one before
@@ -1769,14 +1744,10 @@ message ReadAdAudienceResponse {
 }
 
 message DeleteAdAudienceRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
-  string external_id = 6;
+  Account account = 1;
+  string external_id = 2;
   // The name the audience was made with. A platform that builds an audience of lists has them under it.
-  string name = 7;
+  string name = 3;
 }
 
 // An audience that is already gone is deleted.
@@ -1802,18 +1773,14 @@ enum AdAudienceState {
 
 // Read one page of an ad account's spend without changing provider state. The caller owns retries and checkpoints.
 message ReadAdSpendRequest {
-  string provider_id = 1;
-  uint32 settings_version = 2;
   // The ad account.
-  string account_id = 3;
-  map<string, string> credentials = 4;
-  OAuthConnection oauth = 5;
+  Account account = 1;
   // The first and the last day to read, both included, as `2006-01-02`. A day is the ad account's own, by its time
   // zone. One that has not begun there has no rows. They stay the same for every page.
-  string first_day = 6;
-  string last_day = 7;
+  string first_day = 2;
+  string last_day = 3;
   // Empty for the first page, then the checkpoint of the page before.
-  bytes checkpoint = 8;
+  bytes checkpoint = 4;
 }
 
 // The figures are those of now: a platform corrects them for days, and the same days read again give the new ones. A
@@ -1852,27 +1819,23 @@ message AdSpendRow {
 
 // The table a load is for.
 message WarehouseTableTarget {
-  string provider_id = 1;
-  uint32 settings_version = 2;
-  map<string, string> credentials = 3;
-  // For OAuth-managed accounts, in place of credentials.
-  OAuthConnection oauth = 4;
+  Account account = 1;
   // The caller's own name of the feed, the same for as long as the feed lives: 1 to 64 letters, digits, `-` and
   // `_`. The adapter marks every table it makes with it, and writes to no table without this very mark.
-  string feed = 5;
+  string feed = 2;
   // One of the tables of WarehouseRow. A caller may leave out a column, but never the key, the version or the
   // Contact's id.
-  WarehouseTable table = 6;
+  WarehouseTable table = 3;
   // The views to make over the table, or to change to this description. One that is not named stays as it is.
   // So does one that a view of the customer's reads, where the database binds the two and refuses the change:
   // that is no failure, and a later load changes it once the customer's view is gone.
   // A part of a load anew names none: they come with the swap.
-  repeated WarehouseView views = 7;
+  repeated WarehouseView views = 4;
   // Set for a part of a load anew and for its swap. A load without it goes to the present table.
-  WarehouseReload reload = 8;
+  WarehouseReload reload = 5;
   // The caller had a success for an earlier load or swap of this table, so the table has to stand. When it does
   // not, the answer is missing_table. Without it a table that is not there is made. Never beside a reload.
-  bool continues = 9;
+  bool continues = 6;
 }
 
 // A load of the whole table anew, in parts, beside the present one.

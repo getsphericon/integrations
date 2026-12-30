@@ -25,7 +25,7 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 	if len(values) != 1 || len(values[0]) == 0 {
 		return reply, nil
 	}
-	secrets := req.GetCredentials()
+	secrets := req.GetAccount().GetCredentials().GetValues()
 	current := subtle.ConstantTimeCompare(values[0], []byte(secrets["secret"]))
 	previous := subtle.ConstantTimeCompare(values[0], []byte(secrets["previousSecret"]))
 	if current|previous != 1 {

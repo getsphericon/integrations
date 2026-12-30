@@ -146,7 +146,7 @@ func accessState(issue *v1.Issue) v1.CheckState {
 // CheckConnection names the account by its id, which stays the same when the token is replaced or the
 // account renamed, and reads the contacts and the webhooks.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	acc, ok := accountOf(req.GetCredentials())
+	acc, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

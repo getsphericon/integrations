@@ -121,11 +121,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if !ok {
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}), nil
 	}
-	to, issue := accountOf(req.GetCredentials())
+	to, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return refused(issue), nil
 	}
-	if req.GetAccountId() != to.name {
+	if req.GetAccount().GetId() != to.name {
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	at := position{Spans: []span{{what.first, what.last}}}

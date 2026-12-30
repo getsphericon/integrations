@@ -95,7 +95,7 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 		}
 		filter = updated
 	}
-	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetOauth(), customerQuery,
+	page, issue, err := graphql[customerGraphQLData](ctx, a, req.GetAccount(), customerQuery,
 		map[string]any{"after": cursorValue(string(req.GetCheckpoint())), "filter": filter})
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
@@ -104,7 +104,7 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 		return nil, errResponse
 	}
 	list := page.Customers
-	out := &v1.ReadImportPageResponse{AccountKey: strings.TrimSuffix(req.GetOauth().GetAccount(), ".myshopify.com"), Complete: !list.PageInfo.HasNextPage}
+	out := &v1.ReadImportPageResponse{AccountKey: strings.TrimSuffix(req.GetAccount().GetId(), ".myshopify.com"), Complete: !list.PageInfo.HasNextPage}
 	if list.PageInfo.HasNextPage {
 		if list.PageInfo.EndCursor == "" || list.PageInfo.EndCursor == string(req.GetCheckpoint()) {
 			return nil, errResponse
@@ -119,7 +119,7 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 			}})
 			continue
 		}
-		props, issue, err := a.customerProperties(ctx, req.GetOauth(), row)
+		props, issue, err := a.customerProperties(ctx, req.GetAccount(), row)
 		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
@@ -152,7 +152,7 @@ func (row customer) emailSubscription() *v1.EmailSubscription {
 	return subscription
 }
 
-func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnection, row customer) (map[string]*structpb.Value, *v1.Issue, error) {
+func (a *Adapter) customerProperties(ctx context.Context, shop *v1.Account, row customer) (map[string]*structpb.Value, *v1.Issue, error) {
 	values := make(map[string]*structpb.Value)
 	fields := row.Metafields
 	var previous string
@@ -169,7 +169,7 @@ func (a *Adapter) customerProperties(ctx context.Context, req *v1.OAuthConnectio
 		if cursor == "" || cursor == previous {
 			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
-		page, issue, err := graphql[customerGraphQLData](ctx, a, req, morePropertiesQuery, map[string]any{"id": row.ID, "after": cursor})
+		page, issue, err := graphql[customerGraphQLData](ctx, a, shop, morePropertiesQuery, map[string]any{"id": row.ID, "after": cursor})
 		if err != nil || issue != nil {
 			return nil, issue, err
 		}

@@ -320,7 +320,7 @@ func credentials() map[string]string { return map[string]string{"accessToken": t
 func check(t *testing.T, executor adExecutor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Credentials: settings, AccountId: saved,
+		Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: saved, Access: integrations.ByCredentials(settings)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -404,7 +404,7 @@ func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, telegramads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: telegramads.ID, SettingsVersion: version, Credentials: example.Account,
+			Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 		})
 		if err != nil || response.GetAccountId() != accountID {
 			t.Errorf("answers %v, %v", response, err)
@@ -417,7 +417,7 @@ func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	for _, reply := range []answer{{200, `{"ok":true,"result":"` + secret + `"}`}, {200, `<html>` + secret}} {
 		m := newTelegram(t)
 		m.refusals[createCall] = reply
-		response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: audienceName}, list(crowd(1)...))
+		response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...))
 		if said := response.String(); err != nil || response.GetIssue().GetKind() != down || strings.Contains(said, token) || strings.Contains(said, "4155550100") {
 			t.Errorf("answers %v, %v", response, err)
 		}
@@ -429,7 +429,7 @@ func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(), ExternalId: "1", Name: audienceName,
+			Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, ExternalId: "1", Name: audienceName,
 		}); err == nil {
 			t.Error("has an answer")
 		}

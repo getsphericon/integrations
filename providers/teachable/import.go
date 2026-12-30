@@ -35,11 +35,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	default:
 		return unsupported(), nil
 	}
-	key, ok := keyOf(req.GetCredentials())
+	key, ok := keyOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	owner, issue, err := a.bound(ctx, key, req.GetAccountId())
+	owner, issue, err := a.bound(ctx, key, req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}

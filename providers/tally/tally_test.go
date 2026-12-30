@@ -92,7 +92,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 func check(t *testing.T, executor integrations.Executor) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Credentials: credentials,
+		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func signed(body string) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
-		ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"webhookSecret": secret},
 		Headers:  []*v1.CallbackHeader{{Name: "Tally-Signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}}},
 	}
@@ -303,8 +303,8 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
 	}
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, AccountId: "atL65s", TopicId: "responses",
-		Url: address, Active: active, Parameters: map[string]string{"formIds": forms}, Credentials: credentials,
+		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Id: "atL65s", Access: integrations.ByCredentials(credentials)}, TopicId: "responses",
+		Url: address, Active: active, Parameters: map[string]string{"formIds": forms},
 		VerificationSettings: map[string]string{"webhookSecret": secret}, PreviousParameters: previous,
 	})
 	if err != nil {
@@ -485,8 +485,8 @@ func submissions(more bool, items ...string) string {
 func read(t *testing.T, executor integrations.Executor, before string, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, AccountId: "atL65s", StreamId: "responses",
-		SyncMode: "backfill", Credentials: credentials, Parameters: map[string]string{"formIds": "VwbNEw,plain"}, Checkpoint: checkpoint,
+		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Id: "atL65s", Access: integrations.ByCredentials(credentials)}, StreamId: "responses",
+		SyncMode: "backfill", Parameters: map[string]string{"formIds": "VwbNEw,plain"}, Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: before},
 	})
 	if err != nil {
@@ -620,7 +620,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, tally.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: tally.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

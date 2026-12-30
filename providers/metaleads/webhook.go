@@ -67,7 +67,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		}
 		return &v1.TopicSubscriptionResponse{}, nil
 	}
-	p, answer, err := a.page(ctx, req.GetCredentials()[pageSetting], req.GetCredentials()[tokenSetting])
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	p, answer, err := a.page(ctx, credentials[pageSetting], credentials[tokenSetting])
 	if err != nil || (req.GetActive() && !answer.ok()) {
 		return &v1.TopicSubscriptionResponse{Issue: answer.issue()}, err
 	}

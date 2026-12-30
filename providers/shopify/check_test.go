@@ -35,8 +35,10 @@ func TestShopifyChecksTheAuthorizedAccount(t *testing.T) {
 				checker = integrationstest.Remote(t, registry)
 			}
 			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: shopify.ID, SettingsVersion: 1,
-				Oauth: &v1.OAuthConnection{Account: "north-store.myshopify.com", AccessToken: "example-access"},
+				Account: &v1.Account{
+					ProviderId: shopify.ID, SettingsVersion: 1, Id: "north-store.myshopify.com",
+					Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "example-access"}},
+				},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("expected the authorized account to be available, access=%v, err=%v", report.GetAccess(), err)

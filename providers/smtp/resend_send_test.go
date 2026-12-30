@@ -8,6 +8,7 @@ import (
 
 	gosmtp "github.com/emersion/go-smtp"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
@@ -53,7 +54,7 @@ func TestResendAcceptanceNamesTheEmail(t *testing.T) {
 
 			// A plain SMTP account of the relay is answered as a Resend one is.
 			out, err := New(Connection{}, true).Email.SendEmail(t.Context(), &v1.SendEmailRequest{
-				ProviderId: ID, SettingsVersion: 1, Credentials: map[string]string{"host": "127.0.0.1", "port": port},
+				Account:      &v1.Account{ProviderId: ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"host": "127.0.0.1", "port": port})},
 				EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"member@example.com"},
 				Mime: []byte("Subject: example\r\n\r\nHello\r\n"),
 			})

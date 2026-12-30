@@ -10,6 +10,7 @@ import (
 
 var configureHook = operation[integrations.HookConfigurer, *v1.ConfigureHookRequest, *v1.ConfigureHookResponse]{
 	name: "ConfigureHook", timeout: integrations.HookSetupTimeout,
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.HookConfigurer { return p.Hooks },
 	method: integrations.HookConfigurer.ConfigureHook, rpc: v1.ExecutorV6ServiceClient.ConfigureHook,
 	declared: withCapability(v1.Capability_CAPABILITY_HOOK_SETUP),
@@ -19,6 +20,7 @@ var configureHook = operation[integrations.HookConfigurer, *v1.ConfigureHookRequ
 
 var inspectHook = operation[integrations.HookConfigurer, *v1.InspectHookRequest, *v1.InspectHookResponse]{
 	name: "InspectHook", timeout: integrations.HookSetupTimeout,
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.HookConfigurer { return p.Hooks },
 	method: integrations.HookConfigurer.InspectHook, rpc: v1.ExecutorV6ServiceClient.InspectHook,
 	declared: withCapability(v1.Capability_CAPABILITY_HOOK_SETUP),

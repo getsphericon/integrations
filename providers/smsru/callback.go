@@ -31,7 +31,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	key := req.GetCredentials()["apiId"]
+	key := req.GetAccount().GetCredentials().GetValues()["apiId"]
 	if !apiID.MatchString(key) {
 		return &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}, nil
 	}

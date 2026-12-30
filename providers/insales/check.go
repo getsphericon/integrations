@@ -15,7 +15,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	refused := func(state v1.CheckState, issue *v1.Issue) (*v1.CheckConnectionResponse, error) {
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}, nil
 	}
-	s, issue := shopOf(req.GetCredentials())
+	s, issue := shopOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return refused(v1.CheckState_CHECK_STATE_UNAVAILABLE, issue)
 	}

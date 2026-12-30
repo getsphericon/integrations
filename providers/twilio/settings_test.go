@@ -27,7 +27,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, "twilio",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "twilio", SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+				Account: &v1.Account{ProviderId: "twilio", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

@@ -140,7 +140,7 @@ func each(t *testing.T, change func(map[string]reply), run func(t *testing.T, ex
 func check(t *testing.T, executor integrations.Executor, account string, values map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: kajabi.ID, SettingsVersion: 1, AccountId: account, Credentials: values,
+		Account: &v1.Account{ProviderId: kajabi.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(values)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +151,8 @@ func check(t *testing.T, executor integrations.Executor, account string, values 
 func read(t *testing.T, executor integrations.Executor, checkpoint string) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: kajabi.ID, SettingsVersion: 1, AccountId: "2", StreamId: "contacts", SyncMode: "all",
-		Credentials: credentials, Checkpoint: []byte(checkpoint),
+		Account: &v1.Account{ProviderId: kajabi.ID, SettingsVersion: 1, Id: "2", Access: integrations.ByCredentials(credentials)}, StreamId: "contacts", SyncMode: "all",
+		Checkpoint: []byte(checkpoint),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -306,7 +306,7 @@ func TestAnOptOutIsToldFromNoAnswer(t *testing.T) {
 func verify(t *testing.T, executor integrations.Executor, url, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: kajabi.ID, SettingsVersion: 1, Method: http.MethodPost, Url: url, Body: []byte(body),
+		Account: &v1.Account{ProviderId: kajabi.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: url, Body: []byte(body),
 		Settings: map[string]string{"webhookToken": "tok"},
 	})
 	if err != nil {
@@ -363,7 +363,7 @@ func TestACourseEventsTimeTellsDeliveriesApart(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, kind, id string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: kajabi.ID, SettingsVersion: 1, AccountId: "2", Credentials: credentials,
+		Account:   &v1.Account{ProviderId: kajabi.ID, SettingsVersion: 1, Id: "2", Access: integrations.ByCredentials(credentials)},
 		Reference: &v1.NotificationReference{Kind: kind, Id: id, DeliveryId: kind + ":" + id},
 	})
 	if err != nil {
@@ -580,8 +580,8 @@ func TestWhatIsNotReported(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool, saved map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: kajabi.ID, SettingsVersion: 1, AccountId: "2", TopicId: "activity", Url: address, Active: active,
-		Credentials: credentials, VerificationSettings: saved,
+		Account: &v1.Account{ProviderId: kajabi.ID, SettingsVersion: 1, Id: "2", Access: integrations.ByCredentials(credentials)}, TopicId: "activity", Url: address, Active: active,
+		VerificationSettings: saved,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -670,7 +670,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, kajabi.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: kajabi.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: kajabi.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccountId() != "2" {
 				t.Fatalf("check returned %v, %v", report, err)

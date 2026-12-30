@@ -78,7 +78,7 @@ var credentials = map[string]string{"region": "us", "accessToken": "example-acce
 func check(t *testing.T, executor integrations.Executor, account map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Credentials: account,
+		Account: &v1.Account{ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Access: integrations.ByCredentials(account)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,8 +140,8 @@ const search = "POST /contacts/search"
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", StreamId: "contacts", SyncMode: "all",
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Id: "a86dr8yl", Access: integrations.ByCredentials(credentials)}, StreamId: "contacts", SyncMode: "all",
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestARefusedReadIsAnIssue(t *testing.T) {
 func send(t *testing.T, executor integrations.Executor, method, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	request := &v1.VerifyCallbackRequest{
-		ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Method: method, Url: "https://example.com/hook", Body: []byte(body),
+		Account: &v1.Account{ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion}, Method: method, Url: "https://example.com/hook", Body: []byte(body),
 		Settings: map[string]string{"clientSecret": secret},
 	}
 	if signature != "" {
@@ -418,7 +418,7 @@ func TestAnEventIsAboutItsContact(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
 				reference := deliver(t, executor, note("conversation.admin.closed", talk)).GetBusinessEvents().GetNotificationReferences()[0]
 				reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-					ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", Credentials: credentials, Reference: reference,
+					Account: &v1.Account{ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Id: "a86dr8yl", Access: integrations.ByCredentials(credentials)}, Reference: reference,
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -442,7 +442,7 @@ func TestEachObjectHasItsOwnFacts(t *testing.T) {
 		}, func(t *testing.T, executor integrations.Executor, _ *workspace) {
 			reference := deliver(t, executor, note(topic, want.item)).GetBusinessEvents().GetNotificationReferences()[0]
 			reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-				ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, AccountId: "a86dr8yl", Credentials: credentials, Reference: reference,
+				Account: &v1.Account{ProviderId: intercom.ID, SettingsVersion: intercom.SettingsVersion, Id: "a86dr8yl", Access: integrations.ByCredentials(credentials)}, Reference: reference,
 			})
 			if err != nil || len(reply.GetOperations().GetItems()) != 2 {
 				t.Fatal(reply, err)

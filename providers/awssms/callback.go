@@ -46,7 +46,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if req.GetMethod() != http.MethodPost || len(req.GetBody()) > 1<<20 || json.Unmarshal(req.GetBody(), &message) != nil {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}
-	if err := a.sns.Verify(ctx, &message, req.GetCredentials()["topic"]); err != nil {
+	if err := a.sns.Verify(ctx, &message, req.GetAccount().GetCredentials().GetValues()["topic"]); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

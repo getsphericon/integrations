@@ -17,8 +17,8 @@ func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendWh
 
 // SendWhatsApp sends one marketing template to the Marketing Messages API.
 func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
-	acct, ok := accountOf(req.GetCredentials())
-	if !ok || req.GetSettingsVersion() != 1 {
+	acct, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
+	if !ok || req.GetAccount().GetSettingsVersion() != 1 {
 		return refusal(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION, 0), nil
 	}
 	// 360dialog's examples write a recipient as digits, without the plus.

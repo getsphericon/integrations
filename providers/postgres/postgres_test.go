@@ -76,8 +76,11 @@ func (d *database) exec(t *testing.T, statement string) {
 
 func (d *database) request(table string) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: postgres.ID, SettingsVersion: 1, StreamId: "customers", SyncMode: "all", Credentials: d.credentials,
-		AccountId:  d.credentials["host"] + ":" + d.credentials["port"] + "/" + d.credentials["database"],
+		Account: &v1.Account{
+			ProviderId: postgres.ID, SettingsVersion: 1, Id: d.credentials["host"] + ":" + d.credentials["port"] + "/" + d.credentials["database"],
+			Access: integrations.ByCredentials(d.credentials),
+		},
+		StreamId: "customers", SyncMode: "all",
 		Parameters: map[string]string{"table": d.schema + "." + table},
 	}
 }
@@ -136,7 +139,7 @@ func ids(operations []*v1.ImportOperation) []string {
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: postgres.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -312,7 +315,7 @@ func TestSaysWhatIsWrongWithTheTable(t *testing.T) {
 			}
 		}
 		req := db.request("fine")
-		req.AccountId = "elsewhere.example.com:5432/shop"
+		req.Account.Id = "elsewhere.example.com:5432/shop"
 		if page := read(t, executor, req); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("another account: %s", page.GetIssue().GetKind())
 		}
@@ -339,7 +342,7 @@ func TestChecksTheConnection(t *testing.T) {
 	db := newDatabase(t)
 	each(t, true, func(t *testing.T, executor integrations.Executor) {
 		report := check(t, executor, db.credentials)
-		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != db.request("").GetAccountId() {
+		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != db.request("").GetAccount().GetId() {
 			t.Fatalf("report = %v", report)
 		}
 		wrong := maps.Clone(db.credentials)

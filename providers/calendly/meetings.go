@@ -166,7 +166,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	refuse := func(issue *v1.Issue) (*v1.ReadImportPageResponse, error) {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
-	token := req.GetCredentials()[tokenSetting]
+	token := req.GetAccount().GetCredentials().GetValues()[tokenSetting]
 	if token == "" {
 		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
@@ -182,12 +182,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		end = parsed
 	}
-	o, issue, err := a.owner(ctx, token, req.GetAccountId())
+	o, issue, err := a.owner(ctx, token, req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	// The token may belong to another account than the one the meetings are kept under.
-	if o.accountID() != req.GetAccountId() {
+	if o.accountID() != req.GetAccount().GetId() {
 		return refuse(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	if o.refused() {

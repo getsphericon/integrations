@@ -22,8 +22,10 @@ func TestSupportDeskTopicSubscription(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := &v1.TopicSubscriptionRequest{
-				ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1,
-				AccountId: "desk-42", Credentials: map[string]string{"apiKey": "desk-key"},
+				Account: &v1.Account{
+					ProviderId: integrationstest.SupportDeskProviderID, SettingsVersion: 1, Id: "desk-42",
+					Access: integrations.ByCredentials(map[string]string{"apiKey": "desk-key"}),
+				},
 				TopicId: "ticket-opened", Url: "https://example.com/callback", Active: true,
 				Parameters:           map[string]string{"queue": "general"},
 				VerificationSettings: map[string]string{"secret": "desk-secret"},

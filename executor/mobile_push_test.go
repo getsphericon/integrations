@@ -39,7 +39,7 @@ func TestSendMobilePush(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	valid := &v1.SendMobilePushRequest{ProviderId: "push", SettingsVersion: 1, To: "customer-1", Title: "Title", Text: "Text"}
+	valid := &v1.SendMobilePushRequest{Account: &v1.Account{ProviderId: "push", SettingsVersion: 1, Access: integrations.ByCredentials(nil)}, To: "customer-1", Title: "Title", Text: "Text"}
 	changed := func(change func(*v1.SendMobilePushRequest)) *v1.SendMobilePushRequest {
 		req := proto.CloneOf(valid)
 		change(req)
@@ -62,8 +62,8 @@ func TestSendMobilePush(t *testing.T) {
 		{"no person", changed(func(r *v1.SendMobilePushRequest) { r.To = "" }), invalid},
 		{"no text", changed(func(r *v1.SendMobilePushRequest) { r.Text = "" }), invalid},
 		{"not UTF-8", changed(func(r *v1.SendMobilePushRequest) { r.Text = "\xff" }), v1.Diagnostic_DIAGNOSTIC_INVALID_UTF8},
-		{"another version", changed(func(r *v1.SendMobilePushRequest) { r.SettingsVersion = 2 }), v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER},
-		{"a provider without push", changed(func(r *v1.SendMobilePushRequest) { r.ProviderId = "vonage" }), v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER},
+		{"another version", changed(func(r *v1.SendMobilePushRequest) { r.Account.SettingsVersion = 2 }), v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER},
+		{"a provider without push", changed(func(r *v1.SendMobilePushRequest) { r.Account.ProviderId = "vonage" }), v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER},
 	} {
 		for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {

@@ -51,7 +51,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != ticketsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	s, issue, err := a.authorize(ctx, req.GetCredentials(), webhookScope)
+	s, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues(), webhookScope)
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}

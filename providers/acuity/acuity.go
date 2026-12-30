@@ -123,7 +123,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: access(issue), Issue: issue}
 	}
-	c, ok := credentialsOf(req.GetCredentials())
+	c, ok := credentialsOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

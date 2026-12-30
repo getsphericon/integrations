@@ -232,96 +232,121 @@ func operationExecutors(t *testing.T, providers ...integrations.Provider) map[st
 	return map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)}
 }
 
-type operationCall func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error)
+type operationCall func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error)
 
-// operationCalls ask for each operation by the name of its RPC, with the least it takes.
+// operationCalls ask for each operation by the name of its RPC, with the least it takes beside its account.
 var operationCalls = map[string]operationCall{
-	"CheckConnection": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.CheckConnection(ctx, &v1.CheckConnectionRequest{ProviderId: "direct", SettingsVersion: version})
+	"CheckConnection": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.CheckConnection(ctx, &v1.CheckConnectionRequest{Account: account})
 	},
-	"SendSMS": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.SendSMS(ctx, &v1.SendSMSRequest{ProviderId: "direct", SettingsVersion: version})
+	"SendSMS": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.SendSMS(ctx, &v1.SendSMSRequest{Account: account})
 	},
-	"SendEmail": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.SendEmail(ctx, &v1.SendEmailRequest{ProviderId: "direct", SettingsVersion: version, Mime: []byte("x"), EnvelopeFrom: "a@example.com", EnvelopeTo: []string{"b@example.com"}})
+	"SendEmail": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.SendEmail(ctx, &v1.SendEmailRequest{Account: account, Mime: []byte("x"), EnvelopeFrom: "a@example.com", EnvelopeTo: []string{"b@example.com"}})
 	},
-	"SendWhatsApp": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.SendWhatsApp(ctx, &v1.SendWhatsAppRequest{ProviderId: "direct", SettingsVersion: version, To: "+15005550006", Template: &v1.WhatsAppTemplate{Name: "news", Language: "en"}})
+	"SendWhatsApp": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.SendWhatsApp(ctx, &v1.SendWhatsAppRequest{Account: account, To: "+15005550006", Template: &v1.WhatsAppTemplate{Name: "news", Language: "en"}})
 	},
-	"ListWhatsAppTemplates": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ListWhatsAppTemplates(ctx, &v1.ListWhatsAppTemplatesRequest{ProviderId: "direct", SettingsVersion: version})
+	"ListWhatsAppTemplates": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ListWhatsAppTemplates(ctx, &v1.ListWhatsAppTemplatesRequest{Account: account})
 	},
-	"SendMobilePush": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.SendMobilePush(ctx, &v1.SendMobilePushRequest{ProviderId: "direct", SettingsVersion: version, To: "1", Title: "News", Text: "Hello"})
+	"SendMobilePush": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.SendMobilePush(ctx, &v1.SendMobilePushRequest{Account: account, To: "1", Title: "News", Text: "Hello"})
 	},
-	"SendTelegram": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.SendTelegram(ctx, &v1.SendTelegramRequest{ProviderId: "direct", SettingsVersion: version, ChatId: "1"})
+	"SendTelegram": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.SendTelegram(ctx, &v1.SendTelegramRequest{Account: account, ChatId: "1"})
 	},
-	"AcknowledgeTelegram": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.AcknowledgeTelegram(ctx, &v1.AcknowledgeTelegramRequest{ProviderId: "direct", SettingsVersion: version, CallbackId: "1"})
+	"AcknowledgeTelegram": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.AcknowledgeTelegram(ctx, &v1.AcknowledgeTelegramRequest{Account: account, CallbackId: "1"})
 	},
-	"ListOptions": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ListOptions(ctx, &v1.ListOptionsRequest{ProviderId: "direct", SettingsVersion: version, Source: "senders"})
+	"ListOptions": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ListOptions(ctx, &v1.ListOptionsRequest{Account: account, Source: "senders"})
 	},
-	"ListConsentForms": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ListConsentForms(ctx, &v1.ListConsentFormsRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store"})
+	"ListConsentForms": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ListConsentForms(ctx, &v1.ListConsentFormsRequest{Account: account})
 	},
-	"OAuth": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.OAuth(ctx, &v1.OAuthRequest{ProviderId: "direct", SettingsVersion: version, Account: "store", Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{}}})
+	"OAuth": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.OAuth(ctx, &v1.OAuthRequest{Account: account, Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{}}})
 	},
-	"ReadImportPage": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ReadImportPage(ctx, &v1.ReadImportPageRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", StreamId: "customers", SyncMode: "full"})
+	"ReadImportPage": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ReadImportPage(ctx, &v1.ReadImportPageRequest{Account: account, StreamId: "customers", SyncMode: "full"})
 	},
-	"TopicSubscription": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", TopicId: "orders", Url: "https://example.com/receive"})
+	"TopicSubscription": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{Account: account, TopicId: "orders", Url: "https://example.com/receive"})
 	},
-	"NormalizeEventSource": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.NormalizeEventSource(ctx, &v1.NormalizeEventSourceRequest{ProviderId: "forwarded", SettingsVersion: version, Body: []byte("{}")})
+	"NormalizeEventSource": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.NormalizeEventSource(ctx, &v1.NormalizeEventSourceRequest{ProviderId: account.GetProviderId(), SettingsVersion: account.GetSettingsVersion(), Body: []byte("{}")})
 	},
-	"ResolveNotification": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ResolveNotification(ctx, &v1.ResolveNotificationRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", Reference: &v1.NotificationReference{Kind: "order", Id: "1", DeliveryId: "1"}})
+	"ResolveNotification": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ResolveNotification(ctx, &v1.ResolveNotificationRequest{Account: account, Reference: &v1.NotificationReference{Kind: "order", Id: "1", DeliveryId: "1"}})
 	},
-	"VerifyCallback": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.VerifyCallback(ctx, &v1.VerifyCallbackRequest{ProviderId: "direct", SettingsVersion: version})
+	"VerifyCallback": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.VerifyCallback(ctx, &v1.VerifyCallbackRequest{Account: account})
 	},
-	"ConfigureHook": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ConfigureHook(ctx, &v1.ConfigureHookRequest{ProviderId: "direct", SettingsVersion: version, Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/receive"})
+	"ConfigureHook": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ConfigureHook(ctx, &v1.ConfigureHookRequest{Account: account, Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/receive"})
 	},
-	"InspectHook": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.InspectHook(ctx, &v1.InspectHookRequest{ProviderId: "direct", SettingsVersion: version})
+	"InspectHook": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.InspectHook(ctx, &v1.InspectHookRequest{Account: account})
 	},
-	"ReadAdAudience": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", Name: "Buyers", ExternalId: "1"})
+	"ReadAdAudience": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{Account: account, Name: "Buyers", ExternalId: "1"})
 	},
-	"ReadAdSpend": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.ReadAdSpend(ctx, &v1.ReadAdSpendRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "a", FirstDay: "2026-11-01", LastDay: "2026-11-01"})
+	"ReadAdSpend": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.ReadAdSpend(ctx, &v1.ReadAdSpendRequest{Account: account, FirstDay: "2026-11-01", LastDay: "2026-11-01"})
 	},
-	"DeleteAdAudience": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
-		return executor.DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{ProviderId: "direct", SettingsVersion: version, AccountId: "store", Name: "Buyers", ExternalId: "1"})
+	"DeleteAdAudience": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
+		return executor.DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{Account: account, Name: "Buyers", ExternalId: "1"})
 	},
-	"MigrateSettings": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+	"MigrateSettings": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
 		// A migration goes to the version written, so the other one read is where it comes from.
+		version := account.GetSettingsVersion()
 		if version == 2 {
 			version = 1
 		}
-		return executor.MigrateSettings(ctx, &v1.MigrateSettingsRequest{ProviderId: "direct", SettingsVersion: version, ToVersion: 2})
+		return executor.MigrateSettings(ctx, &v1.MigrateSettingsRequest{ProviderId: account.GetProviderId(), SettingsVersion: version, ToVersion: 2})
 	},
-	"ReplaceAdAudience": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+	"ReplaceAdAudience": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
 		return executor.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{
-			ProviderId: "direct", SettingsVersion: version, AccountId: "store", Name: "Buyers",
+			Account: account, Name: "Buyers",
 		}, func(func(*v1.AdAudienceMember, error) bool) {})
 	},
-	"LoadWarehouseTable": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+	"LoadWarehouseTable": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
 		return executor.LoadWarehouseTable(ctx, &v1.WarehouseTableTarget{
-			ProviderId: "direct", SettingsVersion: version, Feed: "example-feed", Table: warehouse.Tables()[0],
+			Account: account, Feed: "example-feed", Table: warehouse.Tables()[0],
 		}, nil, nil)
 	},
-	"SwapWarehouseTable": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+	"SwapWarehouseTable": func(ctx context.Context, executor integrations.Executor, account *v1.Account) (proto.Message, error) {
 		return executor.SwapWarehouseTable(ctx, &v1.WarehouseTableTarget{
-			ProviderId: "direct", SettingsVersion: version, Feed: "example-feed", Table: warehouse.Tables()[0],
+			Account: account, Feed: "example-feed", Table: warehouse.Tables()[0],
 			Reload: &v1.WarehouseReload{Name: "reload-1"},
 		})
 	},
+}
+
+// leastAccount is an account of the provider that has an operation, with the least the operation takes.
+func leastAccount(operation string, version uint32) *v1.Account {
+	account := &v1.Account{ProviderId: "direct", SettingsVersion: version, Access: integrations.ByCredentials(nil)}
+	switch operation {
+	case "NormalizeEventSource":
+		account.ProviderId = "forwarded"
+	case "VerifyCallback":
+		account.Access = nil
+	case "OAuth":
+		account.Id, account.Access = "store", &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{}}
+	default:
+		if slices.Contains(readByID, operation) {
+			account.Id = "store"
+		}
+	}
+	return account
+}
+
+// readByID are the operations whose adapter works on an account by its id.
+var readByID = []string{
+	"ListConsentForms", "ResolveNotification", "ReadImportPage", "TopicSubscription",
+	"ReplaceAdAudience", "ReadAdAudience", "DeleteAdAudience", "ReadAdSpend",
 }
 
 // unsupported tells whether an answer says that the provider does not offer the operation.
@@ -375,10 +400,74 @@ func TestABadRequestReachesNoAdapter(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}}
 	for mode, executor := range operationExecutors(t, adapter.direct(), adapter.forwarded()) {
 		for operation, call := range operationCalls {
-			response, err := call(t.Context(), executor, 0)
-			if got := adapter.calls.take(); len(got) != 0 || !invalid(response, err, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST) {
-				t.Errorf("%s, %s without a settings version reached %v and answered %v, %v", mode, operation, got, response, err)
+			nobody := leastAccount(operation, 2)
+			nobody.ProviderId = ""
+			for name, account := range map[string]*v1.Account{"a settings version": leastAccount(operation, 0), "a provider": nobody} {
+				response, err := call(t.Context(), executor, account)
+				if got := adapter.calls.take(); len(got) != 0 || !invalid(response, err, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST) {
+					t.Errorf("%s, %s without %s reached %v and answered %v, %v", mode, operation, name, got, response, err)
+				}
 			}
+		}
+	}
+}
+
+func TestAnOperationTakesOnlyTheAccessItUses(t *testing.T) {
+	const none, credentials, oauth, client = "no access", "credentials", "OAuth", "an OAuth client"
+	takes := func(operation, access string, named bool) bool {
+		switch {
+		case operation == "OAuth":
+			return access == client && named
+		case operation == "VerifyCallback":
+			return access == none || access == credentials || (access == client && named)
+		case access == credentials:
+			return named || !slices.Contains(readByID, operation)
+		default:
+			return access == oauth && named
+		}
+	}
+	adapter := everyOperation{calls: &calls{}}
+	for mode, executor := range operationExecutors(t, adapter.direct()) {
+		for operation, call := range operationCalls {
+			if operation == "NormalizeEventSource" || operation == "MigrateSettings" {
+				continue
+			}
+			for _, access := range []string{none, credentials, oauth, client} {
+				for _, id := range []string{"", "store"} {
+					account := &v1.Account{ProviderId: "direct", SettingsVersion: 2, Id: id}
+					switch access {
+					case credentials:
+						account.Access = integrations.ByCredentials(map[string]string{"key": "example"})
+					case oauth:
+						account.Access = &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "example"}}
+					case client:
+						account.Access = &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example"}}
+					}
+					response, err := call(t.Context(), executor, account)
+					got := adapter.calls.take()
+					if takes(operation, access, id != "") {
+						if err != nil || !slices.Equal(got, []string{operation}) {
+							t.Errorf("%s, %s with %s and the id %q reached %v: %v", mode, operation, access, id, got, err)
+						}
+					} else if len(got) != 0 || !invalid(response, err, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST) {
+						t.Errorf("%s, %s with %s and the id %q reached %v and answered %v, %v", mode, operation, access, id, got, response, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestACallbackOfAnAppCarriesNoSettings(t *testing.T) {
+	adapter := everyOperation{calls: &calls{}}
+	account := &v1.Account{
+		ProviderId: "direct", SettingsVersion: 2, Id: "store",
+		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: "example"}},
+	}
+	for mode, executor := range operationExecutors(t, adapter.direct()) {
+		response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{Account: account, Settings: map[string]string{"key": "example"}})
+		if got := adapter.calls.take(); len(got) != 0 || !invalid(response, err, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST) {
+			t.Errorf("%s: reached %v and answered %v, %v", mode, got, response, err)
 		}
 	}
 }
@@ -391,11 +480,11 @@ func TestARequestIsBoundedAlikeEmbeddedAndRemote(t *testing.T) {
 			call func(size int) (proto.Message, error)
 		}{
 			"an SMS": {255 << 10, func(size int) (proto.Message, error) {
-				return executor.SendSMS(t.Context(), &v1.SendSMSRequest{ProviderId: "direct", SettingsVersion: 2, Body: strings.Repeat("a", size)})
+				return executor.SendSMS(t.Context(), &v1.SendSMSRequest{Account: &v1.Account{ProviderId: "direct", SettingsVersion: 2, Access: integrations.ByCredentials(nil)}, Body: strings.Repeat("a", size)})
 			}},
 			"a search": {255 << 10, func(size int) (proto.Message, error) {
 				return executor.ListOptions(t.Context(), &v1.ListOptionsRequest{
-					ProviderId: "direct", SettingsVersion: 2, Source: "senders", Search: strings.Repeat("a", size),
+					Account: &v1.Account{ProviderId: "direct", SettingsVersion: 2, Access: integrations.ByCredentials(nil)}, Source: "senders", Search: strings.Repeat("a", size),
 				})
 			}},
 			"settings to translate": {255 << 10, func(size int) (proto.Message, error) {
@@ -405,18 +494,18 @@ func TestARequestIsBoundedAlikeEmbeddedAndRemote(t *testing.T) {
 			}},
 			"an email": {integrations.MaxEmailMIMEBytes, func(size int) (proto.Message, error) {
 				return executor.SendEmail(t.Context(), &v1.SendEmailRequest{
-					ProviderId: "direct", SettingsVersion: 2, Mime: make([]byte, size), EnvelopeFrom: "a@example.com", EnvelopeTo: []string{"b@example.com"},
+					Account: &v1.Account{ProviderId: "direct", SettingsVersion: 2, Access: integrations.ByCredentials(nil)}, Mime: make([]byte, size), EnvelopeFrom: "a@example.com", EnvelopeTo: []string{"b@example.com"},
 				})
 			}},
 			"the body of a callback": {1 << 20, func(size int) (proto.Message, error) {
 				return executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-					ProviderId: "direct", SettingsVersion: 2, Body: make([]byte, size),
+					Account: &v1.Account{ProviderId: "direct", SettingsVersion: 2}, Body: make([]byte, size),
 				})
 			}},
 			// The adapter sees no header it does not declare, and the bound counts them all the same.
 			"the headers of a callback": {1<<20 + 200<<10, func(size int) (proto.Message, error) {
 				return executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-					ProviderId: "direct", SettingsVersion: 2, Headers: []*v1.CallbackHeader{{Name: "X-Other", Values: [][]byte{make([]byte, size)}}},
+					Account: &v1.Account{ProviderId: "direct", SettingsVersion: 2}, Headers: []*v1.CallbackHeader{{Name: "X-Other", Values: [][]byte{make([]byte, size)}}},
 				})
 			}},
 			"a delivery of events": {4<<20 - 1<<10, func(size int) (proto.Message, error) {
@@ -439,7 +528,7 @@ func TestARequestIsBoundedAlikeEmbeddedAndRemote(t *testing.T) {
 // A server may stand before an executor that does not look at an adapter's answer.
 func TestAServerTakesNoAnswerForAFailure(t *testing.T) {
 	provider := contractProvider{manifest: contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT)}
-	response, err := contractExecutors(t, provider)["unchecked server"].SendSMS(t.Context(), &v1.SendSMSRequest{ProviderId: "contract", SettingsVersion: 1})
+	response, err := contractExecutors(t, provider)["unchecked server"].SendSMS(t.Context(), &v1.SendSMSRequest{Account: &v1.Account{ProviderId: "contract", SettingsVersion: 1, Access: integrations.ByCredentials(nil)}})
 	if response != nil || err == nil {
 		t.Errorf("answered %v, %v", response, err)
 	}
@@ -449,7 +538,7 @@ func TestAnAdapterThatReturnsNothingHasFailed(t *testing.T) {
 	adapter := everyOperation{calls: &calls{}, silent: true}
 	for mode, executor := range operationExecutors(t, adapter.direct(), adapter.forwarded()) {
 		for operation, call := range operationCalls {
-			response, err := call(t.Context(), executor, 2)
+			response, err := call(t.Context(), executor, leastAccount(operation, 2))
 			if got := adapter.calls.take(); !slices.Equal(got, []string{operation}) || err == nil || response.ProtoReflect().IsValid() {
 				t.Errorf("%s, %s reached %v and answered %v, %v", mode, operation, got, response, err)
 			}
@@ -464,7 +553,7 @@ func TestOnlyADeclaredOperationIsCalled(t *testing.T) {
 	for mode, executor := range operationExecutors(t, undeclared, integrations.Provider{Manifest: bareManifest("forwarded"), Settings: adapter}) {
 		for operation, call := range operationCalls {
 			offered := slices.Contains([]string{"CheckConnection", "ListOptions", "MigrateSettings"}, operation)
-			response, err := call(t.Context(), executor, 2)
+			response, err := call(t.Context(), executor, leastAccount(operation, 2))
 			if got := adapter.calls.take(); (len(got) != 0) != offered || err != nil || unsupported(response) == offered {
 				t.Errorf("%s, %s reached %v and answered %v, %v", mode, operation, got, response, err)
 			}
@@ -578,7 +667,7 @@ func TestAnOperationAnOlderRemoteLacksIsUnsupported(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	for operation, call := range operationCalls {
-		if response, err := call(t.Context(), executor.NewRemote(conn), 2); err != nil || !unsupported(response) {
+		if response, err := call(t.Context(), executor.NewRemote(conn), leastAccount(operation, 2)); err != nil || !unsupported(response) {
 			t.Errorf("%s answered %v, %v", operation, response, err)
 		}
 	}
@@ -600,7 +689,7 @@ func TestNoOperationIsReplayedWhenItsAnswerIsLost(t *testing.T) {
 			return errors.Join(lost, handler(srv, unanswered{stream}))
 		}))
 	for operation, call := range operationCalls {
-		_, err := call(t.Context(), remote, 2)
+		_, err := call(t.Context(), remote, leastAccount(operation, 2))
 		if got := adapter.calls.take(); !slices.Equal(got, []string{operation}) || status.Code(err) != codes.Unavailable {
 			t.Errorf("%s reached %v and answered %v", operation, got, err)
 		}

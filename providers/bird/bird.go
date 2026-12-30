@@ -165,9 +165,10 @@ func message(settings map[string]string) map[string]any {
 // opt-outs to endpoints only. The customer registers the URL as an endpoint instead.
 // https://bird.com/docs/guides/sms/callbacks
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	region, key := req.GetCredentials()["region"], req.GetCredentials()["apiKey"]
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	region, key := credentials["region"], credentials["apiKey"]
 	send := message(req.GetSettings())
-	if !validKey(region, key) || req.GetSettingsVersion() != 1 || send == nil ||
+	if !validKey(region, key) || req.GetAccount().GetSettingsVersion() != 1 || send == nil ||
 		!phone.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

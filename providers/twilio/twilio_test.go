@@ -51,10 +51,12 @@ func TestTwilioSendsThroughMessagingService(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "twilio", SettingsVersion: 1,
-				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-				Settings:    map[string]string{"senderKind": "service", "from": twilioService},
-				To:          "+12025550101", Body: "Example", DeliveryCallbackUrl: "https://example.com/hook",
+				Account: &v1.Account{
+					ProviderId: "twilio", SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+				},
+				Settings: map[string]string{"senderKind": "service", "from": twilioService},
+				To:       "+12025550101", Body: "Example", DeliveryCallbackUrl: "https://example.com/hook",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != twilioMessage {
 				t.Fatalf("want provider acceptance ID, got %v, %v", response, err)
@@ -80,11 +82,14 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			request := &v1.VerifyCallbackRequest{
-				ProviderId: "twilio", SettingsVersion: 1, Url: fixtureURL, Method: http.MethodPost,
-				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-				Settings:    map[string]string{"senderKind": "number", "from": "+12025550102"},
-				Body:        []byte(form.Encode()),
-				Headers:     []*v1.CallbackHeader{{Name: "X-Twilio-Signature", Values: [][]byte{[]byte("0G8hXyjRTl4VmNBPw6fa1z/Cubw=")}}},
+				Account: &v1.Account{
+					ProviderId: "twilio", SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+				},
+				Url: fixtureURL, Method: http.MethodPost,
+				Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
+				Body:     []byte(form.Encode()),
+				Headers:  []*v1.CallbackHeader{{Name: "X-Twilio-Signature", Values: [][]byte{[]byte("0G8hXyjRTl4VmNBPw6fa1z/Cubw=")}}},
 			}
 			response, err := executor.VerifyCallback(t.Context(), request)
 			updates := response.GetSms().GetUpdates()
@@ -161,10 +166,12 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
-				ProviderId: "twilio", SettingsVersion: 1,
-				Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-				Settings:    map[string]string{"senderKind": "service", "from": twilioService},
-				Url:         hook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
+				Account: &v1.Account{
+					ProviderId: "twilio", SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+				},
+				Settings: map[string]string{"senderKind": "service", "from": twilioService},
+				Url:      hook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 			})
 			if err != nil || !response.GetRegistered() || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
 				t.Fatalf("want registered callback, got %v, %v", response, err)
@@ -261,9 +268,11 @@ func TestTwilioReadsSMSCallbackInBothModes(t *testing.T) {
 			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 				t.Run(mode, func(t *testing.T) {
 					response, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
-						ProviderId: "twilio", SettingsVersion: 1,
-						Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-						Settings:    settings,
+						Account: &v1.Account{
+							ProviderId: "twilio", SettingsVersion: 1,
+							Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+						},
+						Settings: settings,
 					})
 					if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED ||
 						response.GetUrl() != tc.url || response.GetHeldElsewhere() != tc.held {
@@ -290,13 +299,13 @@ func TestTwilioAnswersUnsupportedForAnAlphanumericSenderInBothModes(t *testing.T
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			written, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
-				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: readHook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
+				Account: &v1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Settings: settings, Url: readHook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 			})
 			if err != nil || written.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED || written.GetRegistered() {
 				t.Fatalf("want unsupported write, got %v, %v", written, err)
 			}
 			read, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
-				ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
+				Account: &v1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Settings: settings,
 			})
 			if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
 				t.Fatalf("want unsupported read, got %v, %v", read, err)
@@ -344,13 +353,13 @@ func TestTwilioCarriesItsErrorCodeOfARefusedCallbackCallInBothModes(t *testing.T
 			}
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				written, err := executor(t, http.MethodPost).ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
-					ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings, Url: hook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
+					Account: &v1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Settings: settings, Url: hook, Action: v1.HookAction_HOOK_ACTION_REGISTER,
 				})
 				if err != nil || written.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || written.GetIssue().GetErrorCode() != tc.want {
 					t.Fatalf("want refused write with code %d, got %v, %v", tc.want, written, err)
 				}
 				read, err := executor(t, http.MethodGet).InspectHook(t.Context(), &v1.InspectHookRequest{
-					ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
+					Account: &v1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Settings: settings,
 				})
 				if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || read.GetIssue().GetErrorCode() != tc.want {
 					t.Fatalf("want refused read with code %d, got %v, %v", tc.want, read, err)
@@ -400,7 +409,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 					credentials := map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}
 					settings := map[string]string{"senderKind": "service", "from": twilioService}
 					response, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
-						ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
+						Account: &v1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Settings: settings,
 						Url: readHook, Action: v1.HookAction_HOOK_ACTION_RELEASE,
 					})
 					if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED ||
@@ -412,7 +421,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 						want = foreignHook
 					}
 					observed, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
-						ProviderId: "twilio", SettingsVersion: 1, Credentials: credentials, Settings: settings,
+						Account: &v1.Account{ProviderId: "twilio", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Settings: settings,
 					})
 					if err != nil || observed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || observed.GetUrl() != want {
 						t.Fatalf("after release want URL %q, got %v, %v", want, observed, err)
@@ -460,10 +469,12 @@ func TestTwilioReadsWhatARefusedSendMeansInBothModes(t *testing.T) {
 			defer fixture.Close()
 			for mode, executor := range twilioInBothModes(t, fixture.Client(), fixture.URL) {
 				response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-					ProviderId: "twilio", SettingsVersion: 1,
-					Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-					Settings:    map[string]string{"senderKind": "number", "from": "+12025550102"},
-					To:          "+12025550101", Body: "Example",
+					Account: &v1.Account{
+						ProviderId: "twilio", SettingsVersion: 1,
+						Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+					},
+					Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
+					To:       "+12025550101", Body: "Example",
 				})
 				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
 					response.GetFailureKind() != tc.want || response.GetErrorCode() != tc.code {
@@ -482,10 +493,12 @@ func TestTwilioLeavesAcceptanceUnknownInBothModes(t *testing.T) {
 	defer fixture.Close()
 	for mode, executor := range twilioInBothModes(t, fixture.Client(), fixture.URL) {
 		response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-			ProviderId: "twilio", SettingsVersion: 1,
-			Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-			Settings:    map[string]string{"senderKind": "number", "from": "+12025550102"},
-			To:          "+12025550101", Body: "Example",
+			Account: &v1.Account{
+				ProviderId: "twilio", SettingsVersion: 1,
+				Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+			},
+			Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
+			To:       "+12025550101", Body: "Example",
 		})
 		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
 			t.Fatalf("%s: want unknown acceptance, got %v, %v", mode, response, err)
@@ -510,9 +523,11 @@ func TestTwilioSendsFromANumberWithAnAPIKey(t *testing.T) {
 	defer fixture.Close()
 	for mode, executor := range twilioInBothModes(t, fixture.Client(), fixture.URL) {
 		response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-			ProviderId: "twilio", SettingsVersion: 1,
-			Credentials: map[string]string{
-				"accountSid": twilioAccount, "authToken": "fixture-token", "apiKeySid": key, "apiKeySecret": keySecret,
+			Account: &v1.Account{
+				ProviderId: "twilio", SettingsVersion: 1,
+				Access: integrations.ByCredentials(map[string]string{
+					"accountSid": twilioAccount, "authToken": "fixture-token", "apiKeySid": key, "apiKeySecret": keySecret,
+				}),
 			},
 			Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
 			To:       "+12025550101", Body: "Example",
@@ -525,10 +540,13 @@ func TestTwilioSendsFromANumberWithAnAPIKey(t *testing.T) {
 
 func twilioCallback(signedURL, postedTo, token string, form url.Values) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "twilio", SettingsVersion: 1, Method: http.MethodPost, Url: postedTo, Body: []byte(form.Encode()),
-		Headers:     []*v1.CallbackHeader{{Name: "X-Twilio-Signature", Values: [][]byte{[]byte(signTwilio(token, signedURL, form))}}},
-		Credentials: map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"},
-		Settings:    map[string]string{"senderKind": "number", "from": "+12025550102"},
+		Account: &v1.Account{
+			ProviderId: "twilio", SettingsVersion: 1,
+			Access: integrations.ByCredentials(map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}),
+		},
+		Method: http.MethodPost, Url: postedTo, Body: []byte(form.Encode()),
+		Headers:  []*v1.CallbackHeader{{Name: "X-Twilio-Signature", Values: [][]byte{[]byte(signTwilio(token, signedURL, form))}}},
+		Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
 	}
 }
 

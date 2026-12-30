@@ -102,7 +102,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != submissionsTopic {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return answer(issue)
 	}
@@ -125,7 +125,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
-	if owner != req.GetAccountId() {
+	if owner != req.GetAccount().GetId() {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	want := webhooks.Subscription{
@@ -284,16 +284,16 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		json.Unmarshal(ref.GetFacts(), &kept) != nil || !objectID.MatchString(kept.Form) {
 		return nil, errResponse
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
-	form, status, issue, err := a.form(ctx, acc, req.GetAccountId(), kept.Form)
+	form, status, issue, err := a.form(ctx, acc, req.GetAccount().GetId(), kept.Form)
 	if err != nil {
 		return nil, err
 	}
 	if issue != nil {
-		return a.refused(ctx, acc, req.GetAccountId(), status, issue)
+		return a.refused(ctx, acc, req.GetAccount().GetId(), status, issue)
 	}
 	var sent submission
 	status, issue, err = a.call(ctx, acc, http.MethodGet, "/submission/"+ref.GetId(), nil, &sent)
@@ -301,7 +301,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, err
 	}
 	if issue != nil {
-		return a.refused(ctx, acc, req.GetAccountId(), status, issue)
+		return a.refused(ctx, acc, req.GetAccount().GetId(), status, issue)
 	}
 	if sent.Form != kept.Form || sent.Status == deleted {
 		return ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND), nil

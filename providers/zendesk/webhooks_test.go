@@ -148,8 +148,8 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool) *v1.To
 func subscribeWithin(ctx context.Context, t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(ctx, &v1.TopicSubscriptionRequest{
-		ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, AccountId: "example", TopicId: "tickets",
-		Url: address, Active: active, Credentials: credentials,
+		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, TopicId: "tickets",
+		Url: address, Active: active,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -360,7 +360,7 @@ func TestTheCheckTellsWhetherWebhooksCanBeManaged(t *testing.T) {
 func TestWithoutASecretNoDeliveryIsAuthentic(t *testing.T) {
 	each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, _ *desk) {
 		reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-			ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Method: http.MethodPost, Url: address,
+			Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion}, Method: http.MethodPost, Url: address,
 			Body: []byte(ticket("created", `{}`)),
 			Headers: []*v1.CallbackHeader{
 				{Name: "X-Zendesk-Webhook-Signature", Values: [][]byte{[]byte("forged")}},

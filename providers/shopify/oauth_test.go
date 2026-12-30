@@ -57,8 +57,10 @@ func testShopifyExchange(t *testing.T, mode string) {
 	query := "code=example-code&shop=sample-store.myshopify.com&state=example-state&timestamp=1800000000"
 	mac := hmac.New(sha256.New, []byte("example-app-secret"))
 	_, _ = mac.Write([]byte(query))
-	request := &v1.OAuthRequest{ProviderId: "shopify", SettingsVersion: 1, Account: "sample-store.myshopify.com",
-		ClientId: "example-app-id", ClientSecret: "example-app-secret",
+	request := &v1.OAuthRequest{Account: &v1.Account{
+		ProviderId: "shopify", SettingsVersion: 1, Id: "sample-store.myshopify.com",
+		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: "example-app-secret"}},
+	},
 		Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: query + "&hmac=bad", State: "example-state"}}}
 	response, err := executor.OAuth(t.Context(), request)
 	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || calls.Load() != 0 {
@@ -77,8 +79,11 @@ func TestShopifyAuthorizationURL(t *testing.T) {
 	if err := registry.Register(shopify.New(nil)); err != nil {
 		t.Fatal(err)
 	}
-	request := &v1.OAuthRequest{ProviderId: "shopify", SettingsVersion: 1, Account: "sample-store.myshopify.com",
-		ClientId: "example-app-id", Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{
+	request := &v1.OAuthRequest{Account: &v1.Account{
+		ProviderId: "shopify", SettingsVersion: 1, Id: "sample-store.myshopify.com",
+		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id"}},
+	},
+		Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{
 			State: "example-state", RedirectUri: "https://console.example.com/callback",
 		}}}
 	response, err := registry.OAuth(context.Background(), request)
@@ -88,7 +93,7 @@ func TestShopifyAuthorizationURL(t *testing.T) {
 		redirect.Query().Get("scope") != "read_customers,read_orders" {
 		t.Fatalf("unexpected authorization redirect: %v, %v", redirect, err)
 	}
-	request.Account = "sample-store.myshopify.com.example.com"
+	request.Account.Id = "sample-store.myshopify.com.example.com"
 	response, err = registry.OAuth(context.Background(), request)
 	if err != nil || response.GetAuthorizationUrl() != "" {
 		t.Fatal("accepted an unrelated host")
@@ -130,8 +135,10 @@ func testShopifyVerifyCallback(t *testing.T, mode string) {
 	}
 	verify := func(callbackQuery string) *v1.OAuthResponse {
 		t.Helper()
-		response, err := executor.OAuth(t.Context(), &v1.OAuthRequest{ProviderId: "shopify", SettingsVersion: 1, Account: shop,
-			ClientId: "example-app-id", ClientSecret: secret,
+		response, err := executor.OAuth(t.Context(), &v1.OAuthRequest{Account: &v1.Account{
+			ProviderId: "shopify", SettingsVersion: 1, Id: shop,
+			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: secret}},
+		},
 			Operation: &v1.OAuthRequest_VerifyCallback{VerifyCallback: &v1.OAuthVerifyCallback{State: state, CallbackQuery: callbackQuery}}})
 		if err != nil {
 			t.Fatal(err)
@@ -177,16 +184,16 @@ func TestShopifyRefusedCodeAndRefusedAccess(t *testing.T) {
 			})}
 			executor := executorFor(t, mode, client)
 			refreshed, err := executor.OAuth(t.Context(), &v1.OAuthRequest{
-				ProviderId: shopify.ID, SettingsVersion: 1, Account: "sample-store.myshopify.com",
-				ClientId: "example-app-id", ClientSecret: "example-app-secret",
+				Account: &v1.Account{
+					ProviderId: shopify.ID, SettingsVersion: 1, Id: "sample-store.myshopify.com",
+					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: "example-app-secret"}},
+				},
 				Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "example-refresh"}},
 			})
 			if err != nil || refreshed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("refresh = %v, %v", refreshed, err)
 			}
-			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: shopify.ID, SettingsVersion: 1, Oauth: connection,
-			})
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: shop})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE ||
 				report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
 				t.Errorf("check = %v, %v", report, err)

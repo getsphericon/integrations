@@ -12,6 +12,7 @@ const maxEventSourceBytes = 4 << 20
 
 var normalizeEventSource = operation[integrations.EventSourceNormalizer, *v1.NormalizeEventSourceRequest, *v1.NormalizeEventSourceResponse]{
 	name: "NormalizeEventSource", timeout: integrations.SendTimeout, limit: maxEventSourceBytes,
+	to:     noAccount,
 	of:     func(p integrations.Provider) integrations.EventSourceNormalizer { return p.EventSource },
 	method: integrations.EventSourceNormalizer.NormalizeEventSource, rpc: v1.ExecutorV6ServiceClient.NormalizeEventSource,
 	declared: func(manifest *v1.ProviderManifest) bool {

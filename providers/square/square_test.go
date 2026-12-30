@@ -138,7 +138,7 @@ func plain() *api { return shop(sampleOrder, nil) }
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: square.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: square.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +153,8 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 		mode = "all"
 	}
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, StreamId: stream, SyncMode: mode,
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: square.ID, SettingsVersion: 1, Id: merchantID, Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -536,7 +536,7 @@ func sign(url, body string) string {
 func deliver(t *testing.T, executor integrations.Executor, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	result, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: square.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Account: &v1.Account{ProviderId: square.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signatureKey": key},
 		Headers:  []*v1.CallbackHeader{{Name: "x-square-hmacsha256-signature", Values: [][]byte{[]byte(signature)}}},
 	})
@@ -602,7 +602,7 @@ func TestCallbacks(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, kind, id string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, Credentials: credentials,
+		Account:   &v1.Account{ProviderId: square.ID, SettingsVersion: 1, Id: merchantID, Access: integrations.ByCredentials(credentials)},
 		Reference: &v1.NotificationReference{Kind: kind, Id: id, DeliveryId: "e1", Facts: []byte(merchantID)},
 	})
 	if err != nil {
@@ -622,7 +622,7 @@ func TestResolving(t *testing.T) {
 			t.Errorf("missing = %v", got)
 		}
 		other, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-			ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, Credentials: credentials,
+			Account:   &v1.Account{ProviderId: square.ID, SettingsVersion: 1, Id: merchantID, Access: integrations.ByCredentials(credentials)},
 			Reference: &v1.NotificationReference{Kind: "order", Id: orderID, DeliveryId: "e1", Facts: []byte("OTHER")},
 		})
 		if err != nil || other.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
@@ -646,8 +646,7 @@ func TestResolving(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: square.ID, SettingsVersion: 1, AccountId: merchantID, TopicId: "orders", Url: address, Active: active,
-		Credentials: credentials,
+		Account: &v1.Account{ProviderId: square.ID, SettingsVersion: 1, Id: merchantID, Access: integrations.ByCredentials(credentials)}, TopicId: "orders", Url: address, Active: active,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -734,7 +733,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, square.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: square.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: square.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccountId() != merchantID {
 				t.Fatalf("check returned %v, %v", report, err)

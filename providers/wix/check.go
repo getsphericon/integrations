@@ -10,7 +10,7 @@ import (
 // CheckConnection reads one order and one contact, and names the account by the site's ID, which stays
 // the same when the key is replaced.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, ok := siteOf(req.GetCredentials())
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

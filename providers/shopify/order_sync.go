@@ -150,7 +150,7 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 		}
 		filter += " " + updated
 	}
-	page, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), ordersQuery, map[string]any{"after": cursorValue(cursor), "filter": filter})
+	page, issue, err := graphql[orderGraphQLData](ctx, a, req.GetAccount(), ordersQuery, map[string]any{"after": cursorValue(cursor), "filter": filter})
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -170,7 +170,7 @@ func (a *Adapter) readOrderPage(ctx context.Context, req *v1.ReadImportPageReque
 		if !mayBePaid(row.DisplayFinancialStatus) {
 			continue
 		}
-		issue, err := a.readRest(ctx, req.GetOauth(), &row)
+		issue, err := a.readRest(ctx, req.GetAccount(), &row)
 		if err != nil || issue != nil {
 			return &v1.ReadImportPageResponse{Issue: issue}, err
 		}
@@ -200,7 +200,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if reference.GetKind() != orderReference || !orderID.MatchString(reference.GetId()) {
 		return nil, errResponse
 	}
-	data, issue, err := graphql[orderGraphQLData](ctx, a, req.GetOauth(), orderQuery, map[string]any{"id": reference.GetId()})
+	data, issue, err := graphql[orderGraphQLData](ctx, a, req.GetAccount(), orderQuery, map[string]any{"id": reference.GetId()})
 	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
@@ -213,7 +213,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if row.ID != reference.GetId() {
 		return nil, errResponse
 	}
-	if issue, err = a.readRest(ctx, req.GetOauth(), row); err != nil || issue != nil {
+	if issue, err = a.readRest(ctx, req.GetAccount(), row); err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	if !row.wasPaid() {
@@ -238,8 +238,8 @@ func operations(item *v1.EventSourceResult) *v1.ResolveNotificationResponse {
 }
 
 // readRest reads the further pages of an order's lines and of its refunds' transactions and lines.
-func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *historicalOrder) (*v1.Issue, error) {
-	issue, err := readPages(ctx, a, req, row.LineItems, orderLinesQuery, row.ID, func(data orderGraphQLData) *connection[orderLine] {
+func (a *Adapter) readRest(ctx context.Context, shop *v1.Account, row *historicalOrder) (*v1.Issue, error) {
+	issue, err := readPages(ctx, a, shop, row.LineItems, orderLinesQuery, row.ID, func(data orderGraphQLData) *connection[orderLine] {
 		if data.Order == nil {
 			return nil
 		}
@@ -252,7 +252,7 @@ func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *hi
 		if refund.Transactions == nil || refund.RefundLineItems == nil {
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
-		issue, err := readPages(ctx, a, req, refund.Transactions, refundTransactionsQuery, refund.ID, func(data orderGraphQLData) *connection[refundTransaction] {
+		issue, err := readPages(ctx, a, shop, refund.Transactions, refundTransactionsQuery, refund.ID, func(data orderGraphQLData) *connection[refundTransaction] {
 			if data.Node == nil {
 				return nil
 			}
@@ -261,7 +261,7 @@ func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *hi
 		if err != nil || issue != nil {
 			return issue, err
 		}
-		issue, err = readPages(ctx, a, req, refund.RefundLineItems, refundLinesQuery, refund.ID, func(data orderGraphQLData) *connection[refundLine] {
+		issue, err = readPages(ctx, a, shop, refund.RefundLineItems, refundLinesQuery, refund.ID, func(data orderGraphQLData) *connection[refundLine] {
 			if data.Node == nil {
 				return nil
 			}
@@ -276,7 +276,7 @@ func (a *Adapter) readRest(ctx context.Context, req *v1.OAuthConnection, row *hi
 
 // readPages appends to a connection's first page the rows of the following ones. An absent connection
 // has none.
-func readPages[T any](ctx context.Context, a *Adapter, req *v1.OAuthConnection, rows *connection[T], query, id string,
+func readPages[T any](ctx context.Context, a *Adapter, shop *v1.Account, rows *connection[T], query, id string,
 	of func(orderGraphQLData) *connection[T]) (*v1.Issue, error) {
 	if rows == nil {
 		return nil, nil
@@ -288,7 +288,7 @@ func readPages[T any](ctx context.Context, a *Adapter, req *v1.OAuthConnection, 
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 		}
 		seen[cursor] = true
-		data, issue, err := graphql[orderGraphQLData](ctx, a, req, query, map[string]any{"id": id, "after": cursor})
+		data, issue, err := graphql[orderGraphQLData](ctx, a, shop, query, map[string]any{"id": id, "after": cursor})
 		if err != nil || issue != nil {
 			return issue, err
 		}

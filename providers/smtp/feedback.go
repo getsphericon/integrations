@@ -265,7 +265,7 @@ var feedbackProviders = map[string]struct {
 }
 
 func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
-	if req.GetProviderId() != a.providerID {
+	if req.GetAccount().GetProviderId() != a.providerID {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
 	if a.providerID == ID {
@@ -369,7 +369,7 @@ func verifyBasicAuth(req *v1.VerifyCallbackRequest) bool {
 		header.Set("Authorization", value)
 	}
 	user, pass, ok := (&http.Request{Header: header}).BasicAuth()
-	credentials := req.GetCredentials()
+	credentials := req.GetAccount().GetCredentials().GetValues()
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(credentials["user"]))
 	passOK := subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["password"])) |
 		subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["previousPassword"]))

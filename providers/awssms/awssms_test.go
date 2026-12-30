@@ -42,7 +42,7 @@ func sender() map[string]string {
 
 func sendRequest() *v1.SendSMSRequest {
 	return &v1.SendSMSRequest{
-		ProviderId: awssms.ID, SettingsVersion: 1, Credentials: account(), Settings: sender(),
+		Account: &v1.Account{ProviderId: awssms.ID, SettingsVersion: 1, Access: integrations.ByCredentials(account())}, Settings: sender(),
 		To: "+12025550101", Body: "Example", DeliveryCallbackUrl: "https://example.com/hooks/fixture",
 	}
 }
@@ -186,14 +186,14 @@ func TestASendThatFoundNoConnectionIsRefused(t *testing.T) {
 func TestBadSettingsMakeNoRequest(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was made") }) {
 		for name, change := range map[string]func(*v1.SendSMSRequest){
-			"region":            func(r *v1.SendSMSRequest) { r.Credentials["region"] = "example.com/x" },
-			"key":               func(r *v1.SendSMSRequest) { delete(r.Credentials, "secretAccessKey") },
+			"region":            func(r *v1.SendSMSRequest) { r.Account.GetCredentials().GetValues()["region"] = "example.com/x" },
+			"key":               func(r *v1.SendSMSRequest) { delete(r.Account.GetCredentials().GetValues(), "secretAccessKey") },
 			"sender":            func(r *v1.SendSMSRequest) { delete(r.Settings, "originationIdentity") },
 			"configuration set": func(r *v1.SendSMSRequest) { delete(r.Settings, "configurationSet") },
 			"message type":      func(r *v1.SendSMSRequest) { r.Settings["messageType"] = "OTHER" },
 			"recipient":         func(r *v1.SendSMSRequest) { r.To = "12025550101" },
 			"body":              func(r *v1.SendSMSRequest) { r.Body = "" },
-			"version":           func(r *v1.SendSMSRequest) { r.SettingsVersion = 2 },
+			"version":           func(r *v1.SendSMSRequest) { r.Account.SettingsVersion = 2 },
 		} {
 			t.Run(name+" "+mode, func(t *testing.T) {
 				request := sendRequest()
@@ -245,7 +245,7 @@ func TestCheckConnection(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: awssms.ID, SettingsVersion: 1, Credentials: account(),
+					Account: &v1.Account{ProviderId: awssms.ID, SettingsVersion: 1, Access: integrations.ByCredentials(account())},
 				})
 				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue || report.GetAccountId() != tc.identifiedBy ||
 					(report.GetSendQuota() != nil) != tc.quota || report.GetSendQuota().GetSandbox() != tc.sandbox {
@@ -316,7 +316,7 @@ func envelope(t *testing.T, key *rsa.PrivateKey, fields map[string]string) []byt
 
 func callbackRequest(body []byte) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		ProviderId: awssms.ID, SettingsVersion: 1, Method: http.MethodPost, Credentials: account(), Body: body,
+		Account: &v1.Account{ProviderId: awssms.ID, SettingsVersion: 1, Access: integrations.ByCredentials(account())}, Method: http.MethodPost, Body: body,
 	}
 }
 
@@ -405,7 +405,7 @@ func TestRepliesConfirmationsAndRefusedCallbacks(t *testing.T) {
 		stale := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
 		tampered := callbackRequest([]byte(strings.Replace(string(envelope(t, key, map[string]string{"Message": reply})), "EXAMPLE", "CHANGED", 1)))
 		noTopic := callbackRequest(envelope(t, key, map[string]string{"Message": reply}))
-		delete(noTopic.Credentials, "topic")
+		delete(noTopic.Account.GetCredentials().GetValues(), "topic")
 		get := callbackRequest(envelope(t, key, map[string]string{"Message": reply}))
 		get.Method = http.MethodGet
 		for _, tc := range []struct {
@@ -462,7 +462,7 @@ func TestSettingsVersions(t *testing.T) {
 	}
 	integrationstest.SettingsVersions(t, registry, awssms.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 		response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-			ProviderId: awssms.ID, SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+			Account: &v1.Account{ProviderId: awssms.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 			To: "+12025550101", Body: "Example",
 		})
 		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

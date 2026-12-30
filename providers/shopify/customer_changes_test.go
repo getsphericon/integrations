@@ -47,8 +47,12 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 				nil,
 			} {
 				page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-					ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
-					Oauth: &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"}, Window: window,
+					Account: &v1.Account{
+						ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Id: "sample-store.myshopify.com",
+						Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+					},
+					StreamId: "customers", SyncMode: "all",
+					Window: window,
 				})
 				if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || !page.GetComplete() {
 					t.Fatalf("expected a whole page, issue=%v error=%v", page.GetIssue().GetKind(), err)
@@ -58,8 +62,11 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 				t.Fatalf("unexpected filters %v", filters)
 			}
 			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-				ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, AccountId: "sample-store.myshopify.com", StreamId: "customers", SyncMode: "all",
-				Oauth:  &v1.OAuthConnection{Account: "sample-store.myshopify.com", AccessToken: "fixture-access"},
+				Account: &v1.Account{
+					ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Id: "sample-store.myshopify.com",
+					Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+				},
+				StreamId: "customers", SyncMode: "all",
 				Window: &v1.ImportReadWindow{UpdatedFrom: "2026-12-02T00:00:00Z", UpdatedUntil: "2026-12-01T00:00:00Z"},
 			})
 			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {

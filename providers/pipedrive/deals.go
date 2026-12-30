@@ -40,7 +40,7 @@ type webhook struct {
 
 // SetTopicSubscription keeps one webhook at the address, with the present password, or none.
 func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	token, password := req.GetCredentials()[tokenSetting], req.GetVerificationSettings()[passwordSetting]
+	token, password := req.GetAccount().GetCredentials().GetValues()[tokenSetting], req.GetVerificationSettings()[passwordSetting]
 	if req.GetTopicId() != dealsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
@@ -215,7 +215,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	message := fmt.Sprintf("%d:%s:%s", facts.Deal, req.GetReference().GetKind(), facts.At.Format(time.RFC3339Nano))
-	reply, err := a.describe(ctx, req.GetCredentials()[tokenSetting], action, message, facts)
+	reply, err := a.describe(ctx, req.GetAccount().GetCredentials().GetValues()[tokenSetting], action, message, facts)
 	if err != nil || !facts.Left {
 		return reply, err
 	}

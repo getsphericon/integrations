@@ -107,7 +107,7 @@ func authenticated(req *v1.VerifyCallbackRequest) bool {
 	if !ok || user == "" || password == "" {
 		return false
 	}
-	credentials := req.GetCredentials()
+	credentials := req.GetAccount().GetCredentials().GetValues()
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(credentials["user"]))
 	passwordOK := subtle.ConstantTimeCompare([]byte(password), []byte(credentials["password"])) |
 		subtle.ConstantTimeCompare([]byte(password), []byte(credentials["previousPassword"]))

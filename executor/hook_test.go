@@ -45,7 +45,7 @@ func TestConfigureHookRegistersAndReleasesThroughTheAdapter(t *testing.T) {
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		t.Run(mode, func(t *testing.T) {
 			request := &v1.ConfigureHookRequest{
-				ProviderId: "hooked", SettingsVersion: 1, Credentials: map[string]string{"token": "t"}, Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT,
+				Account: &v1.Account{ProviderId: "hooked", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "t"})}, Capability: v1.Capability_CAPABILITY_TELEGRAM_BOT,
 				Action: v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc", Secret: "s", DiscardPending: true,
 			}
 			reply, err := executor.ConfigureHook(t.Context(), request)

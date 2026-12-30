@@ -114,12 +114,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 func (a *Adapter) readInOrganization(ctx context.Context, req *v1.ReadImportPageRequest,
 	read func(context.Context, session, *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error),
 ) (*v1.ReadImportPageResponse, error) {
-	s, issue, err := a.open(ctx, req.GetCredentials())
+	s, issue, err := a.open(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
 	// The token may open another organization than the one the records are kept under.
-	if s.organization != req.GetAccountId() {
+	if s.organization != req.GetAccount().GetId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	return read(ctx, s, req)

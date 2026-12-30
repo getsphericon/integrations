@@ -20,7 +20,7 @@ func TestTheCallerMakesTheSecretOfAnAddress(t *testing.T) {
 			"with&other=signs-in-an-address": integrations.ErrInvalidRequest, "ABCDEFGHIJKLMNOPQRSTUVWX23": nil,
 		} {
 			req := &v1.TopicSubscriptionRequest{
-				ProviderId: "direct", SettingsVersion: 2, AccountId: "store", TopicId: "orders", Active: true,
+				Account: &v1.Account{ProviderId: "direct", SettingsVersion: 2, Id: "store", Access: integrations.ByCredentials(nil)}, TopicId: "orders", Active: true,
 				Url: "https://example.com/receive", VerificationSettings: map[string]string{"webhookToken": secret},
 			}
 			if _, err := executor.SetTopicSubscription(t.Context(), req); !errors.Is(err, want) {

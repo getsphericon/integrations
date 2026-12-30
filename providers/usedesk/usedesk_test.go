@@ -102,7 +102,7 @@ func TestConnectionCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, test.replies, func(t *testing.T, executor integrations.Executor, _ *desk) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Credentials: credentials,
+					Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -128,7 +128,7 @@ func TestATransportErrorKeepsTheKey(t *testing.T) {
 	each(t, nil, func(t *testing.T, executor integrations.Executor, d *desk) {
 		d.down = true
 		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Credentials: credentials,
+			Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 		})
 		if strings.Contains(fmt.Sprint(report, err), apiToken) || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
 			t.Errorf("report = %v, %v", report, err)
@@ -138,8 +138,8 @@ func TestATransportErrorKeepsTheKey(t *testing.T) {
 
 func page(checkpoint string) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, AccountId: company, StreamId: "clients", SyncMode: "all",
-		Credentials: credentials, Checkpoint: []byte(checkpoint),
+		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Id: company, Access: integrations.ByCredentials(credentials)}, StreamId: "clients", SyncMode: "all",
+		Checkpoint: []byte(checkpoint),
 	}
 }
 
@@ -203,7 +203,7 @@ func changed(before, after string) string {
 func deliver(t *testing.T, executor integrations.Executor, setting, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Method: http.MethodPost, Url: "https://example.com/hook",
+		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook",
 		Body: []byte(body), Settings: map[string]string{"applicationId": setting},
 	})
 	if err != nil {
@@ -300,7 +300,7 @@ func read(t *testing.T, executor integrations.Executor, body, account string) (*
 	t.Helper()
 	reference := deliver(t, executor, applicationID, body).GetBusinessEvents().GetNotificationReferences()[0]
 	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, AccountId: account, Credentials: credentials, Reference: reference,
+		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: reference,
 	})
 }
 
@@ -483,7 +483,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, usedesk.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: usedesk.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != company {
 				t.Fatalf("check returned %v, %v", report, err)

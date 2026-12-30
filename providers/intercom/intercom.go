@@ -102,7 +102,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			ID string `json:"id_code" exchange:"required"`
 		}
 	}
-	_, issue, err := a.call(ctx, req.GetCredentials(), http.MethodGet, "/me", nil, &me)
+	_, issue, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), http.MethodGet, "/me", nil, &me)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	var contacts struct {
 		Data []struct{} `exchange:"required"`
 	}
-	_, issue, err = a.call(ctx, req.GetCredentials(), http.MethodGet, "/contacts?per_page=1", nil, &contacts)
+	_, issue, err = a.call(ctx, req.GetAccount().GetCredentials().GetValues(), http.MethodGet, "/contacts?per_page=1", nil, &contacts)
 	if err != nil {
 		return nil, err
 	}

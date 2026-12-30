@@ -43,7 +43,7 @@ func list(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
 func replaceNamed(t *testing.T, executor adExecutor, id, name string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: name,
 	}, list(members...))
 	if err != nil {
@@ -69,7 +69,7 @@ func made(t *testing.T, executor adExecutor, count int) string {
 func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
 	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: audienceName,
 	})
 	if err != nil {
@@ -81,7 +81,7 @@ func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceRespon
 func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
 	t.Helper()
 	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: audienceName,
 	})
 	if err != nil {
@@ -273,7 +273,7 @@ func TestACallThatRunsOutOfTimeNamesTheAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := &v1.AdAudienceTarget{
-		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(),
+		Account:    &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
 		ExternalId: id, Name: audienceName,
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -297,7 +297,7 @@ func TestAListOfAMillionIsTheLongest(t *testing.T) {
 	m.refusals[editCall] = code("ACCESS_DENIED")
 	adapter := telegramads.New(&http.Client{Transport: m})
 	for count, want := range map[int]v1.IssueKind{1_000_000: denied, 1_000_001: unsupported} {
-		response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName},
+		response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName},
 			func(yield func(*v1.AdAudienceMember, error) bool) {
 				for i := range count {
 					if !yield(&v1.AdAudienceMember{Phone: number(i)}, nil) {
@@ -390,7 +390,7 @@ func TestAWaitThatOutlastsTheCallIsNotWaited(t *testing.T) {
 	m.refusals[editCall] = code("FLOOD_WAIT_30")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
+	response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...))
 	if err != nil || response.GetIssue().GetKind() != throttled || m.count(editCall) != 1 {
 		t.Errorf("answers %v, %v after %d requests", response, err, m.count(editCall))
 	}
@@ -405,7 +405,7 @@ func TestAPauseEndsWithTheCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	time.AfterFunc(100*time.Millisecond, cancel)
-	_, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
+	_, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...))
 	if !errors.Is(err, context.Canceled) || m.count(editCall) != 1 {
 		t.Errorf("%v after %d requests", err, m.count(editCall))
 	}
@@ -432,7 +432,7 @@ func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		broken := errors.New("the list broke off")
 		_, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-			ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, AccountId: accountID, Credentials: credentials(), Name: audienceName,
+			Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, Name: audienceName,
 		}, func(yield func(*v1.AdAudienceMember, error) bool) {
 			for _, member := range crowd(2000) {
 				yield(member, nil)
@@ -637,36 +637,36 @@ func TestAnAnswerThatDoesNotSayWhatWasAskedIsNoAnswer(t *testing.T) {
 	parsed, _ := strconv.ParseInt(id, 10, 64)
 	for _, reply := range []answer{ok(nil), ok(map[string]any{}), ok(map[string]any{"audience_id": 1, "size": 1}), ok(map[string]any{"audience_id": parsed})} {
 		m.refusals = map[string]answer{editCall: reply}
-		response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), ExternalId: id, Name: audienceName}, list(crowd(1)...))
+		response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...))
 		if err != nil || response.GetIssue().GetKind() != down || response.GetExternalId() != id || response.GetState() != 0 {
 			t.Errorf("%s answers %v, %v", reply.body, response, err)
 		}
 	}
 	m.refusals = map[string]answer{readCall: ok([]any{map[string]any{"audience_id": parsed, "ads_count": 0}})}
-	if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err == nil {
 		t.Errorf("an audience of no size is read: %v", response)
 	}
 	for _, none := range []int{0, -1} {
 		m.refusals = map[string]answer{createCall: ok(map[string]any{"audience_id": none, "size": 1})}
-		if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
+		if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: "Other"}, list(crowd(1)...)); err == nil {
 			t.Errorf("an audience %d is made: %v", none, response)
 		}
 		m.refusals = map[string]answer{listCall: ok(map[string]any{"total_count": 1, "audiences": []any{map[string]any{"audience_id": none, "title": "Other"}}})}
-		if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
+		if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: "Other"}, list(crowd(1)...)); err == nil {
 			t.Errorf("an audience %d is found: %v", none, response)
 		}
 	}
 	m.refusals = map[string]answer{readCall: ok(nil)}
-	if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err == nil {
 		t.Errorf("null is read: %v", response)
 	}
 	m.refusals = map[string]answer{deleteCall: ok(false)}
-	if response, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Credentials: credentials(), ExternalId: id}); err == nil {
+	if response, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err == nil {
 		t.Errorf("false is a deletion: %v", response)
 	}
 	// A list that never comes to its total leaves nothing said to be missing.
 	m.refusals = map[string]answer{listCall: ok(map[string]any{"total_count": 5, "audiences": []any{}})}
-	if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Credentials: credentials(), Name: "Other"}, list(crowd(1)...)); err == nil {
+	if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: "Other"}, list(crowd(1)...)); err == nil {
 		t.Errorf("answers %v", response)
 	}
 }

@@ -237,7 +237,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return refused(issue), nil
 	}
@@ -248,14 +248,14 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return refused(issue), nil
 	}
-	owner := strings.TrimSpace(req.GetCredentials()[orgSetting])
+	owner := strings.TrimSpace(req.GetAccount().GetCredentials().GetValues()[orgSetting])
 	switch {
 	case len(owners) == 0:
 		return nil, errResponse
 	case owner == "" && len(owners) == 1:
 		owner = owners[0]
-	case owner == "" && slices.Contains(owners, req.GetAccountId()):
-		owner = req.GetAccountId()
+	case owner == "" && slices.Contains(owners, req.GetAccount().GetId()):
+		owner = req.GetAccount().GetId()
 	case owner == "":
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	case !slices.Contains(owners, owner):

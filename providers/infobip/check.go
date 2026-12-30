@@ -14,7 +14,8 @@ import (
 // forbids the balance to is available.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	report := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN}
-	name, key := host(req.GetCredentials()["baseUrl"]), req.GetCredentials()["apiKey"]
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	name, key := host(credentials["baseUrl"]), credentials["apiKey"]
 	if name == "" || !validKey(key) {
 		report.Access = v1.CheckState_CHECK_STATE_UNAVAILABLE
 		report.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}

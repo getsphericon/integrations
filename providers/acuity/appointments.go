@@ -197,7 +197,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		end = parsed
 	}
-	c, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
+	c, issue, err := a.bound(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}

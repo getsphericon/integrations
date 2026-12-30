@@ -9,6 +9,7 @@ import (
 
 var listOptions = operation[integrations.OptionLister, *v1.ListOptionsRequest, *v1.ListOptionsResponse]{
 	name: "ListOptions", timeout: integrations.OptionsTimeout,
+	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.OptionLister { return p.Options },
 	method: integrations.OptionLister.ListOptions, rpc: v1.ExecutorV6ServiceClient.ListOptions,
 	unsaid: true,

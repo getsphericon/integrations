@@ -20,8 +20,8 @@ var accountID = regexp.MustCompile(`^[0-9]{12}$`)
 // CheckConnection asks STS whose the key is, which needs no permission, and the SMS service
 // whether the account is in the sandbox. It sends nothing.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	region, provider, ok := options(req.GetCredentials())
-	if !ok || req.GetSettingsVersion() != 1 {
+	region, provider, ok := options(req.GetAccount().GetCredentials().GetValues())
+	if !ok || req.GetAccount().GetSettingsVersion() != 1 {
 		return checkFailure(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	identity, err := sts.New(sts.Options{Region: region, Credentials: provider, HTTPClient: a.client, Retryer: aws.NopRetryer{}}).

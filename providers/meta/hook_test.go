@@ -169,7 +169,7 @@ func hooks(t *testing.T, state metaState, run func(t *testing.T, executor integr
 func inspect(t *testing.T, executor integrations.Executor, use map[string]string) *v1.InspectHookResponse {
 	t.Helper()
 	response, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
-		ProviderId: "meta", SettingsVersion: 2, Credentials: credentials, Settings: use,
+		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, Settings: use,
 	})
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
@@ -180,10 +180,6 @@ func inspect(t *testing.T, executor integrations.Executor, use map[string]string
 
 func configure(t *testing.T, executor integrations.Executor, request *v1.ConfigureHookRequest) *v1.ConfigureHookResponse {
 	t.Helper()
-	request.ProviderId, request.SettingsVersion = "meta", 2
-	if request.Credentials == nil {
-		request.Credentials = credentials
-	}
 	response, err := executor.ConfigureHook(t.Context(), request)
 	if err != nil {
 		t.Fatalf("configure: %v", err)
@@ -199,14 +195,20 @@ func noSecrets(t *testing.T, reply string) {
 	}
 }
 
+func account(credentials map[string]string) *v1.Account {
+	return &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}
+}
+
 // number is a registration or release of the Integration's Ingest hook.
 func number(action v1.HookAction, hook, previous string) *v1.ConfigureHookRequest {
-	return &v1.ConfigureHookRequest{Settings: settings, Action: action, Url: hook, PreviousUrl: previous, Secret: hookSecret}
+	return &v1.ConfigureHookRequest{
+		Account: account(credentials), Settings: settings, Action: action, Url: hook, PreviousUrl: previous, Secret: hookSecret,
+	}
 }
 
 // app is a registration or release of the Connection's endpoint.
 func app(action v1.HookAction, hook, previous string) *v1.ConfigureHookRequest {
-	return &v1.ConfigureHookRequest{Action: action, Url: hook, PreviousUrl: previous}
+	return &v1.ConfigureHookRequest{Account: account(credentials), Action: action, Url: hook, PreviousUrl: previous}
 }
 
 var (
@@ -432,7 +434,7 @@ func TestHookSetupNeedsItsValues(t *testing.T) {
 			"accessToken": number(register, ingestURL, ""), "appId": app(register, endpointURL, ""),
 			"appSecret": app(register, endpointURL, ""), "verifyToken": app(register, endpointURL, ""),
 		} {
-			request.Credentials = without(credentials, field)
+			request.Account = account(without(credentials, field))
 			wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: badToken}})
 		}
 		wantWrites(t, fake)

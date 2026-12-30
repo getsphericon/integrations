@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
@@ -64,9 +65,9 @@ func TestSMTP2GOCallbacks(t *testing.T) {
 		}
 
 		forged := smtp2go(smtp2goBounce)
-		forged.Credentials = map[string]string{"user": "callback", "password": "other"}
+		forged.Account.Access = integrations.ByCredentials(map[string]string{"user": "callback", "password": "other"})
 		unset := smtp2go(smtp2goBounce)
-		unset.Credentials = nil
+		unset.Account.Access = integrations.ByCredentials(nil)
 		const unreadable = v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE
 		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
 			forged:               unauthentic,

@@ -54,7 +54,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if cursor != "" {
 		query.Set("cursor", cursor)
 	}
-	token, issue, err := a.authorize(ctx, req.GetCredentials())
+	token, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err != nil {
 		return nil, err
 	}

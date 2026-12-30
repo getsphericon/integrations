@@ -95,7 +95,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 			}
 		}
 	}
-	_, issue, err := a.call(ctx, req.GetCredentials(), http.MethodPost, "/contacts/search", body, &page)
+	_, issue, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), http.MethodPost, "/contacts/search", body, &page)
 	if err != nil {
 		return nil, err
 	}

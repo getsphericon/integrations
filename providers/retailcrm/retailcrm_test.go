@@ -115,7 +115,7 @@ func each(t *testing.T, answer func(string, url.Values) reply, run func(t *testi
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: retailcrm.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: retailcrm.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,8 +157,8 @@ func request(stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImp
 		mode = "all"
 	}
 	return &v1.ReadImportPageRequest{
-		ProviderId: retailcrm.ID, SettingsVersion: 1, AccountId: host, StreamId: stream, SyncMode: mode,
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: retailcrm.ID, SettingsVersion: 1, Id: host, Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
+		Checkpoint: []byte(checkpoint), Window: window,
 	}
 }
 

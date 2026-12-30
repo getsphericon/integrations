@@ -9,7 +9,7 @@ import (
 
 // CheckConnection negotiates the same SMTP session as SendEmail, without submitting a message.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	credentials, ok := a.relay(req.GetProviderId(), req.GetSettingsVersion(), req.GetCredentials())
+	credentials, ok := a.relay(req.GetAccount().GetProviderId(), req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}}, nil
 	}

@@ -48,7 +48,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 	if req.GetMethod() != http.MethodPost {
 		return malformed, nil
 	}
-	if !signature.Verify(req, req.GetCredentials()["webhookSecret"], time.Time{}) {
+	if !signature.Verify(req, req.GetAccount().GetCredentials().GetValues()["webhookSecret"], time.Time{}) {
 		return unauthentic, nil
 	}
 	var received webhook

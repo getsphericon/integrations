@@ -136,8 +136,8 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	if messageType == "" {
 		messageType = types.MessageTypePromotional
 	}
-	region, provider, ok := options(req.GetCredentials())
-	if !ok || req.GetSettingsVersion() != 1 || !origination.MatchString(settings["originationIdentity"]) ||
+	region, provider, ok := options(req.GetAccount().GetCredentials().GetValues())
+	if !ok || req.GetAccount().GetSettingsVersion() != 1 || !origination.MatchString(settings["originationIdentity"]) ||
 		!configurationSet.MatchString(settings["configurationSet"]) ||
 		(messageType != types.MessageTypePromotional && messageType != types.MessageTypeTransactional) ||
 		!phone.MatchString(req.GetTo()) || req.GetBody() == "" {

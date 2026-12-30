@@ -279,7 +279,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		reference.GetKind() == refunded && !transactionID.MatchString(facts.Read["refund"]) {
 		return nil, errResponse
 	}
-	s, ok := siteOf(req.GetCredentials())
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

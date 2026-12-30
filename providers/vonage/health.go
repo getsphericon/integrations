@@ -20,7 +20,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, input *integrationv1.Chec
 			Availability: integrationv1.CheckState_CHECK_STATE_UNKNOWN,
 		}},
 	}
-	key, secret := input.GetCredentials()["apiKey"], input.GetCredentials()["apiSecret"]
+	credentials := input.GetAccount().GetCredentials().GetValues()
+	key, secret := credentials["apiKey"], credentials["apiSecret"]
 	if key == "" || secret == "" {
 		report.Access = integrationv1.CheckState_CHECK_STATE_UNAVAILABLE
 		report.Issue = &integrationv1.Issue{Kind: integrationv1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}

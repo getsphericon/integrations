@@ -25,16 +25,9 @@ type message interface {
 	proto.Message
 }
 
-type request interface {
-	message
-	GetProviderId() string
-	// GetSettingsVersion is the version of the settings the request carries.
-	GetSettingsVersion() uint32
-}
-
 // operation is one operation of the executor: what is its own is declared here, and run, call and
 // serve carry it out for the Registry, the remote client and the server.
-type operation[Adapter comparable, Request request, Response message] struct {
+type operation[Adapter comparable, Request, Response message] struct {
 	// name is that of the RPC, and of the operation in telemetry.
 	name    string
 	timeout time.Duration
@@ -42,6 +35,9 @@ type operation[Adapter comparable, Request request, Response message] struct {
 	timeoutOf func(Request) time.Duration
 	// limit bounds the request in bytes, maxRequestBytes when it is zero.
 	limit int
+	// to is the provider and the settings version that a request names, by its account where it has one, and
+	// whether that account is one the operation takes. account.go has the functions for it.
+	to func(Request) (addressee, bool)
 	// of is the adapter a provider has for the operation, nil when it does not offer it.
 	of     func(integrations.Provider) Adapter
 	method func(Adapter, context.Context, Request) (Response, error)
@@ -107,19 +103,20 @@ func (op operation[Adapter, Request, Response]) run(ctx context.Context, registr
 	if refusal, refused, err := op.refused(ctx, req); refused {
 		return refusal, err
 	}
+	to, _ := op.to(req)
 	registry.mu.RLock()
-	provider := registry.providers[req.GetProviderId()]
+	provider := registry.providers[to.GetProviderId()]
 	registry.mu.RUnlock()
 	var none Adapter
 	adapter := op.of(provider)
-	if adapter == none || !integrations.ReadsSettings(provider.Manifest, req.GetSettingsVersion()) || (op.accepts != nil && !op.accepts(provider.Manifest, req)) {
+	if adapter == none || !integrations.ReadsSettings(provider.Manifest, to.GetSettingsVersion()) || (op.accepts != nil && !op.accepts(provider.Manifest, req)) {
 		return op.refuse(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER), nil
 	}
 	if op.complete != nil && !op.complete(provider.Manifest, req) {
 		var none Response
 		return none, integrations.ErrInvalidRequest
 	}
-	response, err := observe(ctx, registry.telemetry, req.GetProviderId(), op.name, func(ctx context.Context) (Response, error) {
+	response, err := observe(ctx, registry.telemetry, to.GetProviderId(), op.name, func(ctx context.Context) (Response, error) {
 		response, err := op.method(adapter, ctx, req)
 		if err == nil && (!op.passes(response) || op.saysUndeclared(provider.Manifest, response)) {
 			err = errExecutorOperation
@@ -201,7 +198,7 @@ func (op operation[Adapter, Request, Response]) defect(req Request) v1.Diagnosti
 	if _, err := proto.Marshal(req); err != nil {
 		return v1.Diagnostic_DIAGNOSTIC_INVALID_UTF8
 	}
-	if req.GetProviderId() == "" || req.GetSettingsVersion() == 0 {
+	if to, valid := op.to(req); !valid || to.GetProviderId() == "" || to.GetSettingsVersion() == 0 {
 		return v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST
 	}
 	if op.check == nil {
@@ -223,7 +220,7 @@ func (op operation[Adapter, Request, Response]) saysUndeclared(manifest *v1.Prov
 }
 
 // invalidUnless is the check of an operation that tells its bad requests apart no further.
-func invalidUnless[Request request](valid func(Request) bool) func(Request) v1.Diagnostic {
+func invalidUnless[Request message](valid func(Request) bool) func(Request) v1.Diagnostic {
 	return func(req Request) v1.Diagnostic {
 		if valid(req) {
 			return v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED

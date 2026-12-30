@@ -78,11 +78,11 @@ func SupportDeskReferences(secret string, first [2]string, more ...[2]string) *v
 
 func (d ReferenceSupportDesk) ResolveNotification(ctx context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
 	ref := req.GetReference()
-	account, err := d.CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: req.GetCredentials()})
+	account, err := d.CheckConnection(ctx, &v1.CheckConnectionRequest{Account: req.GetAccount()})
 	if err != nil {
 		return nil, err
 	}
-	if ref.GetId() == "closed" || account.GetAccountId() == "" || req.GetAccountId() != account.GetAccountId() {
+	if ref.GetId() == "closed" || account.GetAccountId() == "" || req.GetAccount().GetId() != account.GetAccountId() {
 		return ignoredReference(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	}
 	if ref.GetId() == "missing" || ref.GetKind() != "ticket-closed" {

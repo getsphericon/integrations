@@ -17,6 +17,7 @@ var addressSecret = regexp.MustCompile("^[A-Za-z0-9]{20,40}$")
 
 var setTopicSubscription = operation[integrations.TopicSubscriber, *v1.TopicSubscriptionRequest, *v1.TopicSubscriptionResponse]{
 	name: "TopicSubscription", timeout: integrations.SubscriptionTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.TopicSubscriber { return p.Topics },
 	method: integrations.TopicSubscriber.SetTopicSubscription, rpc: v1.ExecutorV6ServiceClient.TopicSubscription,
 	declared: func(manifest *v1.ProviderManifest) bool {
@@ -36,7 +37,7 @@ var setTopicSubscription = operation[integrations.TopicSubscriber, *v1.TopicSubs
 	}),
 	check: invalidUnless(func(req *v1.TopicSubscriptionRequest) bool {
 		target, err := url.Parse(req.GetUrl())
-		return req.GetAccountId() != "" && manifest.ValidResourceID(req.GetTopicId()) &&
+		return manifest.ValidResourceID(req.GetTopicId()) &&
 			err == nil && target.Scheme == "https" && target.Hostname() != "" && target.User == nil && target.Fragment == ""
 	}),
 }

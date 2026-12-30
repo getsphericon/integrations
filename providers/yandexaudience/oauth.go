@@ -34,12 +34,13 @@ func (a *Adapter) OAuth(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuthRes
 // begin asks for no scopes by name, which gives the token every right the app was registered with.
 func begin(req *v1.OAuthRequest) *v1.OAuthResponse {
 	begin := req.GetBegin()
-	if req.GetClientId() == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
+	clientID := req.GetAccount().GetOauthClient().GetClientId()
+	if clientID == "" || begin.GetRedirectUri() == "" || begin.GetState() == "" {
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
 	query := url.Values{
-		"response_type": {"code"}, "client_id": {req.GetClientId()}, "redirect_uri": {begin.GetRedirectUri()},
-		"state": {begin.GetState()}, "login_hint": {req.GetAccount()},
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {begin.GetRedirectUri()},
+		"state": {begin.GetState()}, "login_hint": {req.GetAccount().GetId()},
 	}
 	if challenge := begin.GetCodeChallenge(); challenge != "" {
 		query.Set("code_challenge", challenge)
@@ -71,18 +72,19 @@ func (a *Adapter) exchange(ctx context.Context, req *v1.OAuthRequest) (*v1.OAuth
 		return nil, err
 	case issue != nil:
 		return oauthIssue(issue), nil
-	case owner.Login != req.GetAccount() || owner.ClientID != req.GetClientId():
+	case owner.Login != req.GetAccount().GetId() || owner.ClientID != req.GetAccount().GetOauthClient().GetClientId():
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	return response, nil
 }
 
 func (a *Adapter) tokens(ctx context.Context, req *v1.OAuthRequest, form url.Values) (*v1.OAuthResponse, error) {
-	if req.GetClientId() == "" || req.GetClientSecret() == "" {
+	client := req.GetAccount().GetOauthClient()
+	if client.GetClientId() == "" || client.GetClientSecret() == "" {
 		return oauthIssue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
-	form.Set("client_id", req.GetClientId())
-	form.Set("client_secret", req.GetClientSecret())
+	form.Set("client_id", client.GetClientId())
+	form.Set("client_secret", client.GetClientSecret())
 	var token struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`

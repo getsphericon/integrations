@@ -23,7 +23,7 @@ func (resourceFixture) manifest() *integrationv1.ProviderManifest {
 }
 
 func (resourceFixture) ListOptions(_ context.Context, req *integrationv1.ListOptionsRequest) (*integrationv1.ListOptionsResponse, error) {
-	if req.GetCredentials()["apiKey"] != "account-a" || req.GetDependencies()["region"] != "north" || req.GetSource() != "senders" {
+	if req.GetAccount().GetCredentials().GetValues()["apiKey"] != "account-a" || req.GetDependencies()["region"] != "north" || req.GetSource() != "senders" {
 		return &integrationv1.ListOptionsResponse{}, nil
 	}
 	if req.GetSearch() == "offline" {
@@ -50,8 +50,8 @@ func TestListOptionsUsesAccountDependenciesSearchAndPageAcrossExecutors(t *testi
 		exec integrations.Executor
 	}{{"embedded", registry}, {"grpc", integrationstest.Remote(t, registry)}} {
 		t.Run(executor.mode, func(t *testing.T) {
-			req := &integrationv1.ListOptionsRequest{ProviderId: "example", SettingsVersion: 1, Source: "senders",
-				Credentials: map[string]string{"apiKey": "account-a"}, Dependencies: map[string]string{"region": "north"}, Search: "First"}
+			req := &integrationv1.ListOptionsRequest{Account: &integrationv1.Account{ProviderId: "example", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"apiKey": "account-a"})}, Source: "senders",
+				Dependencies: map[string]string{"region": "north"}, Search: "First"}
 			page, err := executor.exec.ListOptions(t.Context(), req)
 			if err != nil || len(page.GetOptions()) != 1 || page.GetOptions()[0].GetLabel() != "First sender" || page.GetNextPageToken() != "next" {
 				t.Fatalf("expected first page, got %v, %v", page, err)

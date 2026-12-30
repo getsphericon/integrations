@@ -130,7 +130,7 @@ func signedAt(body string, at time.Time) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp + ":" + body))
 	return &v1.VerifyCallbackRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"webhookSecret": secret},
 		Headers: []*v1.CallbackHeader{
 			{Name: "x-webflow-timestamp", Values: [][]byte{[]byte(timestamp)}},
@@ -153,7 +153,7 @@ func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallba
 func resolve(t *testing.T, executor integrations.Executor, account string, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: account, Credentials: credentials, Reference: ref,
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestAResolveThatCannotReadTheFormSaysWhy(t *testing.T) {
 func check(t *testing.T, executor integrations.Executor, account string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Credentials: credentials, AccountId: account,
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -361,8 +361,8 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, TopicId: "submissions",
-		Url: address, Active: active, Credentials: credentials, VerificationSettings: settings,
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: site, Access: integrations.ByCredentials(credentials)}, TopicId: "submissions",
+		Url: address, Active: active, VerificationSettings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -481,8 +481,8 @@ const (
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
-		SyncMode: "backfill", Credentials: credentials, Checkpoint: checkpoint,
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: site, Access: integrations.ByCredentials(credentials)}, StreamId: "submissions",
+		SyncMode: "backfill", Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2023-01-01T00:00:00Z"},
 	})
 	if err != nil {
@@ -582,8 +582,8 @@ func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
 	service := &many{total: 1205}
 	adapter := webflow.New(&http.Client{Transport: service})
 	request := &v1.ReadImportPageRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
-		SyncMode: "backfill", Credentials: credentials,
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: site, Access: integrations.ByCredentials(credentials)}, StreamId: "submissions",
+		SyncMode: "backfill",
 	}
 	pages := 0
 	for {
@@ -606,8 +606,8 @@ func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
 func TestAListOfFormsPastTheBoundIsAnErrorAndNoEnd(t *testing.T) {
 	adapter := webflow.New(&http.Client{Transport: &many{total: 10001}})
 	page, err := adapter.ImportStreams.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, AccountId: site, StreamId: "submissions",
-		SyncMode: "backfill", Credentials: credentials,
+		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: site, Access: integrations.ByCredentials(credentials)}, StreamId: "submissions",
+		SyncMode: "backfill",
 	})
 	if err == nil {
 		t.Fatalf("page = %v", page)
@@ -623,7 +623,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, webflow.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: webflow.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

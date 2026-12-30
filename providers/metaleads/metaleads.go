@@ -166,8 +166,8 @@ func (a *Adapter) page(ctx context.Context, id, token string) (page, failure, er
 // CheckConnection reads the Page, then one form and one of its leads: Meta lets a business withhold
 // the leads from a token that may read all the rest.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	id := req.GetCredentials()[pageSetting]
-	p, answer, err := a.page(ctx, id, req.GetCredentials()[tokenSetting])
+	id := req.GetAccount().GetCredentials().GetValues()[pageSetting]
+	p, answer, err := a.page(ctx, id, req.GetAccount().GetCredentials().GetValues()[tokenSetting])
 	if err != nil {
 		return nil, err
 	}

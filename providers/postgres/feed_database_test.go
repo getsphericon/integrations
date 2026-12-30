@@ -137,7 +137,7 @@ func (d *feedDatabase) answersTo(t testing.TB, conn *pgx.Conn, query string, wan
 }
 
 func (d *feedDatabase) Connection() *v1.WarehouseTableTarget {
-	return &v1.WarehouseTableTarget{ProviderId: postgres.ID, SettingsVersion: postgres.SettingsVersion, Credentials: d.credentials}
+	return &v1.WarehouseTableTarget{Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: postgres.SettingsVersion, Access: integrations.ByCredentials(d.credentials)}}
 }
 
 func (d *feedDatabase) Tables() []string {

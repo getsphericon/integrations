@@ -7,6 +7,11 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
+// ByCredentials is the access to an account that has credentials.
+func ByCredentials(values map[string]string) *v1.Account_Credentials {
+	return &v1.Account_Credentials{Credentials: &v1.Credentials{Values: values}}
+}
+
 // OptionLister reads account-bound setup choices without changing external
 // state. Implementations must check dependency values and account authorization
 // for exact lookups as well as for search. Page tokens must be valid only for

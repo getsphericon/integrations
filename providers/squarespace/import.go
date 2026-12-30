@@ -28,7 +28,7 @@ var (
 )
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	key := keyOf(req.GetCredentials())
+	key := keyOf(req.GetAccount().GetCredentials().GetValues())
 	if key == "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
@@ -36,7 +36,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return unsupported(), nil
 	}
 	site, issue, err := a.website(ctx, key)
-	if err == nil && issue == nil && site != req.GetAccountId() {
+	if err == nil && issue == nil && site != req.GetAccount().GetId() {
 		issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	}
 	if err != nil || issue != nil {

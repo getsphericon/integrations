@@ -115,7 +115,7 @@ func period(window *v1.ImportReadWindow) (from, until time.Time, named, ok bool)
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	s, issue := shopOf(req.GetCredentials())
+	s, issue := shopOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}

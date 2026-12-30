@@ -88,11 +88,11 @@ func (t table) find(names []string) (column, bool) {
 // ReadImportPage reads the people of a table in the order of their ids. A period reads those whose
 // updated_at lies in it.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	to, ok := a.accountOf(req.GetCredentials())
+	to, ok := a.accountOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return issue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
-	if req.GetAccountId() != to.id() {
+	if req.GetAccount().GetId() != to.id() {
 		return issue(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
 	from, until, ok := period(req.GetWindow())

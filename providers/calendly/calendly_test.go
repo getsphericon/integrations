@@ -112,7 +112,7 @@ func delivery(t *testing.T, name, signedWith string, at time.Time) *v1.VerifyCal
 	_, _ = mac.Write([]byte(stamp + "."))
 	_, _ = mac.Write(body)
 	return &v1.VerifyCallbackRequest{
-		ProviderId: calendly.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: body,
+		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: body,
 		Settings: map[string]string{"signingKey": key},
 		Headers: []*v1.CallbackHeader{{Name: "Calendly-Webhook-Signature", Values: [][]byte{
 			[]byte("t=" + stamp + ",v1=" + hex.EncodeToString(mac.Sum(nil))),
@@ -211,7 +211,7 @@ func TestRefusedAndIgnoredDeliveries(t *testing.T) {
 
 func check(t *testing.T, executor integrations.Executor, held map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{ProviderId: calendly.ID, SettingsVersion: 1, Credentials: held})
+	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Access: integrations.ByCredentials(held)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,8 +264,8 @@ func TestRefusals(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, account string, active bool, held map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: calendly.ID, SettingsVersion: 1, AccountId: account, TopicId: "meetings", Url: address, Active: active,
-		Credentials: credentials, VerificationSettings: held,
+		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "meetings", Url: address, Active: active,
+		VerificationSettings: held,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -361,8 +361,8 @@ func TestSubscriptionRefusals(t *testing.T) {
 
 func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: calendly.ID, SettingsVersion: 1, AccountId: "ORG1", StreamId: "meetings", SyncMode: "backfill",
-		Credentials: credentials, Checkpoint: checkpoint, Window: &v1.ImportReadWindow{OccurredBefore: before},
+		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: "ORG1", Access: integrations.ByCredentials(credentials)}, StreamId: "meetings", SyncMode: "backfill",
+		Checkpoint: checkpoint, Window: &v1.ImportReadWindow{OccurredBefore: before},
 	}
 }
 
@@ -466,7 +466,7 @@ func TestAnotherAccount(t *testing.T) {
 			s := newService(role)
 			executor := s.executors(t)[kind]
 			req := importRequest(nil, "")
-			req.AccountId = "OTHER"
+			req.Account.Id = "OTHER"
 			page, err := executor.ReadImportPage(t.Context(), req)
 			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 				t.Errorf("%s import: %v %v", kind, page, err)
@@ -493,13 +493,13 @@ func TestRoleChange(t *testing.T) {
 			bound := func(s *service, account string) (*v1.CheckConnectionResponse, *v1.ReadImportPageResponse) {
 				executor := s.executors(t)[kind]
 				checked, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: calendly.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials,
+					Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)},
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
 				req := importRequest(nil, "")
-				req.AccountId = account
+				req.Account.Id = account
 				page, err := executor.ReadImportPage(t.Context(), req)
 				if err != nil {
 					t.Fatal(err)

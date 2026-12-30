@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
@@ -58,7 +59,7 @@ func TestBrevoCallbacks(t *testing.T) {
 		assertNotices(t, verify(brevo(event("request"))))
 
 		forged := brevo(brevoHardBounce)
-		forged.Credentials = map[string]string{"user": "callback", "password": "other"}
+		forged.Account.Access = integrations.ByCredentials(map[string]string{"user": "callback", "password": "other"})
 		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
 			forged:     unauthentic,
 			brevo(`{`): malformed,

@@ -125,7 +125,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		!objectID.MatchString(facts.Ticket) || !objectID.MatchString(facts.Requester) {
 		return nil, errResponse
 	}
-	s, issue, err := a.authorize(ctx, req.GetCredentials(), readScope)
+	s, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues(), readScope)
 	if err != nil {
 		return nil, err
 	}

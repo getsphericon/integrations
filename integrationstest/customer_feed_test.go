@@ -20,9 +20,11 @@ func TestCustomerFeedResume(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := &v1.ReadImportPageRequest{
-				ProviderId: "fixture-customer-feed", SettingsVersion: 1, AccountId: "team-42",
-				Credentials: map[string]string{"team": "example-team", "apiKey": "fixture-key"},
-				StreamId:    "people", SyncMode: "backfill", Parameters: map[string]string{"group": "members"},
+				Account: &v1.Account{
+					ProviderId: "fixture-customer-feed", SettingsVersion: 1, Id: "team-42",
+					Access: integrations.ByCredentials(map[string]string{"team": "example-team", "apiKey": "fixture-key"}),
+				},
+				StreamId: "people", SyncMode: "backfill", Parameters: map[string]string{"group": "members"},
 			}
 			first, err := executor.ReadImportPage(t.Context(), req)
 			if err != nil || first.GetComplete() || !bytes.Equal(first.GetCheckpoint(), []byte{0, 0xff, 42}) ||

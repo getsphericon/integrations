@@ -28,10 +28,10 @@ const throughputHigh = "HIGH"
 // number, its WhatsApp Business account or its payment is the sender's: access stands and the
 // feature is unavailable.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != settingsVersion {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != settingsVersion {
 		return &v1.CheckConnectionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	token := req.GetCredentials()["accessToken"]
+	token := req.GetAccount().GetCredentials().GetValues()["accessToken"]
 	if token == "" {
 		return noAccess(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

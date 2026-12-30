@@ -215,11 +215,11 @@ func (a *Adapter) call(ctx context.Context, to account, method, path string, que
 // CheckConnection reads the list of the account's additional fields, which builds no export. The
 // account is named by its address.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	to, issue := accountOf(req.GetCredentials())
+	to, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return unavailable(issue), nil
 	}
-	if req.GetAccountId() != "" && req.GetAccountId() != to.name {
+	if req.GetAccount().GetId() != "" && req.GetAccount().GetId() != to.name {
 		return unavailable(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}), nil
 	}
 	_, got, err := a.call(ctx, to, http.MethodPost, "fields", url.Values{"action": {"get"}})

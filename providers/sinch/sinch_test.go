@@ -83,7 +83,7 @@ func answering(tokenStatus, status int, body string) http.HandlerFunc {
 
 func sendRequest() *v1.SendSMSRequest {
 	return &v1.SendSMSRequest{
-		ProviderId: "sinch", SettingsVersion: 1, Credentials: credentials(), Settings: map[string]string{"from": "Example"},
+		Account: &v1.Account{ProviderId: "sinch", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())}, Settings: map[string]string{"from": "Example"},
 		To: "+12025550101", Body: "Example", DeliveryCallbackUrl: "https://example.com/hooks/fixture",
 	}
 }
@@ -167,7 +167,7 @@ func TestBadSettingsAreRefusedWithoutARequest(t *testing.T) {
 		for name, value := range map[string]string{"region": "example.com/", "projectId": "../other", "keyId": "a:b"} {
 			t.Run(name+" "+mode, func(t *testing.T) {
 				request := sendRequest()
-				request.Credentials[name] = value
+				request.Account.GetCredentials().GetValues()[name] = value
 				response, err := executor.SendSMS(t.Context(), request)
 				if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v, %v", response, err)
@@ -186,8 +186,7 @@ func signed(key string, at time.Time, body string) *v1.VerifyCallbackRequest {
 		return &v1.CallbackHeader{Name: name, Values: [][]byte{[]byte(value)}}
 	}
 	return &v1.VerifyCallbackRequest{
-		ProviderId: "sinch", SettingsVersion: 1, Url: "https://example.com/hooks/fixture", Method: http.MethodPost,
-		Credentials: map[string]string{"webhookSecret": secret},
+		Account: &v1.Account{ProviderId: "sinch", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"webhookSecret": secret})}, Url: "https://example.com/hooks/fixture", Method: http.MethodPost,
 		Headers: []*v1.CallbackHeader{
 			header("x-sinch-webhook-signature", base64.StdEncoding.EncodeToString(mac.Sum(nil))),
 			header("x-sinch-webhook-signature-nonce", "nonce"),
@@ -297,7 +296,7 @@ func TestCallbacks(t *testing.T) {
 			unsigned.Headers = nil
 			verify(t, unsigned, unauthentic)
 			unconfigured := signed("", time.Now(), body)
-			unconfigured.Credentials = nil
+			unconfigured.Account.Access = integrations.ByCredentials(nil)
 			verify(t, unconfigured, unauthentic)
 			verify(t, now(`{"app_id":`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 		})
@@ -333,7 +332,7 @@ func TestCheckConnection(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: "sinch", SettingsVersion: 1, Credentials: credentials(),
+					Account: &v1.Account{ProviderId: "sinch", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
 				})
 				if err != nil || response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {
 					t.Fatalf("unexpected report: %v, %v", response, err)
@@ -350,7 +349,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry(t, answering(200, 200, `{"message_id":"`+message+`"}`)), "sinch",
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-				ProviderId: "sinch", SettingsVersion: version, Credentials: example.Account, Settings: example.Sender,
+				Account: &v1.Account{ProviderId: "sinch", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
 			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {

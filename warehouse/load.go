@@ -22,7 +22,7 @@ func ValidName(name string) bool { return feedName.MatchString(name) }
 func ValidTarget(target *v1.WarehouseTableTarget) bool {
 	table := target.GetTable()
 	record := specOf(table.GetName())
-	if record == nil || !feedName.MatchString(target.GetFeed()) || (target.GetOauth() != nil && len(target.GetCredentials()) != 0) ||
+	if record == nil || !feedName.MatchString(target.GetFeed()) ||
 		table.GetKeyColumn() != record.table.GetKeyColumn() || table.GetVersionColumn() != record.table.GetVersionColumn() ||
 		table.GetContactColumn() != record.table.GetContactColumn() {
 		return false

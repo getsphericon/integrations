@@ -101,7 +101,7 @@ func each(t *testing.T, answer func(path, body string) reply, run func(t *testin
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: wix.ID, SettingsVersion: 1, Credentials: credentials,
+		Account: &v1.Account{ProviderId: wix.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +116,8 @@ func readAs(t *testing.T, executor integrations.Executor, account, stream, check
 		mode = "all"
 	}
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: wix.ID, SettingsVersion: 1, AccountId: account, StreamId: stream, SyncMode: mode,
-		Credentials: credentials, Checkpoint: []byte(checkpoint), Window: window,
+		Account: &v1.Account{ProviderId: wix.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
+		Checkpoint: []byte(checkpoint), Window: window,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +462,7 @@ func token(t *testing.T, method jwt.SigningMethod, key any, eventType string, at
 func verify(t *testing.T, executor integrations.Executor, publicKey, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
 	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		ProviderId: wix.ID, SettingsVersion: 1, Credentials: credentials, Method: http.MethodPost,
+		Account: &v1.Account{ProviderId: wix.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}, Method: http.MethodPost,
 		Url: "https://example.com/hook", Body: []byte(body), Settings: map[string]string{"publicKey": publicKey},
 	})
 	if err != nil {
@@ -514,7 +514,7 @@ func TestCallbacks(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, account, id string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: wix.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials,
+		Account:   &v1.Account{ProviderId: wix.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)},
 		Reference: &v1.NotificationReference{Kind: "order", Id: id, DeliveryId: "event:" + eventID},
 	})
 	if err != nil {
@@ -575,7 +575,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, wix.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: wix.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: wix.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccountId() != siteID {
 				t.Fatalf("check returned %v, %v", report, err)

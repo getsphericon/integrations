@@ -51,12 +51,12 @@ func (*ManagedSupportDesk) Manifest() *v1.ProviderManifest {
 }
 
 func (*ManagedSupportDesk) CheckConnection(_ context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	if req.GetCredentials()["apiKey"] != "desk-key" {
+	if req.GetAccount().GetCredentials().GetValues()["apiKey"] != "desk-key" {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	account := "desk-42"
-	if reachesDesk(req.GetAccountId()) {
-		account = req.GetAccountId()
+	if reachesDesk(req.GetAccount().GetId()) {
+		account = req.GetAccount().GetId()
 	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: account,
@@ -65,7 +65,7 @@ func (*ManagedSupportDesk) CheckConnection(_ context.Context, req *v1.CheckConne
 }
 
 func (m *ManagedSupportDesk) SetTopicSubscription(_ context.Context, req *v1.TopicSubscriptionRequest) (*v1.TopicSubscriptionResponse, error) {
-	if !reachesDesk(req.GetAccountId()) || req.GetCredentials()["apiKey"] != "desk-key" || req.GetTopicId() == "ticket-private" {
+	if !reachesDesk(req.GetAccount().GetId()) || req.GetAccount().GetCredentials().GetValues()["apiKey"] != "desk-key" || req.GetTopicId() == "ticket-private" {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, nil
 	}
 	m.mu.Lock()
@@ -157,7 +157,7 @@ func (m *ManagedSupportDesk) VerifyCallback(ctx context.Context, req *v1.VerifyC
 }
 
 func (m *ManagedSupportDesk) ResolveNotification(_ context.Context, req *v1.ResolveNotificationRequest) (*v1.ResolveNotificationResponse, error) {
-	if !reachesDesk(req.GetAccountId()) || req.GetCredentials()["apiKey"] != "desk-key" {
+	if !reachesDesk(req.GetAccount().GetId()) || req.GetAccount().GetCredentials().GetValues()["apiKey"] != "desk-key" {
 		return ignoredReference(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), nil
 	}
 	ref := req.GetReference()
@@ -179,7 +179,7 @@ func (m *ManagedSupportDesk) ResolveNotification(_ context.Context, req *v1.Reso
 // ReadImportPage reads the orders stream: one order, refunded in part and then cancelled, and one
 // paid in points, which the contract cannot hold.
 func (m *ManagedSupportDesk) ReadImportPage(_ context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
-	if !reachesDesk(req.GetAccountId()) || req.GetCredentials()["apiKey"] != "desk-key" {
+	if !reachesDesk(req.GetAccount().GetId()) || req.GetAccount().GetCredentials().GetValues()["apiKey"] != "desk-key" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}}, nil
 	}
 	order := &v1.Order{

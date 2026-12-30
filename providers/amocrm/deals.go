@@ -74,7 +74,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != dealsTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	acc, _, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
+	acc, _, issue, err := a.bound(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.TopicSubscriptionResponse{Issue: issue}, err
 	}
@@ -280,7 +280,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 func (a *Adapter) describe(ctx context.Context, req *v1.ResolveNotificationRequest, id int64, move moveFacts) (*v1.ResolveNotificationResponse, error) {
 	reference := req.GetReference()
 	kind := reference.GetKind()
-	acc, info, issue, err := a.bound(ctx, req.GetCredentials(), req.GetAccountId())
+	acc, info, issue, err := a.bound(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}

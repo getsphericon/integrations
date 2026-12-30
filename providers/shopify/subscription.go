@@ -13,13 +13,6 @@ import (
 
 const orderSubscriptionTopic = "orders"
 
-type topicCredentials struct {
-	*v1.TopicSubscriptionRequest
-}
-
-func (c topicCredentials) GetAccount() string     { return c.GetAccountId() }
-func (c topicCredentials) GetAccessToken() string { return c.GetOauth().GetAccessToken() }
-
 // includeFields are the order's id and status, and what tells one state of it from another.
 var includeFields = []string{"admin_graphql_api_id", "updated_at", "cancelled_at", "financial_status",
 	"total_price", "line_items", "refunds"}
@@ -83,7 +76,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != orderSubscriptionTopic {
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	credentials := topicCredentials{req}
+	shop := req.GetAccount()
 	topics := make([]string, len(orderTopics))
 	for i, topic := range orderTopics {
 		topics[i] = topic.name
@@ -99,7 +92,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answer
 	}
 	write := func(ctx context.Context, query string, variables map[string]any) (string, exchange.Answer, error) {
-		response, issue, err := graphql[subscriptionData](ctx, a, credentials, query, variables)
+		response, issue, err := graphql[subscriptionData](ctx, a, shop, query, variables)
 		if err != nil || issue != nil {
 			return "", exchange.Answer{Issue: issue}, err
 		}
@@ -114,7 +107,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	return webhooks.Reconcile(ctx, webhooks.Subscription{Address: req.GetUrl(), Active: req.GetActive(), Events: topics}, webhooks.Service{
 		List: func(ctx context.Context, after string) ([]webhooks.Hook, string, exchange.Answer, error) {
-			response, issue, err := graphql[subscriptionData](ctx, a, credentials, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
+			response, issue, err := graphql[subscriptionData](ctx, a, shop, subscriptionQuery, map[string]any{"uri": req.GetUrl(), "after": cursorValue(after)})
 			if err != nil || issue != nil {
 				return nil, "", exchange.Answer{Issue: issue}, err
 			}
@@ -152,7 +145,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			return answer, err
 		},
 		Delete: func(ctx context.Context, hook webhooks.Hook) (exchange.Answer, error) {
-			response, issue, err := graphql[subscriptionData](ctx, a, credentials, deleteSubscription, map[string]any{"id": hook.ID})
+			response, issue, err := graphql[subscriptionData](ctx, a, shop, deleteSubscription, map[string]any{"id": hook.ID})
 			if err != nil || issue != nil {
 				return exchange.Answer{Issue: issue}, err
 			}

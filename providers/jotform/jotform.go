@@ -207,7 +207,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		}
 		return &v1.CheckConnectionResponse{Access: state, Issue: issue}
 	}
-	acc, issue := accountOf(req.GetCredentials())
+	acc, issue := accountOf(req.GetAccount().GetCredentials().GetValues())
 	if issue != nil {
 		return refused(issue), nil
 	}

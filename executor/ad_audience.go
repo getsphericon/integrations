@@ -26,34 +26,39 @@ const (
 // three callers below add.
 var replaceAdAudience = operation[integrations.AdAudienceExecutor, *v1.AdAudienceTarget, *v1.ReplaceAdAudienceResponse]{
 	name: "ReplaceAdAudience", timeout: integrations.MaxCallDuration,
+	to:       knownAccount,
 	of:       func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
 	declared: declaresAdAudiences,
 	refuse: withIssue(func(issue *v1.Issue) *v1.ReplaceAdAudienceResponse {
 		return &v1.ReplaceAdAudienceResponse{Issue: issue}
 	}),
-	check: invalidUnless(func(target *v1.AdAudienceTarget) bool { return namesAdAudience(target) }),
+	check: invalidUnless(func(target *v1.AdAudienceTarget) bool { return validAdAudienceName(target.GetName()) }),
 	sound: validAdAudienceReplacement,
 }
 
 var readAdAudience = operation[integrations.AdAudienceExecutor, *v1.ReadAdAudienceRequest, *v1.ReadAdAudienceResponse]{
 	name: "ReadAdAudience", timeout: integrations.AdAudienceTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
 	method: integrations.AdAudienceExecutor.ReadAdAudience, rpc: v1.ExecutorV6ServiceClient.ReadAdAudience,
 	declared: declaresAdAudiences,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.ReadAdAudienceResponse { return &v1.ReadAdAudienceResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ReadAdAudienceRequest) bool {
-		return namesAdAudience(req) && req.GetExternalId() != "" && len(req.GetProgress()) <= maxAdAudienceProgress
+		return validAdAudienceName(req.GetName()) && req.GetExternalId() != "" && len(req.GetProgress()) <= maxAdAudienceProgress
 	}),
 	sound: validAdAudienceReading,
 }
 
 var deleteAdAudience = operation[integrations.AdAudienceExecutor, *v1.DeleteAdAudienceRequest, *v1.DeleteAdAudienceResponse]{
 	name: "DeleteAdAudience", timeout: integrations.AdAudienceTimeout,
+	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
 	method: integrations.AdAudienceExecutor.DeleteAdAudience, rpc: v1.ExecutorV6ServiceClient.DeleteAdAudience,
 	declared: declaresAdAudiences,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.DeleteAdAudienceResponse { return &v1.DeleteAdAudienceResponse{Issue: issue} }),
-	check:    invalidUnless(func(req *v1.DeleteAdAudienceRequest) bool { return namesAdAudience(req) && req.GetExternalId() != "" }),
+	check: invalidUnless(func(req *v1.DeleteAdAudienceRequest) bool {
+		return validAdAudienceName(req.GetName()) && req.GetExternalId() != ""
+	}),
 }
 
 func declaresAdAudiences(manifest *v1.ProviderManifest) bool { return manifest.GetAdAudiences() != nil }
@@ -243,13 +248,8 @@ func receivedAdAudience(stream grpc.ClientStreamingServer[v1.ReplaceAdAudienceRe
 	}
 }
 
-// namesAdAudience tells whether a request names its account and its audience.
-func namesAdAudience(req interface {
-	GetAccountId() string
-	GetName() string
-},
-) bool {
-	return req.GetAccountId() != "" && req.GetName() != "" && utf8.RuneCountInString(req.GetName()) <= maxAdAudienceName
+func validAdAudienceName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= maxAdAudienceName
 }
 
 // validAdAudienceReplacement refuses an answer that leaves unsaid what became of the audience.

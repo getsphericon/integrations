@@ -231,11 +231,11 @@ func TestNotificationFactsAreBounded(t *testing.T) {
 }
 
 func contractCallback() *v1.VerifyCallbackRequest {
-	return &v1.VerifyCallbackRequest{ProviderId: "contract", SettingsVersion: 1}
+	return &v1.VerifyCallbackRequest{Account: &v1.Account{ProviderId: "contract", SettingsVersion: 1}}
 }
 
 func contractRead() *v1.ReadImportPageRequest {
-	return &v1.ReadImportPageRequest{ProviderId: "contract", SettingsVersion: 1, AccountId: "a", StreamId: "orders", SyncMode: "backfill"}
+	return &v1.ReadImportPageRequest{Account: &v1.Account{ProviderId: "contract", SettingsVersion: 1, Id: "a", Access: integrations.ByCredentials(nil)}, StreamId: "orders", SyncMode: "backfill"}
 }
 
 // contractResolve asks for a reference, a small one when none is given, beside 20 KiB of settings.
@@ -244,8 +244,7 @@ func contractResolve(reference *v1.NotificationReference) *v1.ResolveNotificatio
 		reference = &v1.NotificationReference{Kind: "order", Id: "1", DeliveryId: "d1"}
 	}
 	return &v1.ResolveNotificationRequest{
-		ProviderId: "contract", SettingsVersion: 1, AccountId: "a", Reference: reference,
-		Credentials: map[string]string{"key": strings.Repeat("k", 20<<10)},
+		Account: &v1.Account{ProviderId: "contract", SettingsVersion: 1, Id: "a", Access: integrations.ByCredentials(map[string]string{"key": strings.Repeat("k", 20<<10)})}, Reference: reference,
 	}
 }
 

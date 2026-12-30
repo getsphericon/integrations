@@ -50,9 +50,9 @@ func oneDeal(properties, stageHistory string) account {
 		dealsPath: says(200, `{"results":[{"id":"7"}]}`),
 		dealsPath + "/batch/read": says(200, `{"results":[{"id":"7","properties":`+properties+`,"propertiesWithHistory":{"dealstage":`+
 			stageHistory+`}}]}`),
-		pipelinesPath:    says(200, pipelines),
-		associationsPath: says(200, `{"results":[{"from":{"id":"7"},"to":[{"toObjectId":900},{"toObjectId":501}]}]}`),
-		contactsPath + "/batch/read": says(200, `{"results":[{"id":"501","properties":{"email":"ada@example.com","firstname":"Ada"}}]}`),
+		pipelinesPath:                   says(200, pipelines),
+		associationsPath:                says(200, `{"results":[{"from":{"id":"7"},"to":[{"toObjectId":900},{"toObjectId":501}]}]}`),
+		contactsPath + "/batch/read":    says(200, `{"results":[{"id":"501","properties":{"email":"ada@example.com","firstname":"Ada"}}]}`),
 		"/account-info/2026-09/details": says(200, `{"portalId":42,"companyCurrency":"USD","additionalCurrencies":[]}`),
 	}
 }
@@ -351,7 +351,7 @@ func TestAKeyThatMayNotReadDeals(t *testing.T) {
 		hub[refused] = says(403, `{"category":"MISSING_SCOPES"}`)
 		each(t, hub, func(t *testing.T, executor integrations.Executor) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Credentials: map[string]string{"serviceKey": "example-key"},
+				Account: &v1.Account{ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Access: integrations.ByCredentials(map[string]string{"serviceKey": "example-key"})},
 			})
 			streams := report.GetImportStreams()
 			if err != nil || len(streams) != 2 || streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE ||
@@ -391,8 +391,11 @@ func TestWonDeals(t *testing.T) {
 		return integrationstest.DealReport{
 			Provider: hubspot.New(&http.Client{Transport: hub}),
 			Read: &v1.ReadImportPageRequest{
-				ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, AccountId: "42", StreamId: "deals", SyncMode: "backfill",
-				Credentials: map[string]string{"serviceKey": "example-key"},
+				Account: &v1.Account{
+					ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Id: "42",
+					Access: integrations.ByCredentials(map[string]string{"serviceKey": "example-key"}),
+				},
+				StreamId: "deals", SyncMode: "backfill",
 			},
 		}
 	})

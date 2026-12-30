@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
@@ -73,9 +74,9 @@ func TestMailjetCallbacks(t *testing.T) {
 		assertNotices(t, verify(mailjet(`{"event":"open","time":1,"email":"member@example.com"}`)))
 
 		forged := mailjet(mailjetBounce)
-		forged.Credentials = map[string]string{"user": "callback", "password": "other"}
+		forged.Account.Access = integrations.ByCredentials(map[string]string{"user": "callback", "password": "other"})
 		unset := mailjet(mailjetBounce)
-		unset.Credentials = nil
+		unset.Account.Access = integrations.ByCredentials(nil)
 		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
 			forged:                        unauthentic,
 			unset:                         unauthentic,

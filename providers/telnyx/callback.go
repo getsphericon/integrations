@@ -123,7 +123,7 @@ func validSignature(req *v1.VerifyCallbackRequest, now time.Time) bool {
 			timestamps = append(timestamps, header.GetValues()...)
 		}
 	}
-	key, err := base64.StdEncoding.DecodeString(req.GetCredentials()["publicKey"])
+	key, err := base64.StdEncoding.DecodeString(req.GetAccount().GetCredentials().GetValues()["publicKey"])
 	if err != nil || len(key) != ed25519.PublicKeySize || len(signatures) != 1 || len(timestamps) != 1 {
 		return false
 	}

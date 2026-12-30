@@ -20,7 +20,7 @@ import (
 // ConfigureHook registers or releases one of the two addresses, and writes only over an address that
 // is free or the caller's.
 func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookRequest) (*v1.ConfigureHookResponse, error) {
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != settingsVersion {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != settingsVersion {
 		return &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	var reply *v1.ConfigureHookResponse
@@ -37,10 +37,10 @@ func (a *Adapter) ConfigureHook(ctx context.Context, req *v1.ConfigureHookReques
 
 // InspectHook reads one of the two addresses.
 func (a *Adapter) InspectHook(ctx context.Context, req *v1.InspectHookRequest) (*v1.InspectHookResponse, error) {
-	if req.GetProviderId() != ID || req.GetSettingsVersion() != settingsVersion {
+	if req.GetAccount().GetProviderId() != ID || req.GetAccount().GetSettingsVersion() != settingsVersion {
 		return &v1.InspectHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
-	reply := a.inspect(ctx, req.GetCredentials(), req.GetSettings())
+	reply := a.inspect(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetSettings())
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -78,7 +78,7 @@ func (a *Adapter) numberWebhook(ctx context.Context, credentials, settings map[s
 }
 
 func (a *Adapter) configureNumber(ctx context.Context, req *v1.ConfigureHookRequest) *v1.ConfigureHookResponse {
-	from, current, issue := a.numberWebhook(ctx, req.GetCredentials(), req.GetSettings())
+	from, current, issue := a.numberWebhook(ctx, req.GetAccount().GetCredentials().GetValues(), req.GetSettings())
 	if issue != nil {
 		return &v1.ConfigureHookResponse{Issue: issue}
 	}
@@ -88,7 +88,7 @@ func (a *Adapter) configureNumber(ctx context.Context, req *v1.ConfigureHookRequ
 	if result := hookownership.WithoutWrite(req, current.PhoneNumber, current.PhoneNumber == "" && accountForeign); result != nil {
 		return result
 	}
-	token := req.GetCredentials()["accessToken"]
+	token := req.GetAccount().GetCredentials().GetValues()["accessToken"]
 	if req.GetAction() == v1.HookAction_HOOK_ACTION_RELEASE {
 		return released(a.client.SetNumberWebhook(ctx, token, from.phoneNumberID, whatsapp.Callback{}))
 	}
@@ -125,7 +125,7 @@ func (a *Adapter) appSubscription(ctx context.Context, credentials map[string]st
 }
 
 func (a *Adapter) configureApp(ctx context.Context, req *v1.ConfigureHookRequest) *v1.ConfigureHookResponse {
-	credentials := req.GetCredentials()
+	credentials := req.GetAccount().GetCredentials().GetValues()
 	current, issue := a.appSubscription(ctx, credentials)
 	if issue != nil {
 		return &v1.ConfigureHookResponse{Issue: issue}

@@ -174,7 +174,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	refused := func(issue *v1.Issue) *v1.CheckConnectionResponse {
 		return &v1.CheckConnectionResponse{Access: access(issue), Issue: issue}
 	}
-	token := req.GetCredentials()[tokenSetting]
+	token := req.GetAccount().GetCredentials().GetValues()[tokenSetting]
 	if token == "" {
 		return refused(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
@@ -185,7 +185,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return refused(issue), nil
 	}
-	id, bound := req.GetCredentials()[organizationSetting], req.GetAccountId()
+	id, bound := req.GetAccount().GetCredentials().GetValues()[organizationSetting], req.GetAccount().GetId()
 	switch {
 	case id != "":
 		if !slices.Contains(all, id) {

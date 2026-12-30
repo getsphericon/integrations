@@ -126,8 +126,8 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	failed := func(issue *v1.Issue, err error) (*v1.ResolveNotificationResponse, error) {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
-	s, ok := siteOf(req.GetCredentials())
-	if !ok || s.id != req.GetAccountId() {
+	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
+	if !ok || s.id != req.GetAccount().GetId() {
 		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	var reply struct{ Order orderRecord }

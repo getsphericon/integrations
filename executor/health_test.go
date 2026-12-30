@@ -47,8 +47,10 @@ func TestCheckConnectionReadsAccountWithoutSendingOrChangingSettings(t *testing.
 				executor = integrationstest.Remote(t, registry)
 			}
 			result, err := executor.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
-				ProviderId: vonage.ID, SettingsVersion: 1,
-				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},
+				Account: &integrationv1.Account{
+					ProviderId: vonage.ID, SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"}),
+				},
 			})
 			if err != nil || result.GetAccess() != integrationv1.CheckState_CHECK_STATE_AVAILABLE ||
 				result.GetAccountBalance().GetAmount() != 12.34 || result.GetAccountBalance().GetCurrency() != "EUR" {
@@ -85,8 +87,10 @@ func TestConnectionCheckSeparatesRevokedCredentialsFromDeniedPermission(t *testi
 			}
 			checker := integrationstest.Remote(t, registry)
 			report, err := checker.CheckConnection(t.Context(), &integrationv1.CheckConnectionRequest{
-				ProviderId: vonage.ID, SettingsVersion: 1,
-				Credentials: map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"},
+				Account: &integrationv1.Account{
+					ProviderId: vonage.ID, SettingsVersion: 1,
+					Access: integrations.ByCredentials(map[string]string{"apiKey": "example-key", "apiSecret": "example-secret"}),
+				},
 			})
 			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
 				t.Fatalf("expected classified safe account check, got %v, %v", report, err)

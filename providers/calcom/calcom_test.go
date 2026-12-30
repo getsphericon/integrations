@@ -103,7 +103,7 @@ func signed(body []byte, with string) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha256.New, []byte(with))
 	_, _ = mac.Write(body)
 	return &v1.VerifyCallbackRequest{
-		ProviderId: calcom.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: body,
+		Account: &v1.Account{ProviderId: calcom.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: body,
 		Settings: map[string]string{"webhookSecret": secret},
 		Headers:  []*v1.CallbackHeader{{Name: "X-Cal-Signature-256", Values: [][]byte{[]byte(hex.EncodeToString(mac.Sum(nil)))}}},
 	}
@@ -209,7 +209,7 @@ func TestRefusedAndIgnoredDeliveries(t *testing.T) {
 func resolve(t *testing.T, executor integrations.Executor, reference *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: calcom.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials, Reference: reference,
+		Account: &v1.Account{ProviderId: calcom.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: reference,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestNoShow(t *testing.T) {
 func check(t *testing.T, executor integrations.Executor, held map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(),
-		&v1.CheckConnectionRequest{ProviderId: calcom.ID, SettingsVersion: 1, Credentials: held})
+		&v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: calcom.ID, SettingsVersion: 1, Access: integrations.ByCredentials(held)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,8 +259,8 @@ func check(t *testing.T, executor integrations.Executor, held map[string]string)
 
 func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: calcom.ID, SettingsVersion: 1, AccountId: account, StreamId: "bookings", SyncMode: "backfill",
-		Credentials: credentials, Checkpoint: checkpoint, Window: &v1.ImportReadWindow{OccurredBefore: before},
+		Account: &v1.Account{ProviderId: calcom.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, StreamId: "bookings", SyncMode: "backfill",
+		Checkpoint: checkpoint, Window: &v1.ImportReadWindow{OccurredBefore: before},
 	}
 }
 
@@ -285,8 +285,8 @@ func TestARefusedRequest(t *testing.T) {
 func subscribe(t *testing.T, executor integrations.Executor, active bool, held map[string]string) *v1.TopicSubscriptionResponse {
 	t.Helper()
 	response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: calcom.ID, SettingsVersion: 1, AccountId: account, TopicId: "bookings", Url: address, Active: active,
-		Credentials: credentials, VerificationSettings: held,
+		Account: &v1.Account{ProviderId: calcom.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "bookings", Url: address, Active: active,
+		VerificationSettings: held,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -147,17 +147,17 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	failed := func(issue *v1.Issue, err error) (*v1.ResolveNotificationResponse, error) {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
-	s, ok := sellerOf(req.GetCredentials())
+	s, ok := sellerOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	// The application's subscription can carry events of other sellers who authorized it.
-	if s.prefix+string(reference.GetFacts()) != req.GetAccountId() {
+	if s.prefix+string(reference.GetFacts()) != req.GetAccount().GetId() {
 		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
 			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED,
 		}}, nil
 	}
-	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
+	if issue, err := a.bound(ctx, s, req.GetAccount().GetId()); err != nil || issue != nil {
 		return failed(issue, err)
 	}
 	notFound := &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
@@ -234,11 +234,11 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetTopicId() != ordersTopic {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
-	s, ok := sellerOf(req.GetCredentials())
+	s, ok := sellerOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
-	if issue, err := a.bound(ctx, s, req.GetAccountId()); err != nil || issue != nil {
+	if issue, err := a.bound(ctx, s, req.GetAccount().GetId()); err != nil || issue != nil {
 		return answered(issue, err)
 	}
 	wanted := subscription{Name: "Sphericon", Enabled: true, EventTypes: eventTypes, URL: req.GetUrl(), APIVersion: apiVersion}

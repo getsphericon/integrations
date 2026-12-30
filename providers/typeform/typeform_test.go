@@ -105,7 +105,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 func check(t *testing.T, executor integrations.Executor, given map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Credentials: given,
+		Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Access: integrations.ByCredentials(given)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,8 +157,10 @@ func TestABoundConnectionStaysWithItsOrganization(t *testing.T) {
 			return open(map[string]string{"GET /workspaces": two, "GET /forms": `{"total_items":0,"items":[]}`})
 		}, func(t *testing.T, executor integrations.Executor, _ *service) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: tc.bound,
-				Credentials: map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named},
+				Account: &v1.Account{
+					ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: tc.bound,
+					Access: integrations.ByCredentials(map[string]string{"accessToken": "tfp_example-token", "organizationId": tc.named}),
+				},
 			})
 			if err != nil || report.GetAccountId() != tc.account || report.GetIssue().GetKind() != tc.issue {
 				t.Fatalf("%q, %q: report = %v, %v", tc.bound, tc.named, report, err)
@@ -276,7 +278,7 @@ func signed(body string) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
-		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"webhookSecret": secret},
 		Headers: []*v1.CallbackHeader{{Name: "Typeform-Signature", Values: [][]byte{
 			[]byte("sha256=" + base64.StdEncoding.EncodeToString(mac.Sum(nil))),
@@ -411,8 +413,8 @@ func reference(t *testing.T, executor integrations.Executor, fields, answers str
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference) *v1.ResolveNotificationResponse {
 	t.Helper()
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A",
-		Credentials: credentials, Reference: ref,
+		Account:   &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: "01HZ000000000000000000000A", Access: integrations.ByCredentials(credentials)},
+		Reference: ref,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -484,7 +486,7 @@ func TestTheDescriptionIsPartOfTheWording(t *testing.T) {
 			reported = append(reported, a.GetWording())
 		}
 		reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
-			ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", Credentials: credentials,
+			Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: "01HZ000000000000000000000A", Access: integrations.ByCredentials(credentials)},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -629,8 +631,8 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
 	}
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", TopicId: "responses",
-		Url: address, Active: active, Parameters: map[string]string{"formIds": forms}, Credentials: credentials,
+		Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: "01HZ000000000000000000000A", Access: integrations.ByCredentials(credentials)}, TopicId: "responses",
+		Url: address, Active: active, Parameters: map[string]string{"formIds": forms},
 		VerificationSettings: map[string]string{"webhookSecret": secret}, PreviousParameters: previous,
 	})
 	if err != nil {
@@ -822,7 +824,7 @@ func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
-			ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", Credentials: credentials,
+			Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: "01HZ000000000000000000000A", Access: integrations.ByCredentials(credentials)},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -843,8 +845,8 @@ func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.ReadImportPageResponse {
 	t.Helper()
 	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, AccountId: "01HZ000000000000000000000A", StreamId: "responses",
-		SyncMode: "backfill", Credentials: credentials, Parameters: map[string]string{"formIds": "lT4Z3j,plain"}, Checkpoint: checkpoint,
+		Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: "01HZ000000000000000000000A", Access: integrations.ByCredentials(credentials)}, StreamId: "responses",
+		SyncMode: "backfill", Parameters: map[string]string{"formIds": "lT4Z3j,plain"}, Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2018-01-19T00:00:00Z"},
 	})
 	if err != nil {
@@ -951,7 +953,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, typeform.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: typeform.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

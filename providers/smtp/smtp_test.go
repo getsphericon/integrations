@@ -74,7 +74,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			}
 			credentials := map[string]string{"host": host, "port": port}
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: smtp.ID, SettingsVersion: 1, Credentials: credentials,
+				Account: &v1.Account{ProviderId: smtp.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("unauthenticated relay check failed: %v, %v", report, err)
@@ -84,8 +84,7 @@ func TestSMTPPreservesBinaryMIMEAndRefusesOversize(t *testing.T) {
 			}
 			raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nContent-Transfer-Encoding: 8bit\r\n\r\n\xff\xfe\r\n.dot\r\n")
 			request := &v1.SendEmailRequest{
-				ProviderId: smtp.ID, SettingsVersion: 1,
-				Credentials:  credentials,
+				Account:      &v1.Account{ProviderId: smtp.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
 				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 				Mime: raw,
 			}

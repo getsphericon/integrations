@@ -82,8 +82,11 @@ func each(t *testing.T, hub account, run func(t *testing.T, executor integration
 func read(t *testing.T, executor integrations.Executor, change func(*v1.ReadImportPageRequest)) *v1.ReadImportPageResponse {
 	t.Helper()
 	req := &v1.ReadImportPageRequest{
-		ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, AccountId: "42", StreamId: "contacts", SyncMode: "all",
-		Credentials: map[string]string{"serviceKey": "example-key"},
+		Account: &v1.Account{
+			ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Id: "42",
+			Access: integrations.ByCredentials(map[string]string{"serviceKey": "example-key"}),
+		},
+		StreamId: "contacts", SyncMode: "all",
 	}
 	if change != nil {
 		change(req)
@@ -321,7 +324,7 @@ func TestCheckConnection(t *testing.T) {
 				dealsPath: says(200, `{"results":[]}`), pipelinesPath: says(200, `{"results":[]}`)}
 			each(t, hub, func(t *testing.T, executor integrations.Executor) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Credentials: map[string]string{"serviceKey": "example-key"},
+					Account: &v1.Account{ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Access: integrations.ByCredentials(map[string]string{"serviceKey": "example-key"})},
 				})
 				if err != nil || report.GetAccess() != test.access || report.GetIssue().GetKind() != test.issue {
 					t.Fatalf("check returned %v, %v", report, err)
@@ -353,7 +356,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, hubspot.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: hubspot.ID, SettingsVersion: version, Credentials: example.Account,
+				Account: &v1.Account{ProviderId: hubspot.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

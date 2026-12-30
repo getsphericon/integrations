@@ -12,7 +12,7 @@ import (
 // CheckConnection reads one order, one customer and the site's own address, and names the store by
 // the typed address, which stays the same when the key is replaced. Whether the key may write shows only when a webhook is created.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	s, ok := storeOf(req.GetCredentials())
+	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
 	if !ok {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}

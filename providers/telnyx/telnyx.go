@@ -104,9 +104,9 @@ func validSender(settings map[string]string) bool {
 }
 
 func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	key := req.GetCredentials()["apiKey"]
+	key := req.GetAccount().GetCredentials().GetValues()["apiKey"]
 	settings := req.GetSettings()
-	if !validKey(key) || req.GetSettingsVersion() != 1 || !validSender(settings) ||
+	if !validKey(key) || req.GetAccount().GetSettingsVersion() != 1 || !validSender(settings) ||
 		!phone.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}

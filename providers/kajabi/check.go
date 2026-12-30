@@ -34,7 +34,7 @@ func (a *Adapter) sites(ctx context.Context, token string) ([]string, *v1.Issue,
 // CheckConnection names the account by the id of its site, which stays the same when the key is
 // replaced. A key that reaches several sites answers for the one it was bound to.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	token, issue, err := a.authorize(ctx, req.GetCredentials())
+	token, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues())
 	if err != nil {
 		return nil, err
 	}
@@ -48,9 +48,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return unavailable(issue), nil
 	}
-	site, missing := req.GetAccountId(), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
+	site, missing := req.GetAccount().GetId(), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 	if site == "" {
-		site, missing = strings.TrimSpace(req.GetCredentials()[siteSetting]), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+		site, missing = strings.TrimSpace(req.GetAccount().GetCredentials().GetValues()[siteSetting]), &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		if site == "" && len(sites) == 1 {
 			site = sites[0]
 		}

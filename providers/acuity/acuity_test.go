@@ -114,7 +114,7 @@ func signed(body, with string) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha256.New, []byte(with))
 	_, _ = mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
-		ProviderId: acuity.ID, SettingsVersion: 1, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signingKey": key},
 		Headers:  []*v1.CallbackHeader{{Name: "X-Acuity-Signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}}},
 	}
@@ -142,7 +142,7 @@ func reference(t *testing.T, executor integrations.Executor, action string) *v1.
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference, bound string) *v1.ResolveNotificationResponse {
 	t.Helper()
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		ProviderId: acuity.ID, SettingsVersion: 1, AccountId: bound, Credentials: credentials, Reference: ref,
+		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Id: bound, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestResolveLeavesOut(t *testing.T) {
 
 func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
-		ProviderId: acuity.ID, SettingsVersion: 1, AccountId: account, Credentials: credentials,
+		Account:  &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)},
 		StreamId: "appointments", SyncMode: "backfill", Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: before},
 	}
@@ -425,7 +425,7 @@ func TestImport(t *testing.T) {
 			t.Errorf("%s: the end is not exclusive: %v", kind, none)
 		}
 		other := importRequest(nil, "")
-		other.AccountId = "7"
+		other.Account.Id = "7"
 		if got := read(t, executor, other); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
 			t.Errorf("%s: %v", kind, got)
 		}
@@ -435,7 +435,7 @@ func TestImport(t *testing.T) {
 func check(t *testing.T, executor integrations.Executor, values map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		ProviderId: acuity.ID, SettingsVersion: 1, Credentials: values,
+		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Access: integrations.ByCredentials(values)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -470,8 +470,8 @@ func TestSubscription(t *testing.T) {
 		executor := s.executors(t)[kind]
 		set := func(active bool) *v1.TopicSubscriptionResponse {
 			response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-				ProviderId: acuity.ID, SettingsVersion: 1, AccountId: account, TopicId: "appointments", Url: address,
-				Active: active, Credentials: credentials,
+				Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "appointments", Url: address,
+				Active: active,
 			})
 			if err != nil {
 				t.Fatal(err)

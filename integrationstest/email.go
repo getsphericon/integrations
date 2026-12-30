@@ -82,7 +82,7 @@ func (p Email) SendEmail(_ context.Context, req *v1.SendEmailRequest) (*v1.SendE
 func (p Email) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	for _, header := range req.GetHeaders() {
 		if !strings.EqualFold(header.GetName(), "X-Fixture-Signature") || len(header.GetValues()) != 1 ||
-			string(header.GetValues()[0]) != req.GetCredentials()["secret"] {
+			string(header.GetValues()[0]) != req.GetAccount().GetCredentials().GetValues()["secret"] {
 			continue
 		}
 		return &v1.VerifyCallbackResponse{

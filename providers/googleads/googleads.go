@@ -294,7 +294,7 @@ func accountName(id string) string { return "accountTypes/GOOGLE_ADS/accounts/" 
 
 // CheckConnection lists one user list. The account is named by its customer ID: this API tells no name.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
-	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
+	held, ok := accountOf(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		return report(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}

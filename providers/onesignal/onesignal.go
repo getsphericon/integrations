@@ -91,8 +91,8 @@ func literalURL(raw string) string {
 }
 
 func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequest) (*v1.SendMobilePushResponse, error) {
-	credentials := req.GetCredentials()
-	if !validAccount(credentials) || req.GetSettingsVersion() != 1 || req.GetTo() == "" || req.GetTitle() == "" || req.GetText() == "" {
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	if !validAccount(credentials) || req.GetAccount().GetSettingsVersion() != 1 || req.GetTo() == "" || req.GetTitle() == "" || req.GetText() == "" {
 		return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
 	// OneSignal requires an English entry, which it shows to every language it has no other entry for.

@@ -125,7 +125,7 @@ func idOf(id json.Number) string {
 // token is, so the id is that of a client, and of a group in an account that has no clients yet.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	var listed []listedClient
-	answer, err := a.call(ctx, req.GetCredentials(), "clients", map[string]string{"offset": "0"}, &listed)
+	answer, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), "clients", map[string]string{"offset": "0"}, &listed)
 	if err != nil || answer.Issue != nil {
 		return unavailable(answer.Issue), err
 	}
@@ -135,7 +135,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		if id == "" {
 			return nil, errResponse
 		}
-		found, answer, err := a.client(ctx, req.GetCredentials(), id)
+		found, answer, err := a.client(ctx, req.GetAccount().GetCredentials().GetValues(), id)
 		if err != nil || answer.Issue != nil {
 			return unavailable(answer.Issue), err
 		}
@@ -144,7 +144,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		var groups []struct {
 			CompanyID json.Number `json:"company_id"`
 		}
-		answer, err := a.call(ctx, req.GetCredentials(), "groups", nil, &groups)
+		answer, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), "groups", nil, &groups)
 		if err != nil || answer.Issue != nil {
 			return unavailable(answer.Issue), err
 		}

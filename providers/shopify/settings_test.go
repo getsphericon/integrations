@@ -28,8 +28,10 @@ func TestSavedSettingsVersions(t *testing.T) {
 	integrationstest.SettingsVersions(t, registry, shopify.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				ProviderId: shopify.ID, SettingsVersion: version,
-				Oauth: &v1.OAuthConnection{Account: example.Account["shop"], AccessToken: "example-access"},
+				Account: &v1.Account{
+					ProviderId: shopify.ID, SettingsVersion: version, Id: example.Account["shop"],
+					Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "example-access"}},
+				},
 			})
 			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Fatalf("check returned %v, %v", report, err)

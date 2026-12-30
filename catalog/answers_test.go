@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/catalog"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"google.golang.org/protobuf/proto"
 )
 
 // serviceAnswer is one answer that any service may give, and what every adapter makes of it.
@@ -151,9 +152,7 @@ func TestEveryAdapterReadsACommonAnswerAlike(t *testing.T) {
 		}
 		account := savedAccount(t, manifest)
 		check := func(executor integrations.Executor) (*v1.CheckConnectionResponse, error) {
-			request := &v1.CheckConnectionRequest{ProviderId: id, SettingsVersion: manifest.GetSettingsVersion()}
-			request.Credentials, request.Oauth = account.credentials, account.oauth
-			return executor.CheckConnection(t.Context(), request)
+			return executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account})
 		}
 		t.Run(id+" check", func(t *testing.T) {
 			service.before = nil
@@ -191,13 +190,13 @@ func TestEveryAdapterReadsACommonAnswerAlike(t *testing.T) {
 				t.Helper()
 				example := savedImport(t, id)
 				service.before = example.Before
+				checked := proto.CloneOf(account)
+				checked.Id = example.AccountID
 				service.readAlike(t, operation, func(executor integrations.Executor) (*v1.Issue, bool, error) {
-					request := &v1.ReadImportPageRequest{
-						ProviderId: id, SettingsVersion: manifest.GetSettingsVersion(), StreamId: stream.GetId(), SyncMode: stream.GetSyncModes()[0],
-						AccountId: example.AccountID, Parameters: example.Parameters[stream.GetId()], Window: window,
-					}
-					request.Credentials, request.Oauth = account.credentials, account.oauth
-					page, err := executor.ReadImportPage(t.Context(), request)
+					page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+						Account: checked, StreamId: stream.GetId(), SyncMode: stream.GetSyncModes()[0],
+						Parameters: example.Parameters[stream.GetId()], Window: window,
+					})
 					return page.GetIssue(), page.GetComplete() || len(page.GetCheckpoint()) != 0, err
 				})
 			}
@@ -288,14 +287,9 @@ func bundled(t *testing.T, options catalog.Options) map[string]*v1.ProviderManif
 	return listByID(t, registry)
 }
 
-type account struct {
-	credentials map[string]string
-	oauth       *v1.OAuthConnection
-}
-
-// savedAccount is the account of the provider's saved settings, with a token where it authorizes by OAuth. A
-// private key is made here: one in a file would be taken for a leaked secret.
-func savedAccount(t *testing.T, manifest *v1.ProviderManifest) account {
+// savedAccount is the account of the provider's saved settings before its first check, with its id and a token where
+// it authorizes by OAuth. A private key is made here: one in a file would be taken for a leaked secret.
+func savedAccount(t *testing.T, manifest *v1.ProviderManifest) *v1.Account {
 	t.Helper()
 	var saved integrationstest.SettingsExample
 	readExample(t, "settings", fmt.Sprintf("%s/v%d.json", manifest.GetProviderId(), manifest.GetSettingsVersion()), &saved)
@@ -305,12 +299,17 @@ func savedAccount(t *testing.T, manifest *v1.ProviderManifest) account {
 			saved.Account[name] = strings.Replace(value, noKey, `"private_key":`+privateKey(t), 1)
 		}
 	}
+	account := &v1.Account{
+		ProviderId: manifest.GetProviderId(), SettingsVersion: manifest.GetSettingsVersion(), Access: integrations.ByCredentials(saved.Account),
+	}
 	if manifest.GetOauth() == nil {
-		return account{credentials: saved.Account}
+		return account
 	}
 	example := importExample{AccountID: "example-account"}
 	readExample(t, "import", manifest.GetProviderId()+".json", &example)
-	return account{oauth: &v1.OAuthConnection{Account: example.AccountID, AccessToken: "example-token", Settings: saved.Account}}
+	account.Id = example.AccountID
+	account.Access = &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "example-token", Settings: saved.Account}}
+	return account
 }
 
 // privateKey is a new RSA key as a JSON string.

@@ -78,6 +78,6 @@ func authorized(req *v1.VerifyCallbackRequest) bool {
 			values = append(values, header.GetValues()...)
 		}
 	}
-	token := req.GetCredentials()["webhookToken"]
+	token := req.GetAccount().GetCredentials().GetValues()["webhookToken"]
 	return token != "" && len(values) == 1 && subtle.ConstantTimeCompare(values[0], []byte("Bearer "+token)) == 1
 }

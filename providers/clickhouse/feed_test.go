@@ -353,9 +353,9 @@ func TestReportsNoPartOfARemovalAsDone(t *testing.T) {
 				// The person has 200 Events more, all over the table, whose first versions are another's.
 				db.run("INSERT INTO events (id, version, contact_id, action, occurred_at) SELECT number * 500 + 100, 2, 9, 'a', '2026-01-01 00:00:00' FROM numbers(200)")
 				target := db.target("events")
-				target.Credentials = maps.Clone(db.credentials)
-				target.Credentials["username"] = db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+profile)
-				target.Credentials["password"] = userPassword
+				target.Account.Access = integrations.ByCredentials(maps.Clone(db.credentials))
+				target.Account.GetCredentials().GetValues()["username"] = db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+profile)
+				target.Account.GetCredentials().GetValues()["password"] = userPassword
 				response, err := executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeContact(9)}), nil)
 				if err != nil {
 					t.Fatal(err)
@@ -445,7 +445,7 @@ func TestDoesNotKnowTheOutcomeOfALostAnswer(t *testing.T) {
 				db.run("DROP TABLE events")
 			}
 			target := db.target("events")
-			target.Credentials = db.through(func(statement string) (string, bool) { return "", !strings.Contains(statement, lost) })
+			target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) { return "", !strings.Contains(statement, lost) }))
 			response, err := executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeRow(1)}), listOf([]*v1.WarehouseRow{event(2, 1, nil)}))
 			if lost == "EXCHANGE TABLES" || lost == "MODIFY COMMENT" {
 				target.Reload = &v1.WarehouseReload{Name: "after", First: true, Last: true}
@@ -539,7 +539,7 @@ func TestFinishesASwapThatWasCutOff(t *testing.T) {
 							target.Reload = &v1.WarehouseReload{Name: "anew"}
 
 							seen, comes, exchanged := 0, late, false
-							target.Credentials = db.through(func(statement string) (string, bool) {
+							target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
 								if comes && exchanged {
 									comes = false
 									db.run("EXCHANGE TABLES " + c.rows + " AND " + c.table + "__new")
@@ -550,12 +550,12 @@ func TestFinishesASwapThatWasCutOff(t *testing.T) {
 								}
 								seen++
 								return "", seen <= cut
-							})
+							}))
 							response, err := executor.SwapWarehouseTable(t.Context(), target)
 							if whole = seen <= cut; whole != (err == nil && response.GetIssue() == nil) {
 								t.Errorf("a swap cut off at %d of %d statements answers %v, %v", cut, seen, response, err)
 							}
-							target.Credentials = db.credentials
+							target.Account.Access = integrations.ByCredentials(db.credentials)
 							if given == "a swap" {
 								swap(t, executor, target)
 								got := db.Rows(c.table)
@@ -596,7 +596,7 @@ func TestSwapsWhileAnEarlierExchangeComesLate(t *testing.T) {
 					target.Reload = &v1.WarehouseReload{Name: "anew"}
 					seen := 0
 					came = false
-					target.Credentials = db.through(func(string) (string, bool) {
+					target.Account.Access = integrations.ByCredentials(db.through(func(string) (string, bool) {
 						if seen == at {
 							came = true
 							// Where the other table is gone, it does nothing.
@@ -604,7 +604,7 @@ func TestSwapsWhileAnEarlierExchangeComesLate(t *testing.T) {
 						}
 						seen++
 						return "", true
-					})
+					}))
 					// It may answer that it did not do it, and is sent again. What it may not do is to lose the table.
 					response, err := executor.SwapWarehouseTable(t.Context(), target)
 					if err != nil || response.GetIncompleteReload() {
@@ -733,12 +733,12 @@ func TestRemovesFromTheTableThatALateExchangePutsInPlace(t *testing.T) {
 		send(t, executor, full, nil, event(1, 1, by(10)), event(2, 1, by(11)))
 		var late sync.Once
 		target := db.target("events")
-		target.Credentials = db.through(func(statement string) (string, bool) {
+		target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
 			if strings.HasPrefix(statement, "DROP TABLE") {
 				late.Do(func() { db.run("EXCHANGE TABLES events AND events__new") })
 			}
 			return "", true
-		})
+		}))
 		send(t, executor, target, []*v1.WarehouseRemoval{removeContact(10)})
 		db.answers(t, "SELECT id FROM events", "2")
 	})
@@ -806,19 +806,19 @@ func TestTakesNoGrantLostDuringASwapForAnUnfinishedLoad(t *testing.T) {
 		send(t, executor, target, nil, event(2, 1, nil))
 		target.Reload = &v1.WarehouseReload{Name: "anew"}
 		renamed := false
-		target.Credentials = db.through(func(statement string) (string, bool) {
+		target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
 			if renamed {
 				db.run("REVOKE ALL ON " + db.name + ".* FROM " + user)
 			}
 			renamed = strings.HasPrefix(statement, "RENAME")
 			return "", true
-		})
+		}))
 		response, err := executor.SwapWarehouseTable(t.Context(), target)
 		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetIncompleteReload() {
 			t.Errorf("a swap answers %v, %v", response, err)
 		}
 		db.run(strings.ReplaceAll(grant, "NAME", user))
-		target.Credentials = db.credentials
+		target.Account.Access = integrations.ByCredentials(db.credentials)
 		swap(t, executor, target)
 		db.answers(t, "SELECT id FROM events", "2")
 	})

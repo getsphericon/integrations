@@ -75,11 +75,11 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	if err != nil {
 		return nil, err
 	}
-	token, id := target.GetOauth().GetAccessToken(), target.GetExternalId()
+	token, id := target.GetAccount().GetOauth().GetAccessToken(), target.GetExternalId()
 	if id == "" {
 		// The list has segments of other kinds and of other logins too, which are not the caller's to change.
 		found, issue, err := a.find(ctx, token, func(s segment) bool {
-			return s.Name == target.GetName() && s.Type == "uploading" && s.Owner == target.GetOauth().GetAccount()
+			return s.Name == target.GetName() && s.Type == "uploading" && s.Owner == target.GetAccount().GetId()
 		})
 		if err != nil || issue != nil {
 			return &v1.ReplaceAdAudienceResponse{Issue: issue}, err
@@ -194,7 +194,7 @@ func tooSmall() *v1.ReplaceAdAudienceResponse {
 }
 
 func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequest) (*v1.ReadAdAudienceResponse, error) {
-	return a.read(ctx, req.GetOauth().GetAccessToken(), req.GetExternalId())
+	return a.read(ctx, req.GetAccount().GetOauth().GetAccessToken(), req.GetExternalId())
 }
 
 // read finds a segment in the list of all, since Yandex answers for no single one.
@@ -234,7 +234,7 @@ func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudience
 	if !segmentID.MatchString(req.GetExternalId()) {
 		return &v1.DeleteAdAudienceResponse{}, nil
 	}
-	issue, err := a.remove(ctx, req.GetOauth().GetAccessToken(), req.GetExternalId())
+	issue, err := a.remove(ctx, req.GetAccount().GetOauth().GetAccessToken(), req.GetExternalId())
 	if err != nil {
 		return nil, err
 	}

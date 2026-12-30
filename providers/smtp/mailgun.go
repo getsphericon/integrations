@@ -65,7 +65,8 @@ func verifyMailgun(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
 	matched := false
-	for _, key := range []string{req.GetCredentials()["signingKey"], req.GetCredentials()["previousSigningKey"]} {
+	credentials := req.GetAccount().GetCredentials().GetValues()
+	for _, key := range []string{credentials["signingKey"], credentials["previousSigningKey"]} {
 		if key != "" {
 			mac := hmac.New(sha256.New, []byte(key))
 			_, _ = mac.Write([]byte(sig.Timestamp.String() + sig.Token))
