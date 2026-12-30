@@ -147,6 +147,9 @@ message DataSourceDefinition {
   EventReception receive_events = 1;
   repeated SubscriptionTopic subscription_topics = 2;
   repeated ImportStream import_streams = 3;
+  // The Provider is a CRM that reports deals: a Track says by EventSourceTrack.deal that a deal was won or left Won. It
+  // tells of them by a direct reception, by an Import stream of Events, or both, always of an account.
+  bool won_deals = 4;
 }
 
 enum EventReceptionMode {
@@ -172,8 +175,8 @@ message EventReception {
   // and keeps it as long as the address: an answer that is lost then loses no secret. The settings
   // schema does not name it, for the Member never enters it.
   string address_secret_setting = 7;
-  // The Provider is a CRM that reports deals: a Track says by EventSourceTrack.deal that a deal was won or left Won.
-  bool won_deals = 8;
+  reserved 8;
+  reserved "won_deals";
 }
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
@@ -1573,7 +1576,7 @@ message EventSourceTrack {
   // Only a native direct adapter may supply evidence for this person's email.
   ConsentSubmission consent_submission = 3;
   // What the Event says of a deal, whatever its action: a deal added as won is won too. Only a Provider that declares
-  // EventReception.won_deals sets it.
+  // DataSourceDefinition.won_deals sets it, in a callback, a read Notification or an Import read.
   oneof deal {
     DealWon deal_won = 4;
     DealLeftWon deal_left_won = 5;

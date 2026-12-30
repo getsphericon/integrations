@@ -41,7 +41,7 @@ move was lost. A move from the won stage of one pipeline to that of another is n
 first when the deal is read after it. Won deals need this history: when Bitrix24 refuses it, the Events are still
 reported but say nothing of a winning or a leaving in `deal`, except for a deal added in a won stage and never moved.
 `CheckConnection` reads it too, and says so by `PERMISSION_WON_DEALS_READ`. A failure that passes, or a history that
-does not agree with the deal yet, makes the read wait. The amount and the currency are those of the deal when it is
+does not agree with the deal yet or has nothing of it, makes the read wait. The amount and the currency are those of the deal when it is
 read. A deleted deal is not reported as one that left Won.
 
 Logo: [source](https://avatars.githubusercontent.com/u/67741229?v=4&s=96), converted to PNG

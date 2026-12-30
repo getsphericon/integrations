@@ -57,10 +57,10 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Maturity:   v1.Maturity_MATURITY_BETA,
 		Categories: []*v1.Category{integrations.CategoryCRM()},
 		DataSource: &v1.DataSourceDefinition{
+			WonDeals: true,
 			ReceiveEvents: &v1.EventReception{
 				Mode:                   v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT,
 				NotificationReferences: true,
-				WonDeals:               true,
 				AddressSecretSetting:   webhookToken,
 			},
 			SubscriptionTopics: []*v1.SubscriptionTopic{{Id: dealsTopic, DisplayName: "Deals"}},

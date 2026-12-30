@@ -21,6 +21,9 @@ var resolveNotification = operation[integrations.NotificationResolver, *v1.Resol
 	check: invalidUnless(func(req *v1.ResolveNotificationRequest) bool {
 		return ofOneAccount(req) && integrations.ValidNotificationReference(req.GetReference())
 	}),
+	events: func(result *v1.ResolveNotificationResponse) []*v1.EventSourceResult {
+		return result.GetOperations().GetItems()
+	},
 	sound: validNotificationResult,
 }
 

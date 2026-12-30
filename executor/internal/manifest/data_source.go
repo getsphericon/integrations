@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -31,9 +32,6 @@ func validateDataSource(manifest *v1.ProviderManifest) error {
 		if reception.GetNotificationReferences() && !directAccount {
 			return errors.New("notification references require a direct account source")
 		}
-		if reception.GetWonDeals() && !directAccount {
-			return errors.New("won deals require a direct account source")
-		}
 		if name := reception.GetAddressSecretSetting(); name != "" {
 			if len(definition.GetSubscriptionTopics()) == 0 {
 				return errors.New("a secret of the address requires subscription topics")
@@ -47,6 +45,18 @@ func validateDataSource(manifest *v1.ProviderManifest) error {
 					return errors.New("the settings schema asks for the secret of the address, which the caller makes")
 				}
 			}
+		}
+	}
+
+	if definition.GetWonDeals() {
+		if !UsesDataSourceAccount(manifest) {
+			return errors.New("won deals require an account source")
+		}
+		if definition.GetReceiveEvents().GetMode() != v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT &&
+			!slices.ContainsFunc(definition.GetImportStreams(), func(stream *v1.ImportStream) bool {
+				return stream.GetReader() == v1.ImportReader_IMPORT_READER_EVENTS
+			}) {
+			return errors.New("won deals require a direct event reception or an import stream of events")
 		}
 	}
 

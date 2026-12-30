@@ -20,7 +20,8 @@ var normalizeEventSource = operation[integrations.EventSourceNormalizer, *v1.Nor
 	refuse: withIssue(func(issue *v1.Issue) *v1.NormalizeEventSourceResponse {
 		return &v1.NormalizeEventSourceResponse{Issue: issue}
 	}),
-	sound: func(response *v1.NormalizeEventSourceResponse) bool { return validFacts(response.GetResults()...) },
+	events: (*v1.NormalizeEventSourceResponse).GetResults,
+	sound:  func(response *v1.NormalizeEventSourceResponse) bool { return validFacts(response.GetResults()...) },
 }
 
 func (r *Registry) NormalizeEventSource(ctx context.Context, req *v1.NormalizeEventSourceRequest) (*v1.NormalizeEventSourceResponse, error) {
