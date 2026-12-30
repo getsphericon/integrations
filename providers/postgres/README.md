@@ -190,7 +190,8 @@ table, and making your views again would need their ownership.
 - **A view over a view of one action** also works on. While it stands, PostgreSQL refuses to take a column out of the
   view below it or to change a column's type, so that view keeps its old columns until yours is gone.
 - **Nothing on a `<name>__internal`**: a view or a foreign key of yours there makes the swap fail with
-  `SETUP_REQUIRED`, and an index is gone after it.
+  `SETUP_REQUIRED`. An index, a trigger, a rule and a security label, as extensions that mask columns use them, are gone
+  after it, and a view that is made again loses its labels too. Mask a column in a view of your own.
 
 Put no [row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) on the feed's tables. A policy
 belongs to one table, and the new one would show everybody the rows that it kept from them. So while a
