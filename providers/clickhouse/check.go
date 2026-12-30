@@ -140,12 +140,17 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 	return err
 }
 
+// granted tells whether the user has every one of rights on the whole database.
+func (s *session) granted(ctx context.Context, more clickhouse.Settings, rights ...string) (bool, error) {
+	var yes uint8
+	err := s.readWith(ctx, more, "CHECK GRANT "+strings.Join(rights, ", ")+" ON *", func(row driver.Rows) error { return row.Scan(&yes) })
+	return yes == 1, err
+}
+
 func (s *session) missingRights(ctx context.Context) ([]string, error) {
+	// The limits are those of the longest load, which a profile may forbid where it allows the check's own.
 	granted := func(rights ...string) (bool, error) {
-		var yes uint8
-		// The limits are those of the longest load, which a profile may forbid where it allows the check's own.
-		err := s.readWith(ctx, limits(integrations.MaxCallDuration), "CHECK GRANT "+strings.Join(rights, ", ")+" ON *", func(row driver.Rows) error { return row.Scan(&yes) })
-		return yes == 1, err
+		return s.granted(ctx, limits(integrations.MaxCallDuration), rights...)
 	}
 	if all, err := granted(rightsNeeded()...); all || err != nil {
 		return nil, err

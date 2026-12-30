@@ -412,7 +412,9 @@ To load a table anew, the caller sends the whole of it beside the present one an
 What an adapter does:
 
 - It makes the table when there is none, or answers `missing_table` when the load `continues` one, and adds the columns
-  it lacks. A view that is missing it makes in either case. It never writes to a table that has no mark of
+  it lacks. A view that is missing it makes in either case. Many databases hide a table from a user who has lost a
+  right on it, so an adapter that cannot see every table answers `PERMISSION_DENIED`, and neither `missing_table` nor
+  `incomplete_reload`: the caller would send the whole history again. It never writes to a table that has no mark of
   this very feed, and answers `SETUP_REQUIRED` with `foreign_table`. It touches no other table.
 - It fills a table beside the present one for a load anew, and marks it with the feed, the name of the load and, once
   the last part is in, as full. A swap reads these marks, those of the present table first: when it came from this

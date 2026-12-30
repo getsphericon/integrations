@@ -1805,10 +1805,12 @@ message LoadWarehouseTableResponse {
   // beside it is SETUP_REQUIRED.
   repeated string foreign_views = 3;
   // The part goes on with a load that does not stand in the database: it was dropped, or never begun. Nothing was
-  // written, and the issue beside it is REQUEST_REFUSED. The caller begins another load.
+  // written, and the issue beside it is REQUEST_REFUSED. The caller begins another load. An adapter whose user
+  // may not see every table does not know that one is gone, and answers PERMISSION_DENIED without this field.
   bool incomplete_reload = 4;
   // The load continues a table that does not stand in the database: it was dropped. Nothing was written, no view
-  // and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew.
+  // and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew. As with
+  // incomplete_reload, a table that may only be hidden from the user is not missing.
   bool missing_table = 5;
 }
 
@@ -1823,6 +1825,7 @@ message SwapWarehouseTableResponse {
   bool foreign_table = 2;
   repeated string foreign_views = 3;
   // No full table of this load stands in the database: its last part is not in, or it was dropped. The issue
-  // beside it is REQUEST_REFUSED. The caller sends the parts that are missing, or begins another load.
+  // beside it is REQUEST_REFUSED. The caller sends the parts that are missing, or begins another load. A table
+  // that may only be hidden from the user is PERMISSION_DENIED, as in LoadWarehouseTableResponse.
   bool incomplete_reload = 4;
 }

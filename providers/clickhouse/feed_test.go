@@ -623,6 +623,86 @@ func TestRefusesATableUnderEachOfItsNames(t *testing.T) {
 	})
 }
 
+// The server hides a table from a user without rights on it, so one that is not seen may still stand: the
+// history would be sent again beside it.
+func TestTakesNoLostGrantForADroppedTable(t *testing.T) {
+	for _, lost := range []string{"*", "events", "events__new", "events__old"} {
+		t.Run(lost, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				grant := "GRANT " + strings.Join(everyRight, ", ") + " ON " + db.name + ".* TO NAME"
+				user := db.user(grant)
+				db.credentials["username"], db.credentials["password"] = user, userPassword
+				send(t, executor, db.target("events"), nil, event(1, 1, nil))
+				full := db.target("events")
+				full.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
+				send(t, executor, full, nil, event(2, 1, nil))
+				stood := db.Tables()
+				db.run("REVOKE ALL ON " + db.name + "." + lost + " FROM " + user)
+
+				denied := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 497}
+				target := func(change func(*v1.WarehouseTableTarget)) *v1.WarehouseTableTarget {
+					target := db.target("events")
+					change(target)
+					return target
+				}
+				for name, target := range map[string]*v1.WarehouseTableTarget{
+					"a load":                target(func(*v1.WarehouseTableTarget) {}),
+					"a load that continues": target(func(target *v1.WarehouseTableTarget) { target.Continues = true }),
+					"a part":                target(func(target *v1.WarehouseTableTarget) { target.Reload = &v1.WarehouseReload{Name: "anew"} }),
+				} {
+					response, err := executor.LoadWarehouseTable(t.Context(), target, nil, listOf([]*v1.WarehouseRow{event(3, 1, nil)}))
+					if err != nil || !proto.Equal(response, &v1.LoadWarehouseTableResponse{Issue: denied}) {
+						t.Errorf("%s answers %v, %v", name, response, err)
+					}
+				}
+				full.Reload = &v1.WarehouseReload{Name: "anew"}
+				response, err := executor.SwapWarehouseTable(t.Context(), full)
+				if err != nil || !proto.Equal(response, &v1.SwapWarehouseTableResponse{Issue: denied}) {
+					t.Errorf("a swap answers %v, %v", response, err)
+				}
+				if got := db.Tables(); !slices.Equal(got, stood) {
+					t.Errorf("the refused calls left %v, want %v", got, stood)
+				}
+				db.answers(t, "SELECT id FROM events", "1")
+
+				db.run(strings.ReplaceAll(grant, "NAME", user))
+				swap(t, executor, full)
+				db.answers(t, "SELECT id FROM events", "2")
+			})
+		})
+	}
+}
+
+// A grant can be lost between two statements of a swap, which then sees nothing where it has put a table.
+func TestTakesNoGrantLostDuringASwapForAnUnfinishedLoad(t *testing.T) {
+	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+		grant := "GRANT " + strings.Join(everyRight, ", ") + " ON " + db.name + ".* TO NAME"
+		user := db.user(grant)
+		db.credentials["username"], db.credentials["password"] = user, userPassword
+		send(t, executor, db.target("events"), nil, event(1, 1, nil))
+		target := db.target("events")
+		target.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
+		send(t, executor, target, nil, event(2, 1, nil))
+		target.Reload = &v1.WarehouseReload{Name: "anew"}
+		renamed := false
+		target.Credentials = db.through(func(statement string) (string, bool) {
+			if renamed {
+				db.run("REVOKE ALL ON " + db.name + ".* FROM " + user)
+			}
+			renamed = strings.HasPrefix(statement, "RENAME")
+			return "", true
+		})
+		response, err := executor.SwapWarehouseTable(t.Context(), target)
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetIncompleteReload() {
+			t.Errorf("a swap answers %v, %v", response, err)
+		}
+		db.run(strings.ReplaceAll(grant, "NAME", user))
+		target.Credentials = db.credentials
+		swap(t, executor, target)
+		db.answers(t, "SELECT id FROM events", "2")
+	})
+}
+
 // A copy of a table has its comment too, and with it the mark.
 func TestLeavesACopyOfATableAlone(t *testing.T) {
 	each(t, func(t *testing.T, executor integrations.Executor, db *database) {

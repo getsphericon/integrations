@@ -289,8 +289,12 @@ func issueOf(err error) *v1.Issue {
 	if _, ok := errors.AsType[x509.HostnameError](err); ok {
 		return wrongSetting(hostSetting)
 	}
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok || errors.Is(err, databaseaccess.ErrCertificate) {
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok || errors.Is(err, databaseaccess.ErrCertificate) {
 		return wrongSetting(certificateSetting)
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		// The server's own certificate is at fault, as one that has expired is. No setting changes that.
+		return wrongSetting("")
 	}
 	if errors.Is(err, http.ErrSchemeMismatch) {
 		return wrongSetting(portSetting)

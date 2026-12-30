@@ -12005,10 +12005,12 @@ type LoadWarehouseTableResponse struct {
 	// beside it is SETUP_REQUIRED.
 	ForeignViews []string `protobuf:"bytes,3,rep,name=foreign_views,json=foreignViews,proto3" json:"foreign_views,omitempty"`
 	// The part goes on with a load that does not stand in the database: it was dropped, or never begun. Nothing was
-	// written, and the issue beside it is REQUEST_REFUSED. The caller begins another load.
+	// written, and the issue beside it is REQUEST_REFUSED. The caller begins another load. An adapter whose user
+	// may not see every table does not know that one is gone, and answers PERMISSION_DENIED without this field.
 	IncompleteReload bool `protobuf:"varint,4,opt,name=incomplete_reload,json=incompleteReload,proto3" json:"incomplete_reload,omitempty"`
 	// The load continues a table that does not stand in the database: it was dropped. Nothing was written, no view
-	// and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew.
+	// and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew. As with
+	// incomplete_reload, a table that may only be hidden from the user is not missing.
 	MissingTable  bool `protobuf:"varint,5,opt,name=missing_table,json=missingTable,proto3" json:"missing_table,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -12131,7 +12133,8 @@ type SwapWarehouseTableResponse struct {
 	ForeignTable bool     `protobuf:"varint,2,opt,name=foreign_table,json=foreignTable,proto3" json:"foreign_table,omitempty"`
 	ForeignViews []string `protobuf:"bytes,3,rep,name=foreign_views,json=foreignViews,proto3" json:"foreign_views,omitempty"`
 	// No full table of this load stands in the database: its last part is not in, or it was dropped. The issue
-	// beside it is REQUEST_REFUSED. The caller sends the parts that are missing, or begins another load.
+	// beside it is REQUEST_REFUSED. The caller sends the parts that are missing, or begins another load. A table
+	// that may only be hidden from the user is PERMISSION_DENIED, as in LoadWarehouseTableResponse.
 	IncompleteReload bool `protobuf:"varint,4,opt,name=incomplete_reload,json=incompleteReload,proto3" json:"incomplete_reload,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
