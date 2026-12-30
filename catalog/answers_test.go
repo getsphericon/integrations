@@ -51,9 +51,10 @@ var noRequest = map[string]string{
 	"zapier check":            "it has no API to ask",
 }
 
-// notHTTP are the providers that speak another protocol. They are not asked here: they would dial.
+// notHTTP are the providers that speak another protocol, or one of a database over HTTP. They are not asked here:
+// they would dial.
 var notHTTP = []string{
-	"brevo", "mailgun", "mailjet", "postgres", "postmark", "resend", "sendgrid", "smtp", "smtp2go", "socketlabs", "unisender-go",
+	"brevo", "clickhouse", "mailgun", "mailjet", "postgres", "postmark", "resend", "sendgrid", "smtp", "smtp2go", "socketlabs", "unisender-go",
 }
 
 const (

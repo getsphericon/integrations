@@ -10,8 +10,8 @@ import (
 )
 
 type deploymentOptions struct {
-	metaEndpoint, plivoEndpoint, telegramAPIURL, twilioEndpoint, vonageEndpoint string
-	postgresAllowPrivateHosts, smtpAllowPrivateHosts                            bool
+	metaEndpoint, plivoEndpoint, telegramAPIURL, twilioEndpoint, vonageEndpoint   string
+	clickhouseAllowPrivateHosts, postgresAllowPrivateHosts, smtpAllowPrivateHosts bool
 }
 
 func parseDeploymentOptions(raw string) (deploymentOptions, error) {
@@ -44,7 +44,9 @@ func parseDeploymentOptions(raw string) (deploymentOptions, error) {
 			}
 			continue
 		}
-		private, ok := map[string]*bool{"postgres": &options.postgresAllowPrivateHosts, "smtp": &options.smtpAllowPrivateHosts}[id]
+		private, ok := map[string]*bool{
+			"clickhouse": &options.clickhouseAllowPrivateHosts, "postgres": &options.postgresAllowPrivateHosts, "smtp": &options.smtpAllowPrivateHosts,
+		}[id]
 		if !ok {
 			return options, errors.New("provider options contain an unknown Provider ID")
 		}

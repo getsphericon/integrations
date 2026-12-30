@@ -1,0 +1,204 @@
+# ClickHouse
+
+`providers/clickhouse` keeps a Warehouse feed in a ClickHouse database of the customer's own. The account is `host`,
+`port` (8443 by default), `database`, `username` and `password`; `account_id` is the host, port and database. Everything
+goes over the HTTPS interface, through the official client. TLS cannot be turned off: a server that signs its
+certificate itself needs its authority in `caCertificate`. No proxy of the environment is used.
+
+The oldest server is 26.3, the oldest one that
+[ClickHouse supports](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md) and tests its client against.
+
+## Setup
+
+The feed needs a database that nothing else uses, with the engine `Atomic` or `Shared`, which a new one has: only there
+can two tables [change places in one step](https://clickhouse.com/docs/reference/statements/exchange). As an
+administrator, with a password of your own:
+
+```sql
+CREATE DATABASE feed;
+
+CREATE USER feed IDENTIFIED BY 'example-password';
+
+GRANT SELECT, INSERT, ALTER ADD COLUMN, ALTER MODIFY COMMENT, ALTER DELETE, ALTER UPDATE,
+      CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW
+ON feed.* TO feed;
+```
+
+`ALTER UPDATE` is for the older servers, which ask for it when rows are deleted. A user bound by `readonly`, or by
+constraints on the settings that the adapter sends, cannot feed.
+
+Whoever reads the data needs `SELECT` on the whole database:
+
+```sql
+CREATE USER analyst IDENTIFIED BY 'example-password';
+
+GRANT SELECT ON feed.* TO analyst;
+```
+
+A view reads its table
+[with the rights of the reader](https://clickhouse.com/docs/reference/statements/create/view#sql-security), so a grant on
+the view alone is not enough. A grant is kept by name, so it still holds after a table was loaded anew.
+
+The connection check asks the server for each of these rights, then makes a table and a view of its own, adds a
+column, inserts and deletes a row and drops both. It names what is missing in `missing_rights`.
+
+## The tables
+
+| Name                                                                         | What a query reads                          |
+| ---------------------------------------------------------------------------- | ------------------------------------------- |
+| `events`                                                                     | A table                                     |
+| `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags` | A view that shows the newest version of each row |
+| `<name>__internal`                                                           | Not for reading: the rows behind such a view |
+| `<name>__new`                                                                | Not for reading: a table that is loaded anew |
+| Any other                                                                    | A view of the Events of one action          |
+
+All tables are
+[`ReplacingMergeTree`](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/replacingmergetree):
+a new version of a row is another row until the server merges the two. The views leave the older one out with `FINAL`.
+`events` and the views over it are read without it, since an Event seldom changes and `FINAL` slows a large table. Where
+every Event has to count once, add `SETTINGS final = 1` to the query.
+
+Revenue by day, in each currency. An Order's movements add up to what it is worth, less what was refunded:
+
+```sql
+SELECT toDate(occurred_at) AS day, currency, sum(amount) AS revenue
+FROM order_movements
+GROUP BY day, currency
+ORDER BY day, currency;
+```
+
+The people who clicked each Broadcast, by its name:
+
+```sql
+SELECT broadcasts.name AS broadcast, uniqExact(events.contact_id) AS people
+FROM events
+JOIN broadcasts ON broadcasts.id = events.broadcast_id
+WHERE events.action = 'message.clicked' AND NOT events.machine
+GROUP BY broadcasts.id, broadcasts.name
+ORDER BY people DESC, broadcast;
+```
+
+One person's history. `contact_id` has an index, so this reads a small part of the table:
+
+```sql
+SELECT occurred_at, action, channel, properties
+FROM events
+WHERE contact_id = (SELECT id FROM contacts WHERE email = 'ann@example.com')
+ORDER BY occurred_at
+SETTINGS final = 1;
+```
+
+People in each country:
+
+```sql
+SELECT country, count() AS people
+FROM contacts
+GROUP BY country
+ORDER BY people DESC, country;
+```
+
+The goods ordered most, from the lines of the Orders:
+
+```sql
+SELECT line.name.:String AS product, count() AS orders
+FROM orders ARRAY JOIN lines AS line
+GROUP BY product
+ORDER BY orders DESC, product;
+```
+
+Orders credited to each Automation:
+
+```sql
+SELECT automations.name AS automation, count() AS orders
+FROM orders
+JOIN automations ON automations.id = orders.automation_id
+GROUP BY automations.id, automations.name
+ORDER BY orders DESC, automation;
+```
+
+People with each tag:
+
+```sql
+SELECT tags.name AS tag, count() AS people
+FROM contacts ARRAY JOIN tag_ids AS tag_id
+JOIN tags ON tags.id = tag_id
+GROUP BY tags.id, tags.name
+ORDER BY people DESC, tag;
+```
+
+## Properties and Custom fields
+
+`properties`, `custom_fields` and the lines of an Order have the type
+[`JSON`](https://clickhouse.com/docs/reference/data-types/newjson). A value keeps the type it was written with, so a
+property that is `3` in one row and `2.5` in another is an `Int64` in the first and a `Float64` in the second, and
+`.:Float64` finds only the second. Cast a number instead, which reads both:
+
+```sql
+SELECT sum(properties.amount::Nullable(Float64)) AS total
+FROM events
+WHERE action = 'order.completed';
+```
+
+The type changes some values:
+
+- A key with a dot in it is a path: `{"a.b": 1}` reads as `{"a": {"b": 1}}`. When both are there, the first is kept.
+- A key whose value is `null` or `{}` is left out.
+- A whole number past 64 bits becomes the nearest `Float64`, and a number past a `Float64` a text. An object nested
+  deeper than 200 levels becomes a text from there on. Otherwise one such value would fail the whole insert.
+
+Whole numbers of 64 bits and the amounts of `order_movements`, a `Decimal(38, 9)`, are exact. A time or date outside of
+the years 1900 to 2261, or 2299 for a date, is left empty, and where a column cannot be empty it is the nearest one
+that fits.
+
+## What you may do in the database
+
+Keep your own tables, views and dictionaries in another database, from where they can read the feed's. Leave the
+feed's tables as they are: do not change their comments, by which the feed knows its own, nor their columns, and add no
+projection, which makes ClickHouse
+[refuse to delete rows](https://clickhouse.com/docs/reference/statements/delete).
+
+A view of yours over any table reads the new one after a table was loaded anew. A materialized view of yours over
+`events` gets what is inserted there:
+
+- It keeps its own rows when `events` is loaded anew, gets none of those loaded for that, and goes on after it.
+- When it fails, the insert of the feed fails with it, and the feed stands still until it is put right.
+- A removal does not reach it. Delete the rows of a person who was erased there too.
+- After an error the same rows are sent again, and a new version of an Event is inserted as a row, so such a view can get
+  an Event twice. Have it write to a `ReplacingMergeTree(version)` sorted by the same columns as `events`, as here, or
+  use a [refreshable one](https://clickhouse.com/docs/reference/statements/create/view#refreshable-materialized-view).
+
+```sql
+CREATE DATABASE reports;
+
+CREATE TABLE reports.clicks (id Int64, version Int64, contact_id Nullable(Int64), occurred_at DateTime64(6, 'UTC'))
+ENGINE = ReplacingMergeTree(version) ORDER BY (occurred_at, id);
+
+CREATE MATERIALIZED VIEW reports.clicks_feed TO reports.clicks AS
+SELECT id, version, contact_id, occurred_at FROM feed.events WHERE action = 'message.clicked';
+```
+
+## Removals
+
+A removal is a [lightweight delete](https://clickhouse.com/docs/reference/statements/delete): from its answer on no query
+finds the row, but its bytes stay on the disk until the server merges that part of the table. Where they have to go
+within a known time, set
+[`min_age_to_force_merge_seconds`](https://clickhouse.com/docs/reference/settings/merge-tree-settings/min-age) for the
+server's tables, and mind your backups.
+
+Each statement has a `max_execution_time` that ends before the call does. A delete that runs past it
+[goes on](https://clickhouse.com/docs/reference/statements/alter#mutations), and changes only the rows that were there when
+it began, so it takes out none that a later load brings back.
+
+## Tests
+
+`CLICKHOUSE_TEST_URL=http://default:password@127.0.0.1:8123 go test ./providers/clickhouse` makes databases and users
+there and drops them. It needs a user who may do so, such as `default` of the official image with
+`CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1`; the tests put TLS in front of the server themselves. Without the variable
+they are skipped, except in CI, which runs them on the oldest and the newest server.
+
+## Deployment option
+
+`clickhouse.allowPrivateHosts`: `false`. Servers must be at public addresses. Set `true` only where callers may reach private
+hosts. TLS stays on.
+
+Logo: [source](https://avatars.githubusercontent.com/u/54801242?s=128&v=4)

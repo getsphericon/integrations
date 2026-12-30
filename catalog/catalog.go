@@ -14,6 +14,7 @@ import (
 	"github.com/getsphericon/integrations/providers/calcom"
 	"github.com/getsphericon/integrations/providers/calendly"
 	"github.com/getsphericon/integrations/providers/chargebee"
+	"github.com/getsphericon/integrations/providers/clickhouse"
 	"github.com/getsphericon/integrations/providers/cloudpayments"
 	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/getsphericon/integrations/providers/eventbrite"
@@ -113,6 +114,7 @@ func bundled(options Options, deployment deploymentOptions) []integrations.Provi
 		calcom.New(options.HTTPClient),
 		calendly.New(options.HTTPClient),
 		chargebee.New(options.HTTPClient),
+		clickhouse.New(deployment.clickhouseAllowPrivateHosts),
 		cloudpayments.New(options.HTTPClient),
 		dialog360.New(options.HTTPClient),
 		eventbrite.New(options.HTTPClient),

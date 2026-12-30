@@ -1,0 +1,1 @@
+{"account":{"host":"clickhouse.example.com","port":"8443","database":"feed","username":"feed","password":"example-password","caCertificate":""}}
