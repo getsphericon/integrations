@@ -207,11 +207,16 @@ func transitions(current opportunity, history []revision, stages map[string]stag
 	)
 	// unrecorded is an adding the history has no record of.
 	unrecorded := len(history) == 0 || history[0].at.After(created)
+	// moved is an opportunity with no such record whose stage changed since it was added, though its records hold the
+	// present stage alone: the first of them is told as the change. Nothing promises that LastStageChangeDate is the
+	// time of a record, so the two are not compared.
+	var moved bool
 	if unrecorded {
+		present := !slices.ContainsFunc(history, func(r revision) bool { return r.StageName != current.StageName })
+		changed := current.changed.After(current.created)
+		moved = present && changed
 		next := transition{id: addedID, action: "Deal Created", at: created, amount: exact(current.Amount)}
-		unchanged := len(history) == 0 || !current.changed.After(current.created) &&
-			!slices.ContainsFunc(history, func(r revision) bool { return r.StageName != current.StageName })
-		if unchanged {
+		if len(history) == 0 || present && !changed {
 			known, _ := definition(current.StageName)
 			name, won, lost = current.StageName, known.IsWon, known.IsClosed && !known.IsWon
 			next.stage, next.won = name, won
@@ -232,10 +237,9 @@ func transitions(current opportunity, history []revision, stages map[string]stag
 		next := transition{id: row.ID, action: "Deal Stage Changed", stage: row.StageName, at: row.at, amount: exact(row.Amount)}
 		if ok {
 			// A deal of which nothing is known may have been won: a stage that does not win it says it has left
-			// Won, which changes nothing for a deal that never was, and one that wins it makes no winning. The
-			// last change of the stage of an opportunity with no record of its adding is one it was won by.
-			winnable := !unknown || (unrecorded && len(out) == 1 && !current.changed.IsZero() && row.at.Equal(current.changed))
-			next.won = isWon && !won && winnable
+			// Won, which changes nothing for a deal that never was, and one that wins it makes no winning, unless
+			// the opportunity is known to have moved to its present stage.
+			next.won = isWon && !won && (!unknown || moved)
 			next.left = !isWon && (won || unknown)
 			switch {
 			case next.won:

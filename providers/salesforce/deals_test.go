@@ -40,6 +40,8 @@ type opportunity struct {
 	created time.Time
 	// first is the stage it was added in, where no record of the history says it.
 	first string
+	// restaged is its LastStageChangeDate, where that is not the time of a record.
+	restaged time.Time
 }
 
 func (o opportunity) present() revision {
@@ -62,6 +64,9 @@ func (o opportunity) added() time.Time {
 
 // stageChanged is when the stage last changed, "" when it never did.
 func (o opportunity) stageChanged() string {
+	if !o.restaged.IsZero() {
+		return stamp(o.restaged)
+	}
 	name, changed := o.first, ""
 	if name == "" && len(o.history) != 0 {
 		name = o.history[0].stage
@@ -535,6 +540,31 @@ func TestAnOpportunityWithoutHistoryIsToldFromItself(t *testing.T) {
 		if len(later) == 0 || later[0] != ids[0] {
 			t.Errorf("%s: the adding is %q, and was %q", name, later, ids)
 		}
+	}
+}
+
+// Salesforce does not say that LastStageChangeDate is the time of the record of that change.
+func TestAWinningWithoutARecordOfTheAddingNeedsNoExactStageTime(t *testing.T) {
+	for _, apart := range []time.Duration{-time.Second, time.Second} {
+		got, _ := told(t, opportunity{
+			email: "ada@example.com", created: at(1), first: "Prospecting",
+			history: []revision{{at(3), "Closed Won", "5"}}, restaged: at(3).Add(apart),
+		})
+		if want := []string{"1 Deal Created", "3 Deal Won won 5"}; !slices.Equal(got, want) {
+			t.Errorf("%s apart: told %q, want %q", apart, got, want)
+		}
+	}
+}
+
+// What the README says the history cannot tell: added as won without a history, a move to another won stage is a
+// winning anew.
+func TestAMoveBetweenWonStagesAfterAnUnrecordedAddingIsWonAnew(t *testing.T) {
+	deal := opportunity{email: "ada@example.com", created: at(1), now: &revision{at(1), "Closed Won", "5"}}
+	before, _ := told(t, deal)
+	deal.first, deal.now, deal.history = "Closed Won", nil, []revision{{at(3), "Booked", "5"}}
+	after, _ := told(t, deal)
+	if !slices.Equal(before, []string{"1 Deal Created won 5"}) || !slices.Equal(after, []string{"1 Deal Created", "3 Deal Won won 5"}) {
+		t.Errorf("told %q, and later %q", before, after)
 	}
 }
 

@@ -49,8 +49,8 @@ What the history cannot tell:
   stage that follows makes no winning, and another tells that it left Won, which changes nothing for a deal that was
   never won. A stage whose `IsWon` is changed is read by the new value, past records too.
 - The stage an opportunity was added in, when the history has no record of the adding and the stage changed since.
-  The last change of the stage still wins it; an earlier one does not. An opportunity added as won, without a history,
-  that moves to another won stage is then told as won anew at that move, which ends the winning before.
+  It is still told as won when every record holds its present stage, at the first of them; an earlier winning is not
+  told. An opportunity added as won, without a history, that moves to another won stage is then told as won anew at that move, which ends the winning before.
 - A contact role added later does not by itself count as a change of the opportunity, as far as Salesforce documents.
   Its Events come with the opportunity's next change.
 
