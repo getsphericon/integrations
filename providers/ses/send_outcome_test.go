@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/ses"
@@ -41,7 +42,7 @@ func TestSESSendsReturnTypedOutcomesWithoutRetrying(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]string{"message": fixture.text})
 			}))
 			t.Cleanup(endpoint.Close)
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(ses.New(endpoint.Client())); err != nil {
 				t.Fatal(err)
 			}

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -26,7 +27,7 @@ func TestShopifyPaidOrderCallback(t *testing.T) {
 	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(shopify.New(nil)); err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +95,7 @@ func TestShopifySubscriptionThatIsGone(t *testing.T) {
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
-		registry := integrations.NewRegistry()
+		registry := executor.NewRegistry()
 		if err := registry.Register(shopify.New(client)); err != nil {
 			t.Fatal(err)
 		}
@@ -174,7 +175,7 @@ func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
 						return answer("webhookSubscriptions", map[string]any{"nodes": stored})
 					}
 				})}
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				if err := registry.Register(shopify.New(client)); err != nil {
 					t.Fatal(err)
 				}

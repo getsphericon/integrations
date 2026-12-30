@@ -4,6 +4,10 @@ This Go module owns provider adapters, manifests and the versioned Protobuf exec
 Keep adapters stateless. Callers retain control of consent, queues, credentials at rest,
 retries and delivery records.
 
+The root package is the contract alone: `Provider`, `Executor`, the interfaces of the operations and their bounds.
+`executor/` runs the adapters (the registry, the remote client, the server, the checks of a manifest), and `warehouse/`
+describes the tables of a Warehouse feed. An adapter imports the contract and never `executor`.
+
 Each provider is one package under `providers/<name>/`, with its own tests, `testdata/` and `README.md`. What concerns
 one provider is written there: the root README holds the rules of all of them and lists none.
 A provider's tests run each call embedded and through `integrationstest.Remote`.

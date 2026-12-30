@@ -17,6 +17,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/catalog"
+	"github.com/getsphericon/integrations/executor"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/otelconf"
 	"go.opentelemetry.io/otel"
@@ -103,7 +104,7 @@ func serve(address, certFile, keyFile, caFile, providerOptions string, maxConnec
 			ClientCAs:    clientCAs,
 			MinVersion:   tls.VersionTLS12,
 		})))
-	integrations.RegisterServer(server, registry)
+	executor.RegisterServer(server, registry)
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)
 

@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
 
 func TestSMTPProviderFeedback(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, provider := range []integrations.Provider{smtp.New(smtp.Connection{}, true), smtp.NewPostmark(smtp.Connection{}, true), smtp.NewMailgun(smtp.Connection{}, true)} {
 		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)
@@ -72,7 +73,7 @@ func TestSMTPProviderFeedback(t *testing.T) {
 // The signature leaves the body out, so a verified callback names the token its caller holds to one
 // body, one that reports nothing included, and a refused one names none.
 func TestMailgunCallbackNamesItsSignedToken(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(smtp.NewMailgun(smtp.Connection{}, false)); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func signedMailgunBody(key, timestamp string) string {
 }
 
 func TestMailgunCallbackAge(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, provider := range []integrations.Provider{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false)} {
 		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)
@@ -164,7 +165,7 @@ func TestPrivateSMTPManifestAcceptsOperatorRelayPorts(t *testing.T) {
 }
 
 func TestSMTPManifestSupportsDeclarativeConnection(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, provider := range []integrations.Provider{smtp.New(smtp.Connection{}, false), smtp.NewMailgun(smtp.Connection{}, false), smtp.NewPostmark(smtp.Connection{}, false)} {
 		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)

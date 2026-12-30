@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/meta"
@@ -19,7 +20,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"104000000000001","status":"CONNECTED"}`)
 	}))
 	t.Cleanup(fixture.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(meta.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}

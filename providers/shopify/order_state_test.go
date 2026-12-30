@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -76,7 +77,7 @@ func (s state) node() map[string]any {
 
 func executorFor(t *testing.T, mode string, client *http.Client) integrations.Executor {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(shopify.New(client)); err != nil {
 		t.Fatal(err)
 	}

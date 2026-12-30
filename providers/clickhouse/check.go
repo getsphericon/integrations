@@ -12,6 +12,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 )
 
 type version struct{ year, month uint64 }
@@ -111,7 +112,7 @@ func stateOf(issue *v1.Issue) v1.CheckState {
 
 // checkFeed writes what stands in the way into feature.
 func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.FeatureCheck) error {
-	tables := integrations.WarehouseTables()
+	tables := warehouse.Tables()
 	var names []string
 	for _, table := range tables {
 		names = append(names, placeOf(table.GetName()).names()...)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/salesforce"
@@ -60,7 +61,7 @@ func each(t *testing.T, org organization, run func(t *testing.T, executor integr
 	if org[tokenPath] == nil {
 		org[tokenPath] = says(200, tokenAnswer)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(salesforce.New(&http.Client{Transport: org})); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +429,7 @@ func TestAnotherOrganizationIsRefused(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	org := organization{tokenPath: says(200, tokenAnswer), queryPath: says(200, `{"records":[]}`)}
 	if err := registry.Register(salesforce.New(&http.Client{Transport: org})); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/retailcrm"
@@ -98,7 +99,7 @@ func each(t *testing.T, answer func(string, url.Values) reply, run func(t *testi
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &api{answer: answer}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(retailcrm.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +124,7 @@ func check(t *testing.T, executor integrations.Executor, credentials map[string]
 }
 
 func TestEveryDomainOfTheServiceIsAccepted(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	provider := retailcrm.New(&http.Client{Transport: &api{answer: fixed(reply{status: http.StatusInternalServerError})}})
 	if err := registry.Register(provider); err != nil {
 		t.Fatal(err)
@@ -419,7 +420,7 @@ func TestAnswersThatCannotBeTrustedFailThePage(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	client := &http.Client{Transport: &api{answer: books(func(string, url.Values) reply { return reply{body: empty} })}}
 	if err := registry.Register(retailcrm.New(client)); err != nil {
 		t.Fatal(err)

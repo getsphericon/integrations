@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
 
 func TestManagedSupportDeskCoversTheContract(t *testing.T) {
 	provider := &integrationstest.ManagedSupportDesk{}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(provider.Provider()); err != nil {
 		t.Fatal(err)
 	}

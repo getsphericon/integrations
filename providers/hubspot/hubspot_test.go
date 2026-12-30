@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/hubspot"
@@ -69,7 +70,7 @@ func oneContact(properties, history string) account {
 // each runs a test against the adapter embedded and over gRPC.
 func each(t *testing.T, hub account, run func(t *testing.T, executor integrations.Executor)) {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(hubspot.New(&http.Client{Transport: hub})); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +344,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"portalId":42}`)), Request: req}, nil
 	})}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(hubspot.New(client)); err != nil {
 		t.Fatal(err)
 	}

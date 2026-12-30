@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/telegramads"
@@ -284,7 +285,7 @@ func (m *telegram) count(call string) (count int) {
 	return count
 }
 
-type executor interface {
+type adExecutor interface {
 	integrations.AdAudienceExecutor
 	integrations.ConnectionChecker
 }
@@ -296,18 +297,18 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func eachTelegram(t *testing.T, run func(t *testing.T, executor executor, m *telegram)) {
+func eachTelegram(t *testing.T, run func(t *testing.T, executor adExecutor, m *telegram)) {
 	t.Helper()
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
 			m := newTelegram(t)
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(telegramads.New(&http.Client{Transport: m})); err != nil {
 				t.Fatal(err)
 			}
-			var called executor = registry
+			var called adExecutor = registry
 			if remote {
-				called = integrationstest.Remote(t, registry).(executor)
+				called = integrationstest.Remote(t, registry).(adExecutor)
 			}
 			run(t, called, m)
 		})
@@ -316,7 +317,7 @@ func eachTelegram(t *testing.T, run func(t *testing.T, executor executor, m *tel
 
 func credentials() map[string]string { return map[string]string{"accessToken": token} }
 
-func check(t *testing.T, executor executor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
+func check(t *testing.T, executor adExecutor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
 	t.Helper()
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Credentials: settings, AccountId: saved,
@@ -362,7 +363,7 @@ func TestTheCheckReadsTheAccountAndItsAudiences(t *testing.T) {
 		"no total":            {listCall, new(ok(map[string]any{"audiences": []any{}})), "", unknown, down},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 				if tc.answer != nil {
 					m.refusals[tc.call] = *tc.answer
 				}
@@ -385,7 +386,7 @@ func TestOnlyAnEmptyListIsTooSmall(t *testing.T) {
 }
 
 func TestSettingsWithoutATokenAskNothing(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		if response := check(t, executor, nil, ""); response.GetIssue().GetKind() != invalid {
 			t.Errorf("answers %v", response)
 		}
@@ -396,7 +397,7 @@ func TestSettingsWithoutATokenAskNothing(t *testing.T) {
 }
 
 func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	m := newTelegram(t)
 	if err := registry.Register(telegramads.New(&http.Client{Transport: m})); err != nil {
 		t.Fatal(err)
@@ -424,7 +425,7 @@ func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 }
 
 func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor executor, m *telegram) {
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{

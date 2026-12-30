@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/wix"
@@ -84,7 +85,7 @@ func each(t *testing.T, answer func(path, body string) reply, run func(t *testin
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &api{answer: answer}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(wix.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -561,7 +562,7 @@ func TestALiveOrderIsReadFromTheSite(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	s := &api{answer: func(path, _ string) reply {
 		if strings.HasPrefix(path, "/contacts/") {
 			return reply{body: noContacts}

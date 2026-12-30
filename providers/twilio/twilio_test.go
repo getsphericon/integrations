@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/twilio"
@@ -43,7 +44,7 @@ func TestTwilioSendsThroughMessagingService(t *testing.T) {
 		}
 	}))
 	defer fixture.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestTwilioSendsThroughMessagingService(t *testing.T) {
 }
 
 func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(twilio.New(nil, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestTwilioVerifiesInboundSMSInBothModes(t *testing.T) {
 }
 
 func TestTwilioAdvertisesThatItRegistersSMSCallbacks(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(twilio.New(nil, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestTwilioConfiguresMessagingServiceCallbacksInBothModes(t *testing.T) {
 		}
 	}))
 	defer fixture.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ func TestTwilioReadsSMSCallbackInBothModes(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			fixture := readFixture(t, tc.number, tc.services, map[string]bool{twilioService: tc.member})
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 				t.Fatal(err)
 			}
@@ -280,7 +281,7 @@ func TestTwilioAnswersUnsupportedForAnAlphanumericSenderInBothModes(t *testing.T
 		http.NotFound(w, r)
 	}))
 	defer fixture.Close()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +310,7 @@ func TestTwilioCarriesItsErrorCodeOfARefusedCallbackCallInBothModes(t *testing.T
 	credentials := map[string]string{"accountSid": twilioAccount, "authToken": "fixture-token"}
 	settings := map[string]string{"senderKind": "service", "from": twilioService}
 	// refuseOn is the method Twilio refuses: the write refuses the POST after its lookup, the read its GET.
-	serve := func(t *testing.T, refuseOn, body string) *integrations.Registry {
+	serve := func(t *testing.T, refuseOn, body string) *executor.Registry {
 		fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != refuseOn {
 				if _, err := fmt.Fprintf(w, `{"sid":%q}`, twilioService); err != nil {
@@ -323,7 +324,7 @@ func TestTwilioCarriesItsErrorCodeOfARefusedCallbackCallInBothModes(t *testing.T
 			}
 		}))
 		t.Cleanup(fixture.Close)
-		registry := integrations.NewRegistry()
+		registry := executor.NewRegistry()
 		if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +389,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 						}
 					}))
 					t.Cleanup(fixture.Close)
-					registry := integrations.NewRegistry()
+					registry := executor.NewRegistry()
 					if err := registry.Register(twilio.New(fixture.Client(), fixture.URL)); err != nil {
 						t.Fatal(err)
 					}
@@ -425,7 +426,7 @@ func TestTwilioReleasesOnlyItsOwnSMSCallbackInBothModes(t *testing.T) {
 // twilioInBothModes is the adapter over the fixture API at endpoint, embedded and behind gRPC.
 func twilioInBothModes(t *testing.T, client *http.Client, endpoint string) map[string]integrations.Executor {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(twilio.New(client, endpoint)); err != nil {
 		t.Fatal(err)
 	}

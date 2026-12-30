@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/getcourse"
@@ -91,7 +92,7 @@ func eachSet(t *testing.T, replies map[string]reply, settings []getcourse.Settin
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
 			service := &api{replies: replies}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(getcourse.NewWith(&http.Client{Transport: service}, settings...)); err != nil {
 				t.Fatal(err)
 			}
@@ -373,7 +374,7 @@ func TestTheConnectionIsChecked(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	service := &api{replies: map[string]reply{"fields": {body: `{"success":true,"info":[]}`}}}
 	if err := registry.Register(getcourse.New(&http.Client{Transport: service})); err != nil {
 		t.Fatal(err)

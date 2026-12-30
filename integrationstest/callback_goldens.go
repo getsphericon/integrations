@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -22,7 +23,7 @@ func CallbackGoldens(t *testing.T, provider integrations.Provider, fixtures fs.F
 	if len(paths) == 0 {
 		t.Fatalf("no callback fixtures matched %q", pattern)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(provider); err != nil {
 		t.Fatal(err)
 	}

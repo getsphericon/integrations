@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/vonage"
 )
@@ -20,7 +20,7 @@ func TestLiveVonageSMS(t *testing.T) {
 		t.Skip("set VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_SMS_FROM and VONAGE_SMS_TO for the live test")
 	}
 
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(vonage.New(nil, "")); err != nil {
 		t.Fatal(err)
 	}

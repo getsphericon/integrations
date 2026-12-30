@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/calcom"
@@ -91,7 +92,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (s *service) executors(t *testing.T) map[string]integrations.Executor {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(calcom.New(&http.Client{Transport: s})); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +408,7 @@ func TestImport(t *testing.T) {
 }
 
 func TestSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(calcom.New(&http.Client{Transport: newService()})); err != nil {
 		t.Fatal(err)
 	}

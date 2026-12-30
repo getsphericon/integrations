@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/ses"
@@ -32,7 +33,7 @@ func TestSESRawEmail(t *testing.T) {
 		_, _ = w.Write([]byte(`{"MessageId":"message-accepted"}`))
 	}))
 	t.Cleanup(endpoint.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestSESReports(t *testing.T) {
 	requestHeaders := new(http.Request)
 	requestHeaders.Header = make(http.Header)
 	requestHeaders.SetBasicAuth("user", password)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestSESReports(t *testing.T) {
 }
 
 func TestSESPeriodicSendQuotaManifest(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestSESCheckWarnsOfAMissingConfigurationSet(t *testing.T) {
 		}
 	}))
 	t.Cleanup(endpoint.Close)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestSESCheckSuppliesMailFromExpectations(t *testing.T) {
 		MxTarget: "feedback-smtp.eu-west-1.amazonses.com", MxPreference: 10,
 		SpfInclude: "amazonses.com", RecommendedTxt: "v=spf1 include:amazonses.com ~all",
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(service)); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +256,7 @@ func TestSESCheckOfAnAccountWithoutGetAccount(t *testing.T) {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"message":"refused"}`))
 	})
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(service)); err != nil {
 		t.Fatal(err)
 	}

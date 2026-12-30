@@ -26,6 +26,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/catalog"
+	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
@@ -109,7 +110,7 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = conn.Close() })
-		return integrations.NewRemote(conn)
+		return executor.NewRemote(conn)
 	}
 
 	if _, err := connect().ListProviders(ctx); err == nil {

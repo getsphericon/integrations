@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/ses"
@@ -20,7 +21,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader(`{"SendingEnabled":true,"ProductionAccessEnabled":true,"SendQuota":{"Max24HourSend":50000,"MaxSendRate":14,"SentLast24Hours":0}}`)),
 		}, nil
 	})}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(ses.New(client)); err != nil {
 		t.Fatal(err)
 	}

@@ -3,15 +3,15 @@ package integrationstest_test
 import (
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestInstallationEventFeedContract(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(integrationstest.EventFeed()); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func checkEventFeed(t *testing.T, executor integrations.Executor) {
 func TestInstallationEmailContract(t *testing.T) {
 	adapter := integrationstest.NewEmail("fixture-contract-mail",
 		`{"type":"object","required":["mailbox"],"x-identity":["mailbox"],"properties":{"mailbox":{"type":"string"}}}`, true)
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(adapter.Provider()); err != nil {
 		t.Fatal(err)
 	}

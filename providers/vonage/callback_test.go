@@ -5,16 +5,16 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestVonageCallback(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(vonage.New(nil, "")); err != nil {
 		t.Fatal(err)
 	}

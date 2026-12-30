@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/intercom"
@@ -59,7 +60,7 @@ func each(t *testing.T, open func() *workspace, run func(t *testing.T, executor 
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			w := open()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(intercom.New(&http.Client{Transport: w})); err != nil {
 				t.Fatal(err)
 			}
@@ -458,7 +459,7 @@ func TestEachObjectHasItsOwnFacts(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	transport := &workspace{host: "api.eu.intercom.io", answers: map[string]string{me: app, list: `{"data":[]}`}}
 	if err := registry.Register(intercom.New(&http.Client{Transport: transport})); err != nil {
 		t.Fatal(err)

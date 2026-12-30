@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -32,7 +33,7 @@ func TestShopifyOrderPage(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
 					`{"data":{"orders":{"nodes":[{"id":"gid://shopify/Order/42","displayFinancialStatus":"PAID","processedAt":"2026-12-01T10:00:00-05:00","updatedAt":"2026-12-01T12:30:00-05:00","email":"ada@example.com","totalReceivedSet":{"shopMoney":{"amount":"28.50","currencyCode":"USD"}},"lineItems":{"nodes":[{"product":{"id":"gid://shopify/Product/7"},"variant":{"id":"gid://shopify/ProductVariant/8"},"title":"Notebook","sku":"N1","currentQuantity":2,"originalUnitPriceSet":{"shopMoney":{"amount":"12.50","currencyCode":"USD"}}}],"pageInfo":{"hasNextPage":false}}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
 			})}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}

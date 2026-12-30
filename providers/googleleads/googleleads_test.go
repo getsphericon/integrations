@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/googleleads"
@@ -40,7 +41,7 @@ func request(body string) *v1.VerifyCallbackRequest {
 
 func each(t *testing.T, run func(t *testing.T, executor integrations.CallbackExecutor)) {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(googleleads.New()); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ func TestACallbackIsRefused(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(googleleads.New()); err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -43,7 +44,7 @@ func listOf[Item any](items []Item) iter.Seq2[Item, error] {
 
 func (d *feedDatabase) target(name string) *v1.WarehouseTableTarget {
 	d.t.Helper()
-	tables := integrations.WarehouseTables()
+	tables := warehouse.Tables()
 	at := slices.IndexFunc(tables, func(table *v1.WarehouseTable) bool { return table.GetName() == name })
 	if at < 0 {
 		d.t.Fatalf("the contract has no table %s", name)

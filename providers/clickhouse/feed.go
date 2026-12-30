@@ -10,6 +10,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
+	"github.com/getsphericon/integrations/warehouse"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -352,7 +353,7 @@ func (f *feed) fill(ctx context.Context, into string, rows integrations.Warehous
 		if err != nil {
 			return yieldedError{err}
 		}
-		values, err := integrations.WarehouseValues(table, row)
+		values, err := warehouse.Values(table, row)
 		if err != nil {
 			return yieldedError{err}
 		}

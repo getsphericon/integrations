@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/pipedrive"
@@ -70,7 +71,7 @@ func each(t *testing.T, open func() *company, run func(t *testing.T, executor in
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			c := open()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(pipedrive.New(&http.Client{Transport: c})); err != nil {
 				t.Fatal(err)
 			}
@@ -391,7 +392,7 @@ func TestADealEventIsAboutItsPerson(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(pipedrive.New(&http.Client{Transport: &company{answers: map[string]string{"GET /v1/users/me": `{"data":{"id":1,"company_id":42}}`}}})); err != nil {
 		t.Fatal(err)
 	}

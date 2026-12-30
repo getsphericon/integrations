@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
@@ -34,7 +35,7 @@ func TestShopifyCustomerPage(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
 					`{"data":{"customers":{"nodes":[{"id":"gid://shopify/Customer/42","firstName":"Ada","lastName":"Lovelace","defaultEmailAddress":{"emailAddress":"ada@example.com","marketingState":"SUBSCRIBED","marketingUpdatedAt":"2026-05-01T10:00:00Z"},"defaultPhoneNumber":{"phoneNumber":"+12025550144"},"metafields":{"nodes":[{"namespace":"custom","key":"loyalty_tier","type":"single_line_text_field","value":"gold"},{"namespace":"custom","key":"api_token","type":"single_line_text_field","value":"sensitive"},{"namespace":"internal","key":"cart","type":"single_line_text_field","value":"technical"}]}}],"pageInfo":{"hasNextPage":true,"endCursor":"next-page"}}}}`))}, nil
 			})}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(shopify.New(client)); err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +78,7 @@ func TestShopifyCustomerEmailSubscription(t *testing.T) {
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
 						`{"data":{"customers":{"nodes":[{"id":"gid://shopify/Customer/42","defaultEmailAddress":{"emailAddress":"ada@example.com","marketingState":"` + state + `","marketingUpdatedAt":"2026-05-01T10:00:00Z"},"metafields":{"nodes":[]}}],"pageInfo":{"hasNextPage":false}}}}`))}, nil
 				})}
-				registry := integrations.NewRegistry()
+				registry := executor.NewRegistry()
 				if err := registry.Register(shopify.New(client)); err != nil {
 					t.Fatal(err)
 				}

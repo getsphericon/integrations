@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/usedesk"
@@ -64,7 +65,7 @@ func each(t *testing.T, replies map[string]string, run func(t *testing.T, execut
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			d := &desk{replies: replies}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(usedesk.New(&http.Client{Transport: d})); err != nil {
 				t.Fatal(err)
 			}
@@ -475,7 +476,7 @@ func TestATicketThatIsNotRecorded(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(usedesk.New(&http.Client{Transport: &desk{replies: map[string]string{"clients": listed, "client": ada}}})); err != nil {
 		t.Fatal(err)
 	}

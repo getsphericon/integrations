@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -22,11 +23,11 @@ import (
 // Remote returns an Executor that reaches registry through a gRPC server
 // stopped when the test ends. The connection asks gRPC to retry every operation, as
 // a caller's may, so tests can prove that none is replayed.
-func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.ServerOption) integrations.Executor {
+func Remote(t testing.TB, registry *executor.Registry, options ...grpc.ServerOption) integrations.Executor {
 	t.Helper()
 	listener := bufconn.Listen(1 << 16)
 	server := grpc.NewServer(options...)
-	integrations.RegisterServer(server, registry)
+	executor.RegisterServer(server, registry)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	t.Cleanup(func() {
@@ -60,5 +61,5 @@ func Remote(t testing.TB, registry *integrations.Registry, options ...grpc.Serve
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return integrations.NewRemote(conn)
+	return executor.NewRemote(conn)
 }

@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 )
@@ -16,7 +17,7 @@ func TestVersionedMail(t *testing.T) {
 	for _, written := range []uint32{1, 2} {
 		t.Run("writes "+strconv.Itoa(int(written)), func(t *testing.T) {
 			adapter := integrationstest.NewVersionedMail(written)
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(adapter.Provider()); err != nil {
 				t.Fatal(err)
 			}

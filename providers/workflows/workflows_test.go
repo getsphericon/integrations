@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/workflows"
 )
 
 func TestWorkflowGuides(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, p := range workflows.Providers() {
 		if err := registry.Register(p); err != nil {
 			t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/rudderstack"
@@ -16,7 +17,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(rudderstack.New()); err != nil {
 		t.Fatal(err)
 	}

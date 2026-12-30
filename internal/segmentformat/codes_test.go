@@ -4,19 +4,19 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
+	"google.golang.org/protobuf/proto"
 )
 
 // executors answers for both adapters of the format, embedded and over gRPC.
 func executors(t *testing.T) map[string]integrations.Executor {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	for _, provider := range []integrations.Provider{segment.New(), rudderstack.New()} {
 		if err := registry.Register(provider); err != nil {
 			t.Fatal(err)

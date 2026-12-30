@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/amocrm"
@@ -79,7 +80,7 @@ func each(t *testing.T, replies map[string]reply, run func(t *testing.T, executo
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			c := &crm{replies: replies}
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(amocrm.New(&http.Client{Transport: c})); err != nil {
 				t.Fatal(err)
 			}
@@ -696,7 +697,7 @@ func TestADealThatCannotBeRead(t *testing.T) {
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	c := &crm{replies: map[string]reply{"GET /api/v4/contacts": {204, ""}, "GET /api/v4/webhooks": {204, ""}}}
 	if err := registry.Register(amocrm.New(&http.Client{Transport: c})); err != nil {
 		t.Fatal(err)

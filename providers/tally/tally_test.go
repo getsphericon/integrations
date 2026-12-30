@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/tally"
@@ -75,7 +76,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			s := fresh()
-			registry := integrations.NewRegistry()
+			registry := executor.NewRegistry()
 			if err := registry.Register(tally.New(&http.Client{Transport: s})); err != nil {
 				t.Fatal(err)
 			}
@@ -612,7 +613,7 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(tally.New(&http.Client{Transport: open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[],"hasMore":false}`})})); err != nil {
 		t.Fatal(err)
 	}

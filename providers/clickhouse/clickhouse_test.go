@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/clickhouse"
@@ -26,9 +27,9 @@ import (
 
 var quiet = log.New(io.Discard, "", 0)
 
-func registry(t testing.TB, allowPrivate bool) *integrations.Registry {
+func registry(t testing.TB, allowPrivate bool) *executor.Registry {
 	t.Helper()
-	registry := integrations.NewRegistry()
+	registry := executor.NewRegistry()
 	if err := registry.Register(clickhouse.New(allowPrivate)); err != nil {
 		t.Fatal(err)
 	}
