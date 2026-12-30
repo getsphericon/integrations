@@ -382,8 +382,11 @@ name, the currency, the spend, the impressions and the clicks.
 - The figures are those of now, since a platform corrects them for days after. The caller reads the same days again and
   replaces what it has. A campaign and day that no page has any more is one the platform no longer reports. Only a
   read to its last page (`complete`) says so.
-- The spend is an exact decimal string, never a float on the way. An adapter does not put zero for a figure that the
-  platform left out, nor guess a currency: such a page is `TEMPORARILY_UNAVAILABLE`.
+- So no read skips a row that the platform has all the while, whatever changes between two pages. A checkpoint
+  that counts the rows read does skip one when an earlier one goes. Name the last row read, or read a day at a time.
+- The spend is an exact decimal string, never a float on the way. An adapter does not put zero for a spend that the
+  platform left out, nor guess a currency: such a page is `TEMPORARILY_UNAVAILABLE`. Impressions and clicks that it does
+  not tell are empty.
 - `THROTTLED` is a limit, `PERMISSION_DENIED` the lack of the right that the manifest names, and
   `TEMPORARILY_UNAVAILABLE` a failure that passes.
 - An account without the right keeps its audiences. A `CheckConnection` says what it lacks in `permissions`, by

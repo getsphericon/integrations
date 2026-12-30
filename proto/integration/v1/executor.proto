@@ -1814,7 +1814,9 @@ message ReadAdSpendRequest {
 }
 
 // The figures are those of now: a platform corrects them for days, and the same days read again give the new ones. A
-// campaign and day that was read before and is on no page now is no longer reported by the platform.
+// campaign and day that was read before and is on no page now is no longer reported by the platform. So a row that the
+// platform has throughout a read is on one of its pages, whatever else it adds, corrects or drops between them: an adapter
+// does not go on by a count of the rows before.
 message ReadAdSpendResponse {
   // One row at most for each campaign and day of all pages. Empty beside an issue.
   repeated AdSpendRow rows = 1;
@@ -1840,8 +1842,9 @@ message AdSpendRow {
   // An exact decimal string in the main unit of the currency, not negative: at most 29 digits before the point and 9
   // after it. A row the platform gives without its spend or its currency fails the page: neither is guessed.
   string spend = 5;
-  int64 impressions = 6;
-  int64 clicks = 7;
+  // Empty when the platform does not tell them, which is not zero.
+  optional int64 impressions = 6;
+  optional int64 clicks = 7;
 }
 
 // The table a load is for.

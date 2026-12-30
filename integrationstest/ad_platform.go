@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/getsphericon/integrations"
@@ -65,9 +66,11 @@ func (p *AdPlatform) SetSpend(rows ...*v1.AdSpendRow) {
 	for i, row := range rows {
 		p.spend[i] = proto.CloneOf(row)
 	}
-	slices.SortFunc(p.spend, func(a, b *v1.AdSpendRow) int {
-		return cmp.Or(cmp.Compare(a.GetDay(), b.GetDay()), cmp.Compare(a.GetCampaignId(), b.GetCampaignId()))
-	})
+	slices.SortFunc(p.spend, spendOrder)
+}
+
+func spendOrder(a, b *v1.AdSpendRow) int {
+	return cmp.Or(cmp.Compare(a.GetDay(), b.GetDay()), cmp.Compare(a.GetCampaignId(), b.GetCampaignId()))
 }
 
 // RefuseSpend makes every read of the spend answer issue until it is nil again. The audiences go on. With a
@@ -236,7 +239,8 @@ func (p *AdPlatform) DeleteAdAudience(_ context.Context, req *v1.DeleteAdAudienc
 	return &v1.DeleteAdAudienceResponse{}, nil
 }
 
-// ReadAdSpend gives the rows of the days asked for. The checkpoint is how many of them were read.
+// ReadAdSpend gives the rows of the days asked for. The checkpoint is the day and the campaign
+// of the last one read, so a row that goes between two pages takes no other with it.
 func (p *AdPlatform) ReadAdSpend(_ context.Context, req *v1.ReadAdSpendRequest) (*v1.ReadAdSpendResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -246,22 +250,20 @@ func (p *AdPlatform) ReadAdSpend(_ context.Context, req *v1.ReadAdSpendRequest) 
 	if p.unread != nil {
 		return &v1.ReadAdSpendResponse{Issue: proto.CloneOf(p.unread)}, nil
 	}
-	read := 0
-	if checkpoint := string(req.GetCheckpoint()); checkpoint != "" {
-		var err error
-		if read, err = strconv.Atoi(checkpoint); err != nil || read < 0 {
-			return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}}, nil
-		}
+	day, campaign, found := strings.Cut(string(req.GetCheckpoint()), " ")
+	if !found && len(req.GetCheckpoint()) != 0 {
+		return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}}, nil
 	}
+	last := &v1.AdSpendRow{Day: day, CampaignId: campaign}
 	var rows []*v1.AdSpendRow
 	for _, row := range p.spend {
-		if row.GetDay() >= req.GetFirstDay() && row.GetDay() <= req.GetLastDay() {
+		if row.GetDay() >= req.GetFirstDay() && row.GetDay() <= req.GetLastDay() && spendOrder(row, last) > 0 {
 			rows = append(rows, proto.CloneOf(row))
 		}
 	}
-	rows = rows[min(read, len(rows)):]
 	if len(rows) <= adSpendPage {
 		return &v1.ReadAdSpendResponse{Rows: rows, Complete: true}, nil
 	}
-	return &v1.ReadAdSpendResponse{Rows: rows[:adSpendPage], Checkpoint: []byte(strconv.Itoa(read + adSpendPage))}, nil
+	last = rows[adSpendPage-1]
+	return &v1.ReadAdSpendResponse{Rows: rows[:adSpendPage], Checkpoint: []byte(last.GetDay() + " " + last.GetCampaignId())}, nil
 }
