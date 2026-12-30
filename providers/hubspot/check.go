@@ -31,16 +31,36 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		return nil, err
 	}
+	// A deal is about its contact, so the deals stream needs the contacts too.
+	deals := contacts
+	if deals == nil {
+		if deals, err = a.checkDeals(ctx, key); err != nil {
+			return nil, err
+		}
+	}
 	return &v1.CheckConnectionResponse{
 		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: strconv.FormatInt(account.PortalID, 10),
-		ImportStreams: []*v1.ResourceAccess{{Id: contactsStream, Availability: accessState(contacts), Issue: contacts}},
+		ImportStreams: []*v1.ResourceAccess{
+			{Id: contactsStream, Availability: accessState(contacts), Issue: contacts},
+			{Id: dealsStream, Availability: accessState(deals), Issue: deals},
+		},
 	}, nil
 }
 
 func (a *Adapter) checkContacts(ctx context.Context, key string) (*v1.Issue, error) {
-	var page contactList
+	var page recordList
 	answer, err := a.call(ctx, key, http.MethodGet, contactsPath+"?limit=1", nil, &page)
 	return answer.Issue, err
+}
+
+func (a *Adapter) checkDeals(ctx context.Context, key string) (*v1.Issue, error) {
+	var page recordList
+	answer, err := a.call(ctx, key, http.MethodGet, dealsPath+"?limit=1", nil, &page)
+	if err != nil || answer.Issue != nil {
+		return answer.Issue, err
+	}
+	_, issue, err := a.stages(ctx, key)
+	return issue, err
 }
 
 func accessState(issue *v1.Issue) v1.CheckState {

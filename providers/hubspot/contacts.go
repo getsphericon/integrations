@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,21 +46,36 @@ type paging struct {
 	Next struct{ After string }
 }
 
-type contactList struct {
-	Results []contact `exchange:"required"`
+type recordList struct {
+	Results []record `exchange:"required"`
 	Paging  paging
+	// Errors are those of a batch read, which can succeed for some of its records.
+	Errors []batchError
 }
 
-type contact struct {
+type batchError struct{ Category string }
+
+// unread is why a batch read has to be made again, nil when all it could not read is gone.
+func unread(errors []batchError) *v1.Issue {
+	if slices.ContainsFunc(errors, func(one batchError) bool { return one.Category != "OBJECT_NOT_FOUND" }) {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	}
+	return nil
+}
+
+type record struct {
 	ID                    string
 	Properties            map[string]*string
-	PropertiesWithHistory map[string][]struct {
-		Value     string
-		Timestamp time.Time
-	}
+	PropertiesWithHistory map[string][]version
 }
 
-func (c contact) text(name string) string {
+// version is a value a property had, and when it got it.
+type version struct {
+	Value     string
+	Timestamp time.Time
+}
+
+func (c record) text(name string) string {
 	if value := c.Properties[name]; value != nil {
 		return *value
 	}
@@ -71,15 +87,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if key == "" {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	out := &v1.ReadImportPageResponse{}
-	var ids []string
-	var issue *v1.Issue
-	var err error
-	if window := req.GetWindow(); window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
-		ids, issue, err = a.changedContacts(ctx, key, window, req.GetCheckpoint(), out)
-	} else {
-		ids, issue, err = a.allContacts(ctx, key, req.GetCheckpoint(), out)
+	if req.GetStreamId() == dealsStream {
+		return a.readDeals(ctx, key, req)
 	}
+	out := &v1.ReadImportPageResponse{}
+	ids, issue, err := a.page(ctx, key, contactRecords, req.GetWindow(), req.GetCheckpoint(), out)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
@@ -108,14 +120,30 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	return out, nil
 }
 
-// allContacts lists a page of the account's contacts in the order of their ids.
-func (a *Adapter) allContacts(ctx context.Context, key string, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
+// records are a kind of object the account is read by: where it is listed, and the property that keeps when a
+// record was last changed.
+type records struct {
+	path, modified string
+}
+
+var contactRecords = records{contactsPath, modifiedProperty}
+
+// page lists the ids of the next records: those changed in the window's period, or all of them.
+func (a *Adapter) page(ctx context.Context, key string, of records, window *v1.ImportReadWindow, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
+	if window.GetUpdatedFrom() != "" || window.GetUpdatedUntil() != "" {
+		return a.changed(ctx, key, of, window, checkpoint, out)
+	}
+	return a.all(ctx, key, of, checkpoint, out)
+}
+
+// all lists a page of the records in the order of their ids.
+func (a *Adapter) all(ctx context.Context, key string, of records, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
 	query := url.Values{"limit": {strconv.Itoa(pageSize)}}
 	if len(checkpoint) != 0 {
 		query.Set("after", string(checkpoint))
 	}
-	var page contactList
-	answer, err := a.call(ctx, key, http.MethodGet, contactsPath+"?"+query.Encode(), nil, &page)
+	var page recordList
+	answer, err := a.call(ctx, key, http.MethodGet, of.path+"?"+query.Encode(), nil, &page)
 	if err != nil || answer.Issue != nil {
 		return nil, answer.Issue, err
 	}
@@ -127,7 +155,7 @@ func (a *Adapter) allContacts(ctx context.Context, key string, checkpoint []byte
 	return page.ids(), nil, nil
 }
 
-func (l contactList) ids() []string {
+func (l recordList) ids() []string {
 	ids := make([]string, 0, len(l.Results))
 	for _, row := range l.Results {
 		ids = append(ids, row.ID)
@@ -135,8 +163,8 @@ func (l contactList) ids() []string {
 	return ids
 }
 
-// changePosition is where a read of changes goes on: from the moment of the last contact read. After
-// pages through contacts changed at that one moment. Paging by offset alone would skip a contact
+// changePosition is where a read of changes goes on: from the moment of the last record read. After
+// pages through records changed at that one moment. Paging by offset alone would skip a record
 // whenever one read before it changes again and leaves the period, and ends at 10,000 contacts.
 type changePosition struct {
 	From  int64  `json:"from"`
@@ -166,8 +194,8 @@ type searchSort struct {
 	Direction    string `json:"direction"`
 }
 
-// changedContacts lists a page of the contacts last changed in the window's period, oldest first.
-func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.ImportReadWindow, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
+// changed lists a page of the records last changed in the window's period, oldest first.
+func (a *Adapter) changed(ctx context.Context, key string, of records, window *v1.ImportReadWindow, checkpoint []byte, out *v1.ReadImportPageResponse) ([]string, *v1.Issue, error) {
 	from, fromErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 	until, untilErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 	if fromErr != nil || untilErr != nil || !from.Before(until) {
@@ -177,14 +205,14 @@ func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.Im
 	if len(checkpoint) != 0 && json.Unmarshal(checkpoint, &position) != nil {
 		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil
 	}
-	var page contactList
-	answer, err := a.call(ctx, key, http.MethodPost, contactsPath+"/search", searchRequest{
+	var page recordList
+	answer, err := a.call(ctx, key, http.MethodPost, of.path+"/search", searchRequest{
 		FilterGroups: []searchFilters{{Filters: []searchFilter{
-			{PropertyName: modifiedProperty, Operator: "GTE", Value: strconv.FormatInt(position.From, 10)},
-			{PropertyName: modifiedProperty, Operator: "LT", Value: strconv.FormatInt(until.UnixMilli(), 10)},
+			{PropertyName: of.modified, Operator: "GTE", Value: strconv.FormatInt(position.From, 10)},
+			{PropertyName: of.modified, Operator: "LT", Value: strconv.FormatInt(until.UnixMilli(), 10)},
 		}}},
-		Sorts:      []searchSort{{PropertyName: modifiedProperty, Direction: "ASCENDING"}},
-		Properties: []string{modifiedProperty}, Limit: pageSize, After: position.After,
+		Sorts:      []searchSort{{PropertyName: of.modified, Direction: "ASCENDING"}},
+		Properties: []string{of.modified}, Limit: pageSize, After: position.After,
 	}, &page)
 	if err != nil || answer.Issue != nil {
 		return nil, answer.Issue, err
@@ -194,7 +222,7 @@ func (a *Adapter) changedContacts(ctx context.Context, key string, window *v1.Im
 		out.Complete = true
 		return page.ids(), nil, nil
 	}
-	last, err := time.Parse(time.RFC3339Nano, page.Results[len(page.Results)-1].text(modifiedProperty))
+	last, err := time.Parse(time.RFC3339Nano, page.Results[len(page.Results)-1].text(of.modified))
 	if err != nil || last.UnixMilli() < position.From || !last.Before(until) || next == position.After {
 		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
 	}
@@ -225,30 +253,50 @@ func (a *Adapter) importedFields(ctx context.Context, key string) ([]property, *
 	return fields, nil, nil
 }
 
-func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fields []property) ([]contact, *v1.Issue, error) {
-	type input struct {
-		ID string `json:"id"`
-	}
-	request := struct {
-		Inputs                []input  `json:"inputs"`
-		Properties            []string `json:"properties"`
-		PropertiesWithHistory []string `json:"propertiesWithHistory"`
-	}{Properties: append([]string(nil), contactProperties...), PropertiesWithHistory: []string{optOutProperty}}
-	for _, id := range ids {
-		if id == "" {
-			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
-		}
-		request.Inputs = append(request.Inputs, input{id})
-	}
+func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fields []property) ([]record, *v1.Issue, error) {
+	properties := append([]string(nil), contactProperties...)
 	for _, field := range fields {
-		request.Properties = append(request.Properties, field.Name)
+		properties = append(properties, field.Name)
 	}
-	var page contactList
-	answer, err := a.call(ctx, key, http.MethodPost, contactsPath+"/batch/read", request, &page)
-	return page.Results, answer.Issue, err
+	return a.batch(ctx, key, contactsPath, ids, properties, []string{optOutProperty})
 }
 
-func (c contact) fields(definitions []property) map[string]*structpb.Value {
+type input struct {
+	ID string `json:"id"`
+	// After goes on with the associations of the record.
+	After string `json:"after,omitempty"`
+}
+
+type batchRequest struct {
+	Inputs                []input  `json:"inputs"`
+	Properties            []string `json:"properties,omitempty"`
+	PropertiesWithHistory []string `json:"propertiesWithHistory,omitempty"`
+}
+
+func inputs(ids []string) batchRequest {
+	var request batchRequest
+	for _, id := range ids {
+		request.Inputs = append(request.Inputs, input{ID: id})
+	}
+	return request
+}
+
+// batch reads the records of the ids with their properties.
+func (a *Adapter) batch(ctx context.Context, key, path string, ids, properties, history []string) ([]record, *v1.Issue, error) {
+	if slices.Contains(ids, "") {
+		return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
+	}
+	request := inputs(ids)
+	request.Properties, request.PropertiesWithHistory = properties, history
+	var page recordList
+	answer, err := a.call(ctx, key, http.MethodPost, path+"/batch/read", request, &page)
+	if err != nil || answer.Issue != nil {
+		return nil, answer.Issue, err
+	}
+	return page.Results, unread(page.Errors), nil
+}
+
+func (c record) fields(definitions []property) map[string]*structpb.Value {
 	values := make(map[string]*structpb.Value)
 	for _, definition := range definitions {
 		if value := definition.value(c.text(definition.Name)); value != nil {

@@ -317,7 +317,8 @@ func TestCheckConnection(t *testing.T) {
 		"HubSpot is down":       {502, 502, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hub := account{details: says(test.details, `{"portalId":42}`), contactsPath: says(test.contacts, `{"results":[]}`)}
+			hub := account{details: says(test.details, `{"portalId":42}`), contactsPath: says(test.contacts, `{"results":[]}`),
+				dealsPath: says(200, `{"results":[]}`), pipelinesPath: says(200, `{"results":[]}`)}
 			each(t, hub, func(t *testing.T, executor integrations.Executor) {
 				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 					ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Credentials: map[string]string{"serviceKey": "example-key"},
@@ -328,7 +329,8 @@ func TestCheckConnection(t *testing.T) {
 				if test.stream == 0 {
 					return
 				}
-				if report.GetAccountId() != "42" || len(report.GetImportStreams()) != 1 || report.GetImportStreams()[0].GetAvailability() != test.stream {
+				streams := report.GetImportStreams()
+				if report.GetAccountId() != "42" || len(streams) != 2 || streams[0].GetAvailability() != test.stream || streams[1].GetAvailability() != test.stream {
 					t.Errorf("report = %v", report)
 				}
 			})
