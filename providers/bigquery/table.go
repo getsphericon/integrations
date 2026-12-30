@@ -251,37 +251,69 @@ func (s *session) tableFor(name string, table *v1.WarehouseTable, mark warehouse
 
 func partitioned(table *v1.WarehouseTable) bool { return table.GetName() == eventsTable }
 
-// make makes a table or a view that is to stay. The dataset can have a default expiry, which would delete the rows
-// of the feed: https://docs.cloud.google.com/bigquery/docs/updating-datasets#table-expiration
+// A dataset can have a default expiry, which would delete the rows of the feed. A table that has one of its own when
+// it is made does not take it over: https://docs.cloud.google.com/bigquery/docs/managing-tables#updating_a_tables_expiration_time
+// None cannot be asked for at that moment, and a change after it can fail. So it is one of a thousand years.
+var lastDay = time.Date(2999, time.December, 31, 0, 0, 0, 0, time.UTC)
+
+const partitionDays = 365_000
+
+var longestPartition = strconv.Itoa(partitionDays * 24 * 60 * 60 * 1000)
+
+// defaults tells whether the dataset has a default expiry.
+func (s *session) defaults(ctx context.Context) (bool, error) {
+	var dataset datasetResource
+	if err := s.call(ctx, http.MethodGet, s.datasetPath(), nil, &dataset); err != nil {
+		return false, err
+	}
+	return dataset.expires(), nil
+}
+
+type datasetResource struct {
+	Location      string `json:"location" exchange:"required"`
+	TablesFor     string `json:"defaultTableExpirationMs"`
+	PartitionsFor string `json:"defaultPartitionExpirationMs"`
+}
+
+func (d datasetResource) expires() bool { return d.TablesFor != "" || d.PartitionsFor != "" }
+
+// make makes a table or a view. One without an expiry is to stay.
 func (s *session) make(ctx context.Context, wanted *standing) (*standing, error) {
+	if wanted.ExpirationTime == "" {
+		expires, err := s.defaults(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if expires {
+			wanted.ExpirationTime = expiry(lastDay)
+			if wanted.Partitioning != nil {
+				wanted.Partitioning.ExpirationMs = longestPartition
+			}
+		}
+	}
 	made := new(standing)
 	if err := s.call(ctx, http.MethodPost, s.datasetPath()+"/tables", wanted, made); err != nil {
 		return nil, err
 	}
-	if err := s.placed(made); err != nil {
-		return nil, err
+	return made, s.placed(made)
+}
+
+// copy makes a table of another one, with its columns, partitions, clusters and rows, for nothing:
+// https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-definition-language#create_table_copy
+func (s *session) copy(ctx context.Context, name, from string, mark warehousemark.Mark, text string, partitioned bool) error {
+	expires, err := s.defaults(ctx)
+	if err != nil {
+		return err
 	}
-	if wanted.ExpirationTime != "" {
-		return made, nil
+	options := "description = " + literal(mark.Comment(text))
+	if expires {
+		options += ", expiration_timestamp = " + moment(lastDay)
+		if partitioned {
+			options += ", partition_expiration_days = " + strconv.Itoa(partitionDays)
+		}
 	}
-	var endless []string
-	if made.ExpirationTime != "" {
-		endless = append(endless, "expiration_timestamp = NULL")
-	}
-	if made.Partitioning != nil && made.Partitioning.ExpirationMs != "" {
-		endless = append(endless, "partition_expiration_days = NULL")
-	}
-	if len(endless) == 0 {
-		return made, nil
-	}
-	kind := "TABLE"
-	if wanted.View != nil {
-		kind = "VIEW"
-	}
-	if _, err := s.query(ctx, "ALTER "+kind+" "+s.name(wanted.Reference.TableID)+" SET OPTIONS ("+strings.Join(endless, ", ")+")"); err != nil {
-		return nil, err
-	}
-	return made, nil
+	_, err = s.query(ctx, s.inTime(ctx)+";\nCREATE TABLE "+s.name(name)+" COPY "+s.name(from)+" OPTIONS ("+options+");")
+	return err
 }
 
 // addColumns changes no row, and does nothing to a column that is there.
@@ -300,8 +332,14 @@ func (s *session) addColumns(ctx context.Context, name string, columns []column)
 // patch changes what is named in changes of a table that is still as it was seen:
 // https://docs.cloud.google.com/bigquery/docs/api-performance#etag
 func (s *session) patch(ctx context.Context, seen *standing, changes map[string]any) error {
-	_, err := s.send(ctx, http.MethodPatch, s.at(apiURL, s.tablePath(seen.Reference.TableID)), map[string]string{"If-Match": seen.Etag}, changes, nil)
-	return err
+	return patiently(ctx, func() error {
+		_, err := s.send(ctx, http.MethodPatch, s.at(apiURL, s.tablePath(seen.Reference.TableID)), map[string]string{"If-Match": seen.Etag}, changes, nil)
+		// Google has this reason for an etag too.
+		if failed := refused(err); failed != nil && failed.reason == "preconditionFailed" {
+			failed.issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+		}
+		return err
+	})
 }
 
 // describe writes a mark on a table that has the one expected.
@@ -325,7 +363,7 @@ func (s *session) drop(ctx context.Context, name string) error {
 
 // dropAfter drops tables whatever became of the call. What is left expires, or the next call drops it.
 func (s *session) dropAfter(ctx context.Context, names ...string) {
-	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTime)
+	after, cancel := s.after(ctx)
 	defer cancel()
 	_ = together(names, func(name string) error { return s.drop(after, name) })
 }

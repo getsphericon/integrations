@@ -3,6 +3,7 @@ package bigquery
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,15 +17,18 @@ import (
 const (
 	firstWait = 200 * time.Millisecond
 	lastWait  = 2 * time.Second
-	// mostFailures is how often in a row Google may not say how a job goes before the call gives up, after about 12
+	// mostFailures is how often in a row Google may not say how a job goes before the call gives up, after some 12
 	// seconds. The next call begins again.
 	mostFailures = 10
-	// cancelTime is what a call that is over still takes to cancel its job or to drop a table.
-	cancelTime = 3 * time.Second
+	// mostTries is how often a job is sent that fails for a reason of Google's own.
+	mostTries = 4
 
-	// lateMessage is the text with which a transaction ends itself.
+	// lateMessage is the text with which a script ends itself.
 	lateMessage = "the call that sent this is over"
 )
+
+// errUnknown ends a call without an Issue, which would say that the call is over: its job may still change the table.
+var errUnknown = errors.New("BigQuery does not say how a job ended")
 
 type jobReference struct {
 	ProjectID string `json:"projectId"`
@@ -68,8 +72,35 @@ func configuration(ctx context.Context, kind string, does map[string]any) map[st
 	return map[string]any{"jobTimeoutMs": strconv.FormatInt(left.Milliseconds(), 10), kind: does}
 }
 
-// query runs statements to their end.
+// query runs statements to their end. Google asks to send a job that failed for a reason of its own again under a new
+// name: https://docs.cloud.google.com/bigquery/docs/error-messages. What is sent here can run twice. After a conflict
+// Google advises to wait for a minute. A try that fails costs nothing, so the first ones come earlier.
 func (s *session) query(ctx context.Context, statements string) (*job, error) {
+	wait := time.Second
+	for try := 1; ; try++ {
+		done, err := s.once(ctx, statements)
+		failed := refused(err)
+		if failed == nil || !failed.job {
+			return done, err
+		}
+		again := limited(err)
+		switch failed.reason {
+		case "backendError", "internalError", "jobBackendError", "jobInternalError":
+			again = true
+		}
+		conflict := contended(failed.message) || failed.reason == "abortd" || failed.reason == "aborted"
+		if !conflict && (!again || try == mostTries) {
+			return nil, err
+		}
+		if !pause(ctx, wait) {
+			return nil, ctx.Err()
+		}
+		wait = min(wait*2, time.Minute)
+	}
+}
+
+// once runs statements as one job.
+func (s *session) once(ctx context.Context, statements string) (*job, error) {
 	reference := s.newJob()
 	insert := func() error {
 		return s.call(ctx, http.MethodPost, "jobs", map[string]any{
@@ -88,22 +119,22 @@ func (s *session) wait(ctx context.Context, reference jobReference, again func()
 	path := "jobs/" + reference.JobID
 	location := "?location=" + url.QueryEscape(reference.Location)
 	giveUp := func(err error) (*job, error) {
-		after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTime)
+		after, cancel := s.after(ctx)
 		defer cancel()
 		// What cannot be cancelled ends itself, by the time it was given and the one that it looks at.
-		_ = s.call(after, http.MethodPost, path+"/cancel"+location, nil, nil)
+		_, _ = s.send(after, http.MethodPost, s.at(apiURL, path+"/cancel"+location), nil, nil, nil)
 		return nil, err
 	}
 	failures := 0
 	for wait := firstWait; ; wait = min(wait*3/2, lastWait) {
 		done := new(job)
-		err := s.call(ctx, http.MethodGet, path+location, nil, done)
+		_, err := s.send(ctx, http.MethodGet, s.at(apiURL, path+location), nil, nil, done)
 		if missing(err) && again != nil {
-			err = again()
+			if err = again(); err != nil && refused(err) != nil && !passing(err) {
+				return nil, err
+			}
 		}
 		switch {
-		case err != nil && ctx.Err() == nil && !passing(err):
-			return nil, err
 		case err == nil && done.Status.State == "DONE":
 			if failed := done.Status.ErrorResult; failed != nil {
 				kind := issueKind(failed.Reason, failed.Message)
@@ -115,11 +146,12 @@ func (s *session) wait(ctx context.Context, reference jobReference, again func()
 			return done, nil
 		case err == nil:
 			failures = 0
-		default:
+		// The job runs on while this call asks too often.
+		case refused(err) == nil || refused(err).issue.GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED:
 			failures++
 		}
 		if ctx.Err() == nil && failures == mostFailures {
-			return giveUp(err)
+			return giveUp(errUnknown)
 		}
 		if !pause(ctx, wait) {
 			return giveUp(ctx.Err())
@@ -129,40 +161,18 @@ func (s *session) wait(ctx context.Context, reference jobReference, again func()
 
 // change runs statements that change the rows of a table, as one transaction.
 //
-// A job can run on when its call is over, or begin only then. So the transaction first takes the table, by a DELETE
-// that finds nothing, and then ends itself if it began after the call:
+// A job can run on when its call is over, or begin only then. So a transaction that began after the call ends itself:
+// CURRENT_TIMESTAMP is the time at which it began. The first statement that deletes takes the whole table, and a
+// transaction that meets another one there fails, is taken back and sent again. So statements begin with one:
 // https://docs.cloud.google.com/bigquery/docs/transactions
-// CURRENT_TIMESTAMP is the time at which it began. A change that meets another one fails at once, and is sent again.
-func (s *session) change(ctx context.Context, table string, partitioned bool, statements ...string) error {
-	end := deadline(ctx).Add(s.ahead).UTC().Format("2006-01-02 15:04:05.000000")
-	script := strings.Join(append([]string{
-		"BEGIN TRANSACTION",
-		s.touch(table, partitioned),
-		"ASSERT CURRENT_TIMESTAMP() < TIMESTAMP '" + end + "+00' AS '" + lateMessage + "'",
-	}, statements...), ";\n") + ";\nCOMMIT TRANSACTION;"
-	_, err := s.alone(ctx, script)
+func (s *session) change(ctx context.Context, statements ...string) error {
+	script := strings.Join(append([]string{"BEGIN TRANSACTION", s.inTime(ctx)}, statements...), ";\n") + ";\nCOMMIT TRANSACTION;"
+	_, err := s.query(ctx, script)
 	return err
 }
 
-// touch changes nothing, and takes all that a change of the table takes. The table can ask for a condition on its
-// partitions: https://docs.cloud.google.com/bigquery/docs/querying-partitioned-tables#require_a_partition_filter_in_queries
-func (s *session) touch(table string, partitioned bool) string {
-	never := "FALSE"
-	if partitioned {
-		never = identifier(timeColumn) + " < TIMESTAMP '1970-01-01 00:00:00+00' AND FALSE"
-	}
-	return "DELETE FROM " + s.name(table) + " WHERE " + never
-}
-
-// alone sends statements again while another change of the table is under way.
-func (s *session) alone(ctx context.Context, statements string) (*job, error) {
-	for wait := firstWait; ; wait = min(wait*2, 4*lastWait) {
-		done, err := s.query(ctx, statements)
-		if failed := refused(err); failed == nil || !failed.job || !aborted(failed.message) {
-			return done, err
-		}
-		if !pause(ctx, wait) {
-			return nil, ctx.Err()
-		}
-	}
+// inTime fails after the end of the call. A SELECT is among the statements that Google lists for a transaction, and
+// ASSERT is not.
+func (s *session) inTime(ctx context.Context) string {
+	return "SELECT IF(CURRENT_TIMESTAMP() < " + moment(deadline(ctx).Add(s.ahead)) + ", 0, ERROR('" + lateMessage + "'))"
 }

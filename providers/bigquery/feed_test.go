@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -130,7 +131,7 @@ func contact(id int64, change func(*v1.WarehouseContact)) *v1.WarehouseRow {
 func (db *database) ids(t testing.TB, table string, want ...int64) {
 	t.Helper()
 	got := []int64{}
-	for _, row := range db.Rows(table) {
+	for _, row := range db.query("SELECT id FROM " + db.quoted(table) + " ORDER BY id") {
 		got = append(got, row["id"].(int64))
 	}
 	if !slices.Equal(got, append([]int64{}, want...)) {
@@ -208,11 +209,11 @@ func TestTakesOnlyRemovalsIntoAGuardedTable(t *testing.T) {
 		executor := registry(t, db.google.client())
 		send(t, executor, db.target("events"), nil, event(1, 5, nil))
 		db.google.with(func() { db.google.policed["events"] = false })
-		response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), nil, listOf([]*v1.WarehouseRow{event(2, 5, nil)}))
+		response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), listOf([]*v1.WarehouseRemoval{removeRow(1)}), nil)
 		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-			t.Errorf("a load answers %v, %v", response, err)
+			t.Errorf("a removal answers %v, %v", response, err)
 		}
-		if got := checkFeed(t, executor, db.credentials).GetIssue(); got.GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
+		if got := checkFeed(t, executor, db.credentials).GetIssue(); got.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 			t.Errorf("the check says %v", got)
 		}
 	})
@@ -223,22 +224,28 @@ func takesOnlyRemovals(t *testing.T, executor integrations.Executor, db *databas
 	send(t, executor, target, nil, event(1, 5, by(10)), event(2, 5, nil))
 	full := db.beside(t, executor, "events", "reload-1", event(9, 5, nil))
 	guard(db)
-	before := db.Tables()
+	// The feed goes on after this answer, and its removals with it. Nothing stays where everybody could read it.
 	refused := func(what string, issue *v1.Issue, err error) {
 		t.Helper()
-		if err != nil || issue.GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
+		if err != nil || issue.GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
 			t.Errorf("%s answers %v, %v", what, issue, err)
 		}
+		if got := db.Tables(); !slices.Equal(got, []string{"events"}) {
+			t.Errorf("%s leaves %v", what, got)
+		}
 	}
-	swapped, err := executor.SwapWarehouseTable(t.Context(), full)
-	refused("a swap", swapped.GetIssue(), err)
 	part := db.target("events")
 	part.Reload = &v1.WarehouseReload{Name: "reload-1"}
 	loaded, err := executor.LoadWarehouseTable(t.Context(), part, nil, listOf([]*v1.WarehouseRow{event(3, 5, nil)}))
 	refused("a part of a load anew", loaded.GetIssue(), err)
-	if got := db.Tables(); !slices.Equal(got, before) {
-		t.Errorf("the refused calls left %v, want %v", got, before)
+	swapped, err := executor.SwapWarehouseTable(t.Context(), full)
+	refused("a swap", swapped.GetIssue(), err)
+	if swapped.GetIncompleteReload() {
+		t.Error("a swap asks for a table that is refused again")
 	}
+	part.Reload = &v1.WarehouseReload{Name: "reload-2", First: true, Last: true}
+	loaded, err = executor.LoadWarehouseTable(t.Context(), part, nil, listOf([]*v1.WarehouseRow{event(3, 5, nil)}))
+	refused("a load anew", loaded.GetIssue(), err)
 	loaded, err = executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeContact(10)}), listOf([]*v1.WarehouseRow{event(3, 5, nil)}))
 	refused("a load", loaded.GetIssue(), err)
 	db.ids(t, "events", 2)
@@ -401,37 +408,198 @@ func TestNamesAWrongLocation(t *testing.T) {
 	}
 }
 
-// What passes by itself must not stop a feed until somebody acts, and what does not must.
+// What passes by itself must not stop a feed until somebody acts, and what does not must. The reasons are those of
+// https://docs.cloud.google.com/bigquery/docs/error-messages. fails is how often the job fails before it would succeed.
 func TestTellsWhatPassesFromWhatDoesNot(t *testing.T) {
-	db := newDatabase(t)
-	executor := registry(t, db.google.client())
-	send(t, executor, db.target("events"), nil, event(1, 5, nil))
-	for reason, want := range map[string]v1.IssueKind{
-		"quotaExceeded":     v1.IssueKind_ISSUE_KIND_THROTTLED,
-		"rateLimitExceeded": v1.IssueKind_ISSUE_KIND_THROTTLED,
-		"backendError":      v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		"jobBackendError":   v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		"resourcesExceeded": v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		"stopped":           v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		"one yet unknown":   v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		"notFound":          v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
-		"billingNotEnabled": v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		"invalidQuery":      v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		"accessDenied":      v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+	const always = 1000
+	throttled, later, setup := v1.IssueKind_ISSUE_KIND_THROTTLED, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+	for _, c := range []struct {
+		reason, message string
+		fails           int
+		want            v1.IssueKind
+	}{
+		{"invalidQuery", "Concurrent conflicting update to example:feed.events", 1, 0},
+		{"invalidQuery", "Could not serialize access to table example:feed.events due to concurrent update", 1, 0},
+		{"invalidQuery", "Transaction is aborted due to concurrent update against table example:feed.events", 1, 0},
+		{"abortd", "Operation was aborted", 1, 0},
+		{"jobBackendError", "Retrying the job may solve the problem.", 2, 0},
+		{"jobInternalError", "", 1, 0},
+		{"backendError", "", 1, 0},
+		{"internalError", "", 1, 0},
+		{"jobRateLimitExceeded", "", 1, 0},
+		{"rateLimitExceeded", "Exceeded rate limits: too many table update operations for this table", 2, 0},
+		{"backendError", "", always, later},
+		{"rateLimitExceeded", "", always, throttled},
+		{"quotaExceeded", "", 1, throttled},
+		{"resourcesExceeded", "", 1, later},
+		{"storageUnusable", "", 1, later},
+		{"streamingDataUnavailable", "", 1, later},
+		{"tableUnavailable", "", 1, later},
+		{"timeout", "", 1, later},
+		{"stopped", "Job timed out after 10 seconds", 1, later},
+		{"one yet unknown", "", 1, later},
+		{"notFound", "", 1, later},
+		{"invalid", "Destination deleted/expired during operation: example:feed.events", 1, later},
+		{"badRequest", "UPDATE or DELETE statement over table example.feed.events would affect rows in the streaming buffer, which is not supported", 1, later},
+		{"billingNotEnabled", "", 1, setup},
+		{"policyViolation", "", 1, setup},
+		{"termsOfServiceNotAccepted", "", 1, setup},
+		{"preconditionFailed", "The dataset requires a CMEK key", 1, setup},
+		{"bytesBilledLimitExceeded", "", 1, setup},
+		{"invalidQuery", "Unrecognized name: ann@example.com", 1, setup},
+		{"accessDenied", "", 1, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
-		db.google.with(func() {
-			db.google.answer = func(request *http.Request, _ []byte) *http.Response {
-				if request.Method != http.MethodGet || !strings.HasPrefix(request.URL.Path, jobsPath) {
-					return nil
+		t.Run(c.reason+" "+c.want.String(), func(t *testing.T) {
+			t.Parallel()
+			db := newDatabase(t)
+			executor := registry(t, db.google.client())
+			send(t, executor, db.target("events"), nil, event(1, 5, nil), event(2, 5, nil))
+			failed := map[string]bool{}
+			db.google.with(func() {
+				db.google.answer = func(request *http.Request, _ []byte) *http.Response {
+					job, ok := strings.CutPrefix(request.URL.Path, jobsPath+"/")
+					db.google.mu.Lock()
+					defer db.google.mu.Unlock()
+					if request.Method != http.MethodGet || !ok || !failed[job] && len(failed) == c.fails {
+						return nil
+					}
+					failed[job] = true
+					return reply(http.StatusOK, object{"status": object{"state": "DONE", "errorResult": object{"reason": c.reason, "message": c.message}}})
 				}
-				return reply(http.StatusOK, object{"status": object{"state": "DONE", "errorResult": object{"reason": reason, "message": "ann@example.com"}}})
+			})
+			response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), listOf([]*v1.WarehouseRemoval{removeRow(1)}), nil)
+			if err != nil || response.GetIssue().GetKind() != c.want || strings.Contains(response.String(), "ann") {
+				t.Errorf("a load answers %v, %v, want %v", response, err, c.want)
 			}
 		})
-		response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), nil, listOf([]*v1.WarehouseRow{event(2, 5, nil)}))
-		if err != nil || response.GetIssue().GetKind() != want || strings.Contains(response.String(), "ann") {
-			t.Errorf("%s: a load answers %v, %v, want %v", reason, response, err, want)
+	}
+}
+
+// A request that was refused for its rate has done nothing, and is sent again within the call.
+func TestWaitsForTheLimitOfARate(t *testing.T) {
+	for _, reason := range []string{"rateLimitExceeded", "apiLimitExceeded"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			db := newDatabase(t)
+			executor := registry(t, db.google.client())
+			send(t, executor, db.target("events"), nil, event(1, 5, nil))
+			full := db.beside(t, executor, "events", "reload-1", event(2, 5, nil))
+			refused := map[string]int{}
+			db.google.with(func() {
+				db.google.answer = func(request *http.Request, _ []byte) *http.Response {
+					db.google.mu.Lock()
+					defer db.google.mu.Unlock()
+					if call := request.Method + " " + request.URL.Path; request.URL.String() != tokenAddress && refused[call] < 1 && !strings.Contains(call, "/jobs/") {
+						refused[call]++
+						return refusal(http.StatusForbidden, reason, "limit")
+					}
+					return nil
+				}
+			})
+			swap(t, executor, full)
+			db.ids(t, "events", 2)
+			if refused[http.MethodPatch+" "+datasetsPath+db.name+"/tables/events"] == 0 {
+				t.Errorf("no change of the table was refused: %v", refused)
+			}
+		})
+	}
+}
+
+// An issue says how a call ended. While its job may still change the table there is none to give.
+func TestGivesNoAnswerWhileItsJobRuns(t *testing.T) {
+	for reason, status := range map[string]int{"rateLimitExceeded": http.StatusForbidden, "backendError": http.StatusServiceUnavailable, "accessDenied": http.StatusForbidden} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			db := newDatabase(t)
+			executor := registry(t, db.google.client())
+			send(t, executor, db.target("events"), nil, event(1, 5, nil), event(2, 5, nil))
+			release := db.google.hold("events")
+			polls, cancelled := 0, false
+			db.google.with(func() {
+				db.google.answer = func(request *http.Request, _ []byte) *http.Response {
+					db.google.mu.Lock()
+					defer db.google.mu.Unlock()
+					cancelled = cancelled || strings.HasSuffix(request.URL.Path, "/cancel")
+					if request.Method != http.MethodGet || !strings.HasPrefix(request.URL.Path, jobsPath) {
+						return nil
+					}
+					if polls++; reason == "rateLimitExceeded" && polls == 12 {
+						go release()
+					}
+					if reason == "rateLimitExceeded" && polls > 12 {
+						return nil
+					}
+					refused := refusal(status, reason, "")
+					if reason == "rateLimitExceeded" {
+						refused.Header.Set("Retry-After", "1")
+					}
+					return refused
+				}
+			})
+			response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), listOf([]*v1.WarehouseRemoval{removeRow(1)}), nil)
+			if reason == "rateLimitExceeded" {
+				if err != nil || response.GetIssue() != nil || cancelled {
+					t.Errorf("the load answers %v, %v, cancelled %t", response, err, cancelled)
+				}
+				db.ids(t, "events", 2)
+				return
+			}
+			if err == nil || !cancelled {
+				t.Errorf("the load answers %v, cancelled %t", response, cancelled)
+			}
+			release()
+		})
+	}
+}
+
+// Google charges a DELETE for the whole of a table without partitions, also one that finds nothing:
+// https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/dml-syntax#on-demand-query-size-calculation
+func TestDeletesOnceForEachThingItDoes(t *testing.T) {
+	db := newDatabase(t)
+	executor := registry(t, db.google.client())
+	send(t, executor, db.target("contacts"), nil, contact(1, nil), contact(9, nil))
+	for want, removals := range [][]*v1.WarehouseRemoval{1: nil, 2: {removeContact(9)}} {
+		if want == 0 {
+			continue
+		}
+		db.google.with(func() { db.google.queries = nil })
+		send(t, executor, db.target("contacts"), removals, contact(2, nil))
+		if got := strings.Count(strings.Join(db.google.asked(), "\n"), "DELETE FROM "); got != want {
+			t.Errorf("a load with %d removals deletes %d times, want %d: %q", len(removals), got, want, db.google.asked())
 		}
 	}
+	db.ids(t, "contacts", 1, 2)
+}
+
+// Google's guide shows an upload at the one address, and its reference at the other.
+func TestSendsAnUploadToGoogleAlone(t *testing.T) {
+	for host, taken := range map[string]bool{"bigquery.googleapis.com": true, "www.googleapis.com": true, "storage.googleapis.com": false, "www.googleapis.com.example.com": false, "www.googleapis.com@example.com": false} {
+		db := newDatabase(t)
+		executor := registry(t, db.google.client())
+		db.google.uploadHost = host
+		response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), nil, listOf([]*v1.WarehouseRow{event(1, 5, nil)}))
+		if err != nil || (response.GetIssue() == nil) != taken {
+			t.Errorf("an upload to %s answers %v, %v", host, response, err)
+		}
+	}
+}
+
+// A table that nobody has yet has nothing of the customer's on it, and is copied for nothing.
+func TestCopiesATableThatIsNotThere(t *testing.T) {
+	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+		db.google.expires = true
+		full := db.beside(t, executor, "events", "reload-1", event(1, 5, nil), event(2, 5, nil))
+		db.google.with(func() { db.google.queries = nil })
+		swap(t, executor, full)
+		swap(t, executor, full)
+		db.ids(t, "events", 1, 2)
+		if asked := strings.Join(db.google.asked(), "\n"); strings.Contains(asked, "INSERT") || !strings.Contains(asked, " COPY ") {
+			t.Errorf("the swap asked %s", asked)
+		}
+		staysForCenturies(t, db.table("events"))
+		send(t, executor, db.target("events"), []*v1.WarehouseRemoval{removeRow(1)}, event(3, 5, nil))
+		db.ids(t, "events", 2, 3)
+	})
 }
 
 func TestTakesEveryValue(t *testing.T) {
@@ -585,11 +753,37 @@ func makesTablesThatStay(t *testing.T, executor integrations.Executor, db *datab
 		t.Errorf("there are %v", tables)
 	}
 	for _, name := range tables {
-		table := db.table(name)
-		if parts, _ := table["timePartitioning"].(object); table["expirationTime"] != nil || parts["expirationMs"] != nil {
-			t.Errorf("%s expires: %v", name, table)
+		staysForCenturies(t, db.table(name))
+	}
+}
+
+func staysForCenturies(t *testing.T, table object) {
+	t.Helper()
+	const century = 100 * 365 * 24 * time.Hour
+	parts, _ := table["timePartitioning"].(object)
+	for name, least := range map[string]int64{fmt.Sprint(table["expirationTime"]): time.Now().Add(2 * century).UnixMilli(), fmt.Sprint(parts["expirationMs"]): 5 * century.Milliseconds()} {
+		if at, err := strconv.ParseInt(name, 10, 64); name != "<nil>" && (err != nil || at < least) {
+			t.Errorf("%v expires: %v, %v", table["tableReference"], table["expirationTime"], parts)
 		}
 	}
+}
+
+// Whatever fails after a table was made, it does not keep the default expiry of its dataset.
+func TestMakesATableThatStaysAtOnce(t *testing.T) {
+	db := newDatabase(t)
+	db.google.expires = true
+	db.google.answer = func(request *http.Request, _ []byte) *http.Response {
+		if request.Method == http.MethodPost && !strings.HasSuffix(request.URL.Path, "/tables") && request.URL.String() != tokenAddress {
+			return refusal(http.StatusBadRequest, "invalidQuery", "")
+		}
+		return nil
+	}
+	executor := registry(t, db.google.client())
+	response, err := executor.LoadWarehouseTable(t.Context(), db.target("events"), nil, listOf([]*v1.WarehouseRow{event(1, 5, nil)}))
+	if err != nil || response.GetIssue() == nil {
+		t.Errorf("the load answers %v, %v", response, err)
+	}
+	staysForCenturies(t, db.table("events"))
 }
 
 func TestKeepsWhatACustomerPutOnATable(t *testing.T) { each(t, keepsWhatACustomerPutOnATable) }
@@ -681,6 +875,16 @@ func TestAsksForNothingWithoutRows(t *testing.T) {
 	}
 }
 
+// JSON readers keep 53 bits of a number: https://docs.cloud.google.com/bigquery/docs/loading-data-cloud-storage-json
+func TestKeepsEveryDigitOfAWholeNumber(t *testing.T) {
+	db := newDatabase(t)
+	const large = 9007199254740993
+	send(t, registry(t, db.google.client()), db.target("contacts"), nil, contact(large, func(row *v1.WarehouseContact) { row.TagIds = []int64{1, large + 2} }))
+	if got := db.Rows("contacts")[0]; got["id"] != int64(large) || !slices.Equal(got["tag_ids"].([]int64), []int64{1, large + 2}) {
+		t.Errorf("the row is %v", got)
+	}
+}
+
 func TestTakesALargeLoad(t *testing.T) { each(t, takesALargeLoad) }
 
 func takesALargeLoad(t *testing.T, executor integrations.Executor, db *database) {
@@ -690,7 +894,8 @@ func takesALargeLoad(t *testing.T, executor integrations.Executor, db *database)
 	}
 	send(t, executor, db.target("events"), nil, rows...)
 	db.ids(t, "events", 1, 2, 3, 4, 5, 6)
-	if got := len(db.Rows("events")[5]["properties"].(json.RawMessage)); got < 2_700_000 {
+	// The answer to a query has 10 MB at most.
+	if got := db.query("SELECT LENGTH(TO_JSON_STRING(properties)) AS size FROM " + db.quoted("events") + " WHERE id = 6")[0]["size"].(int64); got < 2_700_000 {
 		t.Errorf("the last row has %d bytes", got)
 	}
 }

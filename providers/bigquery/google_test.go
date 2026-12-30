@@ -32,14 +32,13 @@ const (
 	project  = "example"
 	location = "EU"
 
-	tokenAddress  = "https://oauth2.googleapis.com/token"
-	datasetsPath  = "/bigquery/v2/projects/" + project + "/datasets/"
-	jobsPath      = "/bigquery/v2/projects/" + project + "/jobs"
-	uploadPath    = "/upload" + jobsPath
-	emailOfFeed   = "feed@example.iam.gserviceaccount.com"
-	keyIDOfFeed   = "example-key"
-	tokenOfFeed   = "example-token"
-	uploadAddress = "https://bigquery.googleapis.com" + uploadPath + "?uploadType=resumable&upload_id="
+	tokenAddress = "https://oauth2.googleapis.com/token"
+	datasetsPath = "/bigquery/v2/projects/" + project + "/datasets/"
+	jobsPath     = "/bigquery/v2/projects/" + project + "/jobs"
+	uploadPath   = "/upload" + jobsPath
+	emailOfFeed  = "feed@example.iam.gserviceaccount.com"
+	keyIDOfFeed  = "example-key"
+	tokenOfFeed  = "example-token"
 )
 
 // key is the one key of all tests, as making one takes a while.
@@ -101,8 +100,10 @@ type google struct {
 	jobs     map[string]*fakeJob
 	uploads  map[string]*upload
 	requests []string
-	queries  []string
-	late     sync.WaitGroup
+	// uploadHost is the one that an upload is sent on to.
+	uploadHost string
+	queries    []string
+	late       sync.WaitGroup
 }
 
 type fakeJob struct {
@@ -119,7 +120,7 @@ type upload struct {
 func newGoogle(t testing.TB, emulator *emulator, name string) *google {
 	g := &google{
 		t: t, emulator: emulator, name: name, tables: map[string]object{}, rows: map[string]string{}, lacks: map[string]bool{}, policed: map[string]bool{}, held: map[string]chan struct{}{},
-		jobs: map[string]*fakeJob{}, uploads: map[string]*upload{},
+		jobs: map[string]*fakeJob{}, uploads: map[string]*upload{}, uploadHost: "bigquery.googleapis.com",
 	}
 	t.Cleanup(g.late.Wait)
 	return g
@@ -188,7 +189,7 @@ func (g *google) serve(request *http.Request, body []byte) *http.Response {
 	if request.URL.String() == tokenAddress {
 		return g.token(body)
 	}
-	if request.URL.Scheme != "https" || request.URL.Host != "bigquery.googleapis.com" {
+	if request.URL.Scheme != "https" || request.URL.Host != "bigquery.googleapis.com" && (request.URL.Host != "www.googleapis.com" || request.URL.Path != uploadPath) {
 		g.t.Errorf("a request to %s", request.URL)
 		return reply(http.StatusBadGateway, nil)
 	}
@@ -244,7 +245,13 @@ func (g *google) dataset(request *http.Request, dataset, table string, itself bo
 		if dataset != g.name {
 			return refusal(http.StatusNotFound, "notFound", "Not found: Dataset "+dataset)
 		}
-		return reply(http.StatusOK, object{"location": location})
+		described := object{"location": location}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.expires {
+			described["defaultTableExpirationMs"], described["defaultPartitionExpirationMs"] = "3600000", "5184000000"
+		}
+		return reply(http.StatusOK, described)
 	}
 	table, tested := strings.CutSuffix(table, ":testIamPermissions")
 	verb := map[string]string{http.MethodGet: "get", http.MethodPost: "create", http.MethodPatch: "update", http.MethodDelete: "delete"}[request.Method]
@@ -434,10 +441,12 @@ func (g *google) create(wanted object) *http.Response {
 		return refusal(http.StatusConflict, "duplicate", "Already Exists: Table "+name)
 	}
 	g.mu.Lock()
-	if g.expires && wanted["expirationTime"] == nil {
-		if parts, ok := wanted["timePartitioning"].(object); ok {
+	if g.expires {
+		parts, partitioned := wanted["timePartitioning"].(object)
+		if partitioned && parts["expirationMs"] == nil {
 			parts["expirationMs"] = "5184000000"
-		} else {
+		}
+		if wanted["expirationTime"] == nil && !partitioned {
 			wanted["expirationTime"] = strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10)
 		}
 	}
@@ -551,7 +560,8 @@ func (g *google) job(ctx context.Context, path string) *http.Response {
 
 var (
 	changed  = regexp.MustCompile("(?:DELETE FROM|INSERT INTO|TRUNCATE TABLE|ALTER TABLE|ALTER VIEW) `([^`]+)`")
-	limited  = regexp.MustCompile(`ASSERT CURRENT_TIMESTAMP\(\) < TIMESTAMP '([^']+)' AS '([^']+)'`)
+	limited  = regexp.MustCompile(`SELECT IF\(CURRENT_TIMESTAMP\(\) < TIMESTAMP '([^']+)', 0, ERROR\('([^']+)'\)\)`)
+	copied   = regexp.MustCompile("CREATE TABLE `([^`]+)` COPY `([^`]+)` OPTIONS \\(description = '([^']+)'(?:, expiration_timestamp = TIMESTAMP '([^']+)', partition_expiration_days = (\\d+))?\\)")
 	addition = regexp.MustCompile("ADD COLUMN IF NOT EXISTS `([^`]+)` ([A-Z0-9<>]+)")
 )
 
@@ -577,7 +587,6 @@ func (g *google) execute(job *fakeJob, query string) object {
 		if policed && !whole {
 			return object{"reason": "accessDenied", "message": "Access Denied: a row access policy"}
 		}
-		job.rowSecurity = job.rowSecurity || policed
 		if busy {
 			return object{"reason": "invalidQuery", "message": "Transaction is aborted due to concurrent update against table " + name}
 		}
@@ -597,8 +606,17 @@ func (g *google) execute(job *fakeJob, query string) object {
 			return object{"reason": "invalidQuery", "message": err.Error()}
 		}
 		if !time.Now().Before(end) {
-			return object{"reason": "invalidQuery", "message": "Assertion failed: " + found[2]}
+			return object{"reason": "invalidQuery", "message": found[2]}
 		}
+	}
+	g.mu.Lock()
+	for _, found := range named.FindAllStringSubmatch(query, -1) {
+		_, policed := g.policed[found[2]]
+		job.rowSecurity = job.rowSecurity || policed
+	}
+	g.mu.Unlock()
+	if parts := copied.FindStringSubmatch(query); parts != nil {
+		return g.copy(parts)
 	}
 	if strings.HasPrefix(query, "ALTER") {
 		return g.alter(query)
@@ -621,13 +639,6 @@ func (g *google) alter(query string) object {
 	if resource == nil {
 		return object{"reason": "notFound", "message": "Not found: Table " + name}
 	}
-	if strings.Contains(query, "expiration_timestamp = NULL") {
-		delete(resource, "expirationTime")
-	}
-	if strings.Contains(query, "partition_expiration_days = NULL") {
-		resource["timePartitioning"] = without(resource["timePartitioning"].(object), "expirationMs")
-	}
-	g.with(func() { g.tables[name] = without(resource, "etag") })
 	fields := fieldsOf(resource)
 	before := len(fields)
 	for _, found := range addition.FindAllStringSubmatch(query, -1) {
@@ -648,7 +659,36 @@ func (g *google) alter(query string) object {
 	return nil
 }
 
-var part = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\*|\d+)$`)
+// copy makes a table with the columns, the rows and the options of another one.
+func (g *google) copy(parts []string) object {
+	short := func(name string) string { return name[strings.LastIndex(name, ".")+1:] }
+	source := g.resource(short(parts[2]))
+	if source == nil {
+		return object{"reason": "notFound", "message": "Not found: Table " + parts[2]}
+	}
+	wanted := without(source, "etag", "expirationTime")
+	wanted["tableReference"] = object{"projectId": project, "datasetId": g.name, "tableId": short(parts[1])}
+	wanted["description"] = parts[3]
+	if parts[4] != "" {
+		until, err := time.Parse("2006-01-02 15:04:05.000000-07", parts[4])
+		if err != nil {
+			return object{"reason": "invalidQuery", "message": err.Error()}
+		}
+		wanted["expirationTime"] = strconv.FormatInt(until.UnixMilli(), 10)
+	}
+	if response := g.create(wanted); response.StatusCode != http.StatusOK {
+		return object{"reason": "duplicate", "message": "Already Exists: Table"}
+	}
+	if _, err := g.query("INSERT INTO `" + parts[1] + "` SELECT * FROM `" + parts[2] + "`"); err != nil {
+		return object{"reason": "invalidQuery", "message": err.Error()}
+	}
+	return nil
+}
+
+var (
+	part = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\*|\d+)$`)
+	wide = regexp.MustCompile(`"row__\w+":\[?(?:-?\d+,)*-?\d{16,}[,}\]]`)
+)
 
 func (g *google) upload(request *http.Request, body []byte) *http.Response {
 	if request.Method == http.MethodPost {
@@ -660,7 +700,9 @@ func (g *google) upload(request *http.Request, body []byte) *http.Response {
 		id := rand.Text()
 		g.with(func() { g.uploads[id] = begun })
 		response := reply(http.StatusOK, nil)
-		response.Header.Set("Location", uploadAddress+id)
+		g.with(func() {
+			response.Header.Set("Location", "https://"+g.uploadHost+uploadPath+"?uploadType=resumable&upload_id="+id)
+		})
 		return response
 	}
 	g.mu.Lock()
@@ -688,6 +730,9 @@ func (g *google) load(begun *upload) object {
 	resource := g.resource(into["tableId"].(string))
 	if resource == nil {
 		return object{"reason": "notFound", "message": "Not found: Table"}
+	}
+	if wide.Match(begun.bytes.Bytes()) {
+		g.t.Error("a whole number that JSON does not hold exactly")
 	}
 	g.mu.Lock()
 	rows := g.rows[into["tableId"].(string)]

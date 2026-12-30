@@ -14,6 +14,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/warehousemark"
 )
 
@@ -73,14 +74,19 @@ func (s *session) await(ctx context.Context, name string, table *v1.WarehouseTab
 		"destinationTable": s.reference(name), "sourceFormat": "NEWLINE_DELIMITED_JSON",
 		"createDisposition": "CREATE_NEVER", "writeDisposition": "WRITE_APPEND",
 	})
-	answer, err := s.send(ctx, http.MethodPost, s.at(uploadURL, "jobs?uploadType=resumable"), nil,
-		map[string]any{"jobReference": w.job, "configuration": load}, nil)
+	var answer exchange.Answer
+	err = patiently(ctx, func() (err error) {
+		answer, err = s.send(ctx, http.MethodPost, s.at(uploadURL, "jobs?uploadType=resumable"), nil,
+			map[string]any{"jobReference": w.job, "configuration": load}, nil)
+		return err
+	})
 	if err != nil {
 		return w, err
 	}
-	// The token goes to that address too.
+	// The token goes to that address too. Google names either of its two:
+	// https://docs.cloud.google.com/bigquery/docs/reference/api-uploads
 	w.address = answer.Header.Get("Location")
-	if at, err := url.Parse(w.address); err != nil || !strings.HasPrefix(w.address, host) || at.User != nil {
+	if at, err := url.Parse(w.address); err != nil || at.User != nil || !strings.HasPrefix(w.address, host) && !strings.HasPrefix(w.address, sharedHost) {
 		return w, &refusedError{issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
 	}
 	return w, nil
@@ -195,7 +201,7 @@ func moment(at time.Time) string {
 
 // settle puts the rows into their table. Those that stand there with a version not newer go, and what the table
 // then lacks comes. No row is there twice at any time, for readers see the transaction whole.
-func (w *waiting) settle(ctx context.Context, into string) error {
+func (w *waiting) settle(into string) []string {
 	key, version := w.table.GetKeyColumn(), w.table.GetVersionColumn()
 	from, waitingKey, waitingVersion := w.session.name(w.name), identifier(waitingPrefix+key), identifier(waitingPrefix+version)
 	columns := columnsOf(w.table)
@@ -209,12 +215,13 @@ func (w *waiting) settle(ctx context.Context, into string) error {
 			read[i] = parsed(read[i])
 		}
 	}
-	return w.change(ctx, into, partitioned(w.table),
-		"DELETE FROM "+w.session.name(into)+" AS held WHERE "+w.between("held")+"EXISTS (SELECT 1 FROM "+from+
-			" WHERE "+waitingKey+" = held."+identifier(key)+" AND "+waitingVersion+" >= held."+identifier(version)+")",
-		"INSERT INTO "+w.session.name(into)+" ("+identifiers(namesOf(columns))+") SELECT "+strings.Join(read, ", ")+
-			" FROM (SELECT * FROM "+from+" WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY "+waitingKey+" ORDER BY "+waitingVersion+" DESC, "+placeColumn+" DESC) = 1)"+
-			" WHERE NOT EXISTS (SELECT 1 FROM "+w.session.name(into)+" AS held WHERE "+w.between("held")+"held."+identifier(key)+" = "+waitingKey+")")
+	return []string{
+		"DELETE FROM " + w.session.name(into) + " AS held WHERE " + w.between("held") + "EXISTS (SELECT 1 FROM " + from +
+			" WHERE " + waitingKey + " = held." + identifier(key) + " AND " + waitingVersion + " >= held." + identifier(version) + ")",
+		"INSERT INTO " + w.session.name(into) + " (" + identifiers(namesOf(columns)) + ") SELECT " + strings.Join(read, ", ") +
+			" FROM (SELECT * FROM " + from + " WHERE TRUE QUALIFY ROW_NUMBER() OVER (PARTITION BY " + waitingKey + " ORDER BY " + waitingVersion + " DESC, " + placeColumn + " DESC) = 1)" +
+			" WHERE NOT EXISTS (SELECT 1 FROM " + w.session.name(into) + " AS held WHERE " + w.between("held") + "held." + identifier(key) + " = " + waitingKey + ")",
+	}
 }
 
 // parsed reads the text of an object. One that BigQuery refuses, though it was read as JSON here, must not stop

@@ -1,12 +1,14 @@
 package bigquery_test
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -204,7 +206,6 @@ func TestTheCheckFailsWhereALoadWould(t *testing.T) {
 		"no view":                   {refuses(`"view":`, "invalid"), setup},
 		"no change of a view":       {refuses("PATCH", "invalid"), setup},
 		"no transaction":            {refuses("BEGIN TRANSACTION", "invalidQuery"), setup},
-		"no new column":             {refuses("ALTER TABLE", "invalidQuery"), setup},
 		"no swap":                   {refuses("TRUNCATE", "invalidQuery"), setup},
 		"no removal":                {refuses("`contact_id` IN", "invalidQuery"), setup},
 		"too much at once":          {refuses("BEGIN TRANSACTION", "rateLimitExceeded"), v1.IssueKind_ISSUE_KIND_THROTTLED},
@@ -225,5 +226,46 @@ func TestTheCheckFailsWhereALoadWould(t *testing.T) {
 				t.Errorf("the check left %v", left)
 			}
 		})
+	}
+}
+
+// The caller waits no longer than the call lasts, so what the check drops at the end is within it too.
+func TestTheCheckEndsInItsTime(t *testing.T) {
+	db := newDatabase(t)
+	executor := registry(t, db.google.client())
+	send(t, executor, db.target("tags"), nil)
+	db.google.with(func() {
+		db.google.answer = func(request *http.Request, _ []byte) *http.Response {
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, jobsPath) {
+				return reply(http.StatusOK, object{"status": object{"state": "RUNNING"}})
+			}
+			return nil
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	response, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
+		ProviderId: bigquery.ID, SettingsVersion: bigquery.SettingsVersion, Credentials: db.credentials, WarehouseFeed: example,
+	})
+	if err != nil || ctx.Err() != nil || len(response.GetFeatures()) != 1 {
+		t.Fatalf("the check answers %v, %v", response, err)
+	}
+	if got := response.GetFeatures()[0]; got.GetAvailability() != v1.CheckState_CHECK_STATE_UNKNOWN || got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+		t.Errorf("the check says %v", got)
+	}
+	db.google.late.Wait()
+	if left := db.Tables(); !slices.Equal(left, []string{"tags"}) {
+		t.Errorf("the check left %v", left)
+	}
+}
+
+// BigQuery takes seconds for each job, so what one job can prove is not done by two.
+func TestTheCheckAsksForFewJobs(t *testing.T) {
+	db := newDatabase(t)
+	if got := checkFeed(t, registry(t, db.google.client()), db.credentials); got.GetIssue() != nil {
+		t.Errorf("the check says %v", got)
+	}
+	if got := db.google.asked(); len(got) != 1 {
+		t.Errorf("the check of an empty dataset runs %d queries: %q", len(got), got)
 	}
 }

@@ -42,10 +42,12 @@ other datasets, and no Cloud Storage bucket.
 Whoever reads the data gets `roles/bigquery.dataViewer` on the dataset or on single tables, and
 `roles/bigquery.jobUser` on the project that pays for their queries.
 
-The connection check looks at the feed only when the request names one. It asks for every right by its name, says
-which of the two roles is missing, and then does with tables of its own what a feed does: a load job, a load, a
-removal, a new column, a view and a swap. That is estimated at ten seconds or more, for which a check has 25. It drops
-them again, and should it be cut off they expire within an hour.
+The connection check looks at the feed only when the request names one. It makes a table of its own, asks for every
+right on it by name, and says which of the two roles is missing. Then it does there at once what a feed does: a load
+job, one transaction with the statements of a load, a removal and a swap, and a view that is changed. It also asks
+each table that stands for a policy. That is estimated at ten seconds. A check that is not done 3 seconds before its
+caller stops waiting, which are 22 of the usual 25, says `TEMPORARILY_UNAVAILABLE` and uses the rest to cancel its
+jobs and to drop its tables. What it cannot drop expires within an hour.
 
 ## The tables
 
@@ -118,6 +120,8 @@ One [load job](https://docs.cloud.google.com/bigquery/docs/batch-loading-data) f
 call into a table of the call's own, and one query takes them from there.
 
 - **A load job** costs nothing, takes a call of any size and needs no bucket. Its rows can be changed at once.
+- **Whole numbers go as strings** in its lines, since [JSON readers keep 53
+  bits](https://docs.cloud.google.com/bigquery/docs/loading-data-cloud-storage-json#limitations) of a number.
 - **Not `tabledata.insertAll`**: its rows [cannot be updated or deleted for 30
   minutes](https://docs.cloud.google.com/bigquery/docs/data-manipulation-language), so that a person could not be
   erased.
@@ -137,9 +141,9 @@ call into a table of the call's own, and one query takes them from there.
 In one [transaction](https://docs.cloud.google.com/bigquery/docs/transactions) the rows that have a version as new or
 newer waiting are deleted, and then those that the table lacks are inserted. A reader sees all of a load or none, and
 never a row twice. A `MERGE` would do the same in one statement, but reads every column of the table's part it looks
-at. The delete [is
+at. A load has one `DELETE`, and one more for each 10,000 removals, because [each is
 charged](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/dml-syntax#on-demand-query-size-calculation)
-for the partitions that it changes, and for the rest only for `id`, `version` and `occurred_at`.
+for the whole of a table without partitions, also when it finds nothing.
 
 ### How a table takes the place of another
 
@@ -149,7 +153,10 @@ put on it stays: grants, labels, expiry, a required partition filter, [row acces
 policies](https://docs.cloud.google.com/bigquery/docs/using-row-level-security-with-features), policy tags, and
 materialized views.
 
-It reads the new table once, which the customer pays for. The free ways lose something:
+It reads the new table once, which the customer pays for. Where no table stands under the name, there is nothing to
+keep, and the swap is a [`CREATE TABLE …
+COPY`](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-definition-language#create_table_copy),
+which reads nothing and takes any size. Over a table that stands, the free ways lose something:
 
 - A copy job with `WRITE_TRUNCATE` and `CREATE OR REPLACE TABLE` [remove the row access
   policies](https://docs.cloud.google.com/bigquery/docs/row-level-security-intro) without a word, and everybody would
@@ -183,14 +190,21 @@ load:
 - Every job has its caller's deadline as its
   [`jobTimeoutMs`](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/Job), and is cancelled when the call
   ends. Google does both as well as it can and promises neither, so they are not relied on.
-- Every transaction first takes the table for itself, with a `DELETE` that matches nothing, as Google recommends. A
-  second one then [fails at once](https://docs.cloud.google.com/bigquery/docs/transactions#transaction_concurrency),
-  and the adapter tries it again until the first has ended.
-- Then the transaction compares its start with the call's deadline and ends itself when it is late.
+- Every transaction begins with a `SELECT` that compares its start with the call's deadline and fails with
+  [`ERROR`](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/debugging_functions#error) when it is
+  late. Google's own example [ends a transaction](https://docs.cloud.google.com/bigquery/docs/transactions) with a
+  `SELECT` that fails, and does not name `ASSERT` among the statements that a transaction may have.
+- The first `DELETE` or `TRUNCATE` takes the table. A second transaction then [fails at
+  once](https://docs.cloud.google.com/bigquery/docs/transactions#transaction_concurrency), and the adapter tries it
+  again until the first has ended. Google does not say what becomes of one that began in time and comes to its first
+  change after a later call is done. It should be refused, as its snapshot is older, and the quick part of the live
+  test shows whether it is.
 - A table beside another one, and that with the rows of a call, have a new random name each time. The next call drops
   those it finds. A late job that reads or fills one finds nothing, and none may make its table.
 - The mark of a table is changed only if [nobody changed the table
   since](https://docs.cloud.google.com/bigquery/docs/api-performance).
+- A call that cannot find out how its job ended, after ten failed requests in a row, says nothing of the load. It ends
+  with an error, as the job may still change the table.
 
 A swap asked for again after a lost answer puts the same rows in again, or finds by the mark that it is done.
 
@@ -198,33 +212,68 @@ The feed knows its own by a mark at the end of the `description` of each table a
 its value has [63 characters](https://docs.cloud.google.com/bigquery/docs/labels-intro#requirements) at most, all in
 lower case.
 
+### What is tried again
+
+By the reasons in Google's [table of errors](https://docs.cloud.google.com/bigquery/docs/error-messages) and its
+[troubleshooting of queries](https://docs.cloud.google.com/bigquery/docs/troubleshoot-queries). Where one reason
+stands for several faults, the text tells them apart.
+
+| What Google says | What the adapter does |
+| --- | --- |
+| Another change of the table went first: "Concurrent conflicting update", "concurrent update", `aborted` | Sends the query again until the call ends |
+| `backendError`, `internalError`, `jobBackendError`, `jobInternalError` of a query | Sends it four times, then `TEMPORARILY_UNAVAILABLE` |
+| `rateLimitExceeded`, `jobRateLimitExceeded`, `userRateLimitExceeded`, `apiLimitExceeded` | Waits 1, 2, 4 and 8 seconds, then `THROTTLED`. Asking for the state of a job goes on until the call ends |
+| `quotaExceeded` | `THROTTLED` |
+| `notFound`, `duplicate`, `conditionNotMet`, `resourceInUse`, `resourcesExceeded`, `stopped`, `timeout`, `tableUnavailable`, "Destination deleted/expired during operation", rows in a streaming buffer, and a job's reason that is not known | `TEMPORARILY_UNAVAILABLE` |
+| `accessDenied` | `PERMISSION_DENIED` |
+| Any other `invalid` or `invalidQuery`, `billingNotEnabled`, `accessNotConfigured`, `blocked`, `policyViolation`, `responseTooLarge`, a limit of bytes that you set, `preconditionFailed` | `SETUP_REQUIRED`: somebody has to act |
+
 ## What it costs
 
 BigQuery bills the customer. Storage aside, the feed pays for what its queries read, by the [on-demand
 price](https://cloud.google.com/bigquery/pricing) with the first TiB of a month free, or in the time of a reservation.
 Each query is charged for 10 MB of every table it names at the least.
 
-These are estimates from the sizes of the types, not measurements, for 100 million Events of 300 bytes, 4 million of
-them a month, and a pass every 30 minutes, which is 48 a day:
+These are estimates from the sizes of the types, not measurements, for 100 million Events of 300 bytes, which are 30
+GB, 4 million of them or 1.2 GB a month, and a pass every 30 minutes, which is 48 a day.
 
-| What a pass does to `events` | What it reads | A day of such passes |
+Of a table with partitions Google charges a `DELETE` for "the total size of all partitions being updated". That can
+mean the partitions with a deleted row, or all that the condition lets through. The [live test](#the-live-test) prints
+which:
+
+| What a pass does to `events` | If only months with a deleted row count | If all that the condition lets through count |
 | --- | --- | --- |
-| Adds a few new Events | `id`, `version` and `occurred_at` of their months, twice: 0.2 GB | 10 GB |
-| Changes Events that are there | The same, and all columns of each month with a changed one: 1.4 GB a month | 70 GB for one month |
-| Removes a row or a person | `id` and `contact_id` of the whole table, 1.6 GB, and each month with such a row | 77 GB and more |
+| Adds a few new Events of this month | 0.2 GB, 10 GB a day | 1.4 GB, 67 GB a day |
+| Changes Events that are there | 1.4 GB for each month, 67 GB a day | The same |
+| Removes a row or a person | 1.6 GB, and 1.2 GB for each month with such a row: 134 GB a day for one | 30 GB, 1,440 GB a day |
 
-So a pass with few new rows never reads the table, only three columns of the months that its rows are of.
-
-- **The other tables** have no partitions. A pass that changes one row of `contacts` is charged for all of it: 1 GB
-  for a million people of 1 kB, 48 GB a day at 48 passes. Three quarters of that go away with a pass every two hours.
-- **The first load** of these Events in calls of 50,000 rows reads about 400 GB in all.
-- **A swap** reads the new table once: 30 GB.
+- **The other tables** have no partitions, and each `DELETE` is charged for the whole table. `contacts` with a million
+  people of 1 kB has 1 GB. A pass with rows is charged for 1 GB, also when all are new, and a pass with removals for
+  another one: 48 GB a day, and 96 GB if every pass has both. Three quarters of that go away with a pass every two
+  hours.
+- **The first load** of these Events in 2,000 calls of 50,000 rows reads about 400 GB by the first reading, and by the
+  second up to 2 TB more.
+- **A swap** reads the new table once: 30 GB. It reads nothing where no table stands.
 - **Turning a feed on again** sends the history into the table that stands. It is charged for whole months in every
   call, some terabytes in all. Loading the table anew is cheaper.
 - A pass with neither rows nor removals runs no query.
 
-A reservation with few slots may need longer for a swap of a large table than the 15 minutes of a call. The swap then
-changes nothing and is tried again.
+### A swap that is too large for its call
+
+A swap has the 15 minutes of a call. One that takes longer changes nothing, and is tried again from the start, for
+which the customer pays again. Google names no speed. Reckoned with 5 MB a second for a
+[slot](https://docs.cloud.google.com/bigquery/docs/slots), which is a guess that the live test measures:
+
+| Slots | Fear it from |
+| --- | --- |
+| 100, a small reservation | 450 GB, or 1.5 billion Events of 300 bytes |
+| 2,000, [the most of the on-demand price](https://docs.cloud.google.com/bigquery/quotas#query_jobs) | 9 TB |
+
+A load that does not come to its end leaves the present table as it was. The customer can:
+
+1. Give the project more slots for that time, by a reservation with autoscaling.
+2. Or drop the present table, if nothing on it has to be kept: grants, policies, labels and columns of one's own go
+   with it, and readers have no table until the next swap. That one copies, which takes no slots.
 
 ## What you may build on it
 
@@ -233,15 +282,21 @@ changes nothing and is tried again.
   feed works with a required partition filter. Do not change the tables' own descriptions: the feed knows its own by
   them.
 - **A column of your own** stays, but a row that the feed replaces loses its value there, and a swap all of them.
-- **A default expiry** of the dataset's tables or partitions would delete the feed's rows. The feed's new tables take
-  none of it over. One that you set on a table later is yours, and the feed leaves it.
+- **A default expiry** of the dataset's tables or partitions would delete the feed's rows. In such a dataset the
+  feed's tables and views are made with an expiry of their own, the end of 2999, and partitions with one of a thousand
+  years: [the default is then left
+  out](https://docs.cloud.google.com/bigquery/docs/managing-tables#updating_a_tables_expiration_time). None at all
+  cannot be asked for, as `CREATE TABLE` [ignores an option that is
+  `NULL`](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-definition-language#table_option_list).
+  An expiry that you set on a table later is yours, and the feed leaves it.
 - **A row access policy, a policy tag or a mask on a column**: the table keeps them, and a swap too. But new rows, and
   a whole table that is loaded anew, lie for a while in tables beside it that have none, and whoever may read the
-  whole dataset would see there what the policy hides. So the feed takes only removals into such a table and is
-  refused with `SETUP_REQUIRED`, which the check says too. A row access policy without a `TRUE` filter for the service
-  account keeps even removals out, with `PERMISSION_DENIED`. Give the readers nothing on the feed's dataset instead,
-  and show them [authorized views](https://docs.cloud.google.com/bigquery/docs/authorized-views) from another one, or
-  tables of your own with the policies.
+  whole dataset would see there what the policy hides. So the feed takes only removals into such a table. They go in
+  first, and its rows are then refused with `REQUEST_REFUSED`, so that later removals still come. The check says
+  `SETUP_REQUIRED`. A row access policy without a `TRUE` filter for the service account keeps even removals out, with
+  `PERMISSION_DENIED`. Give the readers nothing on the feed's dataset instead, and show them [authorized
+  views](https://docs.cloud.google.com/bigquery/docs/authorized-views) from another one, or tables of your own with
+  the policies.
 - **A table that you drop** is loaded anew as a whole. A view that you drop is made again.
 
 ## Tests
@@ -262,7 +317,7 @@ That does what the emulator lacks:
 
 - The token, the location of a dataset, IAM, `If-Match`, row access policies, a default expiry, the parts of an
   upload, and jobs that run on without their caller.
-- `ASSERT`, which the emulator passes over, and the refusal of a second transaction.
+- The time at which a script ends itself, `CREATE TABLE … COPY`, and the refusal of a second transaction.
 - The tables' descriptions and columns, and the views. The emulator does not show a new column of a table or a new
   query of a view, and it grows with every table that is dropped until it breaks. So the tests drop none there: they
   empty it and use it again.
@@ -271,38 +326,52 @@ That does what the emulator lacks:
 
 ### Only a real dataset shows
 
-- That a transaction is taken back as a whole, that a second one is refused, and that a late one ends itself.
-- That the two roles are enough, and what BigQuery answers where one is missing.
-- What a query reads: the partitions left out and the bytes charged are the documentation's.
-- That a load job, a query and a removal work with a required partition filter, and that a swap keeps grants and
-  policies.
-- That a cancelled job stops, and whether a large swap ends within a call.
-- What a check takes of the 25 seconds that it has.
-- The sandbox, quotas, default expiry and time travel.
+The quick part of the live test settles what the design stands on:
+
+- That a script which begins late ends itself, and that an error takes a transaction back as a whole.
+- That a second transaction is refused, also one that began first and comes to its change last.
+- That a query which reads no row says that it met a row access policy.
+- Which host an upload is sent to, and that a table and its copy take an expiry of a thousand years.
+- That a cancelled job stops, and how a missing right is refused.
+- What a check takes of its time. The test fails above 20 seconds.
+
+The whole test shows the rest:
+
+- That the two roles are enough for all that a feed does.
+- That a load, a query and a removal work with a required partition filter, and that a swap keeps grants and policies.
+- What Google bills, for `events` and for `contacts`, and what a slot does in a second.
+
+Nothing shows how long a swap of a very large table takes, the quotas of a day, the sandbox, and a service account
+that lacks one of the two roles, for which a second key is needed.
 
 ### The live test
 
 ```sh
-BIGQUERY_LIVE_KEY_FILE=feed.json BIGQUERY_LIVE_DATASET=example-project.feed_test \
-  go test -tags live -run Live -count=1 -timeout 4h -v ./providers/bigquery
+export BIGQUERY_LIVE_KEY_FILE=$PWD/feed.json BIGQUERY_LIVE_DATASET=example-project.feed_test
+
+go test -tags live -run '^TestLiveQuick$' -count=1 -timeout 30m -v ./providers/bigquery
+go test -tags live -run '^TestLiveWhole$' -count=1 -timeout 6h -v ./providers/bigquery
 ```
 
-It runs the whole contract suite, embedded and over gRPC, and then the odd values, a large load, what a customer puts
-on a table, a row access policy, and the bytes that a small load reads. It does so in this one dataset, one check
-after another. The dataset has to be **empty**: the test refuses one that holds anything, and drops all that is in it
-after each check. A run that was cut off can leave tables, to be dropped by hand before the next one.
+Run the quick part first. It is estimated at a few minutes, goes on after a failure and prints what Google answered,
+so that one run tells all. What it could not find out, it says with `NOT FOUND OUT`. The whole runs the contract
+suite, embedded and over gRPC, and then the odd values, a large load, what a customer puts on a table, grants, a
+policy, and the bill. It may take hours, since each job of BigQuery takes seconds.
 
-What it needs:
+Both work in this one dataset, one check after another. It has to be **empty**: the test refuses one that holds
+anything, and drops all that is in it after each check. A run that was killed can leave tables, to be dropped by hand
+before the next one. It leaves no lock for long: what holds a table is one job that Google ends after 5 minutes.
 
-- A project **with billing** and the BigQuery API enabled, and a dataset used for nothing else, in any location.
+What they need:
+
+- A project **with billing** and the BigQuery API enabled, and a dataset used for nothing else. In the location `US`
+  the quick part can also ask how a query is refused, on a public table of Google's.
 - The service account of the key with `roles/bigquery.jobUser` on the project and `roles/bigquery.dataEditor` on the
-  dataset, as for a feed. These also allow the [session](https://docs.cloud.google.com/bigquery/docs/sessions-intro)
-  in which the test holds a table.
-- For the check of a row access policy `roles/bigquery.dataOwner` on the dataset as well. Run it without this role
-  first, since that is how the two roles are proved to be enough; the check is then skipped.
+  dataset, as for a feed.
+- For row access policies and grants `roles/bigquery.dataOwner` on the dataset as well. Run the whole without this
+  role first, since that is how the two roles are proved to be enough; these checks are then skipped.
 - To see that a default expiry does no harm, a dataset with one: `bq mk --dataset --default_table_expiration=86400 …`.
 
-It runs some thousand small queries of 10 to 30 MB, far below the free TiB of a month, and may take hours, since each
-job of BigQuery takes seconds.
+They run some thousand small queries of 10 to 30 MB, and the bill's of some 100 MB, far below the free TiB of a month.
 
 Logo: [source](https://avatars.githubusercontent.com/u/2810941?s=128&v=4)

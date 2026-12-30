@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,11 +107,16 @@ func (db *database) query(statement string) []map[string]any {
 	if answer["jobComplete"] != true {
 		db.t.Fatalf("the query is not done: %s", statement)
 	}
-	if answer["pageToken"] != nil {
-		db.t.Fatalf("the answer has more pages: %s", statement)
-	}
 	fields := fieldsOf(answer)
 	list, _ := answer["rows"].([]any)
+	for answer["pageToken"] != nil {
+		reference := answer["jobReference"].(object)
+		answer = db.must(http.MethodGet, "queries/"+reference["jobId"].(string)+"?"+url.Values{
+			"location": {db.credentials["location"]}, "pageToken": {answer["pageToken"].(string)}, "formatOptions.useInt64Timestamp": {"true"},
+		}.Encode(), nil)
+		more, _ := answer["rows"].([]any)
+		list = append(list, more...)
+	}
 	rows := make([]map[string]any, len(list))
 	for i, row := range list {
 		rows[i] = map[string]any{}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,16 @@ func textOf(text string) string { return strings.ReplaceAll(text, "\x00", "\uFFF
 // feed. https://docs.cloud.google.com/bigquery/docs/loading-data-cloud-storage-json#details_of_loading_json_data
 func fit(column *v1.WarehouseColumn, value any) any {
 	switch value := value.(type) {
+	// As a number it may lose what is past 53 bits:
+	// https://docs.cloud.google.com/bigquery/docs/loading-data-cloud-storage-json#limitations
+	case int64:
+		return strconv.FormatInt(value, 10)
+	case []int64:
+		texts := make([]string, len(value))
+		for i, item := range value {
+			texts[i] = strconv.FormatInt(item, 10)
+		}
+		return texts
 	case string:
 		return textOf(value)
 	case time.Time:

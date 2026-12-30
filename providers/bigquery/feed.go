@@ -85,7 +85,8 @@ func (a *Adapter) run(ctx context.Context, target *v1.WarehouseTableTarget, work
 	}
 	if refused, ok := errors.AsType[refusal](err); ok {
 		kind := v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
-		if refused.incomplete || refused.missing {
+		// A feed goes on after a refused request. After the other it would stop, and its removals with it.
+		if refused.incomplete || refused.missing || refused.guarded {
 			kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 		}
 		return &v1.Issue{Kind: kind}, refused, nil
@@ -218,6 +219,10 @@ func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalL
 	}
 	name := into.Reference.TableID
 	if err := f.fill(ctx, name, rows); err != nil {
+		if refused, ok := errors.AsType[refusal](err); ok && refused.guarded && reload != nil {
+			f.beside = append(f.beside, into)
+			return f.uncover(ctx, err)
+		}
 		return err
 	}
 	if !reload.GetLast() {
@@ -243,6 +248,15 @@ func (f *feed) sweep(ctx context.Context, abandoned bool) error {
 	}
 	f.left = nil
 	return together(names, func(name string) error { return f.drop(ctx, name) })
+}
+
+// uncover drops the tables of loads anew: whoever reads the dataset sees there what the policy of the present table
+// hides.
+func (f *feed) uncover(ctx context.Context, refused error) error {
+	if err := f.sweep(ctx, true); err != nil {
+		return err
+	}
+	return refused
 }
 
 // shape makes the table that the rows go into, or adds the columns it lacks.
@@ -274,7 +288,7 @@ func (f *feed) remove(ctx context.Context, from *standing, removals integrations
 		if from == nil || len(ids) == 0 {
 			return nil
 		}
-		return f.removeIDs(ctx, from.Reference.TableID, table, ids)
+		return f.change(ctx, f.removeIDs(from.Reference.TableID, table, ids))
 	}
 	for removal, err := range removals {
 		if err != nil {
@@ -299,17 +313,18 @@ func (f *feed) remove(ctx context.Context, from *standing, removals integrations
 }
 
 // removeIDs takes out the rows that have one of the ids of a column in it.
-func (s *session) removeIDs(ctx context.Context, from string, table *v1.WarehouseTable, ids map[string][]string) error {
+func (s *session) removeIDs(from string, table *v1.WarehouseTable, ids map[string][]string) string {
 	var conditions []string
 	for _, column := range slices.Sorted(maps.Keys(ids)) {
 		conditions = append(conditions, identifier(column)+" IN ("+strings.Join(ids[column], ", ")+")")
 	}
 	every := ""
 	if partitioned(table) {
-		// The customer can ask for a condition on the partitions.
+		// The customer can ask for a condition on the partitions:
+		// https://docs.cloud.google.com/bigquery/docs/querying-partitioned-tables#require_a_partition_filter_in_queries
 		every = identifier(timeColumn) + " >= " + moment(firstMoment) + " AND "
 	}
-	return s.change(ctx, from, partitioned(table), "DELETE FROM "+s.name(from)+" WHERE "+every+"("+strings.Join(conditions, " OR ")+")")
+	return "DELETE FROM " + s.name(from) + " WHERE " + every + "(" + strings.Join(conditions, " OR ") + ")"
 }
 
 // fill puts the rows into a table. Without any it asks Google for nothing.
@@ -342,7 +357,7 @@ func (f *feed) fill(ctx context.Context, into string, rows integrations.Warehous
 	if err := w.arrive(ctx); err != nil {
 		return err
 	}
-	return w.settle(ctx, into)
+	return f.change(ctx, w.settle(into)...)
 }
 
 // guard refuses a table from which not everybody may read everything. The rows of a load, and those of a load anew,
@@ -355,8 +370,14 @@ func (s *session) guard(ctx context.Context, table *v1.WarehouseTable, present *
 	if slices.ContainsFunc(present.columns(), column.guarded) {
 		return refusal{guarded: true}
 	}
-	// Its policies are shown only to an owner of the data, but a job says that it met one.
-	done, err := s.alone(ctx, s.touch(present.Reference.TableID, partitioned(table)))
+	// Its policies are shown only to an owner of the data, but a query says that it met one:
+	// https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/Job#rowlevelsecuritystatistics
+	// This one reads no column, so that Google charges it for the least there is.
+	query := "SELECT COUNT(*) FROM " + s.name(present.Reference.TableID)
+	if partitioned(table) {
+		query += " WHERE " + identifier(timeColumn) + " < " + moment(firstMoment)
+	}
+	done, err := s.query(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -372,28 +393,26 @@ func (f *feed) swap(ctx context.Context) error {
 	table, reload := f.target.GetTable(), f.target.GetReload().GetName()
 	name := table.GetName()
 	if f.present == nil || f.present.mark().Reload != reload {
+		if err := f.guard(ctx, table, f.present); err != nil {
+			if _, ok := errors.AsType[refusal](err); ok {
+				return f.uncover(ctx, err)
+			}
+			return err
+		}
 		full := f.besideOf(reload)
 		if full == nil || !full.mark().Full {
 			return refusal{incomplete: true}
 		}
-		if err := f.guard(ctx, table, f.present); err != nil {
-			return err
-		}
+		done := warehousemark.Mark{Feed: f.target.GetFeed(), Reload: reload}
 		if f.present == nil {
-			made, err := f.make(ctx, f.tableFor(name, table, warehousemark.Mark{Feed: f.target.GetFeed()}, readersText))
-			if err != nil {
+			if err := f.addColumns(ctx, full.Reference.TableID, lacking(full.columns(), columnsOf(table))); err != nil {
 				return err
 			}
-			f.present = made
-		} else if err := f.addColumns(ctx, name, lacking(f.present.columns(), columnsOf(table))); err != nil {
-			return err
-		}
-		// A column that came with a later version of the feed is not in a table begun before it.
-		columns := slices.DeleteFunc(columnsOf(table), func(wanted column) bool { return len(lacking(full.columns(), []column{wanted})) != 0 })
-		if err := f.replace(ctx, name, full.Reference.TableID, table, columns); err != nil {
-			return err
-		}
-		if err := f.describe(ctx, name, f.present.mark(), warehousemark.Mark{Feed: f.target.GetFeed(), Reload: reload}, readersText); err != nil {
+			// Nothing of the customer's is on a table that is not there.
+			if err := f.copy(ctx, name, full.Reference.TableID, done, readersText, partitioned(table)); err != nil {
+				return err
+			}
+		} else if err := f.replaceBy(ctx, full, done); err != nil {
 			return err
 		}
 	}
@@ -403,10 +422,20 @@ func (f *feed) swap(ctx context.Context) error {
 	return f.sweep(ctx, true)
 }
 
-// replace gives a table the rows of another one in place of its own. TRUNCATE leaves it its policies:
+// replaceBy gives the present table the rows of a full one in place of its own. TRUNCATE leaves it its policies:
 // https://docs.cloud.google.com/bigquery/docs/using-row-level-security-with-features
-func (s *session) replace(ctx context.Context, into, from string, table *v1.WarehouseTable, columns []column) error {
-	names := identifiers(namesOf(columns))
-	return s.change(ctx, into, partitioned(table),
-		"TRUNCATE TABLE "+s.name(into), "INSERT INTO "+s.name(into)+" ("+names+") SELECT "+names+" FROM "+s.name(from))
+func (f *feed) replaceBy(ctx context.Context, full *standing, done warehousemark.Mark) error {
+	table := f.target.GetTable()
+	name := table.GetName()
+	if err := f.addColumns(ctx, name, lacking(f.present.columns(), columnsOf(table))); err != nil {
+		return err
+	}
+	// A column that came with a later version of the feed is not in a table begun before it.
+	columns := identifiers(namesOf(slices.DeleteFunc(columnsOf(table), func(wanted column) bool { return len(lacking(full.columns(), []column{wanted})) != 0 })))
+	err := f.change(ctx, "TRUNCATE TABLE "+f.name(name),
+		"INSERT INTO "+f.name(name)+" ("+columns+") SELECT "+columns+" FROM "+f.name(full.Reference.TableID))
+	if err != nil {
+		return err
+	}
+	return f.describe(ctx, name, f.present.mark(), done, readersText)
 }
