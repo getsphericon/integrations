@@ -28,9 +28,13 @@ group and the ad, the form's name, `vkConversionId`, the birth date, the city, t
 50 answers by the text of their question. A question is cut at 100 characters and an answer at 200, and a
 question asked again is numbered.
 
-- **A lead may have a phone and no email**: a form asks for a name and a phone by default. A Russian
-  mobile number typed as `89…` or `79…` is read as `+79…`; one of no known country is left out, and so is an
-  email address that is none. A lead with neither an email nor a phone that can be read is `skipped`.
+- **A lead may have a phone and no email**: a form asks for a name and a phone by default. A phone number is
+  given in E.164 when it has a plus. Without one, eleven digits that begin with 7 or 8 are read as a number of
+  Russia or Kazakhstan, and digits that begin with the code of Armenia, Azerbaijan, Belarus, Georgia,
+  Kyrgyzstan, Moldova, Tajikistan, Turkmenistan, Ukraine or Uzbekistan as a number of that country. Any other
+  is of no known country and is left out, as is one with an extension or other text beside it, or one that
+  cannot exist, and so is an email address that is none. A lead with neither an email nor a phone that can be
+  read is `skipped`.
 - **Times are Moscow time**, which VK Ads names as the zone of any time without one
   ([Overview](https://ads.vk.ru/en/doc/api/info/Overview)).
 - **Consent is not reported.** A form holds an agreement to process personal data, not one to receive

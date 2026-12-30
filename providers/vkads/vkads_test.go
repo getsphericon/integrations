@@ -240,7 +240,7 @@ func TestTheCheckReadsALead(t *testing.T) {
 
 func TestALeadSaysWhoLeftItAndWhatTheyAnswered(t *testing.T) {
 	full := lead(2523, "2026-03-01 12:30:00", map[string]any{
-		"first_name": "Anna", "email": "anna@example.com", "phone": "+15555550100", "birth_date": "1990-05-17", "city": "Example City", "social_media_profile": nil,
+		"first_name": "Anna", "email": "anna@example.com", "phone": "+14155550100", "birth_date": "1990-05-17", "city": "Example City", "social_media_profile": nil,
 	})
 	full["form_id"], full["form_name"] = 6617841, "Spring form"
 	full["ad_plan_id"], full["ad_group_id"], full["banner_id"], full["vk_conversion_id"] = 11, 22, 33, "vkcid_example"
@@ -260,11 +260,11 @@ func TestALeadSaysWhoLeftItAndWhatTheyAnswered(t *testing.T) {
 		// 12:30 in Moscow.
 		at := time.Date(2026, 3, 1, 9, 30, 0, 0, time.UTC)
 		for _, event := range []*v1.EventSourceResult{who, what} {
-			if event.GetMessageId() != "lead:2523" || !event.GetOccurredAt().AsTime().Equal(at) || event.GetEmail() != "anna@example.com" || event.GetPhone() != "+15555550100" {
+			if event.GetMessageId() != "lead:2523" || !event.GetOccurredAt().AsTime().Equal(at) || event.GetEmail() != "anna@example.com" || event.GetPhone() != "+14155550100" {
 				t.Errorf("event = %v", event)
 			}
 		}
-		same(t, who.GetIdentify().GetTraitsJson(), `{"email":"anna@example.com","phone":"+15555550100","firstName":"Anna"}`)
+		same(t, who.GetIdentify().GetTraitsJson(), `{"email":"anna@example.com","phone":"+14155550100","firstName":"Anna"}`)
 		if what.GetTrack().GetAction() != "Lead Form Submitted" || what.GetTrack().GetConsentSubmission() != nil {
 			t.Errorf("track = %v", what.GetTrack())
 		}
@@ -288,13 +288,17 @@ func same(t *testing.T, got []byte, want string) {
 
 func TestALeadIsNamedByWhatCanBeRead(t *testing.T) {
 	for name, tc := range map[string]struct{ email, phone, wantEmail, wantPhone string }{
-		"a phone alone":                 {"", "+1 (555) 555-0100", "", "+15555550100"},
+		"a phone alone":                 {"", "+1 (415) 555-0100", "", "+14155550100"},
 		"a phone with the trunk prefix": {"", "8 (900) 000-00-00", "", "+79000000000"},
 		"a phone without the plus":      {"", "79000000000", "", "+79000000000"},
 		"a number abroad":               {"", "+84900000000", "", "+84900000000"},
-		"an email that is none":         {"anna at example", "+15555550100", "", "+15555550100"},
-		"a number abroad without plus":  {"anna@example.com", "84900000000", "anna@example.com", ""},
-		"an email of no real domain":    {"anna@example.com_", "+15555550100", "", "+15555550100"},
+		"a neighbour without the plus":  {"", "375 29 123-45-67", "", "+375291234567"},
+		"ten digits":                    {"anna@example.com", "4155550100", "anna@example.com", ""},
+		"an email that is none":         {"anna at example", "+14155550100", "", "+14155550100"},
+		"a number abroad without plus":  {"anna@example.com", "442079460958", "anna@example.com", ""},
+		"digits that cannot be Russian": {"anna@example.com", "84900000000", "anna@example.com", ""},
+		"a name beside the number":      {"anna@example.com", "+49 30 123456 Max", "anna@example.com", ""},
+		"an email of no real domain":    {"anna@example.com_", "+14155550100", "", "+14155550100"},
 		"a phone of no known country":   {"anna@example.com", "555-0100", "anna@example.com", ""},
 		"neither":                       {"anna", "555-0100", "", ""},
 	} {

@@ -5,7 +5,7 @@
   "given_name": "Jane",
   "family_name": "Doe",
   "email_address": "jane@example.com",
-  "phone_number": "+1 (555) 555-5555",
+  "phone_number": "+1 (415) 555-0100",
   "preferences": { "email_unsubscribed": true },
   "creation_source": "THIRD_PARTY"
 }

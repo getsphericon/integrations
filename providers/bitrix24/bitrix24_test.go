@@ -176,7 +176,7 @@ func TestContactsAreReadWithTheirFields(t *testing.T) {
 			"EMAIL":[{"VALUE":"ada@example.com","VALUE_TYPE":"WORK"},{"VALUE":"two@example.com"}],
 			"PHONE":[{"VALUE":"ext. 12"},{"VALUE":"+44 20 7946 0958"}],
 			"UF_CRM_1689930044129":["3211","3213"],"UF_CRM_1689930055555":"1","UF_CRM_1689930066666":1200.5,"UF_CRM_1689930077777":{"id":4}},
-			{"ID":"9","NAME":"Grace","UF_CRM_1689930044129":false}]`),
+			{"ID":"9","NAME":"Grace","PHONE":[{"VALUE":"8 (900) 000-00-00"}],"UF_CRM_1689930044129":false}]`),
 	}, func(t *testing.T, executor integrations.Executor, p *portal) {
 		page := read(t, executor, host, "", nil)
 		if !page.GetComplete() || len(page.GetCheckpoint()) != 0 || len(page.GetOperations()) != 2 {
@@ -190,6 +190,9 @@ func TestContactsAreReadWithTheirFields(t *testing.T) {
 		got := map[string]any{}
 		for name, value := range person.GetProperties() {
 			got[name] = value.AsInterface()
+		}
+		if phone := page.GetOperations()[1].GetCustomer().GetPhone(); phone != "+79000000000" {
+			t.Errorf("phone typed without its plus = %q", phone)
 		}
 		if empty := page.GetOperations()[1].GetCustomer().GetProperties(); len(empty) != 0 {
 			t.Errorf("empty fields gave %v", empty)

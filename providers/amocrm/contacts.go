@@ -261,7 +261,7 @@ func answer(rows []contact, next position) (*v1.ReadImportPageResponse, error) {
 		}
 		first, family := row.names()
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
-			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.email(), Phone: phonenumber.Pick(row.texts("PHONE")...),
+			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.email(), Phone: phonenumber.PickRegional(row.texts("PHONE")...),
 			FirstName: first, LastName: family, Properties: row.properties(),
 		}}})
 	}

@@ -278,7 +278,7 @@ func TestCustomers(t *testing.T) {
 	each(t, pages, func(t *testing.T, executor integrations.Executor, s *api) {
 		first := read(t, executor, "customers", "", nil)
 		customer := first.GetOperations()[0].GetCustomer()
-		if customer.GetEmail() != "jane@example.com" || customer.GetPhone() != "+15555555555" || customer.GetFirstName() != "Jane" ||
+		if customer.GetEmail() != "jane@example.com" || customer.GetPhone() != "+14155550100" || customer.GetFirstName() != "Jane" ||
 			customer.GetEmailSubscription().GetState() != v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED || first.GetComplete() {
 			t.Fatalf("page = %v", first)
 		}

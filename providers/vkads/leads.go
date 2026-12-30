@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,16 +30,9 @@ const (
 	maxName     = 64
 )
 
-var (
-	// moscow is the zone of every time VK Ads writes without one. Lead forms are younger than the last
-	// change of its offset.
-	moscow        = time.FixedZone("Europe/Moscow", 3*60*60)
-	international = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
-	// national is a Russian mobile number typed with its trunk prefix, or with the country code and no
-	// plus. No other country's number reads the same.
-	national   = regexp.MustCompile(`^[78]9[0-9]{9}$`)
-	separators = regexp.MustCompile(`[\s().-]`)
-)
+// moscow is the zone of every time VK Ads writes without one. Lead forms are younger than the last change of
+// its offset.
+var moscow = time.FixedZone("Europe/Moscow", 3*60*60)
 
 // text is a value VK Ads documents as a string and may write as a number.
 type text string
@@ -171,7 +163,7 @@ func bound(raw string) (time.Time, error) {
 // operations say who left the lead and what they answered. One with neither an email address nor a
 // phone number names nobody.
 func (l lead) operations(created time.Time) ([]*v1.ImportOperation, error) {
-	email, phone := address(string(l.Contact.Email)), number(string(l.Contact.Phone))
+	email, phone := address(string(l.Contact.Email)), phonenumber.ReadRegional(string(l.Contact.Phone))
 	if email == "" && phone == "" {
 		return []*v1.ImportOperation{{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{
 			ExternalId: string(l.ID), Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID,
@@ -256,15 +248,4 @@ func address(raw string) string {
 		return ""
 	}
 	return raw
-}
-
-// number is the phone number of a lead in international format, empty when its country is not known.
-func number(raw string) string {
-	if picked := phonenumber.Pick(raw); international.MatchString(picked) {
-		return picked
-	}
-	if digits := separators.ReplaceAllString(raw, ""); national.MatchString(digits) {
-		return "+7" + digits[1:]
-	}
-	return ""
 }

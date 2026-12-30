@@ -19,6 +19,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/maypok86/otter/v2 v2.4.0
 	github.com/mymmrac/telego v1.14.0
+	github.com/nyaruka/phonenumbers/v2 v2.1.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/twilio/twilio-go v1.34.1
 	github.com/wneessen/go-mail v0.8.2

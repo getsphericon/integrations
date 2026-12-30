@@ -13,6 +13,12 @@ end of its code, such as `custom.lead_source_044129`; renaming the field renames
 options of a list are named, files are left out, and so is a text longer than 512 bytes. Bitrix24
 records no marketing consent or opt-out on a contact, so none is reported.
 
+A contact's phone number is given in E.164 when it has a plus. Without one, eleven digits that begin with 7 or
+8 are read as a number of Russia or Kazakhstan, and digits that begin with the code of Armenia, Azerbaijan,
+Belarus, Georgia, Kyrgyzstan, Moldova, Tajikistan, Turkmenistan, Ukraine or Uzbekistan as a number of that
+country. Any other is passed as typed, as is one with an extension or other text beside it, or one that cannot
+exist. Of several numbers the first that can be read is taken, or else the first.
+
 Bitrix24 lets an inbound webhook subscribe to nothing, so the Member adds the outbound webhook by hand,
 with the events `ONCRMDEALADD` and `ONCRMDEALUPDATE`, and saves its
 `applicationToken` in the reception settings. Bitrix24 signs nothing: a delivery is checked by that

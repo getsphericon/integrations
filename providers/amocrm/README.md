@@ -14,6 +14,12 @@ date as a Unix time and does not say at what time of which zone its day starts. 
 a first nor a last name gets its full name as the first one, unless that holds a digit or `@`. amoCRM
 records no marketing consent or opt-out on a contact, so none is reported.
 
+A contact's phone number is given in E.164 when it has a plus. Without one, eleven digits that begin with 7 or
+8 are read as a number of Russia or Kazakhstan, and digits that begin with the code of Armenia, Azerbaijan,
+Belarus, Georgia, Kyrgyzstan, Moldova, Tajikistan, Turkmenistan, Ukraine or Uzbekistan as a number of that
+country. Any other is passed as typed, as is one with an extension or other text beside it, or one that cannot
+exist. Of several numbers the first that can be read is taken, or else the first.
+
 amoCRM pages by number, so each page is read with the one before it, which shows the contacts that
 moved back when others left the list. A contact may come twice. The full read uses no filter. Reading
 changes needs API filtering, an add-on of the subscription: without it such a read stops with

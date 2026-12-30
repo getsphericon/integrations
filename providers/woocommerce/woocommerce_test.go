@@ -221,7 +221,7 @@ func customerList(ids *[]int) func(*http.Request) reply {
 		var rows []string
 		for i := offset; i < min(offset+limit, len(*ids)); i++ {
 			id := strconv.Itoa((*ids)[i])
-			rows = append(rows, `{"id":`+id+`,"email":"c`+id+`@example.com","first_name":"","last_name":"","billing":{"first_name":"John","last_name":"Doe","phone":"+1 (555) 555-5555"}}`)
+			rows = append(rows, `{"id":`+id+`,"email":"c`+id+`@example.com","first_name":"","last_name":"","billing":{"first_name":"John","last_name":"Doe","phone":"+1 (415) 555-0100"}}`)
 		}
 		return reply{body: "[" + strings.Join(rows, ",") + "]", total: strconv.Itoa(len(*ids))}
 	}
@@ -245,7 +245,7 @@ func TestNoCustomerIsSkippedWhenOthersAreDeletedDuringTheRead(t *testing.T) {
 			for _, operation := range page.GetOperations() {
 				customer := operation.GetCustomer()
 				seen[customer.GetExternalId()]++
-				if customer.GetFirstName() != "John" || customer.GetPhone() != "+15555555555" || customer.GetEmailSubscription() != nil {
+				if customer.GetFirstName() != "John" || customer.GetPhone() != "+14155550100" || customer.GetEmailSubscription() != nil {
 					t.Fatalf("customer = %v", customer)
 				}
 			}

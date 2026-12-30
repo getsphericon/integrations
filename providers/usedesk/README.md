@@ -8,11 +8,14 @@ or that of the first group in an account without clients. An account with neithe
 
 The `clients` stream reads the [clients](https://api.usedocs.ru/article/49507), 100 to a request; one with neither an
 email address nor a phone number is returned as `skipped`. The list is filtered by the time of creation alone, so no
-changes of a period are read, and its order is not documented: a client deleted during the read can hide another
-until the next import. Usedesk keeps a name in one field, which is split at its first space, and a phone number as
-digits alone. One of Russia, Kazakhstan or a country around them is given its plus, by its code and its length; any
-other is passed as it is, since the digits do not tell the country. No one is subscribed or unsubscribed: the API
-records neither.
+changes of a period are read, and its order is not documented: a client deleted during the read can hide another until
+the next import. Usedesk keeps a name in one field, which is split at its first space, and a phone number as digits
+alone. A number is given in E.164 when it has a plus. Without one, eleven digits that begin with 7 or 8 are read as a
+number of Russia or Kazakhstan, and digits that begin with the code of Armenia, Azerbaijan, Belarus, Georgia,
+Kyrgyzstan, Moldova, Tajikistan, Turkmenistan, Ukraine or Uzbekistan as a number of that country. Any other is passed
+as typed, since the digits do not tell the country, as is one with an extension or other text beside it, or one that
+cannot exist. Of several numbers the first that can be read is taken, or else the first. No one is subscribed or
+unsubscribed: the API records neither.
 
 The Member enters the address as the channel's Redirect URL by hand, turns on `JSON запрос` and the events of a new
 and of a changed ticket, and saves the channel's `ID приложения` as the `applicationId` reception setting. Usedesk

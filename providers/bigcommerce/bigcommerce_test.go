@@ -186,7 +186,7 @@ func customers(from, to int) string {
 	var rows []string
 	for id := from; id <= to; id++ {
 		n := strconv.Itoa(id)
-		rows = append(rows, `{"id":`+n+`,"email":"c`+n+`@example.com","first_name":"Jane","last_name":"Doe","phone":"+1 (555) 555-5555","accepts_product_review_abandoned_cart_emails":true}`)
+		rows = append(rows, `{"id":`+n+`,"email":"c`+n+`@example.com","first_name":"Jane","last_name":"Doe","phone":"+1 (415) 555-0100","accepts_product_review_abandoned_cart_emails":true}`)
 	}
 	return `{"data":[` + strings.Join(rows, ",") + `],"meta":{"cursor_pagination":{"end_cursor":"after` + strconv.Itoa(to) + `"}}}`
 }
@@ -229,7 +229,7 @@ func TestCustomersThenStorefrontSubscribers(t *testing.T) {
 				emails = append(emails, customer.GetEmail())
 				if customer.GetEmailSubscription().GetState() == v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED {
 					subscribed = append(subscribed, customer.GetExternalId())
-				} else if customer.GetEmailSubscription() != nil || customer.GetPhone() != "+15555555555" {
+				} else if customer.GetEmailSubscription() != nil || customer.GetPhone() != "+14155550100" {
 					t.Fatalf("customer = %v", customer)
 				}
 			}

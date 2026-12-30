@@ -162,7 +162,7 @@ func TestCustomersAreReadToTheEnd(t *testing.T) {
 		case "9":
 			// The record the read stands at comes again when the service keeps finer times than it writes.
 			return reply{body: `[{"id":9,"name":"Example LLC","type":"Client::Juridical","updated_at":"2026-03-01T10:00:00.000+03:00"},
-				{"id":2,"email":"new@example.com","name":"New","updated_at":"2026-03-01T10:00:01.000+03:00"}]`}
+				{"id":2,"email":"new@example.com","phone":"8 (900) 000-00-00","name":"New","updated_at":"2026-03-01T10:00:01.000+03:00"}]`}
 		default:
 			return reply{body: `[]`}
 		}
@@ -179,6 +179,9 @@ func TestCustomersAreReadToTheEnd(t *testing.T) {
 					t.Fatal(customer)
 				}
 				if customer.ExternalId == "5" && (customer.Phone != "+79000000000" || customer.LastName != "Smith") {
+					t.Fatal(customer)
+				}
+				if customer.ExternalId == "2" && customer.Phone != "+79000000000" {
 					t.Fatal(customer)
 				}
 				if customer.ExternalId == "9" && customer.FirstName != "" {

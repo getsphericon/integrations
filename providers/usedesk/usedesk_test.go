@@ -416,6 +416,7 @@ func TestThePhoneOfAClientWithoutAnEmail(t *testing.T) {
 		`{"phone":"99890123456"},{"phone":"79254697403"}`: "+79254697403",
 		`{"phone":"442079460958"}`:                        "442079460958",
 		`{"phone":""},{"phone":"37360123456"}`:            "+37360123456",
+		`{"phone":"87011234567"}`:                         "+77011234567",
 	} {
 		t.Run(want, func(t *testing.T) {
 			person := `[{"client":{"id":2,"company_id":153561,"emails":[],"phones":[` + numbers + `]}}]`

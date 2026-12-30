@@ -111,7 +111,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		after = id
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
-			ExternalId: row.text("ID"), Email: cmp.Or(row.values("EMAIL")...), Phone: phonenumber.Pick(row.values("PHONE")...),
+			ExternalId: row.text("ID"), Email: cmp.Or(row.values("EMAIL")...), Phone: phonenumber.PickRegional(row.values("PHONE")...),
 			FirstName: row.text("NAME"), LastName: row.text("LAST_NAME"), Properties: row.properties(description),
 		}}})
 	}

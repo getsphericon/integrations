@@ -132,7 +132,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		}
 	}
 	if phone, _ := named(values, "phone"); phone != "" {
-		traits["phone"] = cut(phonenumber.Pick(phone), maxPhone)
+		traits["phone"] = cut(phonenumber.PickRegional(phone), maxPhone)
 	}
 	claim, claimErr := json.Marshal(traits)
 	properties, propertiesErr := json.Marshal(map[string]string{"formId": block, "responseId": lead})

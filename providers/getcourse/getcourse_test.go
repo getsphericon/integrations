@@ -168,6 +168,9 @@ func TestUsersAreExportedAndRead(t *testing.T) {
 		if rows.GetOperations()[1].GetSkipped().GetExternalId() != "102" || rows.GetOperations()[2].GetCustomer().GetExternalId() != "103" {
 			t.Errorf("rows = %v", rows)
 		}
+		if phone := rows.GetOperations()[2].GetCustomer().GetPhone(); phone != "+79000000000" {
+			t.Errorf("phone typed without its plus = %q", phone)
+		}
 	})
 }
 

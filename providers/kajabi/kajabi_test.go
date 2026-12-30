@@ -241,7 +241,7 @@ func TestContacts(t *testing.T) {
 				t.Fatalf("page = %v", page)
 			}
 			first, second := page.GetOperations()[0].GetCustomer(), page.GetOperations()[1].GetCustomer()
-			if first.GetFirstName() != "Jane" || first.GetLastName() != "Van Doe" || first.GetPhone() != "+15550109999" ||
+			if first.GetFirstName() != "Jane" || first.GetLastName() != "Van Doe" || first.GetPhone() != "+14155550199" ||
 				first.GetEmailSubscription().GetState() != v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED {
 				t.Errorf("customer = %v", first)
 			}
