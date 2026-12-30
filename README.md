@@ -146,6 +146,10 @@ Clients may ignore optional capabilities. A client must block setup when it
 does not understand a required capability. Account and per-use JSON Schemas describe settings
 for client-owned controls when present. A use schema is keyed by its Protobuf capability name.
 
+Every bundled adapter has a category and a guide, a page under `getsphericon.com/docs/integrations/`. An adapter
+without a guide is listed with its reason in [`catalog/guides_test.go`](catalog/guides_test.go). Registration requires
+neither of a third-party adapter.
+
 Use `setup_instructions` for an introduction and `setup_sections` for ordered steps. Render each
 title and body as plain text. Choose controls from the capabilities and schemas independently of
 that text. An HTTP workflow can declare an empty `data_source` section with setup instructions. It needs no account,
@@ -437,6 +441,9 @@ the app and the executor upgrade together. CI lints the schema with Buf.
 
 Tests against a live service are behind the `live` build tag. The README of an adapter that has one says
 how to run it and what it may cost.
+
+`CHECK_GUIDES=1 go test -run '^TestEveryGuideAnswers$' ./catalog` asks the site for the guide of every bundled
+adapter. CI runs it each night and on a release tag, where a guide that does not answer stops the image.
 
 Licensed under the [Elastic License 2.0](LICENSE).
 

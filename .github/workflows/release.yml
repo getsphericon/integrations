@@ -83,9 +83,13 @@ jobs:
       - if: always()
         run: docker rm -f integrationsd-smoke 2>/dev/null || true
 
+  guides:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/guides.yml
+
   publish-image:
     if: github.ref_type == 'tag'
-    needs: [contract, image-smoke]
+    needs: [contract, image-smoke, guides]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
