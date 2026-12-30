@@ -20,7 +20,9 @@ func (c deadlineChecker) CheckConnection(ctx context.Context, _ *v1.CheckConnect
 
 func TestOnlyACheckOfAFeedHasTheLongerLimit(t *testing.T) {
 	checker := deadlineChecker{left: make(chan time.Duration, 1)}
-	executors := operationExecutors(t, integrations.Provider{Manifest: bareManifest("direct"), Connection: checker})
+	executors := operationExecutors(t, integrations.Provider{
+		Manifest: bareManifest("direct"), Connection: checker, Settings: everyOperation{calls: &calls{}},
+	})
 	// A deadline of the caller that is longer than the limit does not extend it.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
