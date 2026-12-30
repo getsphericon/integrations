@@ -31,6 +31,10 @@ func rightsNeeded() []string {
 	}
 }
 
+// rightToEngine is what a server with table_engines_require_grant asks for beside CREATE TABLE. Only a table
+// that is made tells: ClickHouse Cloud does not support the right, and nobody there has it.
+const rightToEngine = "TABLE ENGINE ON ReplacingMergeTree"
+
 // rightToUpdate is what an older server asks for a lightweight delete beside ALTER DELETE, and a newer one does
 // not. Only a delete tells which one this is.
 const rightToUpdate = "ALTER UPDATE"
@@ -80,7 +84,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	response.Features = []*v1.FeatureCheck{feature}
 	// Two tables can change places in one step only there:
 	// https://clickhouse.com/docs/reference/statements/exchange
-	if engine != "Atomic" && engine != "Shared" {
+	// The server does not say the engine to a user who has no right in the database. One that is not there it
+	// refuses before.
+	if engine != "" && engine != "Atomic" && engine != "Shared" {
 		feature.Issue = wrongSetting(databaseSetting)
 	} else if err := db.checkFeed(ctx, req.GetWarehouseFeed(), feature); err != nil {
 		if ctx.Err() != nil {
@@ -137,7 +143,8 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 func (s *session) missingRights(ctx context.Context) ([]string, error) {
 	granted := func(rights ...string) (bool, error) {
 		var yes uint8
-		err := s.read(ctx, "CHECK GRANT "+strings.Join(rights, ", ")+" ON *", func(row driver.Rows) error { return row.Scan(&yes) })
+		// The limits are those of the longest load, which a profile may forbid where it allows the check's own.
+		err := s.readWith(ctx, limits(integrations.MaxCallDuration), "CHECK GRANT "+strings.Join(rights, ", ")+" ON *", func(row driver.Rows) error { return row.Scan(&yes) })
 		return yes == 1, err
 	}
 	if all, err := granted(rightsNeeded()...); all || err != nil {
@@ -154,10 +161,10 @@ func (s *session) missingRights(ctx context.Context) ([]string, error) {
 	return missing, nil
 }
 
-// rehearse does what a feed does, with a table and a view that it drops again whatever happens.
+// rehearse does what a feed does, with tables and a view that it drops again whatever happens. A removal by
+// Contact, the view of a property and an exchange each fail with settings that the rest does not mind.
 func (s *session) rehearse(ctx context.Context) (missing []string, err error) {
-	table := checkPrefix + strings.ToLower(rand.Text())
-	view := table + "_view"
+	at := placeOf(checkPrefix + strings.ToLower(rand.Text()))
 	if err := s.sweep(ctx); err != nil {
 		return nil, err
 	}
@@ -165,10 +172,8 @@ func (s *session) rehearse(ctx context.Context) (missing []string, err error) {
 		// The time of the check itself may be over.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*cleanupTime)
 		defer cancel()
-		for _, name := range []string{view, table} {
-			if left := s.drop(ctx, name); err == nil && len(missing) == 0 {
-				missing, err = missingOf(left, "DROP TABLE")
-			}
+		if left := s.drop(ctx, at.names()...); err == nil && len(missing) == 0 {
+			missing, err = missingOf(left, "DROP TABLE")
 		}
 	}()
 	deadline, _ := ctx.Deadline()
@@ -176,26 +181,36 @@ func (s *session) rehearse(ctx context.Context) (missing []string, err error) {
 	defer cancel()
 	columns := []*v1.WarehouseColumn{
 		{Name: "id", Type: v1.WarehouseType_WAREHOUSE_TYPE_INTEGER}, {Name: "version", Type: v1.WarehouseType_WAREHOUSE_TYPE_INTEGER},
-		{Name: "properties", Type: v1.WarehouseType_WAREHOUSE_TYPE_JSON},
+		{Name: "action", Type: v1.WarehouseType_WAREHOUSE_TYPE_TEXT}, {Name: "properties", Type: v1.WarehouseType_WAREHOUSE_TYPE_JSON},
 	}
-	made := &v1.WarehouseTable{Name: table, Columns: columns, KeyColumn: "id", VersionColumn: "version"}
 	added := &v1.WarehouseColumn{Name: "contact_id", Type: v1.WarehouseType_WAREHOUSE_TYPE_INTEGER, Nullable: true}
+	made := &v1.WarehouseTable{Name: at.plain, Columns: columns, KeyColumn: "id", VersionColumn: "version", ContactColumn: "contact_id"}
+	property := &v1.WarehouseViewProperty{Name: "a property", Type: v1.WarehouseType_WAREHOUSE_TYPE_NUMBER, Path: []string{"a property"}}
+	events := eventView(at.rows, &v1.WarehouseView{Name: at.plain, Action: "check", Columns: []string{"id"}, Properties: []*v1.WarehouseViewProperty{property}})
+	pair := pairView(at, []string{"id", "contact_id"})
+	created := func(verb string, made view) error {
+		return s.write(ctx, verb+identifier(made.name)+" AS "+made.query+" COMMENT "+literal(checkMark))
+	}
 	for _, step := range []struct {
 		right string
 		run   func() error
 	}{
-		{"CREATE TABLE", func() error { return s.write(ctx, createTable(table, made, checkMark)) }},
-		{"ALTER ADD COLUMN", func() error { return s.write(ctx, addColumns(table, []*v1.WarehouseColumn{added})) }},
-		{"ALTER MODIFY COMMENT", func() error {
-			return s.write(ctx, "ALTER TABLE "+identifier(table)+" MODIFY COMMENT "+literal(checkMark))
+		{rightToEngine, func() error { return s.write(ctx, createTable(at.rows, made, checkMark)) }},
+		{"ALTER ADD COLUMN", func() error {
+			return s.write(ctx, addColumns(at.rows, []*v1.WarehouseColumn{added})+", MODIFY COMMENT "+literal(checkMark))
 		}},
 		{"INSERT", func() error {
-			return s.insert(ctx, table, append(columns, added), [][]any{{int64(1), int64(1), "{}", int64(1)}})
+			return s.insert(ctx, at.rows, append(columns, added), [][]any{{int64(1), int64(1), "check", `{"a property":1}`, int64(1)}})
 		}},
-		{rightToUpdate, func() error { return s.write(ctx, "DELETE FROM "+identifier(table)+" WHERE id IN (1)") }},
-		{"CREATE VIEW", func() error {
-			return s.write(ctx, "CREATE VIEW "+identifier(view)+" AS SELECT id FROM "+identifier(table)+" FINAL COMMENT "+literal(checkMark))
+		{rightToUpdate, func() error {
+			f := feed{session: s, target: &v1.WarehouseTableTarget{Table: made}}
+			return f.removeContacts(ctx, at.rows, []int64{1})
 		}},
+		{"CREATE VIEW", func() error { return created("CREATE VIEW ", events) }},
+		{"DROP VIEW", func() error { return created("CREATE OR REPLACE VIEW ", pair) }},
+		{rightToEngine, func() error { return s.write(ctx, createTable(at.beside, made, checkMark)) }},
+		{"DROP TABLE", func() error { return s.write(ctx, exchange(at.rows, at.beside)) }},
+		{"DROP TABLE", func() error { return s.write(ctx, rename(at.beside, at.old)) }},
 	} {
 		if missing, err := missingOf(step.run(), step.right); len(missing) != 0 || err != nil {
 			return missing, err
@@ -228,11 +243,9 @@ func (s *session) sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Those that are left after these wait for the next check.
-	for _, name := range left[:min(len(left), 4)] {
-		if err := s.drop(ctx, name); err != nil {
-			return err
-		}
+	if len(left) == 0 {
+		return nil
 	}
-	return nil
+	// Those that are left after these wait for the next check.
+	return s.drop(ctx, left[:min(len(left), 8)]...)
 }

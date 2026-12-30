@@ -24,8 +24,13 @@ GRANT SELECT, INSERT, ALTER ADD COLUMN, ALTER MODIFY COMMENT, ALTER DELETE, ALTE
 ON feed.* TO feed;
 ```
 
-`ALTER UPDATE` is for the older servers, which ask for it when rows are deleted. A user bound by `readonly`, or by
-constraints on the settings that the adapter sends, cannot feed.
+`ALTER UPDATE` is for the older servers, which ask for it when rows are deleted. A server with
+[`table_engines_require_grant`](https://clickhouse.com/docs/reference/statements/grant#table-engine) also wants
+`GRANT TABLE ENGINE ON ReplacingMergeTree TO feed`. ClickHouse Cloud has no such grant and needs none.
+
+The adapter sends the settings on which its statements depend, whatever the user's profile has for them. A user bound
+by `readonly`, or by constraints on these settings, cannot feed: `max_execution_time` and `lock_acquire_timeout`
+have to be allowed up to 900 seconds.
 
 Whoever reads the data needs `SELECT` on the whole database:
 
@@ -39,8 +44,12 @@ A view reads its table
 [with the rights of the reader](https://clickhouse.com/docs/reference/statements/create/view#sql-security), so a grant on
 the view alone is not enough. A grant is kept by name, so it still holds after a table was loaded anew.
 
-The connection check asks the server for each of these rights, then makes a table and a view of its own, adds a
-column, inserts and deletes a row and drops both. It names what is missing in `missing_rights`.
+A reader needs the query analyzer, which is on by default. With `enable_analyzer = 0` an older server, 26.3 among them,
+refuses the views that show properties of Events, and a property read through any view.
+
+The connection check asks the server for each of these rights, then does with two tables and a view of its own what a
+feed does: it makes them, adds a column, inserts a row, removes it by its Contact, puts one table in the place of the
+other and drops all. It names what is missing in `missing_rights`.
 
 ## The tables
 
@@ -56,8 +65,9 @@ column, inserts and deletes a row and drops both. It names what is missing in `m
 All tables are
 [`ReplacingMergeTree`](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/replacingmergetree):
 a new version of a row is another row until the server merges the two. The views leave the older one out with `FINAL`.
-`events` and the views over it are read without it, since an Event seldom changes and `FINAL` slows a large table. Where
-every Event has to count once, add `SETTINGS final = 1` to the query.
+`events` and the views over it are read without it, since an Event seldom changes and `FINAL` slows a large table. So a
+count or a sum over them can have an Event twice for a while. Where every Event has to count once, add
+`SETTINGS final = 1` to the query.
 
 Revenue by day, in each currency. An Order's movements add up to what it is worth, less what was refunded:
 
@@ -79,7 +89,8 @@ GROUP BY broadcasts.id, broadcasts.name
 ORDER BY people DESC, broadcast;
 ```
 
-One person's history. `contact_id` has an index, so this reads a small part of the table:
+One person's history. `contact_id` has an index, which spares a query without `final = 1` most of the table. With it
+ClickHouse also reads where a newer version of these Events could be, which can be a large part of the table:
 
 ```sql
 SELECT occurred_at, action, channel, properties
@@ -137,7 +148,8 @@ property that is `3` in one row and `2.5` in another is an `Int64` in the first 
 ```sql
 SELECT sum(properties.amount::Nullable(Float64)) AS total
 FROM events
-WHERE action = 'order.completed';
+WHERE action = 'order.completed'
+SETTINGS final = 1;
 ```
 
 The type changes some values:
@@ -180,15 +192,24 @@ SELECT id, version, contact_id, occurred_at FROM feed.events WHERE action = 'mes
 
 ## Removals
 
-A removal is a [lightweight delete](https://clickhouse.com/docs/reference/statements/delete): from its answer on no query
-finds the row, but its bytes stay on the disk until the server merges that part of the table. Where they have to go
-within a known time, set
-[`min_age_to_force_merge_seconds`](https://clickhouse.com/docs/reference/settings/merge-tree-settings/min-age) for the
-server's tables, and mind your backups.
+A removal is a [lightweight delete](https://clickhouse.com/docs/reference/statements/delete): it marks the rows. From its
+answer on no query finds them, except one with `apply_deleted_mask = 0`, and their bytes stay on the disk until the
+server merges that part of the table. Where they have to go within a known time, run this as an administrator for `events`
+and each `<name>__internal`, as often as that time asks:
 
-Each statement has a `max_execution_time` that ends before the call does. A delete that runs past it
+```sql
+ALTER TABLE feed.events APPLY DELETED MASK;
+```
+
+The setting [`min_age_to_force_merge_seconds`](https://clickhouse.com/docs/reference/settings/merge-tree-settings/min-age)
+is not enough: it merges old parts with each other, and a table that is down to one part keeps its marked rows. The
+files of the part before stay for eight more minutes, the server's `old_parts_lifetime`. Mind your backups too.
+
+Queries, inserts and deletes have a `max_execution_time` that ends before the call does. A delete that runs past it
 [goes on](https://clickhouse.com/docs/reference/statements/alter#mutations), and changes only the rows that were there when
-it began, so it takes out none that a later load brings back.
+it began, so it takes out none that a later load brings back. ClickHouse does not end a statement that makes, renames,
+exchanges or drops a table by that time, so one whose answer was lost can still come late. A swap looks at what stands
+before it drops the old table, and undoes such a one.
 
 ## Tests
 

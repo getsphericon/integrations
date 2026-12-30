@@ -247,11 +247,51 @@ func TestNamesTheRightThatIsMissing(t *testing.T) {
 			missing(t, executor, db, "INSERT", "ALTER ADD COLUMN", "ALTER MODIFY COMMENT", "ALTER DELETE", "CREATE TABLE", "DROP TABLE", "DROP VIEW")
 		})
 	})
+	// The server shows such a user no database at all.
+	t.Run("all", func(t *testing.T) {
+		each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+			db.user()
+			missing(t, executor, db, "SELECT", "INSERT", "ALTER ADD COLUMN", "ALTER MODIFY COMMENT", "ALTER DELETE", "CREATE TABLE", "CREATE VIEW", "DROP TABLE", "DROP VIEW")
+		})
+	})
+	// A server with table_engines_require_grant refuses the table, as this one does another statement.
+	t.Run("of the engine", func(t *testing.T) {
+		each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+			db.user("GRANT " + strings.Join(everyRight, ", ") + " ON " + db.name + ".* TO NAME")
+			credentials := db.through(func(statement string) (string, bool) {
+				if strings.HasPrefix(statement, "CREATE TABLE") {
+					return "SELECT * FROM system.users", true
+				}
+				return "", true
+			})
+			maps.Copy(db.credentials, credentials)
+			missing(t, executor, db, "TABLE ENGINE ON ReplacingMergeTree")
+		})
+	})
+}
+
+// A load is allowed far more time than a check, and a profile can allow the one and not the other.
+func TestSaysThatALoadMayNotTakeItsTime(t *testing.T) {
+	for _, limit := range []string{"max_execution_time = 60 MAX 60", "lock_acquire_timeout = 10 MAX 60"} {
+		t.Run(limit, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				db.credentials["username"] = db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+limit)
+				db.credentials["password"] = userPassword
+				want := &v1.FeatureCheck{
+					Capability: v1.Capability_CAPABILITY_WAREHOUSE_FEED, Availability: v1.CheckState_CHECK_STATE_UNAVAILABLE,
+					Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 452},
+				}
+				if got := check(t, executor, db.credentials, example).GetFeatures(); len(got) != 1 || !proto.Equal(got[0], want) {
+					t.Errorf("the check says %v, want %v", got, want)
+				}
+			})
+		})
+	}
 }
 
 // A check that breaks off drops what it had made.
 func TestLeavesNothingAfterACheckThatFailed(t *testing.T) {
-	for _, step := range []string{"ADD COLUMN", "INSERT INTO", "DELETE FROM", "CREATE VIEW"} {
+	for _, step := range []string{"ADD COLUMN", "INSERT INTO", "SELECT DISTINCT", "DELETE FROM", "CREATE VIEW", "REPLACE VIEW", "EXCHANGE", "RENAME"} {
 		t.Run(step, func(t *testing.T) {
 			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
 				credentials := db.through(func(statement string) (string, bool) { return "", !strings.Contains(statement, step) })

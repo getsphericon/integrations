@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"math"
 	"os"
 	"reflect"
@@ -324,6 +325,80 @@ func TestRemovesAPersonWithTheOlderVersionsOfTheirRows(t *testing.T) {
 	})
 }
 
+// versions puts Events in parts that the server does not merge: 1 and 2 were nobody's at first and are the
+// Contact 9's now, and 3 was the Contact's and is another's.
+func (d *database) versions(t testing.TB, executor integrations.Executor, target *v1.WarehouseTableTarget, more ...*v1.WarehouseRow) {
+	t.Helper()
+	send(t, executor, target, nil)
+	// The deletes still run.
+	d.run("ALTER TABLE events MODIFY SETTING max_bytes_to_merge_at_max_space_in_pool = 1")
+	d.run("INSERT INTO events (id, version, contact_id, action, occurred_at) SELECT number + 100, 1, number + 100, 'a', '2026-01-01 00:00:00' FROM numbers(100000)")
+	send(t, executor, target, nil, append([]*v1.WarehouseRow{event(1, 1, nil), event(2, 1, nil), event(3, 1, by(9))}, more...)...)
+	send(t, executor, target, nil, event(1, 2, by(9)), event(2, 2, by(9)))
+	send(t, executor, target, nil, event(3, 2, by(12)))
+}
+
+// A profile can have the server cut a query short where it goes past a limit, and call it a success.
+func TestReportsNoPartOfARemovalAsDone(t *testing.T) {
+	for _, profile := range []string{
+		"max_rows_in_set = 1, set_overflow_mode = 'break'", "max_rows_in_distinct = 1, distinct_overflow_mode = 'break'",
+		"max_block_size = 1, max_result_rows = 1, result_overflow_mode = 'break'", "max_rows_to_read = 1, read_overflow_mode = 'break'",
+		"max_rows_to_read_leaf = 1, read_overflow_mode_leaf = 'break'",
+	} {
+		t.Run(profile, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				db.versions(t, executor, db.target("events"))
+				// The person has 200 Events more, all over the table, whose first versions are another's.
+				db.run("INSERT INTO events (id, version, contact_id, action, occurred_at) SELECT number * 500 + 100, 2, 9, 'a', '2026-01-01 00:00:00' FROM numbers(200)")
+				target := db.target("events")
+				target.Credentials = maps.Clone(db.credentials)
+				target.Credentials["username"] = db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+profile)
+				target.Credentials["password"] = userPassword
+				response, err := executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeContact(9)}), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if left := db.run("SELECT count() FROM events WHERE id IN (1, 2) OR id >= 100 AND id % 500 = 100"); response.GetIssue() == nil && left != "0" {
+					t.Errorf("a load answers that it is done, and %s rows of the person are left", left)
+				}
+			})
+		})
+	}
+}
+
+// The settings of the user's own profile change neither what is removed nor what is held.
+func TestDoesTheSameWithEveryProfile(t *testing.T) {
+	const held = `{"a.b":1,"n":12,"s":"12","m":[1,"a"]}`
+	for _, profile := range []string{
+		"final = 1", "limit = 1", "additional_table_filters = '{''DATABASE.events'': ''id != 1''}'",
+		"use_skip_indexes_if_final_exact_mode = 0", "enable_analyzer = 0", "use_query_cache = 1", "data_type_default_nullable = 1",
+		"input_format_json_try_infer_numbers_from_strings = 1", "input_format_json_infer_array_of_dynamic_from_array_of_different_types = 0",
+		"json_type_escape_dots_in_keys = 1", "compatibility = '24.8'",
+	} {
+		t.Run(profile, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				user := db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+strings.ReplaceAll(profile, "DATABASE", db.name))
+				db.credentials["username"], db.credentials["password"] = user, userPassword
+				if got := check(t, executor, db.credentials, example).GetFeatures(); len(got) != 1 || got[0].GetIssue() != nil {
+					t.Fatalf("the check says %v", got)
+				}
+				target := db.target("events")
+				target.Views = []*v1.WarehouseView{{
+					Name: "clicked", Action: "message.clicked", Columns: []string{"id"},
+					Properties: []*v1.WarehouseViewProperty{{Name: "n", Type: v1.WarehouseType_WAREHOUSE_TYPE_NUMBER, Path: []string{"n"}}},
+				}}
+				db.versions(t, executor, target, event(4, 1, with(held)))
+				send(t, executor, target, []*v1.WarehouseRemoval{removeContact(9)})
+				db.answers(t, "SELECT id, version FROM events WHERE id < 100 ORDER BY id", "3	2", "4	1")
+				db.answers(t, "SELECT toString(properties) FROM events WHERE id = 4", `{"a":{"b":1},"m":[1,"a"],"n":12,"s":"12"}`)
+				db.answers(t, "SELECT n FROM clicked WHERE id = 4", "12")
+				db.loadAnew(t, executor, "contacts", "anew", contact(1, nil))
+				db.answers(t, "SELECT id FROM contacts", "1")
+			})
+		})
+	}
+}
+
 // A server that keeps the digests of its inserts, as one with replicas does, drops one it has seen.
 func TestTakesARowAgainAfterItsRemoval(t *testing.T) {
 	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
@@ -608,7 +683,7 @@ func (d *database) runAll(block string) {
 func TestDoesWhatTheGuideSays(t *testing.T) {
 	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
 		blocks := guide(t, db)
-		setup, readers, queries, own := blocks[0], blocks[1], blocks[2:len(blocks)-1], blocks[len(blocks)-1]
+		setup, readers, queries, own, purge := blocks[0], blocks[1], blocks[2:len(blocks)-2], blocks[len(blocks)-2], blocks[len(blocks)-1]
 		t.Cleanup(func() {
 			db.run("DROP DATABASE IF EXISTS " + db.name + "_reports")
 			db.run("DROP USER IF EXISTS user_" + db.name + ", analyst_" + db.name)
@@ -713,8 +788,12 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 			send(t, executor, db.target(table), nil, rows...)
 		}
 		asked()
-		clicks := "SELECT id FROM " + db.name + "_reports.clicks ORDER BY id"
+		clicks := "SELECT id FROM " + db.name + "_reports.clicks FINAL ORDER BY id"
 		db.answers(t, clicks, "1", "2", "3", "4")
+		// The same Events come again, and the server has not merged the two.
+		db.run("SYSTEM STOP MERGES events")
+		send(t, executor, db.target("events"), nil, rows["events"]...)
+		asked()
 
 		for table, rows := range rows {
 			db.loadAnew(t, executor, table, "anew", rows...)
@@ -729,6 +808,14 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 		if got, err := db.ask("analyst_"+db.name, "SELECT count() FROM message_clicked"); err != nil || got != "5" {
 			t.Errorf("the reader finds %q in a view of Events, %v", got, err)
 		}
+
+		removed := "SELECT count() FROM events WHERE id = 7 SETTINGS apply_deleted_mask = "
+		db.run("OPTIMIZE TABLE events FINAL")
+		send(t, executor, db.target("events"), []*v1.WarehouseRemoval{removeRow(7)})
+		db.answers(t, removed+"1", "0")
+		db.answers(t, removed+"0", "1")
+		db.runAll(purge)
+		db.answers(t, removed+"0", "0")
 	})
 }
 

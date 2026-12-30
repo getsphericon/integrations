@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -49,6 +50,32 @@ var settings = clickhouse.Settings{
 	"input_format_try_infer_datetimes": 0,
 	// {"a.b":1,"a":{"b":2}} names one path twice. The first value is kept, and the insert does not fail.
 	"type_json_skip_duplicated_paths": 1,
+
+	// From here on each is the server's own default, for a user whose profile has another value.
+
+	// A removal by Contact reads which rows have older versions. With FINAL everywhere it would find none.
+	"final": 0,
+	// It has to read all of them, and a limit on a part of a query that is only cut short would hide the rest.
+	"limit":                    0,
+	"set_overflow_mode":        "throw",
+	"distinct_overflow_mode":   "throw",
+	"result_overflow_mode":     "throw",
+	"read_overflow_mode":       "throw",
+	"read_overflow_mode_leaf":  "throw",
+	"additional_table_filters": "{}",
+	// With 0 its FINAL misses a newer version that the index leaves out, and takes a row for the Contact's
+	// that is not any more.
+	"use_skip_indexes_if_final_exact_mode": 1,
+	// The older analyzer cannot read a property the way the views do.
+	"enable_analyzer": 1,
+	// The cache refuses a query that reads the system's tables.
+	"use_query_cache": 0,
+	// A column can be empty only where its type says so, and a key never.
+	"data_type_default_nullable": 0,
+	// JSON keeps "12" as a text, 1 in [1,"a"] as a number, and a key with a dot as a path.
+	"input_format_json_try_infer_numbers_from_strings":                       0,
+	"input_format_json_infer_array_of_dynamic_from_array_of_different_types": 1,
+	"json_type_escape_dots_in_keys":                                          0,
 }
 
 // session speaks to one database.
@@ -99,29 +126,32 @@ func (a *Adapter) open(to account) (*session, error) {
 
 func (s *session) close() { _ = s.conn.Close() }
 
-// limited gives a statement a limit at the server, which ends it by the deadline of ctx also when the
-// connection is lost: https://clickhouse.com/docs/reference/settings/session-settings/max-execution
+// limits end a query, an insert or a delete at the server after this time:
+// https://clickhouse.com/docs/reference/settings/session-settings/max-execution
+// A statement that only makes, alters, renames or drops a table takes no notice of the first.
+func limits(left time.Duration) clickhouse.Settings {
+	seconds := strconv.FormatFloat(left.Seconds(), 'f', 3, 64)
+	// A change of a table waits for the changes before it, and that wait has a limit of its own.
+	return clickhouse.Settings{"max_execution_time": seconds, "lock_acquire_timeout": seconds}
+}
+
+// limited gives a statement the limits that end it by the deadline of ctx also when the connection is lost.
 func limited(ctx context.Context, more clickhouse.Settings, options ...clickhouse.QueryOption) (context.Context, error) {
 	left := integrations.MaxCallDuration
 	if deadline, ok := ctx.Deadline(); ok {
 		left = time.Until(deadline)
 	}
-	if left -= statementMargin; left <= 0 {
+	// The server takes 0.000 for no limit at all.
+	if left -= statementMargin; left < time.Millisecond {
 		return nil, context.DeadlineExceeded
 	}
 	// A delete that waits looks at the time once a second, so it would go on to the next full one.
 	if left > time.Second {
 		left = left.Truncate(time.Second)
 	}
-	limits := clickhouse.Settings{
-		"max_execution_time": strconv.FormatFloat(left.Seconds(), 'f', 3, 64),
-		// A change of a table waits for the changes before it, and that wait has a limit of its own.
-		"lock_acquire_timeout": strconv.FormatFloat(left.Seconds(), 'f', 3, 64),
-	}
-	for name, value := range more {
-		limits[name] = value
-	}
-	return clickhouse.Context(ctx, append(options, clickhouse.WithSettings(limits))...), nil
+	own := limits(left)
+	maps.Copy(own, more)
+	return clickhouse.Context(ctx, append(options, clickhouse.WithSettings(own))...), nil
 }
 
 // lostError is a write whose outcome is unknown: it may still run at the server. It is no answer to the
@@ -149,9 +179,9 @@ func (s *session) write(ctx context.Context, statement string) error {
 	return s.writeWith(ctx, nil, statement)
 }
 
-// drop drops a table or a view of any size: the server refuses a table past 50 GB otherwise.
-func (s *session) drop(ctx context.Context, name string) error {
-	return s.writeWith(ctx, clickhouse.Settings{"max_table_size_to_drop": 0, "max_partition_size_to_drop": 0}, "DROP TABLE IF EXISTS "+identifier(name))
+// drop drops tables and views of any size: the server refuses a table past 50 GB otherwise.
+func (s *session) drop(ctx context.Context, names ...string) error {
+	return s.writeWith(ctx, clickhouse.Settings{"max_table_size_to_drop": 0, "max_partition_size_to_drop": 0}, "DROP TABLE IF EXISTS "+identifiers(names))
 }
 
 func (s *session) writeWith(ctx context.Context, more clickhouse.Settings, statement string) error {
@@ -164,7 +194,11 @@ func (s *session) writeWith(ctx context.Context, more clickhouse.Settings, state
 
 // read hands each row of an answer to scan.
 func (s *session) read(ctx context.Context, statement string, scan func(driver.Rows) error) error {
-	ctx, err := limited(ctx, nil)
+	return s.readWith(ctx, nil, statement, scan)
+}
+
+func (s *session) readWith(ctx context.Context, more clickhouse.Settings, statement string, scan func(driver.Rows) error) error {
+	ctx, err := limited(ctx, more)
 	if err != nil {
 		return err
 	}
