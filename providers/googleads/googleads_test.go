@@ -133,6 +133,9 @@ type google struct {
 	ingests  []map[string]any
 	removals []map[string]any
 	login    string
+	// ads is the Google Ads API, and scope is what the last token was asked for.
+	ads   adsAPI
+	scope string
 }
 
 func (g *google) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -146,6 +149,9 @@ func (g *google) RoundTrip(req *http.Request) (*http.Response, error) {
 			StatusCode: status, Header: header,
 			Body: io.NopCloser(strings.NewReader(string(encoded))), Request: req,
 		}, nil
+	}
+	if req.URL.Scheme == "https" && req.URL.Host == "googleads.googleapis.com" {
+		return g.report(req)
 	}
 	var call string
 	switch path := req.URL.Path; {
@@ -171,6 +177,9 @@ func (g *google) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if call != tokens {
+		if !strings.Contains(g.scope, "https://www.googleapis.com/auth/datamanager") {
+			g.t.Errorf("%s with a token for %q", call, g.scope)
+		}
 		if req.Header.Get("Authorization") != "Bearer example-token" {
 			g.t.Errorf("%s is sent with %q", call, req.Header.Get("Authorization"))
 		}
@@ -299,7 +308,8 @@ func (g *google) statement(req *http.Request) {
 	token, err := jwt.ParseWithClaims(req.PostForm.Get("assertion"), claims, func(*jwt.Token) (any, error) { return &key.PublicKey, nil },
 		jwt.WithValidMethods([]string{"RS256"}), jwt.WithAudience("https://oauth2.googleapis.com/token"), jwt.WithIssuer(email),
 		jwt.WithExpirationRequired())
-	if err != nil || token.Header["kid"] != "key-one" || claims["scope"] != "https://www.googleapis.com/auth/datamanager" {
+	g.scope, _ = claims["scope"].(string)
+	if err != nil || token.Header["kid"] != "key-one" {
 		g.t.Errorf("a statement %v %v", claims, err)
 	}
 }
@@ -1001,7 +1011,7 @@ func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
 
 func TestTheSavedSettingsAreRead(t *testing.T) {
 	g := newGoogle(t)
-	g.login = "accountTypes/GOOGLE_ADS/accounts/" + manager
+	g.login, g.ads.login = "accountTypes/GOOGLE_ADS/accounts/"+manager, manager
 	registry := executor.NewRegistry()
 	if err := registry.Register(googleads.New(&http.Client{Transport: g})); err != nil {
 		t.Fatal(err)

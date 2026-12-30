@@ -1,5 +1,5 @@
 // Package googleads keeps Customer Match lists of a Google Ads account in step with lists of people,
-// through the Data Manager API.
+// through the Data Manager API, and reads what its campaigns spent, through the Google Ads API.
 package googleads
 
 import (
@@ -53,11 +53,16 @@ var (
 
 type Adapter struct {
 	service *exchange.Service
+	// ads is the Google Ads API, which refuses in words of its own.
+	ads *exchange.Service
 }
 
 func New(client *http.Client) integrations.Provider {
-	adapter := &Adapter{service: exchange.New(client, exchange.Explain(explain))}
-	return integrations.Provider{Manifest: adapter.Manifest(), Connection: adapter, AdAudiences: adapter}
+	adapter := &Adapter{
+		service: exchange.New(client, exchange.Explain(explain)),
+		ads:     exchange.New(client, exchange.Explain(explainAds)),
+	}
+	return integrations.Provider{Manifest: adapter.Manifest(), Connection: adapter, AdAudiences: adapter, AdSpend: adapter}
 }
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
@@ -67,11 +72,13 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Maturity:         v1.Maturity_MATURITY_BETA,
 		Categories:       []*v1.Category{integrations.CategoryAdvertising()},
 		AdAudiences:      &v1.AdAudienceDefinition{MinimumMembers: minimumMembers},
-		Description:      "Keep a Customer Match list of Google Ads in step with a segment, to reach these people with ads or to leave them out.",
+		AdSpend:          &v1.AdSpendDefinition{HistoryDays: historyDays, Permission: spendPermission},
+		Description:      "Keep a Customer Match list of Google Ads in step with a segment, to reach these people with ads or to leave them out, and read what each campaign spent.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/google-ads",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Make a service account", Body: "In a Google Cloud project of your own, enable the Data Manager API, create a service account, give it the Service Usage Consumer role and download a JSON key of it. A new organization may forbid such keys until its administrator allows them."},
 			{Title: "Add it to Google Ads", Body: "In Google Ads, open Admin, Access and security, and add the email address of the service account with Standard access. Another administrator may have to approve it."},
+			{Title: "To read what campaigns spent", Body: "In the same Google Cloud project, enable the Google Ads API and apply for Explorer access on its overview page: a new project reads test accounts only. Read only access in Google Ads is enough for this. Give the Customer ID of an account that runs ads, not of a manager account."},
 			{Title: "Know what your account may do", Body: "Google lets an account with less than 90 days of history and USD 50,000 of lifetime spend use a list only to observe and to exclude, not to target ads."},
 			{Title: "Have at least 100 people", Body: "A list of fewer than 100 people is not sent, and Google shows ads to a list once 100 of its people are active."},
 			{Title: "Allow a day for processing", Body: "Google can take up to 24 hours to process a list, and the people who left it are removed only after that."},
@@ -172,10 +179,10 @@ type session struct {
 }
 
 // open exchanges a signed statement of the service account for a token.
-func (a *Adapter) open(ctx context.Context, held *account) (*session, error) {
+func (a *Adapter) open(ctx context.Context, held *account, scopes string) (*session, error) {
 	now := time.Now()
 	statement := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": held.email, "scope": scope, "aud": tokenURL, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		"iss": held.email, "scope": scopes, "aud": tokenURL, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
 	})
 	statement.Header["kid"] = held.keyID
 	signed, err := statement.SignedString(held.key)
@@ -292,13 +299,14 @@ func (s *session) call(ctx context.Context, method, path string, query url.Value
 
 func accountName(id string) string { return "accountTypes/GOOGLE_ADS/accounts/" + id }
 
-// CheckConnection lists one user list. The account is named by its customer ID: this API tells no name.
+// CheckConnection lists one user list, and asks for one figure of spend, which an account may refuse and keep
+// its audiences. The account is named by its customer ID.
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
 	if !ok {
 		return report(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}), nil
 	}
-	open, err := a.open(ctx, held)
+	open, err := a.open(ctx, held, scope+" "+adsScope)
 	if err == nil {
 		var page userLists
 		err = open.call(ctx, http.MethodGet, open.lists(), url.Values{"pageSize": {"1"}}, nil, &page)
@@ -313,7 +321,14 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return report(issue), nil
 	}
-	return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: held.customer}, nil
+	reads := open.readsSpend(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: held.customer,
+		Permissions: []*v1.PermissionCheck{{Permission: v1.Permission_PERMISSION_AD_SPEND_READ, Availability: reads}},
+	}, nil
 }
 
 // report is the answer of a check that failed.

@@ -1,8 +1,8 @@
 # Google Ads
 
 `providers/googleads` keeps a [Customer Match](https://developers.google.com/data-manager/api/devguides/audiences/google-ads/customer-match)
-list of a Google Ads account in step with a list of people, through the Data Manager API. It needs no
-developer token and no approval of an application.
+list of a Google Ads account in step with a list of people, through the Data Manager API, and reads what its
+campaigns spent, through the Google Ads API. It needs no developer token.
 
 ## Set up
 
@@ -13,6 +13,16 @@ developer token and no approval of an application.
    its administrator lifts the constraint `iam.disableServiceAccountKeyCreation`.
 4. In Google Ads, open Admin, Access and security, and add the email address of the service account with
    **Standard** access. Another administrator may have to approve it.
+
+To read [spend](#spend) too, on the same project and service account:
+
+1. Enable the **Google Ads API**.
+2. On the overview page of the Google Ads API in the Cloud project, apply for **Explorer access**. A new project
+   has Test access, which reads test accounts only. Explorer access allows 2,880 operations a day on real accounts
+   ([access levels](https://developers.google.com/google-ads/api/docs/api-policy/access-levels)).
+3. **Read only** access in Google Ads is enough for reading.
+
+A connection made for audiences goes on as before without these steps: its check says that it may not read spend.
 
 An account without 90 days of history and USD 50,000 of lifetime spend can use a list **only for observation
 and exclusion**, not to target ads ([policy](https://support.google.com/adspolicy/answer/6299717)). The account
@@ -26,7 +36,7 @@ with them as accepted.
 | Setting             | Meaning                                                                                  |
 | ------------------- | ---------------------------------------------------------------------------------------- |
 | `customerId`        | The ID of the account, with or without dashes. Its ten digits name the account.          |
-| `managerId`         | Optional. The manager account the service account was added to (`login-account`).        |
+| `managerId`         | Optional. The manager account the service account was added to (`login-account`, `login-customer-id`). |
 | `serviceAccountKey` | The text of the JSON key file. A secret.                                                 |
 | `euConsent`         | `granted` states the consents below. `notStated`, the default, states none.              |
 
@@ -35,10 +45,12 @@ Of the key file only `client_email`, `private_key` and `private_key_id` are read
 ignored, or whoever pastes a key would choose an address the server calls. Each operation gets a token by a
 signed JWT, and the adapter keeps none.
 
-`CheckConnection` lists one user list. The API tells no name of the account.
+`CheckConnection` lists one user list and asks for one figure of spend, which answers `PERMISSION_AD_SPEND_READ`.
+The Data Manager API tells no name of the account.
 
-The adapter takes `catalog.Options.HTTPClient` and sends nothing to other than `oauth2.googleapis.com` and
-`datamanager.googleapis.com`. Of a refusal it reads the status and the reasons, and nothing of its text.
+The adapter takes `catalog.Options.HTTPClient` and sends nothing to other than `oauth2.googleapis.com`,
+`datamanager.googleapis.com` and `googleads.googleapis.com`. Of a refusal it reads the status, the reasons and the
+wait asked for, and nothing of its text.
 
 ## Consent
 
@@ -90,6 +102,36 @@ Read again within minutes while the progress of a `PROCESSING` answer changes, a
   from 1 to 99 and none above, and `READY` otherwise. A size of 0 may be one Google has not counted yet.
 - A list of more than 1,000,000 people is `UNSUPPORTED`.
 
+## Spend
+
+`ReadAdSpend` asks [`GoogleAdsService.Search`](https://developers.google.com/google-ads/api/rest/common/search) of
+version 26 of the API, which is
+[sunset in November 2027](https://developers.google.com/google-ads/api/docs/sunset-dates), for the `campaign`
+resource by `segments.date`.
+
+- **Every campaign that has a figure** on a day is read: nothing is filtered by status or type, so removed and
+  paused campaigns and [Performance Max](https://developers.google.com/google-ads/api/performance-max/reporting)
+  are among them. A day on which a campaign's cost, impressions and clicks are all zero
+  [has no row](https://developers.google.com/google-ads/api/docs/reporting/zero-metrics), and the caller takes that
+  for zero. A day of impressions that cost nothing is told as `0`.
+- **The amount** is `metrics.cost_micros`, in millionths of the account's currency whatever its
+  [minimum unit](https://developers.google.com/google-ads/api/data/codes-formats), written as an exact decimal.
+- **A day** is that of the account's [time zone](https://developers.google.com/google-ads/api/docs/query/date-ranges).
+  Google keeps figures by day for 37 months, and the manifest declares 1095 days.
+- **Google corrects figures** afterwards: it
+  [removes invalid traffic and adjusts costs](https://support.google.com/google-ads/answer/2544985) a day or more
+  later, so the caller reads the same days again.
+- **One account is read**, that of `customerId`. A manager account has no figures of its own and is not expanded
+  into its accounts: a read of one answers `SETUP_REQUIRED` naming `customerId`. Connect each account that runs
+  ads, so none is counted twice.
+- **A page** is 1,000 rows. The adapter does not use Google's
+  [page tokens](https://developers.google.com/google-ads/api/docs/reporting/paging), which expire and are not said
+  to hold the figures still: the checkpoint is a day, at which the next page starts anew, or the last campaign of a
+  day longer than a page.
+- **A refusal**: a quota is `THROTTLED`, with the wait Google asks for; a server error or a lost answer is
+  `TEMPORARILY_UNAVAILABLE`; a user without access to the account is `PERMISSION_DENIED`; an API not enabled, a
+  project of Test access or an account that is closed is `SETUP_REQUIRED`.
+
 ## Not checked against a live account
 
 - That an ingest takes `compositeData` with `userData` as the guide shows, and the shape of the answer of a
@@ -110,5 +152,16 @@ Read again within minutes while the progress of a `PROCESSING` answer changes, a
 - The filter by `display_name` with a quote in it, and how long a name Google takes.
 - When Google reports the sizes of a list.
 - Whether a key of a new account works before its access was approved, and Customer Match on a test account.
+- That Explorer access is granted to a project that has nothing but a service account, and reads a real account.
+- That **Read only** access of a service account is enough for the Google Ads API.
+- That the API leaves a developer token out: the
+  [REST guide](https://developers.google.com/google-ads/api/rest/auth) still asks for one, while the
+  [developer token page](https://developers.google.com/google-ads/api/docs/api-policy/developer-token) says they
+  were sunset on 9 September 2026.
+- That a cost, a number of impressions or of clicks that is zero is written as `"0"`, not left out. A row without
+  its cost fails its page.
+- That an answer of no rows names its `fieldMask`. An answer without one fails.
+- That removed campaigns come without being asked for, and that the figures add up to those of the Google Ads UI.
+- The codes of a refusal and of a quota in a REST answer.
 
 Logo: [source](https://avatars.githubusercontent.com/u/4551618?s=128&v=4)
