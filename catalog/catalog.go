@@ -9,6 +9,7 @@ import (
 	"github.com/getsphericon/integrations/providers/amocrm"
 	"github.com/getsphericon/integrations/providers/awssms"
 	"github.com/getsphericon/integrations/providers/bigcommerce"
+	"github.com/getsphericon/integrations/providers/bigquery"
 	"github.com/getsphericon/integrations/providers/bird"
 	"github.com/getsphericon/integrations/providers/bitrix24"
 	"github.com/getsphericon/integrations/providers/calcom"
@@ -109,6 +110,7 @@ func bundled(options Options, deployment deploymentOptions) []integrations.Provi
 		amocrm.New(options.HTTPClient),
 		awssms.New(options.HTTPClient),
 		bigcommerce.New(options.HTTPClient),
+		bigquery.New(options.HTTPClient),
 		bird.New(options.HTTPClient),
 		bitrix24.New(options.HTTPClient),
 		calcom.New(options.HTTPClient),

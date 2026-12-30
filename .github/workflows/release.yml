@@ -48,11 +48,20 @@ jobs:
           CLICKHOUSE_PASSWORD: example-password
           CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
         ports: ['8124:8123']
+      # It holds the rows of the tests of providers/bigquery, whose README says what it lacks.
+      bigquery:
+        image: ghcr.io/goccy/bigquery-emulator:0.8.1@sha256:f4e428d265a93dc5ce36c294e1c584c7c9b384117d47ab8ddbb63d8d50b7f393
+        env:
+          BIGQUERY_EMULATOR_PROJECT: example
+          BIGQUERY_EMULATOR_DATASET: feed
+        ports: ['9050:9050']
     env:
       # The tests of providers/postgres make schemas, users and a database of their own there.
       POSTGRES_TEST_URL: postgres://postgres:example-password@127.0.0.1:5432/postgres?sslmode=disable
       # Those of providers/clickhouse make databases and users of their own.
       CLICKHOUSE_TEST_URL: http://default:example-password@127.0.0.1:8123
+      # Those of providers/bigquery make a dataset of their own.
+      BIGQUERY_TEST_URL: http://127.0.0.1:9050
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +81,10 @@ jobs:
           for port in 8123 8124; do
             curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/ping"
           done
+      - name: Wait for the BigQuery emulator
+        run: >-
+          curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors
+          http://127.0.0.1:9050/bigquery/v2/projects/example/datasets
       - run: go test ./...
       - name: Test providers/postgres against the oldest server
         run: go test ./providers/postgres/...
