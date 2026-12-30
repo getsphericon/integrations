@@ -7926,7 +7926,10 @@ type Issue struct {
 	// How long the service asked to wait before the next request, absent when it did not say.
 	RetryAfter *durationpb.Duration `protobuf:"bytes,2,opt,name=retry_after,json=retryAfter,proto3" json:"retry_after,omitempty"`
 	// The service's numeric error code, zero when it gave none.
-	ErrorCode     int32 `protobuf:"varint,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorCode int32 `protobuf:"varint,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	// The property of the account's schema that is not right, beside a SETUP_REQUIRED. Empty when it is none of
+	// them, or the adapter cannot tell which.
+	Setting       string `protobuf:"bytes,4,opt,name=setting,proto3" json:"setting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7982,6 +7985,13 @@ func (x *Issue) GetErrorCode() int32 {
 	return 0
 }
 
+func (x *Issue) GetSetting() string {
+	if x != nil {
+		return x.Setting
+	}
+	return ""
+}
+
 type FeatureCheck struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Capability   Capability             `protobuf:"varint,1,opt,name=capability,proto3,enum=integration.v1.Capability" json:"capability,omitempty"`
@@ -7996,6 +8006,9 @@ type FeatureCheck struct {
 	// The tables of a Warehouse feed whose names are taken in the database by tables the feed did not make,
 	// beside a SETUP_REQUIRED: the feed needs a place of its own.
 	ForeignTables []string `protobuf:"bytes,7,rep,name=foreign_tables,json=foreignTables,proto3" json:"foreign_tables,omitempty"`
+	// The rights the user of a Warehouse feed lacks in its database, beside a PERMISSION_DENIED: each as the database
+	// itself names it where rights are given, such as `CREATE VIEW`.
+	MissingRights []string `protobuf:"bytes,8,rep,name=missing_rights,json=missingRights,proto3" json:"missing_rights,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8075,6 +8088,13 @@ func (x *FeatureCheck) GetSendQuota() *SendQuota {
 func (x *FeatureCheck) GetForeignTables() []string {
 	if x != nil {
 		return x.ForeignTables
+	}
+	return nil
+}
+
+func (x *FeatureCheck) GetMissingRights() []string {
+	if x != nil {
+		return x.MissingRights
 	}
 	return nil
 }
@@ -11621,7 +11641,10 @@ type WarehouseTableTarget struct {
 	// A part of a load anew names none: they come with the swap.
 	Views []*WarehouseView `protobuf:"bytes,7,rep,name=views,proto3" json:"views,omitempty"`
 	// Set for a part of a load anew and for its swap. A load without it goes to the present table.
-	Reload        *WarehouseReload `protobuf:"bytes,8,opt,name=reload,proto3" json:"reload,omitempty"`
+	Reload *WarehouseReload `protobuf:"bytes,8,opt,name=reload,proto3" json:"reload,omitempty"`
+	// The caller had a success for an earlier load or swap of this table, so the table has to stand. When it does
+	// not, the answer is missing_table. Without it a table that is not there is made. Never beside a reload.
+	Continues     bool `protobuf:"varint,9,opt,name=continues,proto3" json:"continues,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11710,6 +11733,13 @@ func (x *WarehouseTableTarget) GetReload() *WarehouseReload {
 		return x.Reload
 	}
 	return nil
+}
+
+func (x *WarehouseTableTarget) GetContinues() bool {
+	if x != nil {
+		return x.Continues
+	}
+	return false
 }
 
 // A load of the whole table anew, in parts, beside the present one.
@@ -11977,8 +12007,11 @@ type LoadWarehouseTableResponse struct {
 	// The part goes on with a load that does not stand in the database: it was dropped, or never begun. Nothing was
 	// written, and the issue beside it is REQUEST_REFUSED. The caller begins another load.
 	IncompleteReload bool `protobuf:"varint,4,opt,name=incomplete_reload,json=incompleteReload,proto3" json:"incomplete_reload,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The load continues a table that does not stand in the database: it was dropped. Nothing was written, no view
+	// and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew.
+	MissingTable  bool `protobuf:"varint,5,opt,name=missing_table,json=missingTable,proto3" json:"missing_table,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LoadWarehouseTableResponse) Reset() {
@@ -12035,6 +12068,13 @@ func (x *LoadWarehouseTableResponse) GetForeignViews() []string {
 func (x *LoadWarehouseTableResponse) GetIncompleteReload() bool {
 	if x != nil {
 		return x.IncompleteReload
+	}
+	return false
+}
+
+func (x *LoadWarehouseTableResponse) GetMissingTable() bool {
+	if x != nil {
+		return x.MissingTable
 	}
 	return false
 }
@@ -12794,13 +12834,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vspf_include\x18\n" +
 	" \x01(\tR\n" +
 	"spfInclude\x12'\n" +
-	"\x0frecommended_txt\x18\v \x01(\tR\x0erecommendedTxtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x06regionR\x14verified_for_sending\"\x91\x01\n" +
+	"\x0frecommended_txt\x18\v \x01(\tR\x0erecommendedTxtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x06regionR\x14verified_for_sending\"\xab\x01\n" +
 	"\x05Issue\x12-\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x19.integration.v1.IssueKindR\x04kind\x12:\n" +
 	"\vretry_after\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"retryAfter\x12\x1d\n" +
 	"\n" +
-	"error_code\x18\x03 \x01(\x05R\terrorCode\"\xe4\x03\n" +
+	"error_code\x18\x03 \x01(\x05R\terrorCode\x12\x18\n" +
+	"\asetting\x18\x04 \x01(\tR\asetting\"\x8b\x04\n" +
 	"\fFeatureCheck\x12:\n" +
 	"\n" +
 	"capability\x18\x01 \x01(\x0e2\x1a.integration.v1.CapabilityR\n" +
@@ -12812,7 +12853,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\fuse_settings\x18\x05 \x03(\v2-.integration.v1.FeatureCheck.UseSettingsEntryR\vuseSettings\x128\n" +
 	"\n" +
 	"send_quota\x18\x06 \x01(\v2\x19.integration.v1.SendQuotaR\tsendQuota\x12%\n" +
-	"\x0eforeign_tables\x18\a \x03(\tR\rforeignTables\x1a>\n" +
+	"\x0eforeign_tables\x18\a \x03(\tR\rforeignTables\x12%\n" +
+	"\x0emissing_rights\x18\b \x03(\tR\rmissingRights\x1a>\n" +
 	"\x10UseSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8d\x01\n" +
@@ -13155,7 +13197,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"G\n" +
 	"\x18DeleteAdAudienceResponse\x12+\n" +
-	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue\"\xea\x03\n" +
+	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue\"\x88\x04\n" +
 	"\x14WarehouseTableTarget\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
@@ -13165,7 +13207,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x04feed\x18\x05 \x01(\tR\x04feed\x124\n" +
 	"\x05table\x18\x06 \x01(\v2\x1e.integration.v1.WarehouseTableR\x05table\x123\n" +
 	"\x05views\x18\a \x03(\v2\x1d.integration.v1.WarehouseViewR\x05views\x127\n" +
-	"\x06reload\x18\b \x01(\v2\x1f.integration.v1.WarehouseReloadR\x06reload\x1a>\n" +
+	"\x06reload\x18\b \x01(\v2\x1f.integration.v1.WarehouseReloadR\x06reload\x12\x1c\n" +
+	"\tcontinues\x18\t \x01(\bR\tcontinues\x1a>\n" +
 	"\x10CredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"O\n" +
@@ -13181,12 +13224,13 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\v2$.integration.v1.WarehouseTableTargetH\x00R\x06target\x12?\n" +
 	"\bremovals\x18\x02 \x01(\v2!.integration.v1.WarehouseRemovalsH\x00R\bremovals\x123\n" +
 	"\x04rows\x18\x03 \x01(\v2\x1d.integration.v1.WarehouseRowsH\x00R\x04rowsB\x06\n" +
-	"\x04part\"\xc0\x01\n" +
+	"\x04part\"\xe5\x01\n" +
 	"\x1aLoadWarehouseTableResponse\x12+\n" +
 	"\x05issue\x18\x01 \x01(\v2\x15.integration.v1.IssueR\x05issue\x12#\n" +
 	"\rforeign_table\x18\x02 \x01(\bR\fforeignTable\x12#\n" +
 	"\rforeign_views\x18\x03 \x03(\tR\fforeignViews\x12+\n" +
-	"\x11incomplete_reload\x18\x04 \x01(\bR\x10incompleteReload\"Y\n" +
+	"\x11incomplete_reload\x18\x04 \x01(\bR\x10incompleteReload\x12#\n" +
+	"\rmissing_table\x18\x05 \x01(\bR\fmissingTable\"Y\n" +
 	"\x19SwapWarehouseTableRequest\x12<\n" +
 	"\x06target\x18\x01 \x01(\v2$.integration.v1.WarehouseTableTargetR\x06target\"\xc0\x01\n" +
 	"\x1aSwapWarehouseTableResponse\x12+\n" +

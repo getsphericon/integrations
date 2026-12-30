@@ -6,8 +6,6 @@ import (
 	"cmp"
 	_ "embed"
 	"net"
-	"net/netip"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +13,7 @@ import (
 	"code.dny.dev/ssrf"
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"golang.org/x/net/idna"
+	"github.com/getsphericon/integrations/internal/databaseaccess"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -43,10 +41,7 @@ const (
 
 	// The maximum length of an account's id.
 	maxAccountID = 255
-	maxHost      = 253
 )
-
-var privateName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,63}(\.[a-zA-Z0-9_-]{1,63})*$`)
 
 // The ways a connection is secured.
 const (
@@ -127,7 +122,7 @@ func (a *Adapter) accountOf(credentials map[string]string) (account, bool) {
 	}
 	out.port = uint16(port)
 	var ok bool
-	if out.host, ok = normalizeHost(credentials[hostSetting]); !ok {
+	if out.host, ok = databaseaccess.Host(credentials[hostSetting]); !ok {
 		return account{}, false
 	}
 	for _, value := range []string{out.database, out.user, out.password} {
@@ -146,22 +141,6 @@ func (a *Adapter) accountOf(credentials map[string]string) (account, bool) {
 		return account{}, false
 	}
 	return out, len(out.id()) <= maxAccountID
-}
-
-func normalizeHost(typed string) (string, bool) {
-	typed = strings.TrimSpace(typed)
-	if addr, err := netip.ParseAddr(strings.Trim(typed, "[]")); err == nil {
-		return addr.WithZone("").Unmap().String(), addr.Zone() == ""
-	}
-	// A name of a private network may hold what a domain name may not, such as an underscore.
-	if name := strings.TrimSuffix(typed, "."); privateName.MatchString(name) {
-		return strings.ToLower(name), len(name) <= maxHost
-	}
-	host, err := idna.Lookup.ToASCII(strings.TrimSuffix(typed, "."))
-	if err != nil || host == "" {
-		return "", false
-	}
-	return strings.ToLower(host), true
 }
 
 // id names the database, and stays the same when its user or password is replaced.

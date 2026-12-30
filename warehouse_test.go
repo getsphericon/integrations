@@ -281,6 +281,11 @@ func TestAViewIsOverTheColumnsOfItsTable(t *testing.T) {
 	}
 }
 
+func continued(target *v1.WarehouseTableTarget) *v1.WarehouseTableTarget {
+	target.Continues = true
+	return target
+}
+
 func TestALoadAnewIsNamedAndItsViewsComeWithTheSwap(t *testing.T) {
 	warehouse := &integrationstest.Warehouse{}
 	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
@@ -295,6 +300,7 @@ func TestALoadAnewIsNamedAndItsViewsComeWithTheSwap(t *testing.T) {
 			"a name with a quote": target(&v1.WarehouseReload{Name: "it's", First: true}),
 			"a name too long":     target(&v1.WarehouseReload{Name: strings.Repeat("a", 65), First: true}),
 			"a view":              target(&v1.WarehouseReload{Name: "reload-1", First: true}, clicksView()),
+			"a table to continue": continued(target(&v1.WarehouseReload{Name: "reload-1", First: true})),
 		} {
 			if response, err := executor.LoadWarehouseTable(t.Context(), part, nil, nil); !errors.Is(err, integrations.ErrInvalidRequest) {
 				t.Errorf("%s, a part with %s answers %v, %v", mode, name, response, err)
@@ -310,6 +316,7 @@ func TestALoadAnewIsNamedAndItsViewsComeWithTheSwap(t *testing.T) {
 			"the first part":      target(&v1.WarehouseReload{Name: "reload-1", First: true}),
 			"the last part":       target(&v1.WarehouseReload{Name: "reload-1", Last: true}),
 			"a wrong view":        target(&v1.WarehouseReload{Name: "reload-1"}, wrongView),
+			"a table to continue": continued(target(&v1.WarehouseReload{Name: "reload-1"})),
 		} {
 			if response, err := executor.SwapWarehouseTable(t.Context(), swap); !errors.Is(err, integrations.ErrInvalidRequest) {
 				t.Errorf("%s, a swap with %s answers %v, %v", mode, name, response, err)
@@ -383,7 +390,7 @@ func (w hastyWarehouse) LoadWarehouseTable(
 }
 
 func TestAnAnswerThatDoesNotCoverTheLoadIsRefused(t *testing.T) {
-	throttled := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}
+	throttled, refusal := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}
 	for name, tc := range map[string]struct {
 		adapter hastyWarehouse
 		refused bool
@@ -397,6 +404,9 @@ func TestAnAnswerThatDoesNotCoverTheLoadIsRefused(t *testing.T) {
 		"a foreign table without an issue":      {hastyWarehouse{removals: true, rows: true, answer: &v1.LoadWarehouseTableResponse{ForeignTable: true}}, true},
 		"a foreign table beside another reason": {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{ForeignTable: true, Issue: throttled}}, true},
 		"a foreign view beside another reason":  {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: throttled}}, true},
+		"a missing table":                       {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{MissingTable: true, Issue: refusal}}, false},
+		"a missing table without an issue":      {hastyWarehouse{removals: true, rows: true, answer: &v1.LoadWarehouseTableResponse{MissingTable: true}}, true},
+		"a missing table for another reason":    {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{MissingTable: true, Issue: throttled}}, true},
 		"a load gone beside another reason":     {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{IncompleteReload: true, Issue: throttled}}, true},
 	} {
 		tc.adapter.Warehouse = &integrationstest.Warehouse{}

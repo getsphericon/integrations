@@ -26,9 +26,25 @@ jobs:
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+      # The newest server, and below it the oldest that providers/clickhouse takes. The newer image has no shell,
+      # which a health command needs, so a step waits for both.
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.12@sha256:b9d66949963a8cee6384a1f2640d96b6de44db53307a69475f790efc08bdc1bb
+        env:
+          CLICKHOUSE_PASSWORD: example-password
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+        ports: ['8123:8123']
+      clickhouse-oldest:
+        image: clickhouse/clickhouse-server:26.3@sha256:ac601bc96f9863640dc0bef86ca4a3ad8cd2610ac6e56fecfcdddd20429c9a27
+        env:
+          CLICKHOUSE_PASSWORD: example-password
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+        ports: ['8124:8123']
     env:
       # The tests of providers/postgres make a schema of their own there.
       POSTGRES_TEST_URL: postgres://postgres:example-password@127.0.0.1:5432/postgres?sslmode=disable
+      # Those of providers/clickhouse make databases and users of their own.
+      CLICKHOUSE_TEST_URL: http://default:example-password@127.0.0.1:8123
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +59,16 @@ jobs:
           git diff --exit-code gen/
       - run: go vet ./...
       - run: golangci-lint run ./...
+      - name: Wait for ClickHouse
+        run: |
+          for port in 8123 8124; do
+            curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/ping"
+          done
       - run: go test ./...
+      - name: Test providers/clickhouse against the oldest server
+        run: go test ./providers/clickhouse/...
+        env:
+          CLICKHOUSE_TEST_URL: http://default:example-password@127.0.0.1:8124
 
   image-smoke:
     strategy:

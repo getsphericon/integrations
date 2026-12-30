@@ -32,7 +32,7 @@ func TestCatalogManifestsMatchAcrossExecutors(t *testing.T) {
 	remote := listByID(t, integrationstest.Remote(t, remoteRegistry))
 	want := []string{
 		"360dialog", "acuity", "amocrm", "aws-sms", "bigcommerce", "bird", "bitrix24", "brevo", "calcom", "calendly",
-		"chargebee", "cloudpayments", "eventbrite", "getcourse", "google-ads", "google-lead-forms", "help-scout", "hubspot",
+		"chargebee", "clickhouse", "cloudpayments", "eventbrite", "getcourse", "google-ads", "google-lead-forms", "help-scout", "hubspot",
 		"infobip", "insales", "intercom", "jotform", "judge-me", "kajabi", "magento", "mailgun", "mailjet", "make",
 		"meta", "meta-ads", "meta-lead-ads", "n8n", "onesignal", "paddle", "pipedrive", "plivo", "postgres", "postmark",
 		"pusher-beams", "recurly", "resend", "retailcrm", "rudderstack", "salesforce", "segment", "sendgrid", "ses",
@@ -66,6 +66,7 @@ func TestCatalogRejectsMalformedProviderOptions(t *testing.T) {
 		{`{"smtp":{"allowPrivateHosts":"private-value"}}`, "smtp.allowPrivateHosts"},
 		{`{"smtp":{"allowPrivateHosts":null}}`, "smtp.allowPrivateHosts"},
 		{`{"postgres":{"allowPrivateHosts":"yes"}}`, "postgres.allowPrivateHosts"},
+		{`{"clickhouse":{"allowPrivateHosts":1}}`, "clickhouse.allowPrivateHosts"},
 		{`{"private-value":{"endpoint":"http://example.com"}}`, "unknown Provider ID"},
 		{`{"smtp":{"private-value":true}}`, "unknown option for smtp"},
 		{`null`, "JSON object"},

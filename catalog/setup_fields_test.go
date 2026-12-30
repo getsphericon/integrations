@@ -57,8 +57,8 @@ func readSetupSchema(t *testing.T, raw string) setupSchema {
 // where to find it, and each listed choice has a name.
 func TestSetupFieldsExplainThemselves(t *testing.T) {
 	manifests := bundled(t, catalog.Options{})
-	private := bundled(t, catalog.Options{ProviderOptions: `{"smtp":{"allowPrivateHosts":true},"postgres":{"allowPrivateHosts":true}}`})
-	manifests["private smtp"], manifests["private postgres"] = private["smtp"], private["postgres"]
+	private := bundled(t, catalog.Options{ProviderOptions: `{"smtp":{"allowPrivateHosts":true},"postgres":{"allowPrivateHosts":true},"clickhouse":{"allowPrivateHosts":true}}`})
+	manifests["private smtp"], manifests["private postgres"], manifests["private clickhouse"] = private["smtp"], private["postgres"], private["clickhouse"]
 	for name, manifest := range manifests {
 		t.Run(name, func(t *testing.T) {
 			raws := slices.Collect(maps.Values(manifest.GetUseSchemasJson()))

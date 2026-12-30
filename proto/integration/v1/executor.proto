@@ -1132,6 +1132,9 @@ message Issue {
   google.protobuf.Duration retry_after = 2;
   // The service's numeric error code, zero when it gave none.
   int32 error_code = 3;
+  // The property of the account's schema that is not right, beside a SETUP_REQUIRED. Empty when it is none of
+  // them, or the adapter cannot tell which.
+  string setting = 4;
 }
 
 enum IssueKind {
@@ -1164,6 +1167,9 @@ message FeatureCheck {
   // The tables of a Warehouse feed whose names are taken in the database by tables the feed did not make,
   // beside a SETUP_REQUIRED: the feed needs a place of its own.
   repeated string foreign_tables = 7;
+  // The rights the user of a Warehouse feed lacks in its database, beside a PERMISSION_DENIED: each as the database
+  // itself names it where rights are given, such as `CREATE VIEW`.
+  repeated string missing_rights = 8;
 }
 
 enum HookState {
@@ -1756,6 +1762,9 @@ message WarehouseTableTarget {
   repeated WarehouseView views = 7;
   // Set for a part of a load anew and for its swap. A load without it goes to the present table.
   WarehouseReload reload = 8;
+  // The caller had a success for an earlier load or swap of this table, so the table has to stand. When it does
+  // not, the answer is missing_table. Without it a table that is not there is made. Never beside a reload.
+  bool continues = 9;
 }
 
 // A load of the whole table anew, in parts, beside the present one.
@@ -1798,6 +1807,9 @@ message LoadWarehouseTableResponse {
   // The part goes on with a load that does not stand in the database: it was dropped, or never begun. Nothing was
   // written, and the issue beside it is REQUEST_REFUSED. The caller begins another load.
   bool incomplete_reload = 4;
+  // The load continues a table that does not stand in the database: it was dropped. Nothing was written, no view
+  // and no removal either, and the issue beside it is REQUEST_REFUSED. The caller loads the table anew.
+  bool missing_table = 5;
 }
 
 message SwapWarehouseTableRequest {
