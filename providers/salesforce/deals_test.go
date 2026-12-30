@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	opportunityPath = "/services/data/v66.0/sobjects/Opportunity/describe"
-	partnerPath     = "/services/Soap/u/66.0"
+	opportunityPath  = "/services/data/v66.0/sobjects/Opportunity/describe"
+	organizationPath = "/services/data/v66.0/connect/organization"
 )
 
 // revision is a record of the stage history: the stage an opportunity had from a moment on.
@@ -34,6 +34,45 @@ type opportunity struct {
 	// email is that of the primary contact, "" of one without; noRole and hidden leave nobody to name.
 	email          string
 	noRole, hidden bool
+	// now is what the opportunity holds where its history does not tell it, and created when it was added where
+	// no record of the history says it.
+	now     *revision
+	created time.Time
+	// first is the stage it was added in, where no record of the history says it.
+	first string
+}
+
+func (o opportunity) present() revision {
+	if o.now != nil {
+		return *o.now
+	}
+	return o.history[len(o.history)-1]
+}
+
+func (o opportunity) added() time.Time {
+	switch {
+	case !o.created.IsZero():
+		return o.created
+	case len(o.history) != 0:
+		return o.history[0].at
+	default:
+		return o.present().at
+	}
+}
+
+// stageChanged is when the stage last changed, "" when it never did.
+func (o opportunity) stageChanged() string {
+	name, changed := o.first, ""
+	if name == "" && len(o.history) != 0 {
+		name = o.history[0].stage
+	}
+	for _, row := range o.history {
+		if row.stage != name {
+			changed = stamp(row.at)
+		}
+		name = row.stage
+	}
+	return changed
 }
 
 var (
@@ -66,19 +105,15 @@ func crm(t *testing.T, single string, all ...opportunity) organization {
 	}
 	named := func(query string, n int) bool { return strings.Contains(query, "'"+id(n)+"'") }
 	return organization{
-		opportunityPath: says(200, `{"fields":[{"name":"Id","type":"id"},{"name":"Amount","type":"currency"},{"name":"StageName","type":"picklist"}`+currencyField+`]}`),
-		partnerPath: func(_ *http.Request, body string) (int, string) {
-			if !strings.Contains(body, "<urn:sessionId>example-token</urn:sessionId>") || !strings.Contains(body, "<urn:getUserInfo/>") {
-				t.Errorf("request = %s", body)
-			}
-			return 200, `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns="urn:partner.soap.sforce.com"><soapenv:Body><getUserInfoResponse><result><organizationMultiCurrency>false</organizationMultiCurrency><orgDefaultCurrencyIsoCode>` +
-				single + `</orgDefaultCurrencyIsoCode></result></getUserInfoResponse></soapenv:Body></soapenv:Envelope>`
-		},
+		opportunityPath:                       says(200, `{"fields":[{"name":"Id","type":"id"},{"name":"Amount","type":"currency"},{"name":"StageName","type":"picklist"}`+currencyField+`]}`),
+		organizationPath:                      says(200, `{"name":"Example","features":{"multiCurrency":false,"defaultCurrencyIsoCode":"`+single+`"}}`),
 		"/services/data/v66.0/query/more-200": func(*http.Request, string) (int, string) { return batch(rest) },
 		queryPath: func(req *http.Request, _ string) (int, string) {
 			query := req.URL.Query().Get("q")
 			var records []string
 			switch {
+			case strings.HasSuffix(query, "LIMIT 1"):
+				// What a check of a Connection reads.
 			case strings.Contains(query, "FROM OpportunityStage"):
 				for _, name := range []string{"Prospecting", "Qualification", "Closed Won", "Booked", "Closed Lost", "Dropped"} {
 					records = append(records, fmt.Sprintf(`{"ApiName":%q,"IsWon":%t,"IsClosed":%t}`, name, wonStages[name], closedStages[name]))
@@ -115,13 +150,24 @@ func crm(t *testing.T, single string, all ...opportunity) organization {
 					}
 				}
 			case strings.Contains(query, "FROM Opportunity "):
+				bound := map[string]time.Time{}
+				for _, match := range moment.FindAllStringSubmatch(query, -1) {
+					bound[match[1]], _ = time.Parse(time.RFC3339, match[2])
+				}
 				for n, opportunity := range all {
-					if len(opportunity.history) == 0 || strings.Contains(query, "Id > '"+id(n)) {
+					if (len(opportunity.history) == 0 && opportunity.now == nil) || strings.Contains(query, "Id > '"+id(n)) {
 						continue
 					}
-					last := opportunity.history[len(opportunity.history)-1]
-					records = append(records, fmt.Sprintf(`{"Id":%q,"SystemModstamp":%q,"StageName":%q,"IsWon":%t,"IsClosed":%t,"CurrencyIsoCode":%q}`,
-						id(n), stamp(last.at), last.stage, wonStages[last.stage], closedStages[last.stage], opportunity.currency))
+					now := opportunity.present()
+					if now.at.Before(bound[">="]) {
+						continue
+					}
+					amount := now.amount
+					if amount == "" {
+						amount = "null"
+					}
+					records = append(records, fmt.Sprintf(`{"Id":%q,"SystemModstamp":%q,"CreatedDate":%q,"LastStageChangeDate":%q,"Amount":%s,"StageName":%q,"IsWon":%t,"IsClosed":%t,"CurrencyIsoCode":%q}`,
+						id(n), stamp(now.at), stamp(opportunity.added()), opportunity.stageChanged(), amount, now.stage, wonStages[now.stage], closedStages[now.stage], opportunity.currency))
 				}
 			default:
 				t.Errorf("query = %s", query)
@@ -327,7 +373,8 @@ func TestChangedOpportunitiesAreReadWithoutGaps(t *testing.T) {
 	rest := org[queryPath]
 	org[queryPath] = func(req *http.Request, body string) (int, string) {
 		if strings.Contains(req.URL.Query().Get("q"), "FROM Opportunity ") {
-			return changed[queryPath](req, body)
+			status, answer := changed[queryPath](req, body)
+			return status, strings.ReplaceAll(answer, `"SystemModstamp":`, `"CreatedDate":"`+stamp(from)+`","SystemModstamp":`)
 		}
 		return rest(req, body)
 	}
@@ -396,10 +443,170 @@ func TestWhatStopsAReadOfOpportunities(t *testing.T) {
 	}
 }
 
+// lines are what the Events say, one line each.
+func lines(told []*v1.EventSourceResult) []string {
+	var out []string
+	for _, event := range told {
+		track := event.GetTrack()
+		line := fmt.Sprintf("%d %s", event.GetOccurredAt().AsTime().Day(), track.GetAction())
+		if won := track.GetDealWon(); won != nil {
+			line += " won " + won.GetAmount()
+		}
+		if track.GetDealLeftWon() != nil {
+			line += " left"
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// told is what a read of the opportunity says, with the message ids.
+func told(t *testing.T, deal opportunity) (said, messages []string) {
+	t.Helper()
+	each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
+		events := events(t, executor)
+		said, messages = lines(events), nil
+		for _, event := range events {
+			messages = append(messages, event.GetMessageId())
+		}
+	})
+	return said, messages
+}
+
+// After a stage the organization no longer has, nothing says whether the deal was won: a winning stage makes no
+// winning, and another says it has left Won.
+func TestAStageNoLongerKnownSaysNothingOfTheDeal(t *testing.T) {
+	for name, test := range map[string]struct {
+		history []revision
+		want    []string
+	}{
+		"then open": {
+			[]revision{{at(1), "Prospecting", "1"}, {at(2), "Removed", "1"}, {at(3), "Qualification", "1"}},
+			[]string{"1 Deal Created", "2 Deal Stage Changed", "3 Deal Stage Changed left"},
+		},
+		"then won": {
+			[]revision{{at(1), "Prospecting", "1"}, {at(2), "Removed", "1"}, {at(3), "Closed Won", "1"}, {at(4), "Closed Lost", "1"}},
+			[]string{"1 Deal Created", "2 Deal Stage Changed", "3 Deal Stage Changed", "4 Deal Lost left"},
+		},
+		"won before it": {
+			[]revision{{at(1), "Closed Won", "1"}, {at(2), "Removed", "1"}, {at(3), "Booked", "1"}},
+			[]string{"1 Deal Created won 1", "2 Deal Stage Changed", "3 Deal Stage Changed"},
+		},
+	} {
+		if got, _ := told(t, opportunity{email: "ada@example.com", history: test.history}); !slices.Equal(got, test.want) {
+			t.Errorf("%s: told %q, want %q", name, got, test.want)
+		}
+	}
+}
+
+// An opportunity that never changed has no history, and may gain one with or without a record of its adding.
+func TestAnOpportunityWithoutHistoryIsToldFromItself(t *testing.T) {
+	deal := func(history []revision, now revision) opportunity {
+		out := opportunity{email: "ada@example.com", created: at(1), history: history, first: now.stage}
+		if len(history) == 0 {
+			out.now = &now
+		}
+		return out
+	}
+	won, open := revision{at(1), "Closed Won", "5"}, revision{at(1), "Prospecting", "5"}
+	for name, test := range map[string]struct {
+		before revision
+		after  []revision
+		want   []string
+	}{
+		"added as won, its amount changed":  {won, []revision{{at(3), "Closed Won", "7"}}, []string{"1 Deal Created won 7"}},
+		"and the adding recorded":           {won, []revision{won, {at(3), "Closed Won", "7"}}, []string{"1 Deal Created won 5"}},
+		"added as won, then lost":           {won, []revision{{at(3), "Closed Won", "7"}, {at(4), "Closed Lost", "7"}}, []string{"1 Deal Created", "3 Deal Stage Changed", "4 Deal Lost left"}},
+		"added open, then won":              {open, []revision{{at(3), "Closed Won", "5"}}, []string{"1 Deal Created", "3 Deal Won won 5"}},
+		"added open, won after other stage": {open, []revision{{at(2), "Qualification", "5"}, {at(3), "Closed Won", "5"}}, []string{"1 Deal Created", "2 Deal Stage Changed left", "3 Deal Won won 5"}},
+	} {
+		first, ids := told(t, deal(nil, test.before))
+		wantFirst := "1 Deal Created"
+		if test.before == won {
+			wantFirst = "1 Deal Created won 5"
+		}
+		if !slices.Equal(first, []string{wantFirst}) {
+			t.Errorf("%s: at first told %q", name, first)
+		}
+		got, later := told(t, deal(test.after, test.before))
+		if !slices.Equal(got, test.want) {
+			t.Errorf("%s: told %q, want %q", name, got, test.want)
+		}
+		if len(later) == 0 || later[0] != ids[0] {
+			t.Errorf("%s: the adding is %q, and was %q", name, later, ids)
+		}
+	}
+}
+
+// The order of two records of one second is not told, so the choice between them does not follow the stage the
+// opportunity holds by the time of a read.
+func TestRecordsOfOneSecondAreReadAlikeEveryTime(t *testing.T) {
+	history := []revision{{at(1), "Prospecting", "1"}, {at(2), "Closed Won", "1"}, {at(2), "Qualification", "1"}}
+	first, ids := told(t, opportunity{email: "ada@example.com", history: history, now: &revision{at(2), "Closed Won", "1"}})
+	later, again := told(t, opportunity{email: "ada@example.com", history: append(slices.Clone(history), revision{at(3), "Closed Lost", "1"})})
+	if len(later) < len(first) || !slices.Equal(first, later[:len(first)]) || !slices.Equal(ids, again[:len(ids)]) {
+		t.Errorf("told %q (%q), and later %q (%q)", first, ids, later, again)
+	}
+}
+
+// A backfill takes what happened before its bound.
+func TestABackfillStopsAtItsBound(t *testing.T) {
+	deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Prospecting", "1"}, {at(2), "Closed Won", "1"}, {at(3), "Closed Lost", "1"}}}
+	each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
+		page := read(t, executor, func(req *v1.ReadImportPageRequest) {
+			ofOpportunities(req)
+			req.Window = &v1.ImportReadWindow{OccurredBefore: at(3).Format(time.RFC3339)}
+		})
+		var got []*v1.EventSourceResult
+		for _, operation := range page.GetOperations() {
+			if event := operation.GetEvent(); event.GetTrack() != nil {
+				got = append(got, event)
+			}
+		}
+		if want := []string{"1 Deal Created", "2 Deal Won won 1"}; !page.GetComplete() || !slices.Equal(lines(got), want) {
+			t.Errorf("told %q, want %q", lines(got), want)
+		}
+	})
+}
+
+// A transaction may commit long after it stamped its change.
+func TestOpportunitiesAreReadFromAQuarterOfAnHourBefore(t *testing.T) {
+	from := at(2)
+	for before, want := range map[time.Duration]int{14 * time.Minute: 1, 16 * time.Minute: 0} {
+		deal := opportunity{email: "ada@example.com", history: []revision{{from.Add(-before), "Prospecting", "1"}}}
+		each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
+			page := read(t, executor, func(req *v1.ReadImportPageRequest) {
+				ofOpportunities(req)
+				req.Window = &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339), UpdatedUntil: from.Add(time.Hour).Format(time.RFC3339)}
+			})
+			if got := len(page.GetOperations()) / 2; got != want {
+				t.Errorf("%s before: read %d", before, got)
+			}
+		})
+	}
+}
+
+// The check asks for the currency as a read does, so that a refusal of it shows there.
+func TestARefusedCurrencyIsNamedByTheReadAndTheCheck(t *testing.T) {
+	org := crm(t, "USD", opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"})
+	org[organizationPath] = says(403, `[{"errorCode":"FUNCTIONALITY_NOT_ENABLED"}]`)
+	each(t, org, func(t *testing.T, executor integrations.Executor) {
+		page := read(t, executor, ofOpportunities)
+		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Credentials: app,
+		})
+		denied := v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+		if err != nil || page.GetIssue().GetKind() != denied || report.GetImportStreams()[2].GetIssue().GetKind() != denied ||
+			report.GetPermissions()[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
+			t.Errorf("page = %v, check = %v, %v", page, report, err)
+		}
+	})
+}
+
 // A Connection whose user may not read the history keeps its people.
 func TestTheCheckSaysWhetherWonDealsCanBeTold(t *testing.T) {
 	for code, want := range map[string]v1.CheckState{"": v1.CheckState_CHECK_STATE_AVAILABLE, "INVALID_TYPE": v1.CheckState_CHECK_STATE_UNAVAILABLE} {
-		org := organization{queryPath: func(req *http.Request, _ string) (int, string) {
+		org := organization{opportunityPath: says(200, `{"fields":[{"name":"Amount"},{"name":"StageName"},{"name":"CurrencyIsoCode"}]}`), queryPath: func(req *http.Request, _ string) (int, string) {
 			if code != "" && strings.Contains(req.URL.Query().Get("q"), "FROM OpportunityHistory") {
 				return 400, `[{"errorCode":"` + code + `"}]`
 			}

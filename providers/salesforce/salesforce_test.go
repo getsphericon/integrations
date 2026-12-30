@@ -47,7 +47,7 @@ func (o organization) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != "example.my.salesforce.com" {
 		return nil, fmt.Errorf("unexpected host %s", req.URL.Host)
 	}
-	if req.URL.Path != tokenPath && req.URL.Path != partnerPath && req.Header.Get("Authorization") != "Bearer example-token" {
+	if req.URL.Path != tokenPath && req.Header.Get("Authorization") != "Bearer example-token" {
 		return nil, fmt.Errorf("no token")
 	}
 	status, answer := http.StatusNotFound, `[{"errorCode":"NOT_FOUND"}]`

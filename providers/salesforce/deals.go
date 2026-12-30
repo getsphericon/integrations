@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,23 +18,33 @@ import (
 
 const (
 	opportunitiesStream = "opportunities"
+	// addedID names the adding of an opportunity, in place of a record of its history.
+	addedID = "created"
 	// opportunityPage is how many opportunities one page reads the history of.
 	opportunityPage = 50
 	// maxOperations is what one page of an Import stream may hold.
 	maxOperations = 500
 
 	currencyField = "CurrencyIsoCode"
-	partnerPath   = "/services/Soap/u/66.0"
+	// lateOpportunities is how far before a period its read of opportunities starts. Salesforce calls polling by
+	// SystemModstamp unsafe for transactions in flight (help article 000391120), and a change told twice is one.
+	lateOpportunities = 15 * time.Minute
 )
 
-var opportunities = object{stream: opportunitiesStream, title: "Opportunities", name: "Opportunity"}
+var opportunities = object{stream: opportunitiesStream, title: "Opportunities", name: "Opportunity", late: lateOpportunities}
 
 type opportunity struct {
 	ID              string `json:"Id"`
 	SystemModstamp  string
 	StageName       string
 	IsWon, IsClosed bool
+	Amount          json.Number
 	CurrencyIsoCode string
+	CreatedDate     string
+	// LastStageChangeDate is empty for a stage that never changed.
+	LastStageChangeDate string
+
+	created, changed time.Time
 }
 
 // revision is a record of OpportunityHistory: the opportunity as a change of its stage, amount, probability
@@ -54,7 +63,7 @@ type stage struct {
 	IsWon, IsClosed bool
 }
 
-// transition is a change of an opportunity's stage, the first being the stage it was added in.
+// transition is a change of an opportunity's stage, the first being its adding.
 type transition struct {
 	id, action, stage string
 	at                time.Time
@@ -92,7 +101,7 @@ func (a *Adapter) readOpportunities(ctx context.Context, s session, req *v1.Read
 		return refused(issue, err)
 	}
 	read := opportunities
-	read.columns = []string{"StageName", "IsWon", "IsClosed"}
+	read.columns = []string{"StageName", "IsWon", "IsClosed", "Amount", "CreatedDate", "LastStageChangeDate"}
 	if multiple {
 		read.columns = append(read.columns, currencyField)
 	}
@@ -113,6 +122,14 @@ func (a *Adapter) readOpportunities(ctx context.Context, s session, req *v1.Read
 			return nil, errResponse
 		}
 		ids[i] = row.ID
+		if found[i].created, err = time.Parse(answeredLayout, row.CreatedDate); err != nil {
+			return nil, errResponse
+		}
+		if row.LastStageChangeDate != "" {
+			if found[i].changed, err = time.Parse(answeredLayout, row.LastStageChangeDate); err != nil {
+				return nil, errResponse
+			}
+		}
 	}
 	stages, issue, err := a.stages(ctx, s)
 	if err != nil || issue != nil {
@@ -163,53 +180,75 @@ func (a *Adapter) readOpportunities(ctx context.Context, s session, req *v1.Read
 	return out, err
 }
 
-// transitions reads the stages an opportunity went through. Which of them are won says Salesforce's own
-// definition of the stage. Records of one moment count as the last of them: their order within a second is
-// not told, and a deal that leaves Won and is won again in it has kept its winning.
+// transitions reads the stages an opportunity went through, from its adding on. Which of them are won says
+// Salesforce's own definition of the stage. Records of one moment count as one, that of the last id: their order
+// within a second is not told, and the choice must be the same at every read.
+//
+// The adding is named by the opportunity alone, so that it stays one Event whether or not the history records it.
+// Salesforce documents no history for an opportunity that never changed, so without a record of its adding the
+// opportunity says when it was added, and in which stage while that never changed.
 func transitions(current opportunity, history []revision, stages map[string]stage) []transition {
 	slices.SortFunc(history, func(a, b revision) int { return cmp.Or(a.at.Compare(b.at), strings.Compare(a.ID, b.ID)) })
+	created := current.created.UTC()
+	// The stage the opportunity holds is defined by it, also when the organization no longer lists it.
+	definition := func(name string) (stage, bool) {
+		if name == current.StageName {
+			return stage{IsWon: current.IsWon, IsClosed: current.IsClosed}, true
+		}
+		known, ok := stages[name]
+		return known, ok
+	}
+	// unknown is a deal of which nothing says whether it is won: after a stage that is no longer known, or added in
+	// a stage no record tells.
 	var (
-		out                 []transition
-		name                string
-		won, lost, anything bool
+		out                []transition
+		name               string
+		won, lost, unknown bool
 	)
+	// unrecorded is an adding the history has no record of.
+	unrecorded := len(history) == 0 || history[0].at.After(created)
+	if unrecorded {
+		next := transition{id: addedID, action: "Deal Created", at: created, amount: exact(current.Amount)}
+		unchanged := len(history) == 0 || !current.changed.After(current.created) &&
+			!slices.ContainsFunc(history, func(r revision) bool { return r.StageName != current.StageName })
+		if unchanged {
+			known, _ := definition(current.StageName)
+			name, won, lost = current.StageName, known.IsWon, known.IsClosed && !known.IsWon
+			next.stage, next.won = name, won
+		} else {
+			unknown = true
+		}
+		out = append(out, next)
+	}
 	for start, end := 0, 0; start < len(history); start = end {
 		for end = start + 1; end < len(history) && history[end].at.Equal(history[start].at); end++ {
 		}
 		row := history[end-1]
-		// Of the latest records of one moment the opportunity itself says which came last.
-		if end == len(history) {
-			for _, candidate := range history[start:end] {
-				if candidate.StageName == current.StageName {
-					row = candidate
-				}
-			}
-		}
-		if anything && row.StageName == name {
+		if len(out) != 0 && row.StageName == name {
 			continue
 		}
-		known, ok := stages[row.StageName]
-		if row.StageName == current.StageName {
-			known, ok = stage{IsWon: current.IsWon, IsClosed: current.IsClosed}, true
-		}
-		isWon, isLost := won, lost
-		// A stage the organization no longer has says nothing of the deal.
+		known, ok := definition(row.StageName)
+		isWon, isLost := known.IsWon, known.IsClosed && !known.IsWon
+		next := transition{id: row.ID, action: "Deal Stage Changed", stage: row.StageName, at: row.at, amount: exact(row.Amount)}
 		if ok {
-			isWon, isLost = known.IsWon, known.IsClosed && !known.IsWon
+			// A deal of which nothing is known may have been won: a stage that does not win it says it has left
+			// Won, which changes nothing for a deal that never was, and one that wins it makes no winning. The
+			// last change of the stage of an opportunity with no record of its adding is one it was won by.
+			winnable := !unknown || (unrecorded && len(out) == 1 && !current.changed.IsZero() && row.at.Equal(current.changed))
+			next.won = isWon && !won && winnable
+			next.left = !isWon && (won || unknown)
+			switch {
+			case next.won:
+				next.action = "Deal Won"
+			case isLost && !lost:
+				next.action = "Deal Lost"
+			}
 		}
-		next := transition{id: row.ID, stage: row.StageName, at: row.at, amount: exact(row.Amount), won: isWon && !won, left: won && !isWon}
-		switch {
-		case !anything:
-			next.action = "Deal Created"
-		case next.won:
-			next.action = "Deal Won"
-		case isLost && !lost:
-			next.action = "Deal Lost"
-		default:
-			next.action = "Deal Stage Changed"
+		if len(out) == 0 {
+			next.id, next.action = addedID, "Deal Created"
 		}
 		out = append(out, next)
-		name, won, lost, anything = row.StageName, isWon, isLost, true
+		name, won, lost, unknown = row.StageName, isWon, isLost, !ok
 	}
 	return out
 }
@@ -238,7 +277,10 @@ func report(dealID, currency string, change transition, who person) ([]*v1.Impor
 	}
 	properties := map[string]any{"dealId": dealID}
 	if who.ignored == "" {
-		properties["stage"] = change.stage
+		// Nothing tells the stage an opportunity with no record of its adding was added in, once it changed.
+		if change.stage != "" {
+			properties["stage"] = change.stage
+		}
 		if change.amount != "" {
 			properties["value"] = json.Number(change.amount)
 		}
@@ -307,36 +349,23 @@ func (a *Adapter) currency(ctx context.Context, s session) (code string, multipl
 	return code, false, issue, err
 }
 
-// organizationCurrency asks the SOAP API, the one that names the currency of an organization with one.
+// organizationCurrency is what the Connect REST API says of an organization with one currency.
 func (a *Adapter) organizationCurrency(ctx context.Context, s session) (string, *v1.Issue, error) {
-	var token strings.Builder
-	if err := xml.EscapeText(&token, []byte(s.token)); err != nil {
-		return "", nil, errResponse
+	var organization struct {
+		Features *struct {
+			MultiCurrency          bool
+			DefaultCurrencyIsoCode string
+		} `exchange:"required"`
 	}
-	body := `<?xml version="1.0" encoding="utf-8"?>` +
-		`<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:urn="urn:partner.soap.sforce.com">` +
-		`<soapenv:Header><urn:SessionHeader><urn:sessionId>` + token.String() + `</urn:sessionId></urn:SessionHeader></soapenv:Header>` +
-		`<soapenv:Body><urn:getUserInfo/></soapenv:Body></soapenv:Envelope>`
-	request := a.service.Request(ctx).SetHeader("Content-Type", "text/xml; charset=UTF-8").SetHeader("Accept", "text/xml").
-		SetHeader("SOAPAction", `""`).SetBody(body)
-	answer, err := a.service.Do(request, http.MethodPost, "https://"+s.host+partnerPath, nil)
-	if err != nil || answer.Issue != nil {
-		return "", answer.Issue, err
-	}
-	var envelope struct {
-		Result *struct {
-			Multiple bool   `xml:"organizationMultiCurrency"`
-			Code     string `xml:"orgDefaultCurrencyIsoCode"`
-		} `xml:"Body>getUserInfoResponse>result"`
-	}
-	if xml.Unmarshal(answer.Body, &envelope) != nil || envelope.Result == nil {
-		return "", &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
+	issue, err := a.read(ctx, s, http.MethodGet, "/connect/organization", nil, &organization)
+	if err != nil || issue != nil {
+		return "", issue, err
 	}
 	// Several currencies, though an opportunity shows none of its own: none is guessed.
-	if envelope.Result.Multiple {
+	if organization.Features.MultiCurrency {
 		return "", nil, nil
 	}
-	return envelope.Result.Code, nil, nil
+	return organization.Features.DefaultCurrencyIsoCode, nil, nil
 }
 
 // stages are those of the organization by name, with whether each closes a deal and wins it.
@@ -447,10 +476,18 @@ func queryAll[Row any](ctx context.Context, a *Adapter, s session, statement str
 	}
 }
 
-// checkOpportunities reads one record of everything a read of opportunities asks for.
+// checkOpportunities asks for everything a read of opportunities asks for, one record of each kind.
 func (a *Adapter) checkOpportunities(ctx context.Context, s session) (*v1.Issue, error) {
+	_, multiple, issue, err := a.currency(ctx, s)
+	if err != nil || issue != nil {
+		return issue, err
+	}
+	currency := ""
+	if multiple {
+		currency = ", " + currencyField
+	}
 	for _, statement := range []string{
-		"SELECT Id, Amount, StageName, IsWon, IsClosed, SystemModstamp FROM Opportunity LIMIT 1",
+		"SELECT Id, Amount, StageName, IsWon, IsClosed, CreatedDate, LastStageChangeDate, SystemModstamp" + currency + " FROM Opportunity LIMIT 1",
 		"SELECT Id, OpportunityId, StageName, Amount, CreatedDate FROM OpportunityHistory LIMIT 1",
 		"SELECT OpportunityId, ContactId, IsPrimary FROM OpportunityContactRole LIMIT 1",
 		"SELECT ApiName, IsWon, IsClosed FROM OpportunityStage LIMIT 1",

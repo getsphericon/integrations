@@ -22,7 +22,7 @@ const (
 	maxValueLength = 512
 	// maxPageBytes ends a page of records with many filled fields within one answer of the executor.
 	maxPageBytes = 3 << 19
-	// lateChanges is how far before a period its read starts. Salesforce stamps a change before it is
+	// lateChanges is how far before a period its read of people starts. Salesforce stamps a change before it is
 	// committed, so a long transaction shows it only after the period it belongs to was read.
 	lateChanges = 10 * time.Minute
 
@@ -40,12 +40,14 @@ type object struct {
 	fields                     []string
 	// columns are what a page's query selects beside the id and the time of the last change.
 	columns []string
+	// late is how far before a period its read starts, since Salesforce stamps a change before it is committed.
+	late time.Duration
 }
 
 var (
 	objects = []object{
-		{stream: "contacts", title: "Contacts", name: "Contact", fields: []string{"Title", "Department", "LeadSource", "OwnerId", "AccountId"}},
-		{stream: "leads", title: "Leads", name: "Lead", where: "IsConverted = false", fields: []string{"Title", "Company", "Industry", "Status", "LeadSource", "OwnerId"}},
+		{stream: "contacts", title: "Contacts", name: "Contact", late: lateChanges, fields: []string{"Title", "Department", "LeadSource", "OwnerId", "AccountId"}},
+		{stream: "leads", title: "Leads", name: "Lead", late: lateChanges, where: "IsConverted = false", fields: []string{"Title", "Company", "Industry", "Status", "LeadSource", "OwnerId"}},
 	}
 
 	recordID     = regexp.MustCompile(`^[a-zA-Z0-9]{15,18}$`)
@@ -198,7 +200,7 @@ func pageQuery(object object, limit int, window *v1.ImportReadWindow, checkpoint
 		order = modifiedField + ", Id"
 		conditions = append(conditions, modifiedField+" < "+until.UTC().Add(time.Millisecond-time.Nanosecond).Format(momentLayout))
 		if after.ID == "" {
-			conditions = append(conditions, modifiedField+" >= "+from.Add(-lateChanges).UTC().Format(momentLayout))
+			conditions = append(conditions, modifiedField+" >= "+from.Add(-object.late).UTC().Format(momentLayout))
 		} else {
 			at, err := time.Parse(momentLayout, after.At)
 			if err != nil {
