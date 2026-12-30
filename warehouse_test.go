@@ -56,9 +56,10 @@ tags (contact in )
 	if got.String() != want {
 		t.Errorf("the tables are\n%s\nwant\n%s", got.String(), want)
 	}
-	// The suite loads every column, so an adapter is asked for every type only when a column has it.
+	// The suite loads every column, so an adapter is asked for every type only when a column has it. A double is
+	// the type of a view alone, and the suite has a view with every type.
 	for number, name := range v1.WarehouseType_name {
-		if number != 0 && !used[v1.WarehouseType(number)] {
+		if number != 0 && v1.WarehouseType(number) != v1.WarehouseType_WAREHOUSE_TYPE_NUMBER && !used[v1.WarehouseType(number)] {
 			t.Errorf("no column has the type %s", name)
 		}
 	}
@@ -221,6 +222,105 @@ func TestALoadNamesItsFeedAndATableOfTheContract(t *testing.T) {
 	}
 }
 
+func clicksView() *v1.WarehouseView {
+	return &v1.WarehouseView{
+		Name: "message_clicked", Action: "message.clicked", WithoutMachine: true, Columns: []string{"id", "contact_id"},
+		Properties: []*v1.WarehouseViewProperty{{Name: "url", Type: v1.WarehouseType_WAREHOUSE_TYPE_TEXT, Path: []string{"url"}}},
+	}
+}
+
+func TestAViewIsOverTheColumnsOfItsTable(t *testing.T) {
+	warehouse := &integrationstest.Warehouse{}
+	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
+		database := warehouse.Database(mode)
+		view := func(change func(*v1.WarehouseView)) func(*v1.WarehouseTableTarget) {
+			return func(target *v1.WarehouseTableTarget) { change(target.Views[0]) }
+		}
+		without := func(column string) func(*v1.WarehouseTableTarget) {
+			return func(target *v1.WarehouseTableTarget) {
+				target.Table.Columns = slices.DeleteFunc(target.Table.Columns, func(held *v1.WarehouseColumn) bool { return held.GetName() == column })
+			}
+		}
+		for name, spoil := range map[string]func(*v1.WarehouseTableTarget){
+			"no name":                       view(func(view *v1.WarehouseView) { view.Name = "" }),
+			"a name in capitals":            view(func(view *v1.WarehouseView) { view.Name = "Clicks" }),
+			"a name with a quote":           view(func(view *v1.WarehouseView) { view.Name = `a"b` }),
+			"a name of an adapter's own":    view(func(view *v1.WarehouseView) { view.Name = "events__new" }),
+			"a name too long":               view(func(view *v1.WarehouseView) { view.Name = strings.Repeat("a", 64) }),
+			"the name of a table":           view(func(view *v1.WarehouseView) { view.Name = "contacts" }),
+			"no action":                     view(func(view *v1.WarehouseView) { view.Action = "" }),
+			"no key":                        view(func(view *v1.WarehouseView) { view.Columns = []string{"contact_id"} }),
+			"a column the table lacks":      view(func(view *v1.WarehouseView) { view.Columns = []string{"id", "email"} }),
+			"a column twice":                view(func(view *v1.WarehouseView) { view.Columns = []string{"id", "id"} }),
+			"a property named as a column":  view(func(view *v1.WarehouseView) { view.Properties[0].Name = "contact_id" }),
+			"a property with a wrong name":  view(func(view *v1.WarehouseView) { view.Properties[0].Name = "the url" }),
+			"a property without a type":     view(func(view *v1.WarehouseView) { view.Properties[0].Type = 0 }),
+			"a property of an unknown type": view(func(view *v1.WarehouseView) { view.Properties[0].Type = 99 }),
+			"a property without a path":     view(func(view *v1.WarehouseView) { view.Properties[0].Path = nil }),
+			"a path with a quote":           view(func(view *v1.WarehouseView) { view.Properties[0].Path = []string{"it's"} }),
+			"one view twice":                func(target *v1.WarehouseTableTarget) { target.Views = append(target.Views, clicksView()) },
+			"a table without actions":       func(target *v1.WarehouseTableTarget) { target.Table = warehouseTable(t, "contacts") },
+			"the action left out":           without("action"),
+			"the mark of software left out": without("machine"),
+			"the properties left out":       without("properties"),
+			"a column of the view left out": func(target *v1.WarehouseTableTarget) {
+				target.Views[0].Columns = append(target.Views[0].Columns, "channel")
+				without("channel")(target)
+			},
+		} {
+			target := feedTarget(database, warehouseTable(t, "events"))
+			target.Views = []*v1.WarehouseView{clicksView()}
+			spoil(target)
+			if response, err := executor.LoadWarehouseTable(t.Context(), target, nil, nil); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Errorf("%s, %s: answers %v, %v", mode, name, response, err)
+			}
+		}
+		if got := database.Tables(); len(got) != 0 {
+			t.Errorf("%s: bad requests made %v", mode, got)
+		}
+	}
+}
+
+func TestALoadAnewIsNamedAndItsViewsComeWithTheSwap(t *testing.T) {
+	warehouse := &integrationstest.Warehouse{}
+	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
+		database := warehouse.Database(mode)
+		target := func(reload *v1.WarehouseReload, views ...*v1.WarehouseView) *v1.WarehouseTableTarget {
+			target := feedTarget(database, warehouseTable(t, "events"))
+			target.Reload, target.Views = reload, views
+			return target
+		}
+		for name, part := range map[string]*v1.WarehouseTableTarget{
+			"no name":             target(&v1.WarehouseReload{First: true}),
+			"a name with a quote": target(&v1.WarehouseReload{Name: "it's", First: true}),
+			"a name too long":     target(&v1.WarehouseReload{Name: strings.Repeat("a", 65), First: true}),
+			"a view":              target(&v1.WarehouseReload{Name: "reload-1", First: true}, clicksView()),
+		} {
+			if response, err := executor.LoadWarehouseTable(t.Context(), part, nil, nil); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Errorf("%s, a part with %s answers %v, %v", mode, name, response, err)
+			}
+		}
+		wrongView := clicksView()
+		wrongView.Action = ""
+		for name, swap := range map[string]*v1.WarehouseTableTarget{
+			"nothing":             nil,
+			"no reload":           target(nil),
+			"no name":             target(&v1.WarehouseReload{}),
+			"a name with a quote": target(&v1.WarehouseReload{Name: "it's"}),
+			"the first part":      target(&v1.WarehouseReload{Name: "reload-1", First: true}),
+			"the last part":       target(&v1.WarehouseReload{Name: "reload-1", Last: true}),
+			"a wrong view":        target(&v1.WarehouseReload{Name: "reload-1"}, wrongView),
+		} {
+			if response, err := executor.SwapWarehouseTable(t.Context(), swap); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Errorf("%s, a swap with %s answers %v, %v", mode, name, response, err)
+			}
+		}
+		if got := database.Tables(); len(got) != 0 {
+			t.Errorf("%s: bad requests made %v", mode, got)
+		}
+	}
+}
+
 func TestLongRowsTravelInAsManyMessagesAsTheyTake(t *testing.T) {
 	warehouse := &integrationstest.Warehouse{}
 	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
@@ -296,6 +396,8 @@ func TestAnAnswerThatDoesNotCoverTheLoadIsRefused(t *testing.T) {
 		"no answer":                             {hastyWarehouse{removals: true, rows: true}, true},
 		"a foreign table without an issue":      {hastyWarehouse{removals: true, rows: true, answer: &v1.LoadWarehouseTableResponse{ForeignTable: true}}, true},
 		"a foreign table beside another reason": {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{ForeignTable: true, Issue: throttled}}, true},
+		"a foreign view beside another reason":  {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: throttled}}, true},
+		"a load gone beside another reason":     {hastyWarehouse{answer: &v1.LoadWarehouseTableResponse{IncompleteReload: true, Issue: throttled}}, true},
 	} {
 		tc.adapter.Warehouse = &integrationstest.Warehouse{}
 		for mode, executor := range warehouseExecutors(t, tc.adapter.provider()) {
@@ -307,6 +409,44 @@ func TestAnAnswerThatDoesNotCoverTheLoadIsRefused(t *testing.T) {
 			response, err := executor.LoadWarehouseTable(
 				t.Context(), feedTarget(tc.adapter.Database(mode), warehouseTable(t, "contacts")), listed(removal), listed(rows...))
 			if (err != nil) != tc.refused || (!tc.refused && !proto.Equal(response, tc.adapter.answer)) {
+				t.Errorf("%s, %s: answers %v, %v", mode, name, response, err)
+			}
+		}
+	}
+}
+
+// swappingWarehouse answers every swap as told.
+type swappingWarehouse struct {
+	*integrationstest.Warehouse
+	answer *v1.SwapWarehouseTableResponse
+}
+
+func (w swappingWarehouse) SwapWarehouseTable(context.Context, *v1.WarehouseTableTarget) (*v1.SwapWarehouseTableResponse, error) {
+	return w.answer, nil
+}
+
+func TestASwapThatWasRefusedSaysWhyInOneWay(t *testing.T) {
+	setup, refusal := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}
+	for name, tc := range map[string]struct {
+		answer  *v1.SwapWarehouseTableResponse
+		refused bool
+	}{
+		"a success":                               {&v1.SwapWarehouseTableResponse{}, false},
+		"an unfinished load":                      {&v1.SwapWarehouseTableResponse{IncompleteReload: true, Issue: refusal}, false},
+		"a foreign view":                          {&v1.SwapWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: setup}, false},
+		"an unfinished load without an issue":     {&v1.SwapWarehouseTableResponse{IncompleteReload: true}, true},
+		"an unfinished load for another reason":   {&v1.SwapWarehouseTableResponse{IncompleteReload: true, Issue: setup}, true},
+		"a foreign table without an issue":        {&v1.SwapWarehouseTableResponse{ForeignTable: true}, true},
+		"a foreign view beside an unlike refusal": {&v1.SwapWarehouseTableResponse{ForeignViews: []string{"a"}, Issue: refusal}, true},
+	} {
+		adapter := swappingWarehouse{&integrationstest.Warehouse{}, tc.answer}
+		provider := adapter.Provider()
+		provider.WarehouseFeed = adapter
+		for mode, executor := range warehouseExecutors(t, provider) {
+			target := feedTarget(adapter.Database(mode), warehouseTable(t, "events"))
+			target.Reload = &v1.WarehouseReload{Name: "reload-1"}
+			response, err := executor.SwapWarehouseTable(t.Context(), target)
+			if (err != nil) != tc.refused || (!tc.refused && !proto.Equal(response, tc.answer)) {
 				t.Errorf("%s, %s: answers %v, %v", mode, name, response, err)
 			}
 		}

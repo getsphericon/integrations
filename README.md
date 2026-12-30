@@ -359,14 +359,20 @@ grant leaves the earlier ones working.
 
 A database that takes a copy of the caller's data declares `CAPABILITY_WAREHOUSE_FEED` and has a
 `WarehouseFeedExecutor` in `WarehouseFeed`, beside whatever else its Provider offers. There is one way to write:
-`LoadWarehouseTable` takes a table, what to remove from it and the rows to put in, and the adapter chooses the
-steps.
+`LoadWarehouseTable` takes a table, the views over it, what to remove from it and the rows to put in, and the adapter
+chooses the steps.
 
 The tables, their columns and their names are the same in every database. They are written once, as the messages of
 [warehouse.proto](proto/integration/v1/warehouse.proto): a message is a row, a field is a column.
 `integrations.WarehouseTables` describes them with the types of the contract, and `integrations.WarehouseValues`
 gives an adapter the values of a row in the order of the columns. To add a column, add a field, mark it `optional`
 and run `mise run generate`; the contract suite then asks for a value of it.
+
+A view shows the Events of one action with their properties as ordinary columns. The caller describes it in the
+`views` of a load: its name, the action, whether it leaves out what software did, the columns of the table it shows
+and the properties, each a path and a type. The adapter makes it, and changes it when the description changed. A
+property that is absent or of another type reads as empty and fails no query. A view that a load does not name stays
+as it is.
 
 What the caller does:
 
@@ -383,11 +389,31 @@ What the caller does:
 - An error of its own that its lists yield ends the load and comes back as it is. A row that no table takes, or one past
   3 MiB, is `ErrInvalidRequest`.
 
+To load a table anew, the caller sends the whole of it beside the present one and has the two swapped:
+
+- Each part is a `LoadWarehouseTable` with a `reload`: the name of this load, and whether the part is the `first` or the
+  `last`. A part whose answer was an error is sent again, as any load is. The present table stays readable, and the
+  caller sends it no load meanwhile: one without a `reload` drops what was loaded beside it.
+- `SwapWarehouseTable` then names the same load, with the views to make over the new table. Every view over the table
+  reads the new one from then on. A swap asked for again changes nothing, so one whose answer was lost is asked for
+  again after its deadline.
+- A swap before the last part is in, or a part of a load that no longer stands, is `REQUEST_REFUSED` with
+  `incomplete_reload`, and the present table stays as it was. The caller sends what is missing or begins another load,
+  under a new name. The first part of it drops what an earlier load left.
+
 What an adapter does:
 
 - It makes the table when there is none and adds the columns it lacks. It never writes to a table that has no mark of
   this very feed, and answers `SETUP_REQUIRED` with `foreign_table`. It touches no other table.
-- It has a type of its database for every type of the contract.
+- It fills a table beside the present one for a load anew, and marks it with the feed, the name of the load and, once
+  the last part is in, as full. A swap reads these marks, those of the present table first: when it came from this
+  load already, only what the swap left undone is left to do. A view that the customer made over the table reads the
+  new one too.
+- It marks a view with the feed too, and answers `SETUP_REQUIRED` with `foreign_views` when a name is taken. It looks at
+  the marks before it writes anything.
+- A table it keeps for itself has `__` in its name, which no name of the contract has. When that name is taken, the
+  answer is `foreign_table` too.
+- It has a type of its database for every type of the contract, and reads a property of a view as each of them.
 - It gives each statement a limit at the server that ends by the deadline of the call.
 - It answers a `CheckConnection` that names a `warehouse_feed` with a `FeatureCheck` of the capability. The check tries
   what the feed does on a table of its own, which it drops, and lists in `foreign_tables` the names taken by tables
@@ -396,8 +422,8 @@ What an adapter does:
   gRPC.
 
 `integrationstest.Warehouse` is a server of databases in memory that passes the same suite, for a caller's tests. A
-`WarehouseDatabase` of it lists its tables and their rows, holds a table of somebody else's, fails one table, loses an
-answer and makes writes wait.
+`WarehouseDatabase` of it lists its tables and views and their rows, holds a table or a view of somebody else's, fails
+one table, loses an answer and makes writes and swaps wait.
 
 ## RPC compatibility
 

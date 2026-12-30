@@ -44,21 +44,24 @@ const (
 	WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST WarehouseType = 8
 	// JSON objects in the order given, possibly none.
 	WarehouseType_WAREHOUSE_TYPE_JSON_LIST WarehouseType = 9
+	// A double. Only a view has it: a table keeps its amounts exact.
+	WarehouseType_WAREHOUSE_TYPE_NUMBER WarehouseType = 10
 )
 
 // Enum value maps for WarehouseType.
 var (
 	WarehouseType_name = map[int32]string{
-		0: "WAREHOUSE_TYPE_UNSPECIFIED",
-		1: "WAREHOUSE_TYPE_INTEGER",
-		2: "WAREHOUSE_TYPE_TEXT",
-		3: "WAREHOUSE_TYPE_BOOLEAN",
-		4: "WAREHOUSE_TYPE_TIME",
-		5: "WAREHOUSE_TYPE_DATE",
-		6: "WAREHOUSE_TYPE_DECIMAL",
-		7: "WAREHOUSE_TYPE_JSON",
-		8: "WAREHOUSE_TYPE_INTEGER_LIST",
-		9: "WAREHOUSE_TYPE_JSON_LIST",
+		0:  "WAREHOUSE_TYPE_UNSPECIFIED",
+		1:  "WAREHOUSE_TYPE_INTEGER",
+		2:  "WAREHOUSE_TYPE_TEXT",
+		3:  "WAREHOUSE_TYPE_BOOLEAN",
+		4:  "WAREHOUSE_TYPE_TIME",
+		5:  "WAREHOUSE_TYPE_DATE",
+		6:  "WAREHOUSE_TYPE_DECIMAL",
+		7:  "WAREHOUSE_TYPE_JSON",
+		8:  "WAREHOUSE_TYPE_INTEGER_LIST",
+		9:  "WAREHOUSE_TYPE_JSON_LIST",
+		10: "WAREHOUSE_TYPE_NUMBER",
 	}
 	WarehouseType_value = map[string]int32{
 		"WAREHOUSE_TYPE_UNSPECIFIED":  0,
@@ -71,6 +74,7 @@ var (
 		"WAREHOUSE_TYPE_JSON":         7,
 		"WAREHOUSE_TYPE_INTEGER_LIST": 8,
 		"WAREHOUSE_TYPE_JSON_LIST":    9,
+		"WAREHOUSE_TYPE_NUMBER":       10,
 	}
 )
 
@@ -296,6 +300,158 @@ func (x *WarehouseColumn) GetNullable() bool {
 	return false
 }
 
+// A view over a table of Events, which shows those of one action with their properties as ordinary columns.
+type WarehouseView struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1 to 63 lowercase letters, digits and single `_`, a letter first, as the names of its columns. No table of
+	// WarehouseRow has it.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// What the table's column `action` holds in the rows of the view.
+	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	// The rows whose column `machine` is true are left out.
+	WithoutMachine bool `protobuf:"varint,3,opt,name=without_machine,json=withoutMachine,proto3" json:"without_machine,omitempty"`
+	// The columns of the table that the view shows as they are, the key among them.
+	Columns       []string                 `protobuf:"bytes,4,rep,name=columns,proto3" json:"columns,omitempty"`
+	Properties    []*WarehouseViewProperty `protobuf:"bytes,5,rep,name=properties,proto3" json:"properties,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseView) Reset() {
+	*x = WarehouseView{}
+	mi := &file_integration_v1_warehouse_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseView) ProtoMessage() {}
+
+func (x *WarehouseView) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_warehouse_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseView.ProtoReflect.Descriptor instead.
+func (*WarehouseView) Descriptor() ([]byte, []int) {
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WarehouseView) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WarehouseView) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *WarehouseView) GetWithoutMachine() bool {
+	if x != nil {
+		return x.WithoutMachine
+	}
+	return false
+}
+
+func (x *WarehouseView) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *WarehouseView) GetProperties() []*WarehouseViewProperty {
+	if x != nil {
+		return x.Properties
+	}
+	return nil
+}
+
+// A column of a view, read from the table's column `properties`.
+//
+// Only a value of the column's type is shown: INTEGER takes a whole number of 64 bits, NUMBER every number, whole
+// or fractional, JSON an object, a list one whose items all have its type, and TIME (RFC 3339), DATE and DECIMAL a
+// string. TEXT takes a string as it is, and a number or a boolean as JSON writes it.
+//
+// A property that is absent, null or anything else reads as empty and never fails the query: `{}` for JSON, no
+// items for a list, and null for the other types.
+type WarehouseViewProperty struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Type  WarehouseType          `protobuf:"varint,2,opt,name=type,proto3,enum=integration.v1.WarehouseType" json:"type,omitempty"`
+	// The keys that lead to the property, the outermost first. Each has 1 to 63 letters, digits and `_`, with no
+	// digit first.
+	Path          []string `protobuf:"bytes,3,rep,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseViewProperty) Reset() {
+	*x = WarehouseViewProperty{}
+	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseViewProperty) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseViewProperty) ProtoMessage() {}
+
+func (x *WarehouseViewProperty) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseViewProperty.ProtoReflect.Descriptor instead.
+func (*WarehouseViewProperty) Descriptor() ([]byte, []int) {
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *WarehouseViewProperty) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WarehouseViewProperty) GetType() WarehouseType {
+	if x != nil {
+		return x.Type
+	}
+	return WarehouseType_WAREHOUSE_TYPE_UNSPECIFIED
+}
+
+func (x *WarehouseViewProperty) GetPath() []string {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
 type WarehouseRow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Row:
@@ -314,7 +470,7 @@ type WarehouseRow struct {
 
 func (x *WarehouseRow) Reset() {
 	*x = WarehouseRow{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[3]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -326,7 +482,7 @@ func (x *WarehouseRow) String() string {
 func (*WarehouseRow) ProtoMessage() {}
 
 func (x *WarehouseRow) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[3]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -339,7 +495,7 @@ func (x *WarehouseRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseRow.ProtoReflect.Descriptor instead.
 func (*WarehouseRow) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{3}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *WarehouseRow) GetRow() isWarehouseRow_Row {
@@ -480,7 +636,7 @@ type WarehouseEvent struct {
 
 func (x *WarehouseEvent) Reset() {
 	*x = WarehouseEvent{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -492,7 +648,7 @@ func (x *WarehouseEvent) String() string {
 func (*WarehouseEvent) ProtoMessage() {}
 
 func (x *WarehouseEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -505,7 +661,7 @@ func (x *WarehouseEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseEvent.ProtoReflect.Descriptor instead.
 func (*WarehouseEvent) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{4}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *WarehouseEvent) GetId() int64 {
@@ -610,7 +766,7 @@ type WarehouseContact struct {
 
 func (x *WarehouseContact) Reset() {
 	*x = WarehouseContact{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -622,7 +778,7 @@ func (x *WarehouseContact) String() string {
 func (*WarehouseContact) ProtoMessage() {}
 
 func (x *WarehouseContact) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -635,7 +791,7 @@ func (x *WarehouseContact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseContact.ProtoReflect.Descriptor instead.
 func (*WarehouseContact) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{5}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *WarehouseContact) GetId() int64 {
@@ -781,7 +937,7 @@ type WarehouseOrder struct {
 
 func (x *WarehouseOrder) Reset() {
 	*x = WarehouseOrder{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -793,7 +949,7 @@ func (x *WarehouseOrder) String() string {
 func (*WarehouseOrder) ProtoMessage() {}
 
 func (x *WarehouseOrder) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +962,7 @@ func (x *WarehouseOrder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseOrder.ProtoReflect.Descriptor instead.
 func (*WarehouseOrder) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{6}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *WarehouseOrder) GetId() int64 {
@@ -898,7 +1054,7 @@ type WarehouseOrderMovement struct {
 
 func (x *WarehouseOrderMovement) Reset() {
 	*x = WarehouseOrderMovement{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -910,7 +1066,7 @@ func (x *WarehouseOrderMovement) String() string {
 func (*WarehouseOrderMovement) ProtoMessage() {}
 
 func (x *WarehouseOrderMovement) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -923,7 +1079,7 @@ func (x *WarehouseOrderMovement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseOrderMovement.ProtoReflect.Descriptor instead.
 func (*WarehouseOrderMovement) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{7}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WarehouseOrderMovement) GetId() int64 {
@@ -986,7 +1142,7 @@ type WarehouseBroadcast struct {
 
 func (x *WarehouseBroadcast) Reset() {
 	*x = WarehouseBroadcast{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -998,7 +1154,7 @@ func (x *WarehouseBroadcast) String() string {
 func (*WarehouseBroadcast) ProtoMessage() {}
 
 func (x *WarehouseBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1011,7 +1167,7 @@ func (x *WarehouseBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseBroadcast.ProtoReflect.Descriptor instead.
 func (*WarehouseBroadcast) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{8}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WarehouseBroadcast) GetId() int64 {
@@ -1046,7 +1202,7 @@ type WarehouseAutomation struct {
 
 func (x *WarehouseAutomation) Reset() {
 	*x = WarehouseAutomation{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1058,7 +1214,7 @@ func (x *WarehouseAutomation) String() string {
 func (*WarehouseAutomation) ProtoMessage() {}
 
 func (x *WarehouseAutomation) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1071,7 +1227,7 @@ func (x *WarehouseAutomation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseAutomation.ProtoReflect.Descriptor instead.
 func (*WarehouseAutomation) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{9}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *WarehouseAutomation) GetId() int64 {
@@ -1106,7 +1262,7 @@ type WarehouseTag struct {
 
 func (x *WarehouseTag) Reset() {
 	*x = WarehouseTag{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1118,7 +1274,7 @@ func (x *WarehouseTag) String() string {
 func (*WarehouseTag) ProtoMessage() {}
 
 func (x *WarehouseTag) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1131,7 +1287,7 @@ func (x *WarehouseTag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseTag.ProtoReflect.Descriptor instead.
 func (*WarehouseTag) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{10}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WarehouseTag) GetId() int64 {
@@ -1169,7 +1325,7 @@ type WarehouseRemoval struct {
 
 func (x *WarehouseRemoval) Reset() {
 	*x = WarehouseRemoval{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1181,7 +1337,7 @@ func (x *WarehouseRemoval) String() string {
 func (*WarehouseRemoval) ProtoMessage() {}
 
 func (x *WarehouseRemoval) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1194,7 +1350,7 @@ func (x *WarehouseRemoval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseRemoval.ProtoReflect.Descriptor instead.
 func (*WarehouseRemoval) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{11}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WarehouseRemoval) GetRemoved() isWarehouseRemoval_Removed {
@@ -1291,7 +1447,19 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\x0fWarehouseColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1d.integration.v1.WarehouseTypeR\x04type\x12\x1a\n" +
-	"\bnullable\x18\x03 \x01(\bR\bnullable\"\xd1\x03\n" +
+	"\bnullable\x18\x03 \x01(\bR\bnullable\"\xc5\x01\n" +
+	"\rWarehouseView\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06action\x18\x02 \x01(\tR\x06action\x12'\n" +
+	"\x0fwithout_machine\x18\x03 \x01(\bR\x0ewithoutMachine\x12\x18\n" +
+	"\acolumns\x18\x04 \x03(\tR\acolumns\x12E\n" +
+	"\n" +
+	"properties\x18\x05 \x03(\v2%.integration.v1.WarehouseViewPropertyR\n" +
+	"properties\"r\n" +
+	"\x15WarehouseViewProperty\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x1d.integration.v1.WarehouseTypeR\x04type\x12\x12\n" +
+	"\x04path\x18\x03 \x03(\tR\x04path\"\xd1\x03\n" +
 	"\fWarehouseRow\x126\n" +
 	"\x05event\x18\x01 \x01(\v2\x1e.integration.v1.WarehouseEventH\x00R\x05event\x12<\n" +
 	"\acontact\x18\x02 \x01(\v2 .integration.v1.WarehouseContactH\x00R\acontact\x126\n" +
@@ -1416,7 +1584,7 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\x06row_id\x18\x01 \x01(\x03H\x00R\x05rowId\x12\x1f\n" +
 	"\n" +
 	"contact_id\x18\x02 \x01(\x03H\x00R\tcontactIdB\t\n" +
-	"\aremoved*\xa6\x02\n" +
+	"\aremoved*\xc1\x02\n" +
 	"\rWarehouseType\x12\x1e\n" +
 	"\x1aWAREHOUSE_TYPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16WAREHOUSE_TYPE_INTEGER\x10\x01\x12\x17\n" +
@@ -1427,7 +1595,9 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\x16WAREHOUSE_TYPE_DECIMAL\x10\x06\x12\x17\n" +
 	"\x13WAREHOUSE_TYPE_JSON\x10\a\x12\x1f\n" +
 	"\x1bWAREHOUSE_TYPE_INTEGER_LIST\x10\b\x12\x1c\n" +
-	"\x18WAREHOUSE_TYPE_JSON_LIST\x10\t:q\n" +
+	"\x18WAREHOUSE_TYPE_JSON_LIST\x10\t\x12\x19\n" +
+	"\x15WAREHOUSE_TYPE_NUMBER\x10\n" +
+	":q\n" +
 	"\x0fwarehouse_table\x12\x1f.google.protobuf.MessageOptions\x18\x95\x8b\x03 \x01(\v2%.integration.v1.WarehouseTableOptionsR\x0ewarehouseTable:e\n" +
 	"\x0ewarehouse_type\x12\x1d.google.protobuf.FieldOptions\x18\x96\x8b\x03 \x01(\x0e2\x1d.integration.v1.WarehouseTypeR\rwarehouseTypeBGZEgithub.com/getsphericon/integrations/gen/integration/v1;integrationv1b\x06proto3"
 
@@ -1444,48 +1614,52 @@ func file_integration_v1_warehouse_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_warehouse_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_integration_v1_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_integration_v1_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_integration_v1_warehouse_proto_goTypes = []any{
 	(WarehouseType)(0),                  // 0: integration.v1.WarehouseType
 	(*WarehouseTableOptions)(nil),       // 1: integration.v1.WarehouseTableOptions
 	(*WarehouseTable)(nil),              // 2: integration.v1.WarehouseTable
 	(*WarehouseColumn)(nil),             // 3: integration.v1.WarehouseColumn
-	(*WarehouseRow)(nil),                // 4: integration.v1.WarehouseRow
-	(*WarehouseEvent)(nil),              // 5: integration.v1.WarehouseEvent
-	(*WarehouseContact)(nil),            // 6: integration.v1.WarehouseContact
-	(*WarehouseOrder)(nil),              // 7: integration.v1.WarehouseOrder
-	(*WarehouseOrderMovement)(nil),      // 8: integration.v1.WarehouseOrderMovement
-	(*WarehouseBroadcast)(nil),          // 9: integration.v1.WarehouseBroadcast
-	(*WarehouseAutomation)(nil),         // 10: integration.v1.WarehouseAutomation
-	(*WarehouseTag)(nil),                // 11: integration.v1.WarehouseTag
-	(*WarehouseRemoval)(nil),            // 12: integration.v1.WarehouseRemoval
-	(*timestamppb.Timestamp)(nil),       // 13: google.protobuf.Timestamp
-	(*descriptorpb.MessageOptions)(nil), // 14: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),   // 15: google.protobuf.FieldOptions
+	(*WarehouseView)(nil),               // 4: integration.v1.WarehouseView
+	(*WarehouseViewProperty)(nil),       // 5: integration.v1.WarehouseViewProperty
+	(*WarehouseRow)(nil),                // 6: integration.v1.WarehouseRow
+	(*WarehouseEvent)(nil),              // 7: integration.v1.WarehouseEvent
+	(*WarehouseContact)(nil),            // 8: integration.v1.WarehouseContact
+	(*WarehouseOrder)(nil),              // 9: integration.v1.WarehouseOrder
+	(*WarehouseOrderMovement)(nil),      // 10: integration.v1.WarehouseOrderMovement
+	(*WarehouseBroadcast)(nil),          // 11: integration.v1.WarehouseBroadcast
+	(*WarehouseAutomation)(nil),         // 12: integration.v1.WarehouseAutomation
+	(*WarehouseTag)(nil),                // 13: integration.v1.WarehouseTag
+	(*WarehouseRemoval)(nil),            // 14: integration.v1.WarehouseRemoval
+	(*timestamppb.Timestamp)(nil),       // 15: google.protobuf.Timestamp
+	(*descriptorpb.MessageOptions)(nil), // 16: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),   // 17: google.protobuf.FieldOptions
 }
 var file_integration_v1_warehouse_proto_depIdxs = []int32{
 	3,  // 0: integration.v1.WarehouseTable.columns:type_name -> integration.v1.WarehouseColumn
 	0,  // 1: integration.v1.WarehouseColumn.type:type_name -> integration.v1.WarehouseType
-	5,  // 2: integration.v1.WarehouseRow.event:type_name -> integration.v1.WarehouseEvent
-	6,  // 3: integration.v1.WarehouseRow.contact:type_name -> integration.v1.WarehouseContact
-	7,  // 4: integration.v1.WarehouseRow.order:type_name -> integration.v1.WarehouseOrder
-	8,  // 5: integration.v1.WarehouseRow.order_movement:type_name -> integration.v1.WarehouseOrderMovement
-	9,  // 6: integration.v1.WarehouseRow.broadcast:type_name -> integration.v1.WarehouseBroadcast
-	10, // 7: integration.v1.WarehouseRow.automation:type_name -> integration.v1.WarehouseAutomation
-	11, // 8: integration.v1.WarehouseRow.tag:type_name -> integration.v1.WarehouseTag
-	13, // 9: integration.v1.WarehouseEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	13, // 10: integration.v1.WarehouseContact.created_at:type_name -> google.protobuf.Timestamp
-	13, // 11: integration.v1.WarehouseOrder.credited_click_at:type_name -> google.protobuf.Timestamp
-	13, // 12: integration.v1.WarehouseOrderMovement.occurred_at:type_name -> google.protobuf.Timestamp
-	14, // 13: integration.v1.warehouse_table:extendee -> google.protobuf.MessageOptions
-	15, // 14: integration.v1.warehouse_type:extendee -> google.protobuf.FieldOptions
-	1,  // 15: integration.v1.warehouse_table:type_name -> integration.v1.WarehouseTableOptions
-	0,  // 16: integration.v1.warehouse_type:type_name -> integration.v1.WarehouseType
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	15, // [15:17] is the sub-list for extension type_name
-	13, // [13:15] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	5,  // 2: integration.v1.WarehouseView.properties:type_name -> integration.v1.WarehouseViewProperty
+	0,  // 3: integration.v1.WarehouseViewProperty.type:type_name -> integration.v1.WarehouseType
+	7,  // 4: integration.v1.WarehouseRow.event:type_name -> integration.v1.WarehouseEvent
+	8,  // 5: integration.v1.WarehouseRow.contact:type_name -> integration.v1.WarehouseContact
+	9,  // 6: integration.v1.WarehouseRow.order:type_name -> integration.v1.WarehouseOrder
+	10, // 7: integration.v1.WarehouseRow.order_movement:type_name -> integration.v1.WarehouseOrderMovement
+	11, // 8: integration.v1.WarehouseRow.broadcast:type_name -> integration.v1.WarehouseBroadcast
+	12, // 9: integration.v1.WarehouseRow.automation:type_name -> integration.v1.WarehouseAutomation
+	13, // 10: integration.v1.WarehouseRow.tag:type_name -> integration.v1.WarehouseTag
+	15, // 11: integration.v1.WarehouseEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	15, // 12: integration.v1.WarehouseContact.created_at:type_name -> google.protobuf.Timestamp
+	15, // 13: integration.v1.WarehouseOrder.credited_click_at:type_name -> google.protobuf.Timestamp
+	15, // 14: integration.v1.WarehouseOrderMovement.occurred_at:type_name -> google.protobuf.Timestamp
+	16, // 15: integration.v1.warehouse_table:extendee -> google.protobuf.MessageOptions
+	17, // 16: integration.v1.warehouse_type:extendee -> google.protobuf.FieldOptions
+	1,  // 17: integration.v1.warehouse_table:type_name -> integration.v1.WarehouseTableOptions
+	0,  // 18: integration.v1.warehouse_type:type_name -> integration.v1.WarehouseType
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	17, // [17:19] is the sub-list for extension type_name
+	15, // [15:17] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_warehouse_proto_init() }
@@ -1493,7 +1667,7 @@ func file_integration_v1_warehouse_proto_init() {
 	if File_integration_v1_warehouse_proto != nil {
 		return
 	}
-	file_integration_v1_warehouse_proto_msgTypes[3].OneofWrappers = []any{
+	file_integration_v1_warehouse_proto_msgTypes[5].OneofWrappers = []any{
 		(*WarehouseRow_Event)(nil),
 		(*WarehouseRow_Contact)(nil),
 		(*WarehouseRow_Order)(nil),
@@ -1502,10 +1676,10 @@ func file_integration_v1_warehouse_proto_init() {
 		(*WarehouseRow_Automation)(nil),
 		(*WarehouseRow_Tag)(nil),
 	}
-	file_integration_v1_warehouse_proto_msgTypes[4].OneofWrappers = []any{}
-	file_integration_v1_warehouse_proto_msgTypes[5].OneofWrappers = []any{}
 	file_integration_v1_warehouse_proto_msgTypes[6].OneofWrappers = []any{}
-	file_integration_v1_warehouse_proto_msgTypes[11].OneofWrappers = []any{
+	file_integration_v1_warehouse_proto_msgTypes[7].OneofWrappers = []any{}
+	file_integration_v1_warehouse_proto_msgTypes[8].OneofWrappers = []any{}
+	file_integration_v1_warehouse_proto_msgTypes[13].OneofWrappers = []any{
 		(*WarehouseRemoval_RowId)(nil),
 		(*WarehouseRemoval_ContactId)(nil),
 	}
@@ -1515,7 +1689,7 @@ func file_integration_v1_warehouse_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_warehouse_proto_rawDesc), len(file_integration_v1_warehouse_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 2,
 			NumServices:   0,
 		},

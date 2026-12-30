@@ -30,6 +30,7 @@ const (
 	ExecutorV6Service_ReadAdAudience_FullMethodName        = "/integration.v1.ExecutorV6Service/ReadAdAudience"
 	ExecutorV6Service_DeleteAdAudience_FullMethodName      = "/integration.v1.ExecutorV6Service/DeleteAdAudience"
 	ExecutorV6Service_LoadWarehouseTable_FullMethodName    = "/integration.v1.ExecutorV6Service/LoadWarehouseTable"
+	ExecutorV6Service_SwapWarehouseTable_FullMethodName    = "/integration.v1.ExecutorV6Service/SwapWarehouseTable"
 	ExecutorV6Service_TopicSubscription_FullMethodName     = "/integration.v1.ExecutorV6Service/TopicSubscription"
 	ExecutorV6Service_SendEmail_FullMethodName             = "/integration.v1.ExecutorV6Service/SendEmail"
 	ExecutorV6Service_InspectHook_FullMethodName           = "/integration.v1.ExecutorV6Service/InspectHook"
@@ -66,9 +67,13 @@ type ExecutorV6ServiceClient interface {
 	DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
 	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-	// or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
-	// failure stays, and the caller sends the same load again.
+	// or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
+	// rows in. What was done before a failure stays, and the caller sends the same load again.
 	LoadWarehouseTable(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse], error)
+	// Puts a table that was loaded anew in the place of the present one, which is dropped. Until then readers have
+	// the present one, and after it every view over the table reads the new one. Asked again after it was done, it
+	// changes nothing and succeeds.
+	SwapWarehouseTable(ctx context.Context, in *SwapWarehouseTableRequest, opts ...grpc.CallOption) (*SwapWarehouseTableResponse, error)
 	TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error)
 	SendEmail(ctx context.Context, in *SendEmailRequest, opts ...grpc.CallOption) (*SendEmailResponse, error)
 	InspectHook(ctx context.Context, in *InspectHookRequest, opts ...grpc.CallOption) (*InspectHookResponse, error)
@@ -207,6 +212,16 @@ func (c *executorV6ServiceClient) LoadWarehouseTable(ctx context.Context, opts .
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ExecutorV6Service_LoadWarehouseTableClient = grpc.ClientStreamingClient[LoadWarehouseTableRequest, LoadWarehouseTableResponse]
+
+func (c *executorV6ServiceClient) SwapWarehouseTable(ctx context.Context, in *SwapWarehouseTableRequest, opts ...grpc.CallOption) (*SwapWarehouseTableResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SwapWarehouseTableResponse)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_SwapWarehouseTable_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 func (c *executorV6ServiceClient) TopicSubscription(ctx context.Context, in *TopicSubscriptionRequest, opts ...grpc.CallOption) (*TopicSubscriptionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -359,9 +374,13 @@ type ExecutorV6ServiceServer interface {
 	DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
 	// the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-	// or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
-	// failure stays, and the caller sends the same load again.
+	// or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
+	// rows in. What was done before a failure stays, and the caller sends the same load again.
 	LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error
+	// Puts a table that was loaded anew in the place of the present one, which is dropped. Until then readers have
+	// the present one, and after it every view over the table reads the new one. Asked again after it was done, it
+	// changes nothing and succeeds.
+	SwapWarehouseTable(context.Context, *SwapWarehouseTableRequest) (*SwapWarehouseTableResponse, error)
 	TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error)
 	SendEmail(context.Context, *SendEmailRequest) (*SendEmailResponse, error)
 	InspectHook(context.Context, *InspectHookRequest) (*InspectHookResponse, error)
@@ -417,6 +436,9 @@ func (UnimplementedExecutorV6ServiceServer) DeleteAdAudience(context.Context, *D
 }
 func (UnimplementedExecutorV6ServiceServer) LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error {
 	return status.Error(codes.Unimplemented, "method LoadWarehouseTable not implemented")
+}
+func (UnimplementedExecutorV6ServiceServer) SwapWarehouseTable(context.Context, *SwapWarehouseTableRequest) (*SwapWarehouseTableResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SwapWarehouseTable not implemented")
 }
 func (UnimplementedExecutorV6ServiceServer) TopicSubscription(context.Context, *TopicSubscriptionRequest) (*TopicSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TopicSubscription not implemented")
@@ -653,6 +675,24 @@ func _ExecutorV6Service_LoadWarehouseTable_Handler(srv interface{}, stream grpc.
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ExecutorV6Service_LoadWarehouseTableServer = grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]
+
+func _ExecutorV6Service_SwapWarehouseTable_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SwapWarehouseTableRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV6ServiceServer).SwapWarehouseTable(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV6Service_SwapWarehouseTable_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV6ServiceServer).SwapWarehouseTable(ctx, req.(*SwapWarehouseTableRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
 
 func _ExecutorV6Service_TopicSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TopicSubscriptionRequest)
@@ -930,6 +970,10 @@ var ExecutorV6Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteAdAudience",
 			Handler:    _ExecutorV6Service_DeleteAdAudience_Handler,
+		},
+		{
+			MethodName: "SwapWarehouseTable",
+			Handler:    _ExecutorV6Service_SwapWarehouseTable_Handler,
 		},
 		{
 			MethodName: "TopicSubscription",

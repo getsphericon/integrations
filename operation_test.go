@@ -176,6 +176,10 @@ func (p everyOperation) LoadWarehouseTable(
 	return answered(p, "LoadWarehouseTable", &v1.LoadWarehouseTableResponse{})
 }
 
+func (p everyOperation) SwapWarehouseTable(context.Context, *v1.WarehouseTableTarget) (*v1.SwapWarehouseTableResponse, error) {
+	return answered(p, "SwapWarehouseTable", &v1.SwapWarehouseTableResponse{})
+}
+
 // directManifest declares every operation but the one of a source whose events arrive already
 // authenticated, which forwardedManifest declares. Both read settings versions 1 and 2 and write 2.
 func directManifest() *v1.ProviderManifest {
@@ -301,6 +305,12 @@ var operationCalls = map[string]operationCall{
 		return executor.LoadWarehouseTable(ctx, &v1.WarehouseTableTarget{
 			ProviderId: "direct", SettingsVersion: version, Feed: "example-feed", Table: integrations.WarehouseTables()[0],
 		}, nil, nil)
+	},
+	"SwapWarehouseTable": func(ctx context.Context, executor integrations.Executor, version uint32) (proto.Message, error) {
+		return executor.SwapWarehouseTable(ctx, &v1.WarehouseTableTarget{
+			ProviderId: "direct", SettingsVersion: version, Feed: "example-feed", Table: integrations.WarehouseTables()[0],
+			Reload: &v1.WarehouseReload{Name: "reload-1"},
+		})
 	},
 }
 
@@ -510,6 +520,9 @@ func TestRegistrationRefusesADeclaredOperationWithoutItsAdapter(t *testing.T) {
 		}},
 		{"CheckConnection", func(m *v1.ProviderManifest) { m.AdAudiences, m.AccountSchemaJson = &v1.AdAudienceDefinition{}, `{}` }},
 		{"LoadWarehouseTable", func(m *v1.ProviderManifest) {
+			m.Capabilities, m.AccountSchemaJson = []v1.Capability{v1.Capability_CAPABILITY_WAREHOUSE_FEED}, `{}`
+		}},
+		{"SwapWarehouseTable", func(m *v1.ProviderManifest) {
 			m.Capabilities, m.AccountSchemaJson = []v1.Capability{v1.Capability_CAPABILITY_WAREHOUSE_FEED}, `{}`
 		}},
 		{"CheckConnection", func(m *v1.ProviderManifest) {

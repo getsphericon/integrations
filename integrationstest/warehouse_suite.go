@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"math/big"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,13 +27,16 @@ type TestedDatabase interface {
 	// Connection is a load's target with the provider, the settings version and the account, and without a
 	// feed and a table.
 	Connection() *v1.WarehouseTableTarget
-	// Tables are the names of every table that stands, in order.
+	// Tables are the names of every table and view that stands, in order. What the adapter keeps for itself is
+	// among them, with `__` in its name.
 	Tables() []string
-	// Rows are the rows of a table by their id as a query finds them that counts none twice, each with a
-	// value for every column of the types integrations.WarehouseValues names.
+	// Rows are the rows of a table or a view by their id as a query finds them that counts none twice, each with
+	// a value for every column of the types integrations.WarehouseValues names. A double is a float64.
 	Rows(table string) []map[string]any
 	// MakeTable makes a table of somebody else's: an integer column `id` and one row, in which it is 7.
 	MakeTable(name string)
+	// MakeView makes a view of somebody else's with the column `id` of every row of table.
+	MakeView(name, table string)
 	// Hold makes the statements that change the rows of a table wait at the server until release, or until the
 	// limit that the adapter gave them ends them, as a lock or a busy server does.
 	Hold(table string) (release func())
@@ -75,6 +80,18 @@ var warehouseChecks = []warehouseCheck{
 	{"the tables of others stay as they were", checkOtherTables},
 	{"a table without a mark is refused", checkUnmarkedTable},
 	{"a table of another feed is refused", checkTableOfAnotherFeed},
+	{"a view shows properties of each type as columns", checkViewColumns},
+	{"a view reads whole and fractional numbers", checkViewNumbers},
+	{"a view leaves out what software did", checkViewWithoutMachine},
+	{"a view follows its description", checkViewChanged},
+	{"a view whose name is taken is refused", checkForeignView},
+	{"a table loaded anew is read after the swap", checkReload},
+	{"a table that is not there is loaded anew", checkReloadOfNoTable},
+	{"a load anew that broke off is begun again", checkReloadBegunAgain},
+	{"a load of the present table drops what a load anew left", checkAbandonedReload},
+	{"a swap before the load was finished is refused", checkEarlySwap},
+	{"a swap asked for again changes nothing", checkSwapAgain},
+	{"a load anew leaves the tables of others alone", checkForeignReload},
 	{"the check of a connection leaves nothing behind", checkConnectionCheck},
 	{"an error of the caller ends the load and comes back", checkCallersError},
 	{"nothing of a call is written past its deadline", checkDeadline},
@@ -96,9 +113,22 @@ func (f feedOf) target(table *v1.WarehouseTable) *v1.WarehouseTableTarget {
 // load sends a load that has to succeed.
 func (f feedOf) load(t testing.TB, table *v1.WarehouseTable, removals []*v1.WarehouseRemoval, rows ...*v1.WarehouseRow) {
 	t.Helper()
-	response, err := f.executor.LoadWarehouseTable(t.Context(), f.target(table), each(removals), each(rows))
+	f.send(t, f.target(table), removals, rows...)
+}
+
+// loadWith sends a load of a table with its views that has to succeed.
+func (f feedOf) loadWith(t testing.TB, table *v1.WarehouseTable, views []*v1.WarehouseView, rows ...*v1.WarehouseRow) {
+	t.Helper()
+	target := f.target(table)
+	target.Views = views
+	f.send(t, target, nil, rows...)
+}
+
+func (f feedOf) send(t testing.TB, target *v1.WarehouseTableTarget, removals []*v1.WarehouseRemoval, rows ...*v1.WarehouseRow) {
+	t.Helper()
+	response, err := f.executor.LoadWarehouseTable(t.Context(), target, each(removals), each(rows))
 	if err != nil || response.GetIssue() != nil {
-		t.Fatalf("a load of %s answers %v, %v", table.GetName(), response, err)
+		t.Fatalf("a load of %s answers %v, %v", target.GetTable().GetName(), response, err)
 	}
 }
 
@@ -109,6 +139,11 @@ func (f feedOf) refused(t testing.TB, table *v1.WarehouseTable, row *v1.Warehous
 	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || !response.GetForeignTable() {
 		t.Errorf("a load of a foreign %s answers %v, %v", table.GetName(), response, err)
 	}
+}
+
+// tables are the names a reader finds, without what the adapter keeps for itself.
+func (f feedOf) tables() []string {
+	return slices.DeleteFunc(f.database.Tables(), func(name string) bool { return strings.Contains(name, "__") })
 }
 
 // check asks what the connection check says of the feed, and wants it to name exactly the foreign tables.
@@ -150,6 +185,26 @@ func (f feedOf) holds(t testing.TB, table *v1.WarehouseTable, want ...map[string
 			if held, there := got[i][column.GetName()]; !there || !sameWarehouseValue(column.GetType(), held, value) {
 				t.Errorf("%s.%s of row %d is %#v, want %#v", table.GetName(), column.GetName(), i, held, value)
 			}
+		}
+	}
+}
+
+// shows wants a view to show rows of these values and no other, each with the columns of the view alone.
+func (f feedOf) shows(t testing.TB, table *v1.WarehouseTable, view *v1.WarehouseView, want ...map[string]any) {
+	t.Helper()
+	shown := &v1.WarehouseTable{Name: view.GetName()}
+	for _, column := range table.GetColumns() {
+		if slices.Contains(view.GetColumns(), column.GetName()) {
+			shown.Columns = append(shown.Columns, column)
+		}
+	}
+	for _, property := range view.GetProperties() {
+		shown.Columns = append(shown.Columns, &v1.WarehouseColumn{Name: property.GetName(), Type: property.GetType()})
+	}
+	f.holds(t, shown, want...)
+	for i, row := range f.database.Rows(view.GetName()) {
+		if len(row) != len(shown.GetColumns()) {
+			t.Errorf("row %d of %s has the columns %v, want %v", i, view.GetName(), slices.Sorted(maps.Keys(row)), shown.GetColumns())
 		}
 	}
 }
@@ -375,7 +430,7 @@ func checkEmptyTable(t testing.TB, feed feedOf) {
 	tags := warehouseTableNamed(t, "tags")
 	feed.load(t, tags, nil)
 	feed.holds(t, tags)
-	if got := feed.database.Tables(); !slices.Equal(got, []string{"tags"}) {
+	if got := feed.tables(); !slices.Equal(got, []string{"tags"}) {
 		t.Errorf("the database has the tables %v, want tags", got)
 	}
 	// Loaded again, it is still the feed's own.
@@ -474,7 +529,7 @@ func checkOtherTables(t testing.TB, feed feedOf) {
 		want = append(want, table.GetName())
 	}
 	slices.Sort(want)
-	if got := feed.database.Tables(); !slices.Equal(got, want) {
+	if got := feed.tables(); !slices.Equal(got, want) {
 		t.Errorf("the database has the tables %v, want %v", got, want)
 	}
 	checkStrangersRow(t, feed.database, "customers")
@@ -508,6 +563,393 @@ func checkTableOfAnotherFeed(t testing.TB, feed feedOf) {
 	feed.refused(t, events, eventRow(1, 6, "b", nil))
 	feed.holds(t, events, map[string]any{"id": int64(1), "version": int64(5), "action": "a"})
 	other.load(t, events, nil, eventRow(2, 5, "c", nil))
+}
+
+func property(name string, kind v1.WarehouseType, path ...string) *v1.WarehouseViewProperty {
+	return &v1.WarehouseViewProperty{Name: name, Type: kind, Path: path}
+}
+
+func eventWith(id int64, action, properties string) *v1.WarehouseRow {
+	row := eventRow(id, 5, action, nil)
+	row.GetEvent().Properties = properties
+	return row
+}
+
+// checkViewColumns fails for a type of the contract that the adapter cannot read from a property.
+func checkViewColumns(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	// The action has what a text in a statement has to escape.
+	const action = `it's "done" \ 冬`
+	view := &v1.WarehouseView{
+		Name: "every_type", Action: action, Columns: []string{"id", "occurred_at", "contact_id"},
+		Properties: []*v1.WarehouseViewProperty{
+			property("text", v1.WarehouseType_WAREHOUSE_TYPE_TEXT, "aText"),
+			property("integer", v1.WarehouseType_WAREHOUSE_TYPE_INTEGER, "anInteger"),
+			property("number", v1.WarehouseType_WAREHOUSE_TYPE_NUMBER, "aNumber"),
+			property("boolean", v1.WarehouseType_WAREHOUSE_TYPE_BOOLEAN, "aBoolean"),
+			property("time", v1.WarehouseType_WAREHOUSE_TYPE_TIME, "aTime"),
+			property("date", v1.WarehouseType_WAREHOUSE_TYPE_DATE, "aDate"),
+			property("decimal", v1.WarehouseType_WAREHOUSE_TYPE_DECIMAL, "aDecimal"),
+			property("json", v1.WarehouseType_WAREHOUSE_TYPE_JSON, "anObject"),
+			property("integers", v1.WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST, "integers"),
+			property("objects", v1.WarehouseType_WAREHOUSE_TYPE_JSON_LIST, "objects"),
+			property("nested", v1.WarehouseType_WAREHOUSE_TYPE_TEXT, "anObject", "device", "type"),
+		},
+	}
+	read := map[v1.WarehouseType]bool{}
+	for _, property := range view.GetProperties() {
+		read[property.GetType()] = true
+	}
+	for number, name := range v1.WarehouseType_name {
+		if number != 0 && !read[v1.WarehouseType(number)] {
+			t.Errorf("the suite has no property of the type %s", name)
+		}
+	}
+	empty := map[string]any{
+		"occurred_at": sampleTime, "contact_id": nil, "text": nil, "integer": nil, "number": nil, "boolean": nil, "time": nil, "date": nil,
+		"decimal": nil, "json": json.RawMessage(`{}`), "integers": []int64{}, "objects": []json.RawMessage{}, "nested": nil,
+	}
+	but := func(changes map[string]any) map[string]any {
+		row := maps.Clone(empty)
+		maps.Copy(row, changes)
+		return row
+	}
+	full := eventWith(1, action, `{"aText":"2026-03-04T05:06:07Z","anInteger":9007199254740993,"aNumber":0.25,"aBoolean":false,
+		"aTime":"2026-03-04T07:06:07.123457+02:00","aDate":"1948-02-29","aDecimal":"-12345678901234567890123456789.123456789",
+		"anObject":{"device":{"type":"phone"},"seats":3},"integers":[9007199254740993,7],"objects":[{"sku":"a"},{"sku":"b"}]}`)
+	full.GetEvent().ContactId = proto.Int64(10)
+	feed.loadWith(t, events, []*v1.WarehouseView{view},
+		full,
+		eventWith(2, action, `{}`),
+		eventWith(3, action, `{"aText":null,"anInteger":null,"aNumber":null,"aBoolean":null,"aTime":null,"aDate":null,"aDecimal":null,
+			"anObject":null,"integers":null,"objects":null}`),
+		// Values of other types, which must not fail the query.
+		eventWith(4, action, `{"aText":{"a":1},"anInteger":"abc","aNumber":"abc","aBoolean":"abc","aTime":"abc","aDate":"abc","aDecimal":"abc",
+			"anObject":"abc","integers":"abc","objects":"abc"}`),
+		eventWith(5, action, `{"aText":3,"anInteger":2.5,"aNumber":true,"aBoolean":1,"aTime":3,"aDate":3,"aDecimal":true,
+			"anObject":[1],"integers":["a"],"objects":[1]}`),
+		eventWith(6, action, `{"aText":true}`),
+		eventWith(7, "another", `{"aText":"left out"}`))
+	feed.shows(t, events, view,
+		but(map[string]any{
+			"id": int64(1), "contact_id": int64(10), "text": "2026-03-04T05:06:07Z", "integer": sampleInteger, "number": 0.25, "boolean": false, "time": sampleTime,
+			"date": sampleDate, "decimal": sampleDecimal, "json": json.RawMessage(`{"seats":3,"device":{"type":"phone"}}`),
+			"integers": []int64{sampleInteger, 7}, "objects": []json.RawMessage{json.RawMessage(`{"sku":"a"}`), json.RawMessage(`{"sku":"b"}`)}, "nested": "phone",
+		}),
+		but(map[string]any{"id": int64(2)}),
+		but(map[string]any{"id": int64(3)}),
+		but(map[string]any{"id": int64(4)}),
+		but(map[string]any{"id": int64(5), "text": "3"}),
+		but(map[string]any{"id": int64(6), "text": "true"}))
+}
+
+func checkViewNumbers(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	view := &v1.WarehouseView{
+		Name: "order_completed", Action: "order.completed", Columns: []string{"id"},
+		Properties: []*v1.WarehouseViewProperty{property("amount", v1.WarehouseType_WAREHOUSE_TYPE_NUMBER, "amount")},
+	}
+	feed.loadWith(t, events, []*v1.WarehouseView{view},
+		eventWith(1, "order.completed", `{"amount":3}`), eventWith(2, "order.completed", `{"amount":0.25}`),
+		eventWith(3, "order.completed", `{"amount":-40}`), eventWith(4, "order.completed", `{}`))
+	feed.shows(t, events, view,
+		map[string]any{"id": int64(1), "amount": float64(3)}, map[string]any{"id": int64(2), "amount": 0.25},
+		map[string]any{"id": int64(3), "amount": float64(-40)}, map[string]any{"id": int64(4), "amount": nil})
+}
+
+// clicks shows the clicks of people.
+func clicks(properties ...*v1.WarehouseViewProperty) *v1.WarehouseView {
+	return &v1.WarehouseView{
+		Name: "message_clicked", Action: "message.clicked", WithoutMachine: true, Columns: []string{"id", "contact_id", "broadcast_id"}, Properties: properties,
+	}
+}
+
+func checkViewWithoutMachine(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	software := eventRow(2, 5, "message.clicked", proto.Int64(10))
+	software.GetEvent().Machine = true
+	people, all := clicks(), clicks()
+	all.Name, all.WithoutMachine = "every_click", false
+	feed.loadWith(t, events, []*v1.WarehouseView{people, all}, eventRow(1, 5, "message.clicked", proto.Int64(10)), software)
+	person, machine := map[string]any{"id": int64(1), "contact_id": int64(10)}, map[string]any{"id": int64(2), "contact_id": int64(10)}
+	feed.shows(t, events, people, person)
+	feed.shows(t, events, all, person, machine)
+	feed.holds(t, events, person, machine)
+}
+
+func checkViewChanged(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	text, integer := v1.WarehouseType_WAREHOUSE_TYPE_TEXT, v1.WarehouseType_WAREHOUSE_TYPE_INTEGER
+	before := clicks(property("url", text, "url"), property("seats", text, "seats"))
+	feed.loadWith(t, events, []*v1.WarehouseView{before}, eventWith(1, "message.clicked", `{"url":"https://example.com","seats":3,"surface":"button"}`))
+	feed.shows(t, events, before, map[string]any{"id": int64(1), "url": "https://example.com", "seats": "3"})
+	// A load that names no view leaves it as it is.
+	feed.load(t, events, nil)
+	feed.shows(t, events, before, map[string]any{"id": int64(1), "url": "https://example.com", "seats": "3"})
+
+	// It gains a column, which the rows loaded before have too.
+	gained := clicks(property("url", text, "url"), property("surface", text, "surface"), property("seats", text, "seats"))
+	for range 2 {
+		feed.loadWith(t, events, []*v1.WarehouseView{gained})
+		feed.shows(t, events, gained, map[string]any{"id": int64(1), "url": "https://example.com", "surface": "button", "seats": "3"})
+	}
+
+	// It loses one, and another changes its type.
+	changed := clicks(property("surface", text, "surface"), property("seats", integer, "seats"))
+	feed.loadWith(t, events, []*v1.WarehouseView{changed})
+	feed.shows(t, events, changed, map[string]any{"id": int64(1), "surface": "button", "seats": int64(3)})
+}
+
+func checkForeignView(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	feed.database.MakeTable("customers")
+	feed.database.MakeTable("message_clicked")
+	feed.database.MakeView("every_click", "customers")
+	taken, view, own := clicks(), clicks(), clicks()
+	view.Name, own.Name = "every_click", "first_clicks"
+	target := feed.target(events)
+	target.Views = []*v1.WarehouseView{own, taken, view}
+	before := feed.database.Tables()
+	response, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, each([]*v1.WarehouseRow{eventRow(1, 5, "message.clicked", nil)}))
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || response.GetForeignTable() ||
+		!slices.Equal(slices.Sorted(slices.Values(response.GetForeignViews())), []string{"every_click", "message_clicked"}) {
+		t.Errorf("a load with foreign views answers %v, %v", response, err)
+	}
+	if got := feed.database.Tables(); !slices.Equal(got, before) {
+		t.Errorf("a refused load left the tables %v, want %v", got, before)
+	}
+	checkStrangersRow(t, feed.database, "message_clicked")
+	checkStrangersRow(t, feed.database, "every_click")
+}
+
+// part sends a part of a load anew that has to succeed.
+func (f feedOf) part(t testing.TB, table *v1.WarehouseTable, reload *v1.WarehouseReload, removals []*v1.WarehouseRemoval, rows ...*v1.WarehouseRow) {
+	t.Helper()
+	target := f.target(table)
+	target.Reload = reload
+	f.send(t, target, removals, rows...)
+}
+
+func (f feedOf) swap(t testing.TB, table *v1.WarehouseTable, name string, views ...*v1.WarehouseView) (*v1.SwapWarehouseTableResponse, error) {
+	t.Helper()
+	target := f.target(table)
+	target.Views, target.Reload = views, &v1.WarehouseReload{Name: name}
+	return f.executor.SwapWarehouseTable(t.Context(), target)
+}
+
+// swapped asks for a swap that has to succeed.
+func (f feedOf) swapped(t testing.TB, table *v1.WarehouseTable, name string, views ...*v1.WarehouseView) {
+	t.Helper()
+	if response, err := f.swap(t, table, name, views...); err != nil || response.GetIssue() != nil {
+		t.Fatalf("a swap of %s answers %v, %v", table.GetName(), response, err)
+	}
+}
+
+// stands wants the tables that stood before, and nothing more that the adapter keeps for itself.
+func (f feedOf) stands(t testing.TB, before []string) {
+	t.Helper()
+	plain := slices.DeleteFunc(slices.Clone(before), func(name string) bool { return strings.Contains(name, "__") })
+	if got := f.database.Tables(); len(got) != len(before) || !slices.Equal(f.tables(), plain) {
+		t.Errorf("the database has the tables %v, want %v", got, before)
+	}
+}
+
+func checkReload(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	text := v1.WarehouseType_WAREHOUSE_TYPE_TEXT
+	view, unnamed := clicks(), clicks()
+	unnamed.Name = "every_click"
+	click := func(id int64) *v1.WarehouseRow {
+		return eventWith(id, "message.clicked", `{"url":"https://example.com"}`)
+	}
+	feed.loadWith(t, events, []*v1.WarehouseView{view, unnamed}, click(1), click(2))
+	// A view of the customer's own is not lost with the old table.
+	feed.database.MakeView("own_view", "events")
+	before := feed.database.Tables()
+	reads := func(ids ...int64) {
+		t.Helper()
+		var want []map[string]any
+		for _, id := range ids {
+			want = append(want, map[string]any{"id": id})
+		}
+		feed.holds(t, events, want...)
+		feed.shows(t, events, view, want...)
+		feed.shows(t, events, unnamed, want...)
+		if got := feed.database.Rows("own_view"); !slices.EqualFunc(got, want, func(a, b map[string]any) bool { return reflect.DeepEqual(a, b) }) {
+			t.Errorf("the customer's view shows %v, want %v", got, want)
+		}
+	}
+
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, click(2), click(3), click(4))
+	reads(1, 2)
+	middle := &v1.WarehouseReload{Name: "reload-1"}
+	for range 2 {
+		// A part sent again changes nothing in the end.
+		feed.part(t, events, middle, []*v1.WarehouseRemoval{byRow(4)}, click(5))
+	}
+	reads(1, 2)
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", Last: true}, nil, click(6))
+	reads(1, 2)
+	view = clicks(property("url", text, "url"))
+	feed.swapped(t, events, "reload-1", view)
+	reads(2, 3, 5, 6)
+	feed.shows(t, events, view, map[string]any{"id": int64(2), "url": "https://example.com"}, map[string]any{"id": int64(3)},
+		map[string]any{"id": int64(5)}, map[string]any{"id": int64(6)})
+	feed.stands(t, before)
+
+	// The new table is the feed's own, and goes on.
+	feed.check(t)
+	feed.load(t, events, []*v1.WarehouseRemoval{byRow(2)}, click(7))
+	reads(3, 5, 6, 7)
+
+	// And so does the next load anew.
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-2", First: true, Last: true}, nil, click(8))
+	reads(3, 5, 6, 7)
+	feed.swapped(t, events, "reload-2")
+	reads(8)
+	feed.stands(t, before)
+}
+
+// checkReloadOfNoTable goes through every table: an adapter may keep some in another way.
+func checkReloadOfNoTable(t testing.TB, feed feedOf) {
+	for _, table := range integrations.WarehouseTables() {
+		samples := warehouseSamples[table.GetName()]
+		var views []*v1.WarehouseView
+		if table.GetName() == "events" {
+			views = append(views, clicks())
+		}
+		feed.part(t, table, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, samples[0].row)
+		if got := feed.database.Rows(table.GetName()); len(got) != 0 {
+			t.Errorf("%s shows %v before the swap", table.GetName(), got)
+		}
+		feed.part(t, table, &v1.WarehouseReload{Name: "reload-1", Last: true}, nil, samples[1].row)
+		feed.swapped(t, table, "reload-1", views...)
+		feed.holds(t, table, samples[0].want, samples[1].want)
+		// The one Event with this action was made by software.
+		for _, view := range views {
+			feed.shows(t, table, view)
+		}
+	}
+}
+
+func checkReloadBegunAgain(t testing.TB, feed feedOf) {
+	tags := warehouseTableNamed(t, "tags")
+	feed.load(t, tags, nil, tagRow(1, 5, "present"))
+	before := feed.database.Tables()
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, tagRow(2, 5, "left behind"))
+	broken := errors.New("the rows could not be read")
+	target := feed.target(tags)
+	target.Reload = &v1.WarehouseReload{Name: "reload-1", Last: true}
+	if response, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, brokenAfter([]*v1.WarehouseRow{tagRow(3, 5, "left behind")}, broken)); !errors.Is(err, broken) {
+		t.Errorf("a part that broke off answers %v, %v", response, err)
+	}
+	// Its last part broke off, so it is not full.
+	feed.refusesIncomplete(t, tags, "reload-1")
+
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-2", First: true}, nil, tagRow(4, 5, "new"))
+	// The first part sent again begins the load again.
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-2", First: true}, nil, tagRow(5, 5, "new"))
+	// The broken load can neither go on in the table of the new one nor swap it.
+	feed.refusesPart(t, tags, "reload-1", tagRow(6, 5, "left behind"))
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-2", Last: true}, nil, tagRow(7, 5, "new"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.holds(t, tags, map[string]any{"id": int64(1), "name": "present"})
+	feed.swapped(t, tags, "reload-2")
+	feed.holds(t, tags, map[string]any{"id": int64(5), "name": "new"}, map[string]any{"id": int64(7), "name": "new"})
+	feed.stands(t, before)
+}
+
+func checkAbandonedReload(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	feed.load(t, events, nil, eventRow(1, 5, "a", proto.Int64(10)))
+	before := feed.database.Tables()
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, eventRow(1, 5, "a", proto.Int64(10)))
+	// Otherwise a person erased here would stay there.
+	feed.load(t, events, []*v1.WarehouseRemoval{byContact(10)})
+	feed.stands(t, before)
+	feed.refusesIncomplete(t, events, "reload-1")
+	feed.holds(t, events)
+}
+
+// refusesIncomplete asks for a swap that has to be refused, as no full table of the load stands.
+func (f feedOf) refusesIncomplete(t testing.TB, table *v1.WarehouseTable, name string) {
+	t.Helper()
+	response, err := f.swap(t, table, name)
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || !response.GetIncompleteReload() || response.GetForeignTable() {
+		t.Errorf("a swap of an unfinished %s answers %v, %v", table.GetName(), response, err)
+	}
+}
+
+// refusesPart sends a part that goes on with a load that does not stand.
+func (f feedOf) refusesPart(t testing.TB, table *v1.WarehouseTable, name string, row *v1.WarehouseRow) {
+	t.Helper()
+	target := f.target(table)
+	target.Reload = &v1.WarehouseReload{Name: name, Last: true}
+	response, err := f.executor.LoadWarehouseTable(t.Context(), target, nil, each([]*v1.WarehouseRow{row}))
+	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || !response.GetIncompleteReload() || response.GetForeignTable() {
+		t.Errorf("a part of a load of %s that does not stand answers %v, %v", table.GetName(), response, err)
+	}
+}
+
+func checkEarlySwap(t testing.TB, feed feedOf) {
+	tags := warehouseTableNamed(t, "tags")
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.refusesPart(t, tags, "reload-1", tagRow(2, 5, "new"))
+	if got := feed.database.Tables(); len(got) != 0 {
+		t.Errorf("refused calls left the tables %v", got)
+	}
+	feed.load(t, tags, nil, tagRow(1, 5, "present"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true}, nil, tagRow(2, 5, "new"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1"}, nil, tagRow(3, 5, "new"))
+	feed.refusesIncomplete(t, tags, "reload-1")
+	feed.holds(t, tags, map[string]any{"id": int64(1), "name": "present"})
+	// A refusal ends nothing.
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", Last: true}, nil)
+	feed.swapped(t, tags, "reload-1")
+	feed.holds(t, tags, map[string]any{"id": int64(2)}, map[string]any{"id": int64(3)})
+}
+
+func checkSwapAgain(t testing.TB, feed feedOf) {
+	tags := warehouseTableNamed(t, "tags")
+	feed.load(t, tags, nil, tagRow(1, 5, "old"))
+	before := feed.database.Tables()
+	feed.part(t, tags, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, tagRow(2, 5, "new"))
+	for range 2 {
+		feed.swapped(t, tags, "reload-1")
+		feed.holds(t, tags, map[string]any{"id": int64(2), "name": "new"})
+		feed.stands(t, before)
+	}
+}
+
+func checkForeignReload(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	feed.part(t, events, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil, eventRow(1, 5, "message.clicked", nil))
+	foreign := func(name string, response interface {
+		GetIssue() *v1.Issue
+		GetForeignTable() bool
+		GetForeignViews() []string
+	}, err error, table bool, views ...string) {
+		t.Helper()
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || response.GetForeignTable() != table ||
+			!slices.Equal(response.GetForeignViews(), views) {
+			t.Errorf("%s answers %v, %v", name, response, err)
+		}
+	}
+	// Somebody took the names meanwhile.
+	feed.database.MakeTable("message_clicked")
+	response, err := feed.swap(t, events, "reload-1", clicks())
+	foreign("a swap with a foreign view", response, err, false, "message_clicked")
+	feed.database.MakeTable("events")
+	response, err = feed.swap(t, events, "reload-1")
+	foreign("a swap with a foreign table", response, err, true)
+	target := feed.target(events)
+	target.Reload = &v1.WarehouseReload{Name: "reload-2", First: true}
+	part, err := feed.executor.LoadWarehouseTable(t.Context(), target, nil, nil)
+	foreign("a part beside a foreign table", part, err, true)
+	checkStrangersRow(t, feed.database, "message_clicked")
+	checkStrangersRow(t, feed.database, "events")
 }
 
 func checkConnectionCheck(t testing.TB, feed feedOf) {

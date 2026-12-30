@@ -26,9 +26,13 @@ service ExecutorV6Service {
   rpc DeleteAdAudience(DeleteAdAudienceRequest) returns (DeleteAdAudienceResponse);
   // Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
   // the last ones rows, until the caller closes the stream. The adapter chooses the steps: it makes the table
-  // or adds the columns it lacks, takes out what is removed, then puts the rows in. What was done before a
-  // failure stays, and the caller sends the same load again.
+  // or adds the columns it lacks, makes the views or changes them, takes out what is removed, then puts the
+  // rows in. What was done before a failure stays, and the caller sends the same load again.
   rpc LoadWarehouseTable(stream LoadWarehouseTableRequest) returns (LoadWarehouseTableResponse);
+  // Puts a table that was loaded anew in the place of the present one, which is dropped. Until then readers have
+  // the present one, and after it every view over the table reads the new one. Asked again after it was done, it
+  // changes nothing and succeeds.
+  rpc SwapWarehouseTable(SwapWarehouseTableRequest) returns (SwapWarehouseTableResponse);
   rpc TopicSubscription(TopicSubscriptionRequest) returns (TopicSubscriptionResponse);
   rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
   rpc InspectHook(InspectHookRequest) returns (InspectHookResponse);
@@ -1747,6 +1751,23 @@ message WarehouseTableTarget {
   // One of the tables of WarehouseRow. A caller may leave out a column, but never the key, the version or the
   // Contact's id.
   WarehouseTable table = 6;
+  // The views to make over the table, or to change to this description. One that is not named stays as it is.
+  // A part of a load anew names none: they come with the swap.
+  repeated WarehouseView views = 7;
+  // Set for a part of a load anew and for its swap. A load without it goes to the present table.
+  WarehouseReload reload = 8;
+}
+
+// A load of the whole table anew, in parts, beside the present one.
+message WarehouseReload {
+  // The caller's name of this load, in the characters of a feed's. A load that is begun again is another one, and
+  // has a name that no load of the table had before.
+  string name = 1;
+  // The part begins the load: whatever an earlier one left is dropped. Sent again, it begins again.
+  bool first = 2;
+  // The table is full once this part is in, and may be swapped. A load of one part is the first and the last.
+  // Neither is set for a swap.
+  bool last = 3;
 }
 
 message WarehouseRemovals {
@@ -1771,4 +1792,25 @@ message LoadWarehouseTableResponse {
   // A table of the same name stands in the database with no mark, or with that of another feed. It stays as it
   // was, and the issue beside it is SETUP_REQUIRED.
   bool foreign_table = 2;
+  // The views whose names are taken in the same way, by a view or a table. Nothing was written, and the issue
+  // beside it is SETUP_REQUIRED.
+  repeated string foreign_views = 3;
+  // The part goes on with a load that does not stand in the database: it was dropped, or never begun. Nothing was
+  // written, and the issue beside it is REQUEST_REFUSED. The caller begins another load.
+  bool incomplete_reload = 4;
+}
+
+message SwapWarehouseTableRequest {
+  WarehouseTableTarget target = 1;
+}
+
+message SwapWarehouseTableResponse {
+  // Set when the tables were not swapped. The present one stays as it was.
+  Issue issue = 1;
+  // As in LoadWarehouseTableResponse.
+  bool foreign_table = 2;
+  repeated string foreign_views = 3;
+  // No full table of this load stands in the database: its last part is not in, or it was dropped. The issue
+  // beside it is REQUEST_REFUSED. The caller sends the parts that are missing, or begins another load.
+  bool incomplete_reload = 4;
 }

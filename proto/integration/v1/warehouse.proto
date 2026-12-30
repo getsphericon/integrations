@@ -34,6 +34,8 @@ enum WarehouseType {
   WAREHOUSE_TYPE_INTEGER_LIST = 8;
   // JSON objects in the order given, possibly none.
   WAREHOUSE_TYPE_JSON_LIST = 9;
+  // A double. Only a view has it: a table keeps its amounts exact.
+  WAREHOUSE_TYPE_NUMBER = 10;
 }
 
 message WarehouseTableOptions {
@@ -69,6 +71,36 @@ message WarehouseColumn {
   WarehouseType type = 2;
   // The column can be empty.
   bool nullable = 3;
+}
+
+// A view over a table of Events, which shows those of one action with their properties as ordinary columns.
+message WarehouseView {
+  // 1 to 63 lowercase letters, digits and single `_`, a letter first, as the names of its columns. No table of
+  // WarehouseRow has it.
+  string name = 1;
+  // What the table's column `action` holds in the rows of the view.
+  string action = 2;
+  // The rows whose column `machine` is true are left out.
+  bool without_machine = 3;
+  // The columns of the table that the view shows as they are, the key among them.
+  repeated string columns = 4;
+  repeated WarehouseViewProperty properties = 5;
+}
+
+// A column of a view, read from the table's column `properties`.
+//
+// Only a value of the column's type is shown: INTEGER takes a whole number of 64 bits, NUMBER every number, whole
+// or fractional, JSON an object, a list one whose items all have its type, and TIME (RFC 3339), DATE and DECIMAL a
+// string. TEXT takes a string as it is, and a number or a boolean as JSON writes it.
+//
+// A property that is absent, null or anything else reads as empty and never fails the query: `{}` for JSON, no
+// items for a list, and null for the other types.
+message WarehouseViewProperty {
+  string name = 1;
+  WarehouseType type = 2;
+  // The keys that lead to the property, the outermost first. Each has 1 to 63 letters, digits and `_`, with no
+  // digit first.
+  repeated string path = 3;
 }
 
 message WarehouseRow {
