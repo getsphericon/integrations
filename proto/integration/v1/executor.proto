@@ -24,6 +24,8 @@ service ExecutorV6Service {
   rpc ReplaceAdAudience(stream ReplaceAdAudienceRequest) returns (ReplaceAdAudienceResponse);
   rpc ReadAdAudience(ReadAdAudienceRequest) returns (ReadAdAudienceResponse);
   rpc DeleteAdAudience(DeleteAdAudienceRequest) returns (DeleteAdAudienceResponse);
+  // Reads one page of what an ad account spent, by campaign and day.
+  rpc ReadAdSpend(ReadAdSpendRequest) returns (ReadAdSpendResponse);
   // Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
   // the last ones rows, until the caller closes the stream. In a table that stands, what is removed goes
   // first of all, before a column or a view is changed: nothing that refuses these keeps an erased person there.
@@ -123,6 +125,16 @@ message ProviderManifest {
   // The permission the Provider's account needs to read its send quota (periodic_send_quota), named as
   // the Provider's own console does; the caller shows it when the read has no answer. Empty names none.
   string send_quota_permission = 30;
+  // The Provider is an advertising platform that tells what an account of it spent.
+  AdSpendDefinition ad_spend = 31;
+}
+
+message AdSpendDefinition {
+  // How many days back the platform tells its figures; 0 names no limit.
+  uint32 history_days = 1;
+  // The right the Provider's account needs to read them, named as the Provider's own console does. The caller shows it
+  // when a read is PERMISSION_DENIED. Never empty.
+  string permission = 2;
 }
 
 message AdAudienceDefinition {
@@ -1195,6 +1207,9 @@ enum Permission {
   // What EventSourceTrack.deal is told from. An account without this right keeps its access and its Events, which then
   // say nothing of a winning. A Provider that needs no right of its own for it leaves it out.
   PERMISSION_WON_DEALS_READ = 2;
+  // ReadAdSpend. An account without this right keeps its access and whatever else it does. A Provider whose platform
+  // tells it only by refusing a read leaves it out.
+  PERMISSION_AD_SPEND_READ = 3;
 }
 
 message AccountBalance {
@@ -1780,6 +1795,53 @@ enum AdAudienceState {
   AD_AUDIENCE_STATE_FAILED = 4;
   // The account has no such audience: someone deleted it at the platform.
   AD_AUDIENCE_STATE_MISSING = 5;
+}
+
+// Read one page of an ad account's spend without changing provider state. The caller owns retries and checkpoints.
+message ReadAdSpendRequest {
+  string provider_id = 1;
+  uint32 settings_version = 2;
+  // The ad account.
+  string account_id = 3;
+  map<string, string> credentials = 4;
+  OAuthConnection oauth = 5;
+  // The first and the last day to read, both included, as `2006-01-02`. A day is the ad account's own, by its time
+  // zone. One that has not begun there has no rows. They stay the same for every page.
+  string first_day = 6;
+  string last_day = 7;
+  // Empty for the first page, then the checkpoint of the page before.
+  bytes checkpoint = 8;
+}
+
+// The figures are those of now: a platform corrects them for days, and the same days read again give the new ones. A
+// campaign and day that was read before and is on no page now is no longer reported by the platform.
+message ReadAdSpendResponse {
+  // One row at most for each campaign and day of all pages. Empty beside an issue.
+  repeated AdSpendRow rows = 1;
+  // Opaque to the caller, at most 8 KiB. Never empty while the read is not complete.
+  bytes checkpoint = 2;
+  // This was the last page.
+  bool complete = 3;
+  // THROTTLED is a limit of the platform, PERMISSION_DENIED the lack of the right that AdSpendDefinition names, and
+  // TEMPORARILY_UNAVAILABLE a failure that passes.
+  Issue issue = 4;
+}
+
+// What one campaign spent on one day.
+message AdSpendRow {
+  // The campaign's id at the platform.
+  string campaign_id = 1;
+  // Its name as it is now, empty when the platform gives none.
+  string campaign_name = 2;
+  // As `2006-01-02`, by the ad account's time zone.
+  string day = 3;
+  // Three capitals, as in ISO 4217.
+  string currency = 4;
+  // An exact decimal string in the main unit of the currency, not negative: at most 29 digits before the point and 9
+  // after it. A row the platform gives without its spend or its currency fails the page: neither is guessed.
+  string spend = 5;
+  int64 impressions = 6;
+  int64 clicks = 7;
 }
 
 // The table a load is for.

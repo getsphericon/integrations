@@ -29,6 +29,7 @@ const (
 	ExecutorV6Service_ReplaceAdAudience_FullMethodName     = "/integration.v1.ExecutorV6Service/ReplaceAdAudience"
 	ExecutorV6Service_ReadAdAudience_FullMethodName        = "/integration.v1.ExecutorV6Service/ReadAdAudience"
 	ExecutorV6Service_DeleteAdAudience_FullMethodName      = "/integration.v1.ExecutorV6Service/DeleteAdAudience"
+	ExecutorV6Service_ReadAdSpend_FullMethodName           = "/integration.v1.ExecutorV6Service/ReadAdSpend"
 	ExecutorV6Service_LoadWarehouseTable_FullMethodName    = "/integration.v1.ExecutorV6Service/LoadWarehouseTable"
 	ExecutorV6Service_SwapWarehouseTable_FullMethodName    = "/integration.v1.ExecutorV6Service/SwapWarehouseTable"
 	ExecutorV6Service_TopicSubscription_FullMethodName     = "/integration.v1.ExecutorV6Service/TopicSubscription"
@@ -65,6 +66,8 @@ type ExecutorV6ServiceClient interface {
 	ReplaceAdAudience(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse], error)
 	ReadAdAudience(ctx context.Context, in *ReadAdAudienceRequest, opts ...grpc.CallOption) (*ReadAdAudienceResponse, error)
 	DeleteAdAudience(ctx context.Context, in *DeleteAdAudienceRequest, opts ...grpc.CallOption) (*DeleteAdAudienceResponse, error)
+	// Reads one page of what an ad account spent, by campaign and day.
+	ReadAdSpend(ctx context.Context, in *ReadAdSpendRequest, opts ...grpc.CallOption) (*ReadAdSpendResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
 	// the last ones rows, until the caller closes the stream. In a table that stands, what is removed goes
 	// first of all, before a column or a view is changed: nothing that refuses these keeps an erased person there.
@@ -195,6 +198,16 @@ func (c *executorV6ServiceClient) DeleteAdAudience(ctx context.Context, in *Dele
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteAdAudienceResponse)
 	err := c.cc.Invoke(ctx, ExecutorV6Service_DeleteAdAudience_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorV6ServiceClient) ReadAdSpend(ctx context.Context, in *ReadAdSpendRequest, opts ...grpc.CallOption) (*ReadAdSpendResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadAdSpendResponse)
+	err := c.cc.Invoke(ctx, ExecutorV6Service_ReadAdSpend_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -373,6 +386,8 @@ type ExecutorV6ServiceServer interface {
 	ReplaceAdAudience(grpc.ClientStreamingServer[ReplaceAdAudienceRequest, ReplaceAdAudienceResponse]) error
 	ReadAdAudience(context.Context, *ReadAdAudienceRequest) (*ReadAdAudienceResponse, error)
 	DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error)
+	// Reads one page of what an ad account spent, by campaign and day.
+	ReadAdSpend(context.Context, *ReadAdSpendRequest) (*ReadAdSpendResponse, error)
 	// Loads one table of a Warehouse feed. The first message names the table, the next ones carry removals and
 	// the last ones rows, until the caller closes the stream. In a table that stands, what is removed goes
 	// first of all, before a column or a view is changed: nothing that refuses these keeps an erased person there.
@@ -435,6 +450,9 @@ func (UnimplementedExecutorV6ServiceServer) ReadAdAudience(context.Context, *Rea
 }
 func (UnimplementedExecutorV6ServiceServer) DeleteAdAudience(context.Context, *DeleteAdAudienceRequest) (*DeleteAdAudienceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAdAudience not implemented")
+}
+func (UnimplementedExecutorV6ServiceServer) ReadAdSpend(context.Context, *ReadAdSpendRequest) (*ReadAdSpendResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadAdSpend not implemented")
 }
 func (UnimplementedExecutorV6ServiceServer) LoadWarehouseTable(grpc.ClientStreamingServer[LoadWarehouseTableRequest, LoadWarehouseTableResponse]) error {
 	return status.Error(codes.Unimplemented, "method LoadWarehouseTable not implemented")
@@ -667,6 +685,24 @@ func _ExecutorV6Service_DeleteAdAudience_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutorV6ServiceServer).DeleteAdAudience(ctx, req.(*DeleteAdAudienceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorV6Service_ReadAdSpend_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadAdSpendRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorV6ServiceServer).ReadAdSpend(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorV6Service_ReadAdSpend_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorV6ServiceServer).ReadAdSpend(ctx, req.(*ReadAdSpendRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -972,6 +1008,10 @@ var ExecutorV6Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteAdAudience",
 			Handler:    _ExecutorV6Service_DeleteAdAudience_Handler,
+		},
+		{
+			MethodName: "ReadAdSpend",
+			Handler:    _ExecutorV6Service_ReadAdSpend_Handler,
 		},
 		{
 			MethodName: "SwapWarehouseTable",
