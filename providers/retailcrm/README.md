@@ -25,11 +25,11 @@ are not. A customer is reported `UNSUBSCRIBED` when the system dates an unsubscr
 `customerSubscriptions` can be missed. Nobody is reported subscribed: a subscription category can
 subscribe new customers by itself.
 
-A customer's phone number is given in E.164 when it has a plus. Without one, eleven digits that begin with 7 or
-8 are read as a number of Russia or Kazakhstan, and digits that begin with the code of Armenia, Azerbaijan,
+A customer's phone number is given in E.164 when it has a plus. Without one, eleven digits that begin with 7
+or 8 are read as a number of Russia or Kazakhstan, and digits that begin with the code of Armenia, Azerbaijan,
 Belarus, Georgia, Kyrgyzstan, Moldova, Tajikistan, Turkmenistan, Ukraine or Uzbekistan as a number of that
-country. Any other is passed as typed, as is one with an extension or one that cannot exist. Of several numbers
-the first that can be read is taken, or else the first.
+country. Any other is passed as typed, as is one with an extension or other text beside it, or one that cannot
+exist. Of several numbers the first that can be read is taken, or else the first.
 
 The `orders` stream reports each order with a date of full payment (`fullPaidAt`), as it stands now,
 timed by it. A partly paid order is left out. The total is `totalSumm`, and the currency the order's or

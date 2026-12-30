@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/nyaruka/phonenumbers/v2"
 )
@@ -30,8 +31,11 @@ func PickRegional(typed ...string) string {
 // number of a neighbour with its country code. Ten digits are never read as Russian: a number of the United
 // States has as many.
 func ReadRegional(typed string) string {
-	if number := international(typed); number != "" || strings.Contains(typed, "+") {
-		return number
+	if !plain(typed) {
+		return ""
+	}
+	if strings.Contains(typed, "+") {
+		return international(typed)
 	}
 	if digits := phonenumbers.NormalizeDigitsOnly(typed); len(digits) == 11 && (digits[0] == '7' || digits[0] == '8') {
 		return e164(phonenumbers.Parse(typed, "RU"))
@@ -54,13 +58,25 @@ func pick(read func(string) string, typed []string) string {
 
 // international is a number typed with a plus, in E.164.
 func international(typed string) string {
+	if !plain(typed) {
+		return ""
+	}
 	// With no default country, only a number with a plus parses.
 	return e164(phonenumbers.Parse(typed, ""))
 }
 
-// e164 is empty for a number that cannot exist, and for one with an extension, which E.164 would drop.
+// plain says whether nothing but one number was typed: digits, a plus, spaces, dashes, brackets and dots. The
+// library reads letters as the keys of a phone and joins what stands after a slash, so a name, an extension or
+// a second number would make it the number of someone else.
+func plain(typed string) bool {
+	return !strings.ContainsFunc(typed, func(r rune) bool {
+		return r != '+' && r != '.' && !unicode.In(r, unicode.Nd, unicode.Zs, unicode.Pd, unicode.Ps, unicode.Pe)
+	})
+}
+
+// e164 is empty for a number that cannot exist.
 func e164(number *phonenumbers.PhoneNumber, err error) string {
-	if err != nil || !phonenumbers.IsValidNumber(number) || number.GetExtension() != "" {
+	if err != nil || !phonenumbers.IsValidNumber(number) {
 		return ""
 	}
 	return phonenumbers.Format(number, phonenumbers.E164)

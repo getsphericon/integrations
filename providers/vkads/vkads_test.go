@@ -296,6 +296,8 @@ func TestALeadIsNamedByWhatCanBeRead(t *testing.T) {
 		"ten digits":                    {"anna@example.com", "4155550100", "anna@example.com", ""},
 		"an email that is none":         {"anna at example", "+14155550100", "", "+14155550100"},
 		"a number abroad without plus":  {"anna@example.com", "442079460958", "anna@example.com", ""},
+		"digits that cannot be Russian": {"anna@example.com", "84900000000", "anna@example.com", ""},
+		"a name beside the number":      {"anna@example.com", "+49 30 123456 Max", "anna@example.com", ""},
 		"an email of no real domain":    {"anna@example.com_", "+14155550100", "", "+14155550100"},
 		"a phone of no known country":   {"anna@example.com", "555-0100", "anna@example.com", ""},
 		"neither":                       {"anna", "555-0100", "", ""},
