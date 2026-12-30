@@ -1132,6 +1132,9 @@ message Issue {
   google.protobuf.Duration retry_after = 2;
   // The service's numeric error code, zero when it gave none.
   int32 error_code = 3;
+  // The property of the account's schema that is not right, beside a SETUP_REQUIRED. Empty when it is none of
+  // them, or the adapter cannot tell which.
+  string setting = 4;
 }
 
 enum IssueKind {
@@ -1164,6 +1167,9 @@ message FeatureCheck {
   // The tables of a Warehouse feed whose names are taken in the database by tables the feed did not make,
   // beside a SETUP_REQUIRED: the feed needs a place of its own.
   repeated string foreign_tables = 7;
+  // The rights the user of a Warehouse feed lacks in its database, beside a PERMISSION_DENIED: each as the database
+  // itself names it where rights are given, such as `CREATE VIEW`.
+  repeated string missing_rights = 8;
 }
 
 enum HookState {

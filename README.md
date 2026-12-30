@@ -188,7 +188,8 @@ some Providers authenticate their webhooks with it.
 
 An operation that sends no message answers with an `issue` when it was not carried out, and without
 one when it was. `kind` is the reason, `retry_after` the wait the service asked for and `error_code`
-the service's own numeric code, when it gave them.
+the service's own numeric code, when it gave them. Beside a `SETUP_REQUIRED`, `setting` is the account's field that
+is not right, when the adapter can tell.
 
 | `kind`                    | What it means for the caller                                               |
 | ------------------------- | -------------------------------------------------------------------------- |
@@ -420,8 +421,8 @@ What an adapter does:
 - It has a type of its database for every type of the contract, and reads a property of a view as each of them.
 - It gives each statement a limit at the server that ends by the deadline of the call.
 - It answers a `CheckConnection` that names a `warehouse_feed` with a `FeatureCheck` of the capability. The check tries
-  what the feed does on a table of its own, which it drops, and lists in `foreign_tables` the names taken by tables
-  that are not the feed's.
+  what the feed does on a table of its own, which it drops, lists in `foreign_tables` the names taken by tables
+  that are not the feed's, and in `missing_rights` what the user may not do, as the database names it.
 - Its tests run `integrationstest.WarehouseSuite` against its database, which holds it to all of this, embedded and over
   gRPC.
 

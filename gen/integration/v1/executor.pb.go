@@ -7926,7 +7926,10 @@ type Issue struct {
 	// How long the service asked to wait before the next request, absent when it did not say.
 	RetryAfter *durationpb.Duration `protobuf:"bytes,2,opt,name=retry_after,json=retryAfter,proto3" json:"retry_after,omitempty"`
 	// The service's numeric error code, zero when it gave none.
-	ErrorCode     int32 `protobuf:"varint,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorCode int32 `protobuf:"varint,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	// The property of the account's schema that is not right, beside a SETUP_REQUIRED. Empty when it is none of
+	// them, or the adapter cannot tell which.
+	Setting       string `protobuf:"bytes,4,opt,name=setting,proto3" json:"setting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7982,6 +7985,13 @@ func (x *Issue) GetErrorCode() int32 {
 	return 0
 }
 
+func (x *Issue) GetSetting() string {
+	if x != nil {
+		return x.Setting
+	}
+	return ""
+}
+
 type FeatureCheck struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Capability   Capability             `protobuf:"varint,1,opt,name=capability,proto3,enum=integration.v1.Capability" json:"capability,omitempty"`
@@ -7996,6 +8006,9 @@ type FeatureCheck struct {
 	// The tables of a Warehouse feed whose names are taken in the database by tables the feed did not make,
 	// beside a SETUP_REQUIRED: the feed needs a place of its own.
 	ForeignTables []string `protobuf:"bytes,7,rep,name=foreign_tables,json=foreignTables,proto3" json:"foreign_tables,omitempty"`
+	// The rights the user of a Warehouse feed lacks in its database, beside a PERMISSION_DENIED: each as the database
+	// itself names it where rights are given, such as `CREATE VIEW`.
+	MissingRights []string `protobuf:"bytes,8,rep,name=missing_rights,json=missingRights,proto3" json:"missing_rights,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8075,6 +8088,13 @@ func (x *FeatureCheck) GetSendQuota() *SendQuota {
 func (x *FeatureCheck) GetForeignTables() []string {
 	if x != nil {
 		return x.ForeignTables
+	}
+	return nil
+}
+
+func (x *FeatureCheck) GetMissingRights() []string {
+	if x != nil {
+		return x.MissingRights
 	}
 	return nil
 }
@@ -12794,13 +12814,14 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\vspf_include\x18\n" +
 	" \x01(\tR\n" +
 	"spfInclude\x12'\n" +
-	"\x0frecommended_txt\x18\v \x01(\tR\x0erecommendedTxtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x06regionR\x14verified_for_sending\"\x91\x01\n" +
+	"\x0frecommended_txt\x18\v \x01(\tR\x0erecommendedTxtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x06regionR\x14verified_for_sending\"\xab\x01\n" +
 	"\x05Issue\x12-\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x19.integration.v1.IssueKindR\x04kind\x12:\n" +
 	"\vretry_after\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"retryAfter\x12\x1d\n" +
 	"\n" +
-	"error_code\x18\x03 \x01(\x05R\terrorCode\"\xe4\x03\n" +
+	"error_code\x18\x03 \x01(\x05R\terrorCode\x12\x18\n" +
+	"\asetting\x18\x04 \x01(\tR\asetting\"\x8b\x04\n" +
 	"\fFeatureCheck\x12:\n" +
 	"\n" +
 	"capability\x18\x01 \x01(\x0e2\x1a.integration.v1.CapabilityR\n" +
@@ -12812,7 +12833,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\fuse_settings\x18\x05 \x03(\v2-.integration.v1.FeatureCheck.UseSettingsEntryR\vuseSettings\x128\n" +
 	"\n" +
 	"send_quota\x18\x06 \x01(\v2\x19.integration.v1.SendQuotaR\tsendQuota\x12%\n" +
-	"\x0eforeign_tables\x18\a \x03(\tR\rforeignTables\x1a>\n" +
+	"\x0eforeign_tables\x18\a \x03(\tR\rforeignTables\x12%\n" +
+	"\x0emissing_rights\x18\b \x03(\tR\rmissingRights\x1a>\n" +
 	"\x10UseSettingsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8d\x01\n" +
