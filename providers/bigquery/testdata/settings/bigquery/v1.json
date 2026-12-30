@@ -1,0 +1,1 @@
+{"account":{"project":"example","dataset":"feed","location":"EU","serviceAccountKey":"{\"type\":\"service_account\",\"client_email\":\"feed@example.iam.gserviceaccount.com\",\"private_key_id\":\"example\",\"private_key\":\"example-private-key\"}"}}

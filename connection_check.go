@@ -13,10 +13,20 @@ type ConnectionChecker interface {
 	CheckConnection(context.Context, *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error)
 }
 
-const connectionCheckTimeout = 5 * time.Second
+const (
+	connectionCheckTimeout = 5 * time.Second
+	// A check for a Warehouse feed does what a feed does. Some databases run each step as a job of a second or more.
+	feedCheckTimeout = 25 * time.Second
+)
 
 var checkConnection = operation[ConnectionChecker, *v1.CheckConnectionRequest, *v1.CheckConnectionResponse]{
 	name: "CheckConnection", timeout: connectionCheckTimeout,
+	longer: func(req *v1.CheckConnectionRequest) time.Duration {
+		if req.GetWarehouseFeed() == "" {
+			return 0
+		}
+		return feedCheckTimeout
+	},
 	of:     func(p Provider) ConnectionChecker { return p.Connection },
 	method: ConnectionChecker.CheckConnection, rpc: v1.ExecutorV6ServiceClient.CheckConnection,
 	// An adapter with any other account may offer the check too.

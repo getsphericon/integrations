@@ -40,6 +40,9 @@ type operation[Adapter comparable, Request request, Response message] struct {
 	// name is that of the RPC, and of the operation in telemetry.
 	name    string
 	timeout time.Duration
+	// longer is the timeout of a request that needs more time than others, and zero for any other. It is nil when
+	// all are alike.
+	longer func(Request) time.Duration
 	// limit bounds the request in bytes, maxRequestBytes when it is zero.
 	limit int
 	// of is the adapter a provider has for the operation, nil when it does not offer it.
@@ -90,9 +93,16 @@ func (op operation[Adapter, Request, Response]) validate(provider Provider) erro
 	}
 }
 
+func (op operation[Adapter, Request, Response]) lasts(req Request) time.Duration {
+	if op.longer != nil {
+		return max(op.timeout, op.longer(req))
+	}
+	return op.timeout
+}
+
 // run calls the adapter that registry holds.
 func (op operation[Adapter, Request, Response]) run(ctx context.Context, registry *Registry, req Request) (Response, error) {
-	ctx, cancel := context.WithTimeout(ctx, op.timeout)
+	ctx, cancel := context.WithTimeout(ctx, op.lasts(req))
 	defer cancel()
 	if refusal, refused, err := op.refused(ctx, req); refused {
 		return refusal, err
@@ -126,7 +136,7 @@ func (op operation[Adapter, Request, Response]) run(ctx context.Context, registr
 // call asks a remote executor. It is held to the same rules as run, so that what the adapter's side
 // would refuse does not travel and what an executor answers is not trusted.
 func (op operation[Adapter, Request, Response]) call(ctx context.Context, r *remote, req Request) (Response, error) {
-	ctx, cancel := context.WithTimeout(ctx, op.timeout)
+	ctx, cancel := context.WithTimeout(ctx, op.lasts(req))
 	defer cancel()
 	if refusal, refused, err := op.refused(ctx, req); refused {
 		return refusal, err
