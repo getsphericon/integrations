@@ -49,6 +49,18 @@ type paging struct {
 type recordList struct {
 	Results []record `exchange:"required"`
 	Paging  paging
+	// Errors are those of a batch read, which can succeed for some of its records.
+	Errors []batchError
+}
+
+type batchError struct{ Category string }
+
+// unread is why a batch read has to be made again, nil when all it could not read is gone.
+func unread(errors []batchError) *v1.Issue {
+	if slices.ContainsFunc(errors, func(one batchError) bool { return one.Category != "OBJECT_NOT_FOUND" }) {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
+	}
+	return nil
 }
 
 type record struct {
@@ -251,6 +263,8 @@ func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fi
 
 type input struct {
 	ID string `json:"id"`
+	// After goes on with the associations of the record.
+	After string `json:"after,omitempty"`
 }
 
 type batchRequest struct {
@@ -262,7 +276,7 @@ type batchRequest struct {
 func inputs(ids []string) batchRequest {
 	var request batchRequest
 	for _, id := range ids {
-		request.Inputs = append(request.Inputs, input{id})
+		request.Inputs = append(request.Inputs, input{ID: id})
 	}
 	return request
 }
@@ -276,7 +290,10 @@ func (a *Adapter) batch(ctx context.Context, key, path string, ids, properties, 
 	request.Properties, request.PropertiesWithHistory = properties, history
 	var page recordList
 	answer, err := a.call(ctx, key, http.MethodPost, path+"/batch/read", request, &page)
-	return page.Results, answer.Issue, err
+	if err != nil || answer.Issue != nil {
+		return nil, answer.Issue, err
+	}
+	return page.Results, unread(page.Errors), nil
 }
 
 func (c record) fields(definitions []property) map[string]*structpb.Value {

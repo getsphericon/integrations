@@ -35,8 +35,8 @@ ignored with that reason, except that it left Won is still told.
 
 The amount and the currency are the deal's `amount` and `deal_currency_code` at the time of the read, not of the
 winning. A deal that names no currency in an account with
-[one currency](https://developers.hubspot.com/docs/api-reference/latest/account/account-information/guide) is in it;
-in an account with several it has none.
+[one currency](https://developers.hubspot.com/docs/api-reference/latest/account/account-information/guide) is in it.
+A read with `occurred_before` returns the changes before it.
 
 What the history cannot tell:
 
@@ -45,8 +45,12 @@ What the history cannot tell:
 - HubSpot keeps [20 values](https://knowledge.hubspot.com/properties/export-property-history) of a deal's property. Of a
   history that full, the oldest value says nothing: the deal's adding or a winning that old is not reported again,
   and one never read is lost.
-- A stage is read as its pipeline describes it now. Changing a stage's probability changes what past moves say, and
-  a removed stage says nothing: removing a won stage can date a winning anew.
+- A stage is read as its pipeline describes it now. Changing a stage's probability changes what past moves say. A
+  removed stage says nothing, and the deal may have been won in it. A move from one to a won stage is a change of
+  stage alone, so a winning there that was never read is lost. A move from one to any other stage is told as leaving
+  Won, which changes nothing for a deal that was never won.
+- A winning ignored because its contact had no email address is not told later unless the deal changes.
+- With several currencies in the account and none on the deal, no currency is given.
 - Merging deals [gives the result a new ID](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/deals/guide)
   unless the account preserves it, so a won deal that was merged can be reported as another winning.
 - HubSpot says new and changed records [take a few moments](https://developers.hubspot.com/docs/api-reference/latest/crm/search-the-crm)

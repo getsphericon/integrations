@@ -88,7 +88,9 @@ type change struct {
 
 // changes are what the deal's stage history tells, oldest first. A deal is won from the first of the won stages
 // it goes through until it is in another, so a move to the won stage of another pipeline is no second winning.
-// A stage that no pipeline has any more says nothing: what it meant cannot be told.
+// A stage that no pipeline has any more says nothing: what it meant cannot be told. The deal may have been won in
+// it, so a won stage entered from it is a change of stage and no winning, and any other stage takes the deal out
+// of Won, which changes nothing of a deal that was never won.
 func (r record) changes(stages map[string]stage) []change {
 	history := slices.Clone(r.PropertiesWithHistory[stageProperty])
 	// A full history may have lost its beginning: what came before its oldest value is then unknown, so that
@@ -100,15 +102,21 @@ func (r record) changes(stages map[string]stage) []change {
 	var out []change
 	var previous stage
 	var id string
-	known := false
+	known, removed := false, false
 	for i, entry := range history {
 		current, ok := stages[entry.Value]
-		if !ok || entry.Value == id || entry.Timestamp.IsZero() {
+		if !ok {
+			removed = true
+			continue
+		}
+		fromRemoved := removed
+		removed = false
+		if (entry.Value == id && !fromRemoved) || entry.Timestamp.IsZero() {
 			continue
 		}
 		next := change{
 			action: "Deal Stage Changed", at: entry.Timestamp, stage: current,
-			won: current.won && !previous.won, left: !current.won && previous.won,
+			won: current.won && !previous.won && !fromRemoved, left: !current.won && (previous.won || fromRemoved),
 		}
 		switch {
 		case i == 0:
@@ -118,7 +126,7 @@ func (r record) changes(stages map[string]stage) []change {
 		case current.lost && !previous.lost:
 			next.action = "Deal Lost"
 		}
-		if known || !cut {
+		if known || !cut || fromRemoved {
 			out = append(out, next)
 		}
 		previous, id, known = current, entry.Value, true
@@ -136,6 +144,15 @@ func (a *Adapter) readDeals(ctx context.Context, key string, req *v1.ReadImportP
 	if len(req.GetCheckpoint()) != 0 && json.Unmarshal(req.GetCheckpoint(), &position) != nil {
 		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
 	}
+	// A read of history takes what occurred before the bound alone.
+	var before time.Time
+	if bound := req.GetWindow().GetOccurredBefore(); bound != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, bound)
+		if err != nil {
+			return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}, nil)
+		}
+		before = parsed
+	}
 	if len(position.IDs) == 0 {
 		listed := &v1.ReadImportPageResponse{}
 		ids, issue, err := a.page(ctx, key, dealRecords, req.GetWindow(), position.List, listed)
@@ -146,7 +163,7 @@ func (a *Adapter) readDeals(ctx context.Context, key string, req *v1.ReadImportP
 	}
 	out := &v1.ReadImportPageResponse{}
 	if len(position.IDs) != 0 {
-		rest, issue, err := a.moves(ctx, key, position, out)
+		rest, issue, err := a.moves(ctx, key, position, before, out)
 		if err != nil || issue != nil {
 			return failed(issue, err)
 		}
@@ -165,7 +182,7 @@ func (a *Adapter) readDeals(ctx context.Context, key string, req *v1.ReadImportP
 }
 
 // moves puts into out the changes of the position's deals, as many as a page takes, and says which are left.
-func (a *Adapter) moves(ctx context.Context, key string, position dealPosition, out *v1.ReadImportPageResponse) (dealPosition, *v1.Issue, error) {
+func (a *Adapter) moves(ctx context.Context, key string, position dealPosition, before time.Time, out *v1.ReadImportPageResponse) (dealPosition, *v1.Issue, error) {
 	var rest dealPosition
 	stages, issue, err := a.stages(ctx, key)
 	if err != nil || issue != nil {
@@ -199,6 +216,9 @@ func (a *Adapter) moves(ctx context.Context, key string, position dealPosition, 
 		}
 		deal, person := found[at], people[id]
 		changes, reason := deal.changes(stages), person.unnamed()
+		if !before.IsZero() {
+			changes = slices.DeleteFunc(changes, func(one change) bool { return !one.at.Before(before) })
+		}
 		if reason != "" {
 			// Without a contact to name, only that the deal is not won any more is still told.
 			all := len(changes)
@@ -253,30 +273,15 @@ func (a *Adapter) onlyCurrency(ctx context.Context, key string, found []record) 
 // contactsOf are the contacts the deals are about, by the deals' ids. HubSpot names no primary contact of a deal,
 // so of several it is the one with the lowest id, the same at every read.
 func (a *Adapter) contactsOf(ctx context.Context, key string, ids []string) (map[string]record, *v1.Issue, error) {
-	var associations struct {
-		Results []struct {
-			From struct{ ID string }
-			To   []struct{ ToObjectID json.Number }
-		} `exchange:"required"`
+	lowest, issue, err := a.lowestContacts(ctx, key, ids)
+	if err != nil || issue != nil {
+		return nil, issue, err
 	}
-	answer, err := a.call(ctx, key, http.MethodPost, "/crm/associations/2026-09/deals/contacts/batch/read", inputs(ids), &associations)
-	if err != nil || answer.Issue != nil {
-		return nil, answer.Issue, err
-	}
-	chosen := make(map[string]string)
+	chosen := make(map[string]string, len(lowest))
 	var wanted []string
-	for _, row := range associations.Results {
-		var lowest int64
-		for _, to := range row.To {
-			if id, err := to.ToObjectID.Int64(); err == nil && id > 0 && (lowest == 0 || id < lowest) {
-				lowest = id
-			}
-		}
-		if lowest == 0 {
-			continue
-		}
-		chosen[row.From.ID] = strconv.FormatInt(lowest, 10)
-		wanted = append(wanted, chosen[row.From.ID])
+	for deal, id := range lowest {
+		chosen[deal] = strconv.FormatInt(id, 10)
+		wanted = append(wanted, chosen[deal])
 	}
 	if len(wanted) == 0 {
 		return nil, nil, nil
@@ -293,6 +298,48 @@ func (a *Adapter) contactsOf(ctx context.Context, key string, ids []string) (map
 		}
 	}
 	return people, nil, nil
+}
+
+// lowestContacts is the lowest id of each deal's associated contacts, read through every page of them.
+// https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associate-records/batch/get-associations
+func (a *Adapter) lowestContacts(ctx context.Context, key string, ids []string) (map[string]int64, *v1.Issue, error) {
+	lowest := make(map[string]int64)
+	for request := inputs(ids); len(request.Inputs) != 0; {
+		var page struct {
+			Results []struct {
+				From   struct{ ID string }
+				To     []struct{ ToObjectID json.Number }
+				Paging paging
+			} `exchange:"required"`
+			Errors []batchError
+		}
+		answer, err := a.call(ctx, key, http.MethodPost, "/crm/associations/2026-09/deals/contacts/batch/read", request, &page)
+		if err != nil || answer.Issue != nil {
+			return nil, answer.Issue, err
+		}
+		if issue := unread(page.Errors); issue != nil {
+			return nil, issue, nil
+		}
+		var more []input
+		for _, row := range page.Results {
+			for _, to := range row.To {
+				id, err := to.ToObjectID.Int64()
+				if found := lowest[row.From.ID]; err == nil && id > 0 && (found == 0 || id < found) {
+					lowest[row.From.ID] = id
+				}
+			}
+			after := row.Paging.Next.After
+			if after == "" {
+				continue
+			}
+			if slices.Contains(request.Inputs, input{ID: row.From.ID, After: after}) {
+				return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
+			}
+			more = append(more, input{ID: row.From.ID, After: after})
+		}
+		request.Inputs = more
+	}
+	return lowest, nil, nil
 }
 
 // unnamed is why a deal's Events cannot be about this contact, empty when they can.

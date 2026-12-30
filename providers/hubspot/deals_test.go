@@ -129,7 +129,12 @@ func TestTheStageHistoryTellsWhatHappened(t *testing.T) {
 		"a value written twice": {[]string{"open", "won", "won"}, "Deal Created 1; Deal Won 2 winning 2"},
 		// A removed stage says nothing, so the winnings on both sides of it are one.
 		"a removed stage between won": {[]string{"won", "removed", "900"}, "Deal Created 1 winning 1; Deal Stage Changed 3"},
-		"a removed stage first":       {[]string{"removed", "won"}, "Deal Won 2 winning 2"},
+		"a removed stage first":       {[]string{"removed", "won"}, "Deal Stage Changed 2"},
+		// The deal may have been won in the removed stage long before.
+		"a won stage after a removed one": {[]string{"open", "removed", "won"}, "Deal Created 1; Deal Stage Changed 3"},
+		"left Won over a removed stage":   {[]string{"won", "removed", "open"}, "Deal Created 1 winning 1; Deal Stage Changed 3 left 3"},
+		// The removed stage may have been a won one.
+		"an open stage after a removed one": {[]string{"open", "removed", "open"}, "Deal Created 1; Deal Stage Changed 3 left 3"},
 		// What came before the oldest of 20 values is unknown, so the winning it may be part of is not told again.
 		"a full history": {long(), strings.Join(moved, "; ")},
 		"a full history of a deal that left Won": {append(long()[:19], "open"),
@@ -389,6 +394,68 @@ func TestWonDeals(t *testing.T) {
 				ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, AccountId: "42", StreamId: "deals", SyncMode: "backfill",
 				Credentials: map[string]string{"serviceKey": "example-key"},
 			},
+		}
+	})
+}
+
+// A batch read that could not read some records for now is made again: a deal read without its contact would
+// lose its winning for good. A record that is gone is not waited for.
+func TestAPartOfABatchThatCouldNotBeRead(t *testing.T) {
+	for _, path := range []string{dealsPath + "/batch/read", associationsPath, contactsPath + "/batch/read"} {
+		for category, kind := range map[string]v1.IssueKind{
+			"INTERNAL_ERROR":   v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+			"OBJECT_NOT_FOUND": v1.IssueKind_ISSUE_KIND_UNSPECIFIED,
+		} {
+			hub := oneDeal(priced, history("won"))
+			whole := hub[path]
+			hub[path] = func(req *http.Request, body map[string]any) (int, string) {
+				_, answer := whole(req, body)
+				return 207, strings.TrimSuffix(answer, "}") + `,"errors":[{"category":"` + category + `"}]}`
+			}
+			each(t, hub, func(t *testing.T, executor integrations.Executor) {
+				page := readDeals(t, executor, nil)
+				if page.GetIssue().GetKind() != kind || (kind != 0) != (len(page.GetOperations()) == 0) {
+					t.Errorf("%s of %s: page = %v", category, path, page)
+				}
+			})
+		}
+	}
+	hub := oneContact(`{"email":"ada@example.com"}`, `[]`)
+	hub[contactsPath+"/batch/read"] = says(207, `{"results":[],"errors":[{"category":"INTERNAL_ERROR"}]}`)
+	each(t, hub, func(t *testing.T, executor integrations.Executor) {
+		if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
+			t.Errorf("contacts: page = %v", page)
+		}
+	})
+}
+
+func TestTheContactWithTheLowestIDOfEveryPageIsChosen(t *testing.T) {
+	hub := oneDeal(priced, history("won"))
+	hub[associationsPath] = func(_ *http.Request, body map[string]any) (int, string) {
+		if body["inputs"].([]any)[0].(map[string]any)["after"] == "next" {
+			return 200, `{"results":[{"from":{"id":"7"},"to":[{"toObjectId":501}]}]}`
+		}
+		return 200, `{"results":[{"from":{"id":"7"},"to":[{"toObjectId":900}],"paging":{"next":{"after":"next"}}}]}`
+	}
+	each(t, hub, func(t *testing.T, executor integrations.Executor) {
+		if got := tracks(t, readDeals(t, executor, nil)); len(got) != 1 || got[0].GetEmail() != "ada@example.com" {
+			t.Errorf("tracks = %v", got)
+		}
+	})
+}
+
+func TestDealsAreReadUpToTheBound(t *testing.T) {
+	each(t, oneDeal(priced, history("open", "won", "open")), func(t *testing.T, executor integrations.Executor) {
+		bounded := func(before string) *v1.ReadImportPageResponse {
+			return readDeals(t, executor, func(req *v1.ReadImportPageRequest) {
+				req.Window = &v1.ImportReadWindow{OccurredBefore: before}
+			})
+		}
+		if got := told(t, bounded(day(2).Format(time.RFC3339))); got != "Deal Created 1" {
+			t.Errorf("told %q", got)
+		}
+		if page := bounded("yesterday"); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
+			t.Errorf("page = %v", page)
 		}
 	})
 }
