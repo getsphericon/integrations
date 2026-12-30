@@ -31,7 +31,7 @@ type subscriptionStatus struct {
 // neither answer. An opt-out of all email is a property of the contact. Who subscribed is read one
 // contact at a time, for the subscription type named: reading them in batches takes the Enterprise
 // plan.
-func (a *Adapter) subscriptions(ctx context.Context, key, typeName string, contacts []contact) ([]*v1.EmailSubscription, *v1.Issue, error) {
+func (a *Adapter) subscriptions(ctx context.Context, key, typeName string, contacts []record) ([]*v1.EmailSubscription, *v1.Issue, error) {
 	out := make([]*v1.EmailSubscription, len(contacts))
 	var typeID int64
 	if typeName != "" {
@@ -70,7 +70,7 @@ func (a *Adapter) subscriptions(ctx context.Context, key, typeName string, conta
 }
 
 // optedOutAt is when the opt-out that stands was set, nil when the history does not say.
-func (c contact) optedOutAt() *timestamppb.Timestamp {
+func (c record) optedOutAt() *timestamppb.Timestamp {
 	var at time.Time
 	for _, version := range c.PropertiesWithHistory[optOutProperty] {
 		if version.Value == "true" && version.Timestamp.After(at) {
