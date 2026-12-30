@@ -796,7 +796,7 @@ func guide(t testing.TB, db *feedDatabase) []string {
 func TestDoesWhatTheGuideSays(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		blocks := guide(t, db)
-		if len(blocks) != 9 {
+		if len(blocks) != 10 {
 			t.Fatalf("the guide has %d blocks", len(blocks))
 		}
 		db.run("DROP SCHEMA NAME")
@@ -852,7 +852,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 		analyst := db.connect("analyst_" + db.schema)
 		defer func() {
 			db.answersTo(t, analyst, "BEGIN; SELECT count(*) FROM NAME.events", "4")
-			if lines, err := db.ask(db.admin, blocks[8]); err != nil || len(lines) != 1 || lines[0][1] != "analyst_"+db.schema {
+			if lines, err := db.ask(db.admin, blocks[9]); err != nil || len(lines) != 1 || lines[0][1] != "analyst_"+db.schema {
 				t.Errorf("who reads the Events is %v, %v", lines, err)
 			}
 		}()

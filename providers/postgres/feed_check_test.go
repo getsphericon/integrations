@@ -138,3 +138,70 @@ func TestAsksNothingOfADataSourceAlone(t *testing.T) {
 		}
 	})
 }
+
+// What would not let go of a table is told before its history is loaded in vain. The server itself says what that is:
+// where the check refuses, a swap fails, and nowhere else.
+func TestSaysWhatHoldsATable(t *testing.T) {
+	for name, c := range map[string]struct {
+		made string
+		held bool
+	}{
+		"a view":                       {"CREATE VIEW reports_NAME.own AS SELECT name FROM NAME.tags__internal", true},
+		"a view of no column":          {"CREATE VIEW NAME.own AS SELECT count(*) FROM NAME.tags__internal", true},
+		"a materialized view":          {"CREATE MATERIALIZED VIEW reports_NAME.own AS SELECT * FROM NAME.tags__internal", true},
+		"a foreign key":                {"CREATE TABLE reports_NAME.own (tag_id bigint REFERENCES NAME.tags__internal)", true},
+		"a function's body":            {"CREATE FUNCTION reports_NAME.own() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT count(*) FROM NAME.tags__internal; END", true},
+		"a function's answer":          {"CREATE FUNCTION reports_NAME.own() RETURNS SETOF NAME.tags__internal LANGUAGE sql AS 'SELECT * FROM NAME.tags__internal'", true},
+		"a column of its rows":         {"CREATE TABLE reports_NAME.own (tag NAME.tags__internal)", true},
+		"a table that inherits it":     {"CREATE TABLE reports_NAME.own () INHERITS (NAME.tags__internal)", true},
+		"a policy of another table":    {"CREATE TABLE reports_NAME.own (id bigint); CREATE POLICY own ON reports_NAME.own USING (id IN (SELECT id FROM NAME.tags__internal))", true},
+		"a foreign key to a new index": {"CREATE UNIQUE INDEX ON NAME.tags__internal (id, version); CREATE TABLE reports_NAME.own (a bigint, b bigint, FOREIGN KEY (a, b) REFERENCES NAME.tags__internal (id, version))", true},
+		"a view beside its own":        {"CREATE VIEW reports_NAME.tags AS SELECT id FROM NAME.tags__internal", true},
+
+		"nothing":                       {"SELECT 1", false},
+		"a view of the feed's own view": {"CREATE VIEW reports_NAME.own AS SELECT * FROM NAME.tags; CREATE MATERIALIZED VIEW reports_NAME.kept AS SELECT * FROM NAME.tags", false},
+		"an index and statistics":       {"CREATE INDEX ON NAME.tags__internal (name); CREATE STATISTICS NAME.own ON id, version FROM NAME.tags__internal", false},
+		"a foreign key to itself":       {"ALTER TABLE NAME.tags__internal ADD FOREIGN KEY (version) REFERENCES NAME.tags__internal (id), ADD CHECK (id > 0)", false},
+		"a default and its sequence":    {"CREATE SEQUENCE NAME.own; ALTER SEQUENCE NAME.own OWNER TO NAME; ALTER SEQUENCE NAME.own OWNED BY NAME.tags__internal.version; ALTER TABLE NAME.tags__internal ALTER version SET DEFAULT nextval('NAME.own')", false},
+		"a trigger, a rule and a publication": {
+			"CREATE TRIGGER own BEFORE UPDATE ON NAME.tags__internal FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger(); " +
+				"CREATE RULE own AS ON INSERT TO NAME.tags__internal DO ALSO NOTHING; CREATE PUBLICATION own_NAME FOR TABLE NAME.tags__internal", false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+				db.analyst()
+				t.Cleanup(func() { db.run("DROP PUBLICATION IF EXISTS own_NAME; DROP SCHEMA reports_NAME CASCADE") })
+				send(t, executor, db.target("tags"), nil)
+				db.run(c.made)
+				want := &v1.FeatureCheck{Capability: v1.Capability_CAPABILITY_WAREHOUSE_FEED, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
+				if c.held {
+					want.Availability, want.Issue = v1.CheckState_CHECK_STATE_UNAVAILABLE, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+				}
+				if got := checkFeed(t, executor, db.credentials); !proto.Equal(got, want) {
+					t.Errorf("the check says %v, want %v", got, want)
+				}
+				response, err := executor.SwapWarehouseTable(t.Context(), db.beside(t, executor, "tags", "anew"))
+				if err != nil || !proto.Equal(response.GetIssue(), want.GetIssue()) {
+					t.Errorf("a swap answers %v, %v, want %v", response, err, want.GetIssue())
+				}
+				// The guide has a customer find the same.
+				lines, err := db.ask(db.admin, guide(t, db)[8])
+				if err != nil || (len(lines) != 0) != c.held {
+					t.Errorf("the guide finds %v, %v", lines, err)
+				}
+			})
+		})
+	}
+	// It would hold the table from the swap on, and until then keep another load from beginning.
+	t.Run("a view of the table that is loaded anew", func(t *testing.T) {
+		eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+			db.beside(t, executor, "tags", "anew")
+			db.run("CREATE VIEW NAME.own AS SELECT id FROM NAME.tags__new")
+			if got := checkFeed(t, executor, db.credentials); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
+				t.Errorf("the check says %v", got)
+			}
+			db.answers(t, guide(t, db)[8], db.schema+".tags__new|view "+db.schema+".own")
+		})
+	})
+}
