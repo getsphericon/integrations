@@ -50,6 +50,7 @@ column, inserts and deletes a row and drops both. It names what is missing in `m
 | `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags` | A view that shows the newest version of each row |
 | `<name>__internal`                                                           | Not for reading: the rows behind such a view |
 | `<name>__new`                                                                | Not for reading: a table that is loaded anew |
+| `<name>__old`                                                                | Not for reading: the one it replaced, about to be dropped |
 | Any other                                                                    | A view of the Events of one action          |
 
 All tables are

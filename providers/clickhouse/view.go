@@ -42,7 +42,8 @@ func pairView(at place, columns []string) view {
 	}
 }
 
-func eventView(described *v1.WarehouseView) view {
+// eventView shows the Events of a table with the columns of the Events.
+func eventView(table string, described *v1.WarehouseView) view {
 	var columns []string
 	for _, column := range described.GetColumns() {
 		columns = append(columns, eventRow+"."+identifier(column)+" AS "+identifier(column))
@@ -50,7 +51,7 @@ func eventView(described *v1.WarehouseView) view {
 	for _, property := range described.GetProperties() {
 		columns = append(columns, propertyValue(property)+" AS "+identifier(property.GetName()))
 	}
-	query := "SELECT " + strings.Join(columns, ", ") + " FROM " + identifier(eventsTable) + " AS " + eventRow +
+	query := "SELECT " + strings.Join(columns, ", ") + " FROM " + identifier(table) + " AS " + eventRow +
 		" WHERE " + eventRow + ".action = " + literal(described.GetAction())
 	if described.GetWithoutMachine() {
 		query += " AND NOT " + eventRow + ".machine"

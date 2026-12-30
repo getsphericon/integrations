@@ -23,10 +23,12 @@ type place struct {
 	rows string
 	// beside is the table a load anew fills.
 	beside string
+	// old is where the replaced table waits to be dropped.
+	old string
 }
 
 func placeOf(table string) place {
-	at := place{plain: table, rows: table + "__internal", beside: table + "__new"}
+	at := place{plain: table, rows: table + "__internal", beside: table + "__new", old: table + "__old"}
 	if table == eventsTable {
 		at.rows = table
 	}
@@ -36,7 +38,7 @@ func placeOf(table string) place {
 // paired tells whether readers have a view in front of the rows.
 func (p place) paired() bool { return p.rows != p.plain }
 
-func (p place) names() []string { return slices.Compact([]string{p.plain, p.rows, p.beside}) }
+func (p place) names() []string { return slices.Compact([]string{p.plain, p.rows, p.beside, p.old}) }
 
 // text is what the comment of the table with the rows says to a person.
 func (p place) text() string {
@@ -155,6 +157,16 @@ func addColumns(name string, columns []*v1.WarehouseColumn) string {
 		added[i] = "ADD COLUMN IF NOT EXISTS " + identifier(column.GetName()) + " " + columnType(column)
 	}
 	return "ALTER TABLE " + identifier(name) + " " + strings.Join(added, ", ")
+}
+
+// exchange is atomic, and what reads a table by its name reads the other one from then on:
+// https://clickhouse.com/docs/reference/statements/exchange
+func exchange(one, other string) string {
+	return "EXCHANGE TABLES " + identifier(one) + " AND " + identifier(other)
+}
+
+func rename(from, to string) string {
+	return "RENAME TABLE " + identifier(from) + " TO " + identifier(to)
 }
 
 func identifier(name string) string {

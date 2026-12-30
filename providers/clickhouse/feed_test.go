@@ -402,38 +402,149 @@ func TestRepairsTheViewInFrontOfTheRows(t *testing.T) {
 	})
 }
 
+// replacement is a table with a row before a load anew and another one after it.
+type replacement struct {
+	table, rows   string
+	before, after *v1.WarehouseRow
+}
+
+func replacements() []replacement {
+	return []replacement{
+		{"events", "events", event(1, 1, nil), event(2, 1, nil)},
+		{"contacts", "contacts__internal", contact(1, nil), contact(2, nil)},
+	}
+}
+
+// changes tells the statements of a swap that change something.
+func changes(statement string) bool {
+	return slices.ContainsFunc([]string{"EXCHANGE", "RENAME", "DROP", "CREATE"}, func(verb string) bool { return strings.HasPrefix(statement, verb) })
+}
+
+// A swap is cut off before each of its statements in turn, also where the EXCHANGE of an earlier call came
+// late and undid its own. The next call finishes it, whether that is the swap again or a load that gives the
+// other table up.
 func TestFinishesASwapThatWasCutOff(t *testing.T) {
-	for _, table := range []string{"events", "contacts"} {
-		t.Run(table, func(t *testing.T) {
+	for _, c := range replacements() {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, late %t", c.table, late), func(t *testing.T) {
+				each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+					for cut, whole := 0, false; !whole; cut++ {
+						for _, given := range []string{"a swap", "a load"} {
+							target := db.target(c.table)
+							// The new table has a column more, which the view shows once the swap is over.
+							target.Table.Columns = slices.DeleteFunc(target.GetTable().GetColumns(), func(column *v1.WarehouseColumn) bool { return column.GetName() == "city" })
+							send(t, executor, target, nil, c.before)
+							stood := db.Tables()
+							target = db.target(c.table)
+							target.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
+							send(t, executor, target, nil, c.after)
+							target.Reload = &v1.WarehouseReload{Name: "anew"}
+
+							seen, comes, exchanged := 0, late, false
+							target.Credentials = db.through(func(statement string) (string, bool) {
+								if comes && exchanged {
+									comes = false
+									db.run("EXCHANGE TABLES " + c.rows + " AND " + c.table + "__new")
+								}
+								exchanged = strings.HasPrefix(statement, "EXCHANGE")
+								if !changes(statement) {
+									return "", true
+								}
+								seen++
+								return "", seen <= cut
+							})
+							response, err := executor.SwapWarehouseTable(t.Context(), target)
+							if whole = seen <= cut; whole != (err == nil && response.GetIssue() == nil) {
+								t.Errorf("a swap cut off at %d of %d statements answers %v, %v", cut, seen, response, err)
+							}
+							target.Credentials = db.credentials
+							if given == "a swap" {
+								swap(t, executor, target)
+								got := db.Rows(c.table)
+								if len(got) != 1 || got[0]["id"] != int64(2) || len(got[0]) != len(target.GetTable().GetColumns()) {
+									t.Errorf("cut off after %d statements, %s holds %v", cut, c.table, got)
+								}
+							} else {
+								target.Reload = nil
+								send(t, executor, target, nil)
+							}
+							if got := db.Tables(); !slices.Equal(got, stood) {
+								t.Errorf("cut off after %d statements, %s leaves %v, want %v", cut, given, got, stood)
+							}
+							for _, name := range db.Tables() {
+								db.run("DROP TABLE " + name)
+							}
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// The EXCHANGE of a call whose answer was lost is still on its way when the swap is sent again. Wherever it
+// comes among the statements of that one, the new table stands in the end.
+func TestSwapsWhileAnEarlierExchangeComesLate(t *testing.T) {
+	for _, c := range replacements() {
+		t.Run(c.table, func(t *testing.T) {
 			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
-				before, after := event(1, 1, nil), event(2, 1, nil)
-				rows := "events"
-				if table == "contacts" {
-					before, after, rows = contact(1, nil), contact(2, nil), "contacts__internal"
-				}
-				target := db.target(table)
-				if table == "contacts" {
-					// The new table has a column more, which the view shows once the swap is over.
-					target.Table.Columns = slices.DeleteFunc(target.GetTable().GetColumns(), func(column *v1.WarehouseColumn) bool { return column.GetName() == "city" })
-				}
-				send(t, executor, target, nil, before)
-				stood := db.Tables()
-				target = db.target(table)
-				target.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
-				send(t, executor, target, nil, after)
-				db.run("EXCHANGE TABLES " + rows + " AND " + table + "__new")
-				target.Reload = &v1.WarehouseReload{Name: "anew"}
-				swap(t, executor, target)
-				got := db.Rows(table)
-				if len(got) != 1 || got[0]["id"] != int64(2) || len(got[0]) != len(target.GetTable().GetColumns()) {
-					t.Errorf("%s holds %v", table, got)
-				}
-				if got := db.Tables(); !slices.Equal(got, stood) {
-					t.Errorf("the database has the tables %v, want %v", got, stood)
+				for at, came := 0, true; came; at++ {
+					send(t, executor, db.target(c.table), nil, c.before)
+					stood := db.Tables()
+					target := db.target(c.table)
+					target.Reload = &v1.WarehouseReload{Name: "anew", First: true, Last: true}
+					send(t, executor, target, nil, c.after)
+					target.Reload = &v1.WarehouseReload{Name: "anew"}
+					seen := 0
+					came = false
+					target.Credentials = db.through(func(string) (string, bool) {
+						if seen == at {
+							came = true
+							// Where the other table is gone, it does nothing.
+							_, _ = db.ask("", "EXCHANGE TABLES "+c.rows+" AND "+c.table+"__new")
+						}
+						seen++
+						return "", true
+					})
+					// It may answer that it did not do it, and is sent again. What it may not do is to lose the table.
+					response, err := executor.SwapWarehouseTable(t.Context(), target)
+					if err != nil || response.GetIncompleteReload() {
+						t.Errorf("a swap answers %v, %v", response, err)
+					}
+					if response.GetIssue() != nil {
+						swap(t, executor, target)
+					}
+					if got := db.Rows(c.table); len(got) != 1 || got[0]["id"] != int64(2) {
+						t.Errorf("with an exchange before statement %d, %s holds %v", at, c.table, got)
+					}
+					if got := db.Tables(); !slices.Equal(got, stood) {
+						t.Errorf("with an exchange before statement %d, the database has %v, want %v", at, got, stood)
+					}
+					for _, name := range db.Tables() {
+						db.run("DROP TABLE " + name)
+					}
 				}
 			})
 		})
 	}
+}
+
+// Whatever stands under a name that the feed uses for itself is left alone.
+func TestRefusesATableUnderEachOfItsNames(t *testing.T) {
+	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+		for _, name := range []string{"tags", "tags__internal", "tags__new", "tags__old"} {
+			db.MakeTable(name)
+			response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
+			if err != nil || !response.GetForeignTable() {
+				t.Errorf("a load beside %s answers %v, %v", name, response, err)
+			}
+			if got := check(t, executor, db.credentials, example).GetFeatures(); len(got) != 1 || !slices.Equal(got[0].GetForeignTables(), []string{"tags"}) {
+				t.Errorf("the check beside %s says %v", name, got)
+			}
+			db.answers(t, "SELECT id FROM "+name, "7")
+			db.run("DROP TABLE " + name)
+		}
+	})
 }
 
 // A copy of a table has its comment too, and with it the mark.

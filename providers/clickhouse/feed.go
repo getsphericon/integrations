@@ -38,6 +38,8 @@ type feed struct {
 	*session
 	target *v1.WarehouseTableTarget
 	place  place
+	// names are those of the table and of the views of the call, and stands is what stands under them.
+	names  []string
 	stands map[string]standing
 	views  []view
 }
@@ -98,13 +100,13 @@ func (a *Adapter) run(ctx context.Context, target *v1.WarehouseTableTarget, work
 
 // survey finds what stands, and refuses a name that is somebody else's.
 func (f *feed) survey(ctx context.Context) error {
-	names := f.place.names()
+	f.names = f.place.names()
 	for _, described := range f.target.GetViews() {
-		made := eventView(described)
-		f.views, names = append(f.views, made), append(names, made.name)
+		made := eventView(eventsTable, described)
+		f.views, f.names = append(f.views, made), append(f.names, made.name)
 	}
 	var err error
-	if f.stands, err = f.look(ctx, names); err != nil {
+	if f.stands, err = f.look(ctx, f.names); err != nil {
 		return err
 	}
 	refused := refusal{foreignTable: foreign(f.place, f.stands, f.target.GetFeed())}
@@ -140,11 +142,12 @@ func (f *feed) load(ctx context.Context, removals integrations.WarehouseRemovalL
 	if reload != nil && !reload.GetFirst() && (!there || beside.reload != reload.GetName()) {
 		return refusal{incomplete: true}
 	}
-	if there && (reload == nil || reload.GetFirst()) {
-		if err := f.drop(ctx, f.place.beside); err != nil {
-			return err
+	if reload == nil || reload.GetFirst() {
+		for _, name := range []string{f.place.beside, f.place.old} {
+			if err := f.discard(ctx, name); err != nil {
+				return err
+			}
 		}
-		delete(f.stands, f.place.beside)
 	}
 	if reload != nil {
 		at = f.place.beside
@@ -316,37 +319,69 @@ func (f *feed) fill(ctx context.Context, into string, rows integrations.Warehous
 }
 
 // swap goes by the marks, so it finishes what an earlier one left undone.
+//
+// The EXCHANGE of a call that was lost can still come, also after the one of this call, and undo it. So the
+// replaced table is dropped under a name that no EXCHANGE has, and only once its mark there says that it is
+// the old one. If it is the new one, it goes back beside the present one and the swap begins again.
 func (f *feed) swap(ctx context.Context) error {
-	name := f.target.GetReload().GetName()
-	present, there := f.stands[f.place.rows]
-	if !there || present.reload != name {
-		beside, loaded := f.stands[f.place.beside]
-		if !loaded || beside.reload != name || !beside.full {
+	name, at := f.target.GetReload().GetName(), f.place
+	complete := func(table string) bool { return f.stands[table].reload == name && f.stands[table].full }
+	for {
+		_, present := f.stands[at.rows]
+		_, beside := f.stands[at.beside]
+		switch {
+		case f.stands[at.rows].reload == name && beside:
+			if err := f.discard(ctx, at.old); err != nil {
+				return err
+			}
+			if err := f.move(ctx, at.beside, at.old); err != nil {
+				return err
+			}
+			var err error
+			if f.stands, err = f.look(ctx, f.names); err != nil {
+				return err
+			}
+		case f.stands[at.rows].reload == name:
+			if err := f.discard(ctx, at.old); err != nil {
+				return err
+			}
+			return f.makeViews(ctx, f.stands[at.rows].columns)
+		case complete(at.beside) && present:
+			if err := f.write(ctx, exchange(at.rows, at.beside)); err != nil {
+				return err
+			}
+			f.stands[at.rows], f.stands[at.beside] = f.stands[at.beside], f.stands[at.rows]
+		case complete(at.beside):
+			if err := f.move(ctx, at.beside, at.rows); err != nil {
+				return err
+			}
+		case complete(at.old) && !beside:
+			if err := f.move(ctx, at.old, at.beside); err != nil {
+				return err
+			}
+		default:
 			return refusal{incomplete: true}
 		}
-		if err := f.exchange(ctx, there); err != nil {
-			return err
-		}
-		f.stands[f.place.rows], f.stands[f.place.beside] = beside, present
-		if !there {
-			delete(f.stands, f.place.beside)
-		}
 	}
-	// It is the old table now, or was left there by an earlier swap.
-	if _, left := f.stands[f.place.beside]; left {
-		if err := f.drop(ctx, f.place.beside); err != nil {
-			return err
-		}
-	}
-	return f.makeViews(ctx, f.stands[f.place.rows].columns)
 }
 
-// exchange is atomic, and what reads the table by its name reads the new one from then on:
-// https://clickhouse.com/docs/reference/statements/exchange
-func (f *feed) exchange(ctx context.Context, there bool) error {
-	present, beside := identifier(f.place.rows), identifier(f.place.beside)
-	if !there {
-		return f.write(ctx, "RENAME TABLE "+beside+" TO "+present)
+func (f *feed) move(ctx context.Context, from, to string) error {
+	if err := f.write(ctx, rename(from, to)); err != nil {
+		return err
 	}
-	return f.write(ctx, "EXCHANGE TABLES "+present+" AND "+beside)
+	f.stands[to] = f.stands[from]
+	delete(f.stands, from)
+	return nil
+}
+
+// discard drops a table of the feed, if it stands.
+func (f *feed) discard(ctx context.Context, name string) error {
+	if _, there := f.stands[name]; !there {
+		return nil
+	}
+	if err := f.drop(ctx, name); err != nil {
+		return err
+	}
+	delete(f.stands, name)
+	return nil
 }
