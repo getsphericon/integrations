@@ -65,7 +65,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		SetupSections: []*v1.SetupSection{
 			{Title: "Connect your app", Body: "Add the Beams SDK to your iOS and Android apps. Sign each person in as an authenticated user, with the same user ID you send to, using a Beams Token made by your server. Delivery and open reports need iOS SDK 1.3.0 or Android SDK 1.4.0 and newer."},
 			{Title: "Handle links and images", Body: "Your app must act on the custom data of a notification: open the address under the key " + linkKey + " when it is tapped, and show the picture at the key " + imageKey + ". On iOS the picture needs a notification service extension."},
-			{Title: "Copy the keys", Body: "On the Keys tab of your instance, copy the instance ID and the secret key."},
+			{Title: "Copy the keys", Body: "In the Pusher dashboard, open your Beams instance, find its keys, and copy the instance ID and the secret key."},
 			{Title: "Add the webhook (required)", Body: "Under Settings, choose Add a webhook. Enter the callback URL and your webhook secret, and select v1.PublishToUsersAttempt, v1.UserNotificationAcknowledgement and v1.UserNotificationOpen. Beams accepts a notification for a person with no device, and only the first of these events reports that it reached nobody."},
 		},
 	}

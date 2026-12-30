@@ -75,14 +75,14 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/kajabi",
 		SetupSections: []*v1.SetupSection{
 			{Title: "Copy the account owner's API key", Body: "In Kajabi, open Settings, Public API. Under User API Keys, copy the Client ID and the Client Secret of the key named after the account owner, which shows the scope owner. A key made with Create User API Key cannot create webhooks. The Public API needs a plan or an add-on that includes it."},
-			{Title: "Choose the site", Body: "When the account has one site, leave the site ID empty. When it has several, enter the ID of the site to connect: it is the number in the address of the site's admin pages. One connection covers one site."},
-			{Title: "Choose what to import", Body: "Contacts with an email address or a phone number are imported. A contact Kajabi shows as subscribed is imported as subscribed; no other consent is imported."},
+			{Title: "Choose the site", Body: "When the account has one site, leave the site ID empty. When it has several, enter the ID of the site to connect: the number Kajabi's API gives it in the answer to GET https://api.kajabi.com/v1/sites. One connection covers one site."},
+			{Title: "Choose what to import", Body: "Contacts with an email address or a phone number are imported. A contact Kajabi shows as subscribed is imported as subscribed, and a contact who opted out or was unsubscribed by hand is imported as unsubscribed. Any other is imported with no consent recorded."},
 			{Title: "Receive purchases and course events", Body: "Turn on the subscription. It creates the webhooks in Kajabi, and turning it off removes them. Kajabi does not retry a delivery that fails, so an event sent while the address is unreachable is lost."},
 		},
 		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["clientId","clientSecret"],"properties":{` +
 			`"clientId":{"type":"string","title":"Client ID","description":"The Client ID of the account owner's API key, in Kajabi under Settings, Public API.","minLength":1,"maxLength":256},` +
 			`"clientSecret":{"type":"string","title":"Client Secret","description":"The Client Secret of the same key.","minLength":1,"maxLength":512,"writeOnly":true},` +
-			`"siteId":{"type":"string","title":"Site ID","description":"Needed only when the account has several sites.","pattern":"^[0-9]{0,19}$"}}}`,
+			`"siteId":{"type":"string","title":"Site ID","description":"Needed only when the account has several sites. The number Kajabi's API gives the site.","pattern":"^[0-9]{0,19}$"}}}`,
 	}
 }
 

@@ -74,11 +74,11 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "Import the customers of a Paddle Billing account and react when subscriptions start, change or are canceled, and payments succeed or fail.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/paddle",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create an API key", Body: "In Paddle, open Developer tools, Authentication and create an API key. Give it read access to Account, Customers, Subscriptions and Subscription history (without the last, or without write access to Notification settings, subscriptions and payments cannot be turned on), and read and write access to Notification settings. A sandbox key, which starts with pdl_sdbx_, is connected as an account of its own."},
+			{Title: "Create an API key", Body: "In Paddle, open My account, Settings, Authentication and create an API key. Give it read access to Account, Customers, Subscriptions and Subscription history (without the last, or without write access to Notification settings, subscriptions and payments cannot be turned on), and read and write access to Notification settings. A sandbox key, which starts with pdl_sdbx_, is connected as an account of its own."},
 			{Title: "Choose what to import", Body: "Import the customers of the account. Those who ticked the marketing box of Paddle Checkout are subscribed. The others receive no marketing email until you record their consent. Customers created after an import arrive with the next one."},
 			{Title: "Receive events", Body: "Turn on Subscriptions and payments. The notification destination is created in Paddle for you."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"A Paddle Billing API key. Create it in Paddle under Developer tools, Authentication.","pattern":"^pdl_(live|sdbx)_apikey_","maxLength":512,"writeOnly":true}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"A Paddle Billing API key. Create it in Paddle under My account, Settings, Authentication.","pattern":"^pdl_(live|sdbx)_apikey_","maxLength":512,"writeOnly":true}}}`,
 	}
 }
 

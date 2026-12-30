@@ -2,7 +2,8 @@
 
 The account is an AWS region, an IAM user's access key (`accessKeyId`, `secretAccessKey`) and the ARN of one Amazon SNS
 topic (`topic`). The sender is an `originationIdentity` (phone number, sender ID, pool ID or ARN), a `messageType`
-(`PROMOTIONAL` by default, or `TRANSACTIONAL`) and a `configurationSet`: without one AWS publishes no delivery event.
+(`PROMOTIONAL` by default, or `TRANSACTIONAL`) and a `configurationSet`. AWS sends without one but publishes no delivery
+event, so the adapter requires it.
 
 The key needs these IAM actions:
 

@@ -77,10 +77,10 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		Description:      "React when a meeting is booked, rescheduled, canceled or missed in Cal.com, and import the past bookings.",
 		DocumentationUrl: "https://getsphericon.com/docs/integrations/calcom",
 		SetupSections: []*v1.SetupSection{
-			{Title: "Create an API key", Body: "In Cal.com, open Settings, Security, API keys and create a key. Only the hosted Cal.com at cal.com is supported."},
+			{Title: "Create an API key", Body: "In Cal.com, open Settings, find API keys and create a key. Only the hosted Cal.com at cal.com is supported."},
 			{Title: "Receive bookings", Body: "Turn on the Bookings subscription. It creates a webhook of your own account, which receives the bookings of your own event types, not those of team event types, and turning it off removes that webhook. A booking records no marketing consent. The answers to your booking questions are not read."},
 		},
-		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"Starts with cal_. Create it in Cal.com under Settings, Security, API keys.","minLength":1,"maxLength":512,"writeOnly":true}}}`,
+		AccountSchemaJson: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"Starts with cal_. Create it in the settings of Cal.com, under API keys.","minLength":1,"maxLength":512,"writeOnly":true}}}`,
 	}
 }
 

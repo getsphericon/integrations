@@ -28,10 +28,10 @@ opt-out; a full read of the contacts brings it.
 
 Wix creates no webhooks by API, so they are optional and set by hand: the site's owner makes an app for
 their own site, which needs no review, subscribes the Order Approved, Payment Status Updated, Order
-Canceled and Refund Completed webhooks to the receiving address, installs the app on the site, and puts
-the app's public key into the reception settings (`publicKey`). A delivery is a JWT signed with RS256.
-One whose event is older than 72 hours is refused, past the two days Wix retries for. A callback names
-the order only, and `ResolveNotification` reads it from the account's site, so an order of another site
-the app is installed on is ignored.
+Canceled and Order Transactions Refund Completed webhooks to the receiving address, installs the app on
+the site, and puts the app's public key into the reception settings (`publicKey`). A delivery is a JWT
+signed with RS256. One whose event is older than 72 hours is refused, past the two days Wix retries
+for. A callback names the order only, and `ResolveNotification` reads it from the account's site, so an
+order of another site the app is installed on is ignored.
 
 Logo: [source](https://www.wix.com/favicon.ico)

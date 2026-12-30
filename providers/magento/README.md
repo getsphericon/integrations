@@ -16,7 +16,8 @@ The store is only read: Magento Open Source has no webhooks. Both streams read t
 period by `updated_at`, paged by entity id. A customer the store marks as subscribed to the newsletter
 is reported `SUBSCRIBED`; otherwise no answer is reported, as Magento says the same of one who
 unsubscribed and one who never subscribed. A change of the subscription alone does not move the
-customer's `updated_at`, so only a full import sees it.
+customer's `updated_at`, so only a full import sees a new subscription, and no import reports that
+someone unsubscribed.
 
 The `orders` stream reports each order whose money the store holds or held: paid in full, paid for all
 that a cancellation left, or paid in part and then refunded. Its time is that of its creation, as the
