@@ -37,7 +37,7 @@ func warehouseMovement(change func(*v1.WarehouseOrderMovement)) *v1.WarehouseRow
 }
 
 func warehouseContact(change func(*v1.WarehouseContact)) *v1.WarehouseRow {
-	contact := &v1.WarehouseContact{Id: 1, Version: 5, CreatedAt: timestamppb.New(time.Unix(1_700_000_000, 0)), Source: "api", CustomFields: `{"plan":"pro"}`}
+	contact := &v1.WarehouseContact{Id: 1, Version: 5, CreatedAt: timestamppb.New(time.Unix(1_700_000_000, 0)), CreatedVia: "api", CustomFields: `{"plan":"pro"}`}
 	change(contact)
 	return &v1.WarehouseRow{Row: &v1.WarehouseRow_Contact{Contact: contact}}
 }
@@ -66,7 +66,7 @@ func TestARowNoTableTakesReachesNoAdapter(t *testing.T) {
 			"no custom fields":              {"contacts", contact(func(c *v1.WarehouseContact) { c.CustomFields = "" })},
 			"custom fields in a list":       {"contacts", contact(func(c *v1.WarehouseContact) { c.CustomFields = "[]" })},
 			"custom fields cut short":       {"contacts", contact(func(c *v1.WarehouseContact) { c.CustomFields = `{"a":` })},
-			"a row past 3 MiB":              {"contacts", contact(func(c *v1.WarehouseContact) { c.Source = strings.Repeat("a", 3<<20) })},
+			"a row past 3 MiB":              {"contacts", contact(func(c *v1.WarehouseContact) { c.CreatedVia = strings.Repeat("a", 3<<20) })},
 		} {
 			response, err := executor.LoadWarehouseTable(t.Context(), feedTarget(database, warehouseTable(t, tc.table)), nil, listed(tc.row))
 			if !errors.Is(err, integrations.ErrInvalidRequest) || response != nil {
@@ -269,7 +269,7 @@ func TestLongRowsTravelInAsManyMessagesAsTheyTake(t *testing.T) {
 		sizes := []int{900 << 10, 900 << 10, 900 << 10, 900 << 10, 900 << 10, 10, 3<<20 - 1<<10}
 		for i, size := range sizes {
 			rows = append(rows, warehouseContact(func(contact *v1.WarehouseContact) {
-				contact.Id, contact.Source = int64(i+1), strings.Repeat("a", size)
+				contact.Id, contact.CreatedVia = int64(i+1), strings.Repeat("a", size)
 			}))
 		}
 		response, err := executor.LoadWarehouseTable(t.Context(), feedTarget(database, warehouseTable(t, "contacts")), nil, listed(rows...))
@@ -281,7 +281,7 @@ func TestLongRowsTravelInAsManyMessagesAsTheyTake(t *testing.T) {
 			t.Fatalf("%s: the table holds %d rows", mode, len(held))
 		}
 		for i, size := range sizes {
-			if got := len(held[i]["source"].(string)); got != size {
+			if got := len(held[i]["created_via"].(string)); got != size {
 				t.Errorf("%s: row %d came with %d bytes, want %d", mode, i+1, got, size)
 			}
 		}

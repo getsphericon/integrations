@@ -165,7 +165,7 @@ message WarehouseContact {
   // The address of the person's photo.
   optional string avatar = 14;
   // How the Contact came to exist.
-  string source = 15;
+  string created_via = 15;
   // Custom fields by their keys, `{}` when there are none.
   string custom_fields = 16 [(warehouse_type) = WAREHOUSE_TYPE_JSON];
   repeated int64 tag_ids = 17;

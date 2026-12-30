@@ -773,7 +773,7 @@ type WarehouseContact struct {
 	// The address of the person's photo.
 	Avatar *string `protobuf:"bytes,14,opt,name=avatar,proto3,oneof" json:"avatar,omitempty"`
 	// How the Contact came to exist.
-	Source string `protobuf:"bytes,15,opt,name=source,proto3" json:"source,omitempty"`
+	CreatedVia string `protobuf:"bytes,15,opt,name=created_via,json=createdVia,proto3" json:"created_via,omitempty"`
 	// Custom fields by their keys, `{}` when there are none.
 	CustomFields  string  `protobuf:"bytes,16,opt,name=custom_fields,json=customFields,proto3" json:"custom_fields,omitempty"`
 	TagIds        []int64 `protobuf:"varint,17,rep,packed,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`
@@ -909,9 +909,9 @@ func (x *WarehouseContact) GetAvatar() string {
 	return ""
 }
 
-func (x *WarehouseContact) GetSource() string {
+func (x *WarehouseContact) GetCreatedVia() string {
 	if x != nil {
-		return x.Source
+		return x.CreatedVia
 	}
 	return ""
 }
@@ -1644,7 +1644,7 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\r_broadcast_idB\x10\n" +
 	"\x0e_automation_idB\n" +
 	"\n" +
-	"\b_channel\"\xc8\x05\n" +
+	"\b_channel\"\xd1\x05\n" +
 	"\x10WarehouseContact\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x129\n" +
@@ -1664,8 +1664,9 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\bbirthday\x18\f \x01(\tB\x04\xb0\xd9\x18\x05H\bR\bbirthday\x88\x01\x01\x12\x17\n" +
 	"\x04city\x18\r \x01(\tH\tR\x04city\x88\x01\x01\x12\x1b\n" +
 	"\x06avatar\x18\x0e \x01(\tH\n" +
-	"R\x06avatar\x88\x01\x01\x12\x16\n" +
-	"\x06source\x18\x0f \x01(\tR\x06source\x12)\n" +
+	"R\x06avatar\x88\x01\x01\x12\x1f\n" +
+	"\vcreated_via\x18\x0f \x01(\tR\n" +
+	"createdVia\x12)\n" +
 	"\rcustom_fields\x18\x10 \x01(\tB\x04\xb0\xd9\x18\aR\fcustomFields\x12\x17\n" +
 	"\atag_ids\x18\x11 \x03(\x03R\x06tagIds:\x12\xaa\xd9\x18\x0e\n" +
 	"\bcontacts\x12\x02idB\r\n" +
