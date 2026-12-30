@@ -38,6 +38,8 @@ const (
 type object struct {
 	stream, title, name, where string
 	fields                     []string
+	// columns are what a page's query selects beside the id and the time of the last change.
+	columns []string
 }
 
 var (
@@ -64,6 +66,9 @@ func (r record) text(name string) string {
 type position struct {
 	At string `json:"at,omitempty"`
 	ID string `json:"id"`
+	// Partial is the opportunity after it of whose history a page held only the first Told changes.
+	Partial string `json:"partial,omitempty"`
+	Told    int    `json:"told,omitempty"`
 }
 
 type field struct {
@@ -86,15 +91,27 @@ func (f field) recordsConsent() bool {
 }
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+	if req.GetStreamId() == opportunitiesStream {
+		return a.readInOrganization(ctx, req, a.readOpportunities)
+	}
 	index := slices.IndexFunc(objects, func(o object) bool { return o.stream == req.GetStreamId() })
 	if index < 0 {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	object := objects[index]
-	statement, ok := pageQuery(object, req.GetWindow(), req.GetCheckpoint())
+	statement, _, ok := pageQuery(object, pageSize, req.GetWindow(), req.GetCheckpoint())
 	if !ok {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
+	return a.readInOrganization(ctx, req, func(ctx context.Context, s session, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
+		return a.readRecords(ctx, s, req, object, statement)
+	})
+}
+
+// readInOrganization reads with a session of the organization the records are kept under.
+func (a *Adapter) readInOrganization(ctx context.Context, req *v1.ReadImportPageRequest,
+	read func(context.Context, session, *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error),
+) (*v1.ReadImportPageResponse, error) {
 	s, issue, err := a.open(ctx, req.GetCredentials())
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
@@ -103,6 +120,11 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if s.organization != req.GetAccountId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
+	return read(ctx, s, req)
+}
+
+// readRecords is a page of the people of one kind.
+func (a *Adapter) readRecords(ctx context.Context, s session, req *v1.ReadImportPageRequest, object object, statement string) (*v1.ReadImportPageResponse, error) {
 	found, issue, err := a.query(ctx, s, statement)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
@@ -153,12 +175,14 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	return out, nil
 }
 
-// pageQuery asks for the ids of the next page: of every record in the order of ids, or of those
-// changed in the window's period.
-func pageQuery(object object, window *v1.ImportReadWindow, checkpoint []byte) (string, bool) {
+// pageQuery asks for the next page: of every record in the order of ids, or of those changed in the
+// window's period. It gives back the position the checkpoint holds.
+func pageQuery(object object, limit int, window *v1.ImportReadWindow, checkpoint []byte) (string, position, bool) {
 	var after position
-	if len(checkpoint) != 0 && (json.Unmarshal(checkpoint, &after) != nil || !recordID.MatchString(after.ID)) {
-		return "", false
+	// A checkpoint names the last record read, unless the first one is read only in part.
+	if len(checkpoint) != 0 && (json.Unmarshal(checkpoint, &after) != nil || after.Told < 0 ||
+		!recordID.MatchString(after.ID) && (after.ID != "" || !recordID.MatchString(after.Partial))) {
+		return "", position{}, false
 	}
 	var conditions []string
 	if object.where != "" {
@@ -169,7 +193,7 @@ func pageQuery(object object, window *v1.ImportReadWindow, checkpoint []byte) (s
 		from, fromErr := time.Parse(time.RFC3339Nano, window.GetUpdatedFrom())
 		until, untilErr := time.Parse(time.RFC3339Nano, window.GetUpdatedUntil())
 		if fromErr != nil || untilErr != nil || !from.Before(until) {
-			return "", false
+			return "", position{}, false
 		}
 		order = modifiedField + ", Id"
 		conditions = append(conditions, modifiedField+" < "+until.UTC().Add(time.Millisecond-time.Nanosecond).Format(momentLayout))
@@ -178,7 +202,7 @@ func pageQuery(object object, window *v1.ImportReadWindow, checkpoint []byte) (s
 		} else {
 			at, err := time.Parse(momentLayout, after.At)
 			if err != nil {
-				return "", false
+				return "", position{}, false
 			}
 			moment := at.Format(momentLayout)
 			conditions = append(conditions, modifiedField+" >= "+moment, "("+modifiedField+" > "+moment+" OR Id > '"+after.ID+"')")
@@ -186,11 +210,11 @@ func pageQuery(object object, window *v1.ImportReadWindow, checkpoint []byte) (s
 	} else if after.ID != "" {
 		conditions = append(conditions, "Id > '"+after.ID+"'")
 	}
-	statement := "SELECT Id, " + modifiedField + " FROM " + object.name
+	statement := "SELECT " + strings.Join(append([]string{"Id", modifiedField}, object.columns...), ", ") + " FROM " + object.name
 	if len(conditions) != 0 {
 		statement += " WHERE " + strings.Join(conditions, " AND ")
 	}
-	return statement + " ORDER BY " + order + " LIMIT " + strconv.Itoa(pageSize), true
+	return statement + " ORDER BY " + order + " LIMIT " + strconv.Itoa(limit), after, true
 }
 
 func changes(window *v1.ImportReadWindow) bool {
@@ -198,15 +222,24 @@ func changes(window *v1.ImportReadWindow) bool {
 }
 
 func nextPosition(window *v1.ImportReadWindow, last record) ([]byte, error) {
-	next := position{ID: last.text("Id")}
+	next, err := positionAt(window, last.text("Id"), last.text(modifiedField))
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(next)
+}
+
+// positionAt is the position after the record of the id, last changed at the moment.
+func positionAt(window *v1.ImportReadWindow, id, modified string) (position, error) {
+	next := position{ID: id}
 	if changes(window) {
-		at, err := time.Parse(answeredLayout, last.text(modifiedField))
+		at, err := time.Parse(answeredLayout, modified)
 		if err != nil {
-			return nil, errResponse
+			return position{}, errResponse
 		}
 		next.At = at.UTC().Format(momentLayout)
 	}
-	return json.Marshal(next)
+	return next, nil
 }
 
 func (a *Adapter) query(ctx context.Context, s session, statement string) ([]record, *v1.Issue, error) {
