@@ -55,6 +55,10 @@ type standing struct {
 
 	kind    string
 	columns []field
+	// options are those of a view, each as its name, `=` and its value.
+	options []string
+	// owned is whether it belongs to the user, and usable whether to them or to a role whose rights they have.
+	owned, usable bool
 }
 
 // tableOf and viewOf tell whether it is one that the feed made.
@@ -62,7 +66,7 @@ func (s standing) tableOf(feed string) bool { return s.Feed == feed && s.View ==
 func (s standing) viewOf(feed string) bool  { return s.Feed == feed && s.View != "" && s.kind == "v" }
 
 func (t *transaction) schemaStands(ctx context.Context) (there bool, err error) {
-	err = t.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1::text)", t.schema).Scan(&there)
+	err = t.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1::text)", string(t.namespace)).Scan(&there)
 	return there, err
 }
 
@@ -75,21 +79,23 @@ func (t *transaction) look(ctx context.Context, names []string) (map[string]stan
 	rows, err := t.Query(ctx, `
 		SELECT c.relname::text, c.relkind::text, coalesce(obj_description(c.oid, 'pg_class'), ''),
 			array_agg(a.attname::text ORDER BY a.attnum) FILTER (WHERE a.attname IS NOT NULL),
-			array_agg(format_type(a.atttypid, a.atttypmod) ORDER BY a.attnum) FILTER (WHERE a.attname IS NOT NULL)
+			array_agg(format_type(a.atttypid, a.atttypmod) ORDER BY a.attnum) FILTER (WHERE a.attname IS NOT NULL),
+			c.reloptions, pg_get_userbyid(c.relowner) = current_user, pg_has_role(c.relowner, 'USAGE')
 		FROM pg_class c LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 		WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1::text) AND c.relname = ANY ($2::text[])
 		GROUP BY c.oid
 		UNION ALL
-		SELECT typname::text, 'type', '', NULL, NULL FROM pg_type
-		WHERE typnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1::text) AND typname = ANY ($2::text[]) AND typrelid = 0`, t.schema, names)
+		SELECT typname::text, 'type', '', NULL, NULL, NULL, false, false FROM pg_type
+		WHERE typnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1::text) AND typname = ANY ($2::text[]) AND typrelid = 0`, string(t.namespace), names)
 	if err != nil {
 		return nil, err
 	}
 	stands := make(map[string]standing, len(names))
 	var name, kind, comment string
-	var columns, kinds []string
-	_, err = pgx.ForEachRow(rows, []any{&name, &kind, &comment, &columns, &kinds}, func() error {
-		found := standing{Mark: warehousemark.Of(comment), kind: kind}
+	var columns, kinds, options []string
+	var owned, usable bool
+	_, err = pgx.ForEachRow(rows, []any{&name, &kind, &comment, &columns, &kinds, &options, &owned, &usable}, func() error {
+		found := standing{Mark: warehousemark.Of(comment), kind: kind, options: options, owned: owned, usable: usable}
 		for i := range columns {
 			found.columns = append(found.columns, field{columns[i], kinds[i]})
 		}
@@ -228,4 +234,31 @@ func (t *transaction) remove(ctx context.Context, from, column string, ids []int
 		return nil
 	}
 	return t.run(ctx, "DELETE FROM "+t.name(from)+" WHERE "+identifier(column)+" = ANY ($1::bigint[])", ids)
+}
+
+// grants are the statements that give everybody but the owner the rights on to that they have on of. One on a
+// single column needs the column.
+func (t *transaction) grants(ctx context.Context, of, to string, columns []string) ([]string, error) {
+	var grants []string
+	err := t.QueryRow(ctx, `
+		SELECT coalesce(array_agg(format('GRANT %s%s ON %s TO %s%s', privilege_type, ' (' || quote_ident(held.name) || ')', $2::text,
+			CASE grantee WHEN 0 THEN 'PUBLIC' ELSE grantee::regrole::text END, CASE WHEN is_grantable THEN ' WITH GRANT OPTION' END)), '{}')
+		FROM (
+			SELECT NULL::text AS name, relacl AS acl, relowner FROM pg_class WHERE oid = $1::regclass
+			UNION ALL
+			SELECT attname, attacl, relowner FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
+			WHERE attrelid = $1::regclass AND attname = ANY ($3::text[]) AND NOT attisdropped
+		) AS held, aclexplode(held.acl) WHERE grantee <> relowner`, t.name(of), t.name(to), columns).Scan(&grants)
+	return grants, err
+}
+
+// grantOnly takes away what the default privileges gave to a new table or view, and gives these rights.
+func (t *transaction) grantOnly(ctx context.Context, name string, grants []string) error {
+	var revokes []string
+	if err := t.QueryRow(ctx, `
+		SELECT coalesce(array_agg(DISTINCT format('REVOKE ALL ON %s FROM %s', $1::text, CASE grantee WHEN 0 THEN 'PUBLIC' ELSE grantee::regrole::text END)), '{}')
+		FROM pg_class, aclexplode(relacl) WHERE oid = $1::regclass AND grantee <> relowner`, t.name(name)).Scan(&revokes); err != nil {
+		return err
+	}
+	return t.runAll(ctx, append(revokes, grants...))
 }

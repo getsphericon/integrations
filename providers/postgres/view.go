@@ -53,24 +53,28 @@ func (v view) digest() string {
 // make makes the view, or gives the present one these columns.
 //
 // PostgreSQL replaces a view in place only if it keeps every column with its type. Another change takes a new view,
-// with the grants of the old one. It refuses that while a view of somebody else's reads the old one, which then stays
+// with the rights and the options of the old one. It refuses that while a view of somebody else's reads the old one, which then stays
 // as it is: the customer's view goes on, and a later load changes this one once nothing reads it.
 func (t *transaction) make(ctx context.Context, made view, feed string, present standing) error {
-	create := "VIEW " + t.name(made.name) + " AS " + made.query(namesOf(present.columns))
+	create := "VIEW " + t.name(made.name) + optionsOf(present) + " AS " + made.query(namesOf(present.columns))
 	comment := t.commentOn("VIEW", made.name, warehousemark.Mark{Feed: feed, View: made.digest()}, made.text)
 	err := t.attempt(ctx, func(t *transaction) error { return t.runAll(ctx, []string{"CREATE OR REPLACE " + create, comment}) })
 	if codeOf(err) != invalidDefinition {
 		return err
 	}
-	var grants []string
-	if err := t.QueryRow(ctx, `
-		SELECT coalesce(array_agg(format('GRANT %s ON %s TO %s', privilege_type, $1::text,
-				CASE grantee WHEN 0 THEN 'PUBLIC' ELSE grantee::regrole::text END) || CASE WHEN is_grantable THEN ' WITH GRANT OPTION' ELSE '' END), '{}')
-		FROM pg_class, aclexplode(relacl) WHERE oid = $1::regclass AND grantee <> relowner`, t.name(made.name)).Scan(&grants); err != nil {
-		return err
+	columns := make([]string, len(made.columns))
+	for i, column := range made.columns {
+		columns[i] = column.name
 	}
 	err = t.attempt(ctx, func(t *transaction) error {
-		return t.runAll(ctx, append([]string{"DROP VIEW " + t.name(made.name), "CREATE " + create, comment}, grants...))
+		grants, err := t.grants(ctx, made.name, made.name, columns)
+		if err != nil {
+			return err
+		}
+		if err := t.runAll(ctx, []string{"DROP VIEW " + t.name(made.name), "CREATE " + create, comment}); err != nil {
+			return err
+		}
+		return t.grantOnly(ctx, made.name, grants)
 	})
 	if codeOf(err) == dependentObjects {
 		return nil
@@ -78,9 +82,23 @@ func (t *transaction) make(ctx context.Context, made view, feed string, present 
 	return err
 }
 
+// optionsOf are the options of a view for the statement that replaces it, which would clear them: with whose
+// rights it reads, and whether a reader's function sees rows that it leaves out.
+func optionsOf(present standing) string {
+	if len(present.options) == 0 {
+		return ""
+	}
+	options := make([]string, len(present.options))
+	for i, option := range present.options {
+		name, value, _ := strings.Cut(option, "=")
+		options[i] = identifier(name) + " = " + literal(value)
+	}
+	return " WITH (" + strings.Join(options, ", ") + ")"
+}
+
 // plainView is what readers have in front of the rows of a table.
-func (t *transaction) plainView(at place, over string, columns []field) view {
-	made := view{name: at.plain, over: t.name(over), text: "One row for each " + strings.ReplaceAll(strings.TrimSuffix(at.plain, "s"), "_", " ") + "."}
+func (n namespace) plainView(at place, over string, columns []field) view {
+	made := view{name: at.plain, over: n.name(over), text: "One row for each " + strings.ReplaceAll(strings.TrimSuffix(at.plain, "s"), "_", " ") + "."}
 	for _, column := range columns {
 		made.columns = append(made.columns, viewColumn{column.name, identifier(column.name)})
 	}
@@ -88,15 +106,15 @@ func (t *transaction) plainView(at place, over string, columns []field) view {
 }
 
 // eventView shows the Events of one action. It reads the view of the Events, and so follows it to a new table.
-func (t *transaction) eventView(events string, described *v1.WarehouseView) view {
-	made := view{name: described.GetName(), over: t.name(events) + " AS e", text: "The events of one action, with their properties as columns."}
+func (n namespace) eventView(events string, described *v1.WarehouseView) view {
+	made := view{name: described.GetName(), over: n.name(events) + " AS e", text: "The events of one action, with their properties as columns."}
 	for _, column := range described.GetColumns() {
 		made.columns = append(made.columns, viewColumn{column, "e." + identifier(column)})
 	}
 	for _, property := range described.GetProperties() {
 		made.columns = append(made.columns, viewColumn{property.GetName(), propertyValue(property)})
 	}
-	made.where = " WHERE e." + actionColumn + " = " + literal(textOf(described.GetAction()))
+	made.where = " WHERE e." + actionColumn + " = " + literal(indexed(described.GetAction()))
 	if described.GetWithoutMachine() {
 		made.where += " AND e.machine IS NOT TRUE"
 	}
@@ -105,11 +123,11 @@ func (t *transaction) eventView(events string, described *v1.WarehouseView) view
 
 // The texts that a cast to a date or a time takes without an error: pg_input_is_valid, which could tell, came with
 // version 16. The first part is a day that its month has, in a year that is not 0, the second a time of RFC 3339
-// with an offset that PostgreSQL has.
+// with an offset that PostgreSQL has. It takes a leap second for the next minute, and refuses a part of one.
 const (
 	dayPattern = `(?!0000)([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))` +
 		`|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)`
-	timePattern    = `[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-](0[0-9]|1[0-5]):[0-5][0-9])`
+	timePattern    = `[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]([.][0-9]+)?|60([.]0+)?)([Zz]|[+-](0[0-9]|1[0-5]):[0-5][0-9])`
 	decimalPattern = `-?[0-9]{1,29}([.][0-9]{1,9})?`
 )
 

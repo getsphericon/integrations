@@ -138,6 +138,9 @@ func issueOf(err error) *v1.Issue {
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		case server.Code == "42501":
 			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
+		// A pooler that gives each statement to another session. It has no code of its own for that.
+		case strings.Contains(server.Message, "transaction blocks not allowed"):
+			return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		case server.Code == "3D000":
 			return wrongSetting(databaseSetting)
 		// An error of the table, the view or its data.
@@ -147,10 +150,13 @@ func issueOf(err error) *v1.Issue {
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	}
 	name, unknown := errors.AsType[*net.DNSError](err)
-	_, otherHost := errors.AsType[x509.HostnameError](err)
+	host, otherHost := errors.AsType[x509.HostnameError](err)
 	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
 	_, refused := errors.AsType[*tls.CertificateVerificationError](err)
 	switch {
+	// A common name counts for nothing, so no host is the right one.
+	case otherHost && len(host.Certificate.DNSNames)+len(host.Certificate.IPAddresses) == 0:
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	case unknown && name.IsNotFound, otherHost, errors.Is(err, ssrf.ErrProhibitedIP), errors.Is(err, ssrf.ErrProhibitedNetwork):
 		return wrongSetting(hostSetting)
 	// No authority that the member can give makes a certificate valid that has expired.

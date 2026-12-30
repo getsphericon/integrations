@@ -26,7 +26,8 @@ func rowOf(table *v1.WarehouseTable, given *v1.WarehouseRow) (row, error) {
 	}
 	out := row{values: make([]*string, len(values))}
 	for i, column := range table.GetColumns() {
-		if values[i] == nil {
+		// PostgreSQL has no year 0. The column of a day is one that may be empty.
+		if day, ok := values[i].(time.Time); values[i] == nil || ok && day.Year() == 0 {
 			continue
 		}
 		switch column.GetName() {
@@ -36,6 +37,9 @@ func rowOf(table *v1.WarehouseTable, given *v1.WarehouseRow) (row, error) {
 			out.version, _ = values[i].(int64)
 		}
 		written := textOf(values[i])
+		if table.GetName() == eventsTable && column.GetName() == actionColumn {
+			written = indexed(written)
+		}
 		out.values[i] = &written
 	}
 	return out, nil
@@ -60,6 +64,20 @@ func textOf(value any) string {
 		return "[" + joined(value, fitJSON) + "]"
 	}
 	return ""
+}
+
+// longestIndexed is in bytes. An index has room for 2704 of an entry, the time beside the action included.
+const longestIndexed = 2000
+
+// indexed is an action as the table and the views have it. A longer one is cut: the index would refuse its row, and
+// with it all that come after. No other kind of index finds an action by a plain comparison and takes any text. See
+// https://www.postgresql.org/docs/current/btree.html
+func indexed(action string) string {
+	action = textOf(action)
+	if len(action) <= longestIndexed {
+		return action
+	}
+	return strings.ToValidUTF8(action[:longestIndexed], "")
 }
 
 func integer(number int64) string { return strconv.FormatInt(number, 10) }

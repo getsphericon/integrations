@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"strings"
-	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -52,16 +51,16 @@ func stateOf(issue *v1.Issue) v1.CheckState {
 // back: nobody sees anything of it, and nothing is left whatever happens.
 func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.FeatureCheck) error {
 	at := placeOf("warehouse_check__" + strings.ToLower(rand.Text()))
-	return s.transact(ctx, transactionOptions{table: at.plain, lockWait: time.Second, undone: true}, func(t *transaction) error {
+	return s.transact(ctx, transactionOptions{table: at.plain, lockWait: firstLockWait, brief: true, undone: true}, func(t *transaction) error {
 		var version int
-		var replica, readOnly, there, usage, create bool
+		var replica, readOnly, published, there, usage, create bool
 		var encoding string
 		if err := t.QueryRow(ctx, `
 			SELECT current_setting('server_version_num')::int / 10000, pg_is_in_recovery(), current_setting('transaction_read_only')::boolean,
-				current_setting('server_encoding'), n.oid IS NOT NULL,
+				current_setting('server_encoding'), EXISTS (SELECT FROM pg_publication WHERE puballtables), n.oid IS NOT NULL,
 				coalesce(has_schema_privilege(n.oid, 'USAGE'), false), coalesce(has_schema_privilege(n.oid, 'CREATE'), false)
-			FROM (VALUES ($1::text)) AS wanted (name) LEFT JOIN pg_namespace n ON n.nspname = wanted.name`, s.schema).
-			Scan(&version, &replica, &readOnly, &encoding, &there, &usage, &create); err != nil {
+			FROM (VALUES ($1::text)) AS wanted (name) LEFT JOIN pg_namespace n ON n.nspname = wanted.name`, string(s.namespace)).
+			Scan(&version, &replica, &readOnly, &encoding, &published, &there, &usage, &create); err != nil {
 			return err
 		}
 		switch {
@@ -73,6 +72,10 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 			feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 		// Another one has no place for some of the characters.
 		case encoding != "UTF8":
+			feature.Issue = wrongSetting(databaseSetting)
+		// It would take in the feed's tables. A subscriber that does not have them stops at the first row of one, and
+		// the customer's own replication with it.
+		case published:
 			feature.Issue = wrongSetting(databaseSetting)
 		case !there:
 			feature.Issue = wrongSetting(schemaSetting)
@@ -123,14 +126,14 @@ func (t *transaction) findForeign(ctx context.Context, feed string, feature *v1.
 	return nil
 }
 
-// ownsAll tells whether the user may change what the feed made, which only its owner may: an account can have got
-// another user since.
+// ownsAll tells whether all that the feed made belongs to the user: an account can have got another one since. A
+// member of the owner may change it all, but what they make is their own, and the views of the owner cannot read it.
 func (t *transaction) ownsAll(ctx context.Context, feed string) (bool, error) {
 	var owns bool
 	err := t.QueryRow(ctx, `
-		SELECT coalesce(bool_and(pg_has_role(relowner, 'USAGE')), true) FROM pg_class
+		SELECT coalesce(bool_and(pg_get_userbyid(relowner) = current_user), true) FROM pg_class
 		WHERE relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1::text) AND relkind IN ('r', 'v')
-			AND position('[warehouse-feed feed=' || $2::text || ' ' IN replace(obj_description(oid, 'pg_class'), ']', ' ')) > 0`, t.schema, feed).Scan(&owns)
+			AND position('[warehouse-feed feed=' || $2::text || ' ' IN replace(obj_description(oid, 'pg_class'), ']', ' ')) > 0`, string(t.namespace), feed).Scan(&owns)
 	return owns, err
 }
 

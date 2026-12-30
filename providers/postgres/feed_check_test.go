@@ -67,6 +67,16 @@ func TestSaysWhatAFeedLacks(t *testing.T) {
 			send(db.t, registry(db.t.(*testing.T), true), db.target("tags"), nil)
 			db.run("ALTER TABLE NAME.tags__internal OWNER TO CURRENT_USER")
 		}, lacks("OWNER")},
+		"to be the owner, and not one of its members": {func(db *feedDatabase) {
+			send(db.t, registry(db.t.(*testing.T), true), db.target("tags"), nil)
+			db.run("CREATE ROLE next_NAME LOGIN PASSWORD '" + feedPassword + "'; GRANT NAME TO next_NAME")
+			db.t.Cleanup(func() { db.run("DROP ROLE next_NAME") })
+			db.credentials["username"] = "next_" + db.schema
+		}, lacks("OWNER")},
+		"a database that is not published whole": {func(db *feedDatabase) {
+			db.run("CREATE PUBLICATION all_NAME FOR ALL TABLES")
+			db.t.Cleanup(func() { db.run("DROP PUBLICATION all_NAME") })
+		}, setup("database")},
 		"leave to write":         {func(db *feedDatabase) { db.run("ALTER ROLE NAME SET default_transaction_read_only = on") }, setup("")},
 		"a server that is first": {func(db *feedDatabase) { rewritten(db, "pg_is_in_recovery()", "true") }, setup("host")},
 		"a newer server":         {func(db *feedDatabase) { rewritten(db, "::int / 10000", "::int / 20000") }, issue(v1.IssueKind_ISSUE_KIND_UNSUPPORTED, "")},

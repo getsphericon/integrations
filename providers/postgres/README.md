@@ -54,7 +54,9 @@ CREATE SCHEMA feed;
 GRANT USAGE, CREATE ON SCHEMA feed TO sync;
 ```
 
-The user of an import can be the same. It needs no right to make temporary tables. For whoever reads the data:
+The user of an import can be the same. It needs no right to make temporary tables. Give `CREATE` on this schema to
+nobody else: whoever has it can make a table under a name of the feed's, with the feed's mark, and the feed stops with
+`PERMISSION_DENIED` until that table is gone. For whoever reads the data:
 
 ```sql
 CREATE ROLE analyst LOGIN PASSWORD 'example-password';
@@ -71,9 +73,20 @@ GRANT SELECT ON ALL TABLES IN SCHEMA feed TO analyst;
 ```
 
 The connection check looks at the feed only when the request names one. It says which of `USAGE ON SCHEMA`,
-`CREATE ON SCHEMA` and `OWNER`, the ownership of the feed's own tables, is missing. Then it does with tables of its own
-what a feed does, in a transaction that is rolled back. Other tables may stand in the schema, unless they have a name
-of the feed's.
+`CREATE ON SCHEMA` and `OWNER` is missing. Then it does with tables of its own what a feed does, in a transaction that
+is rolled back. Other tables may stand in the schema, unless they have a name of the feed's.
+
+`OWNER` is missing when the account got another user: the feed's tables belong to the first one. Hand them over with
+`REASSIGN OWNED BY sync TO sync2`, and make the default privileges above again as `sync2`. Membership in `sync` is not
+enough. A table that `sync2` makes belongs to `sync2`, and the views of `sync` in front of it could not read it, so a
+swap is refused with `PERMISSION_DENIED` until then.
+
+A database with a publication `FOR ALL TABLES` is refused, with the setting `database`. Such a publication takes in
+every table that the feed makes. A
+[subscriber](https://www.postgresql.org/docs/current/logical-replication-subscription.html) that lacks them stops at the
+first row of one and tries again without end: the customer's own replication stands still, and the server keeps its
+write-ahead log for it. Give the feed another database, or have the publication name its tables or schemas, without the
+feed's. The check sees this when it runs, and a load does not look for it.
 
 ### The tables
 
@@ -138,6 +151,9 @@ period and for one person. They make the first load slower: 3 million rows took 
 are made with the table all the same, since nobody says when a first load is over, and building them later could take
 longer than a call may last.
 
+A transaction stays open while the rows of its load come in, for 15 minutes at the longest, and VACUUM keeps what was
+deleted anywhere in the database since it began. A caller that reads its rows slowly does best with smaller loads.
+
 ### Values
 
 `properties`, `custom_fields` and the lines of an Order are [`jsonb`](https://www.postgresql.org/docs/current/datatype-json.html),
@@ -148,6 +164,10 @@ one such value would fail every load after it:
 - In JSON, a number past a `double precision` becomes a text, one too small for it 0, and one of more than 1000
   characters the nearest `double precision`.
 - Of a key that an object has twice, the last value is kept.
+- A date of the year 0, which PostgreSQL does not have, is left empty.
+- An `action` of more than 2000 bytes is cut to that. An entry of an index has
+  [2704 bytes](https://www.postgresql.org/docs/current/btree.html) at most. An index of a part of the text, or of the
+  rows with a short one, takes any text, but no query that only compares `action` would use it.
 
 A view of one action gives each property its type. A value of another type, or one that its type cannot hold, such as
 30 February, reads as `NULL`, or as an empty list or object, and never fails the query.
@@ -157,7 +177,7 @@ A view of one action gives each property its type. A value of another type, or o
 PostgreSQL ties a view to the table it was made over, not to the table's name. A table that is loaded anew is another
 one, so a view of yours over it would go on showing the old rows or keep it from being dropped. That is why the names
 you read are views of the feed: such a view [is given the new table](https://www.postgresql.org/docs/current/sql-createview.html)
-in place, and with it stay its grants and all that you built on it. Of the other ways, deleting and inserting the whole
+in place, and with it stay its grants, its options such as `security_invoker`, and all that you built on it. Of the other ways, deleting and inserting the whole
 history in one transaction would double the table, and making your views again would need their ownership.
 
 - **A view** works on, also one that names its columns. One made with `SELECT *` does not gain a column that is added
@@ -172,14 +192,35 @@ history in one transaction would double the table, and making your views again w
 Keep what you build in another schema. Do not change the comments of the feed's tables, by which it knows its own. A
 `<name>__internal` that you drop is loaded anew as a whole; a view that you drop is made again.
 
-### Locks and lost calls
+### What waits for what
 
-A load blocks no reader, and a query sees all of it or nothing. To swap a table, or to change its columns, the feed
-needs an [`ACCESS EXCLUSIVE`](https://www.postgresql.org/docs/current/explicit-locking.html) lock for a moment. It waits
-for the queries that run, and every later query waits behind it. So it waits for one second at first and for eight at
-most, lets the queries pass, and tries again until the call ends with `TEMPORARILY_UNAVAILABLE`. The swap is one
-transaction, so a try that failed changed nothing, and a swap sent again after a lost answer sees by the table's
-comment that it is done.
+A load first takes out what is removed, in a transaction of its own, and then puts all of its rows in at once. Neither
+blocks a reader.
+
+To swap a table, or to change its columns or a view, the feed needs an
+[`ACCESS EXCLUSIVE`](https://www.postgresql.org/docs/current/explicit-locking.html) lock for a moment. It waits for the
+queries that run, and every later query waits behind it. So:
+
+- A view of one action that somebody reads stays as it is, and a later load changes it.
+- For a table the feed waits one second at first and eight at most, lets the queries pass and tries again, until the
+  call ends with `TEMPORARILY_UNAVAILABLE`. A swap is one transaction, so a try that failed changed nothing.
+- When the network is lost while readers are kept out, the server lets them in after five seconds.
+
+A swap needs a moment when nobody reads the table. A report of hours, a dump, a session that was left in a transaction
+or reports that always overlap hold it up for as long as they last, and the feed is reported as failing. Until the swap
+is done the present table gets neither rows nor removals, so a person who was erased since is still in it. This shows
+who reads it, the longest first:
+
+```sql
+SELECT pid, usename, application_name, state, now() - xact_start AS since, query
+FROM pg_stat_activity
+WHERE pid IN (SELECT pid FROM pg_locks WHERE relation = 'feed.events__internal'::regclass AND granted)
+ORDER BY since DESC;
+```
+
+Wait for it, end it with `SELECT pg_terminate_backend(pid)`, or leave a gap between reports.
+
+### Lost calls
 
 A call that was lost may leave a statement running, and even its `COMMIT` may still arrive. Two things keep it from
 undoing a removal:
@@ -192,11 +233,15 @@ undoing a removal:
   `idle_in_transaction_session_timeout` a session that waits for a client that is gone, and `transaction_timeout`, from
   version 17 on, all of the transaction.
 
-They are set for the transaction and not for the session, so all of this also holds behind a connection pooler in
-[transaction mode](https://www.pgbouncer.org/features.html), which gives the session to others in between.
+A swap sent again after a lost answer sees by the comment of the table that it is done.
 
-A removal in the same load as the person's rows goes first, so rows that the caller sends after it stay: which of them
-to send is the caller's to know. A removed row is gone for every query at once. Its bytes stay in the table until
+The limits are set for the transaction and not for the session, so all of this also holds behind a connection pooler in
+[transaction mode](https://www.pgbouncer.org/features.html), which gives the session to others in between. PgBouncer's
+statement mode allows no transactions and is not supported, neither for a feed nor for an import: the check answers
+`SETUP_REQUIRED`. Use the port of a pool in another mode, or that of the server.
+
+A removal goes before the rows of its load, so those that the caller sends for the same person stay: which of them to
+send is the caller's to know. A removed row is gone for every query at once. Its bytes stay in the table until
 [VACUUM](https://www.postgresql.org/docs/current/routine-vacuuming.html), which the server runs by itself, and in the
 write-ahead log and your backups for as long as you keep them.
 

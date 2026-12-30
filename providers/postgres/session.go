@@ -22,7 +22,16 @@ const (
 	firstLockWait = time.Second
 	longestWait   = 8 * time.Second
 	pausesPerWait = 4
+	// What keeps readers out ends this long after the server last heard of its call. The network can go away
+	// without a word, and they would wait until the call has to end.
+	longestSilence = 5 * time.Second
 )
+
+// namespace is the schema of a feed.
+type namespace string
+
+// name is that of a table or a view in it, as a statement has it.
+func (n namespace) name(name string) string { return pgx.Identifier{string(n), name}.Sanitize() }
 
 // The settings of a transaction. Each has effect until the transaction ends, so that a connection pooler can give
 // the session to somebody else, and replaces a value the user or the database may have. A server that does not
@@ -36,8 +45,9 @@ const beginWith = `BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_catalog.set_c
 
 // session speaks to the schema of one feed.
 type session struct {
-	conn   *pgx.Conn
-	schema string
+	namespace
+
+	conn *pgx.Conn
 }
 
 func (a *Adapter) openFeed(ctx context.Context, to account) (*session, error) {
@@ -45,7 +55,7 @@ func (a *Adapter) openFeed(ctx context.Context, to account) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &session{conn: conn, schema: to.schema}, nil
+	return &session{conn: conn, namespace: namespace(to.schema)}, nil
 }
 
 func (s *session) close(ctx context.Context) { _ = s.conn.Close(ctx) }
@@ -53,8 +63,7 @@ func (s *session) close(ctx context.Context) { _ = s.conn.Close(ctx) }
 // transaction is one of the statements of a feed.
 type transaction struct {
 	pgx.Tx
-
-	schema string
+	namespace
 }
 
 type transactionOptions struct {
@@ -62,6 +71,8 @@ type transactionOptions struct {
 	table string
 	// lockWait is how long a statement waits for a lock, and as long as its call lasts when it is zero.
 	lockWait time.Duration
+	// brief is for work that waits for nothing of the caller's.
+	brief bool
 	// undone has the work rolled back at its end.
 	undone bool
 }
@@ -77,10 +88,14 @@ func (s *session) transact(ctx context.Context, options transactionOptions, work
 	if err != nil {
 		return err
 	}
+	silence := left + statementMargin
+	if options.brief {
+		silence = min(silence, longestSilence)
+	}
 	settings := map[string]string{
 		// They end what a lost call left at the server. The transaction's own is the last to come, since it ends the
 		// session where the others end a statement.
-		"statement_timeout": milliseconds(left), "idle_in_transaction_session_timeout": milliseconds(left + statementMargin),
+		"statement_timeout": milliseconds(left), "idle_in_transaction_session_timeout": milliseconds(silence),
 		"transaction_timeout": milliseconds(left + statementMargin), "lock_timeout": milliseconds(options.lockWait),
 		// An answered COMMIT is on the disk.
 		"synchronous_commit": "on",
@@ -97,8 +112,8 @@ func (s *session) transact(ctx context.Context, options transactionOptions, work
 	if err != nil {
 		return err
 	}
-	tx := &transaction{Tx: began, schema: s.schema}
-	err = tx.run(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "warehouse-feed "+s.schema+"."+options.table)
+	tx := &transaction{Tx: began, namespace: s.namespace}
+	err = tx.run(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "warehouse-feed "+string(s.namespace)+"."+options.table)
 	if err == nil {
 		err = work(tx)
 	}
@@ -111,7 +126,7 @@ func (s *session) transact(ctx context.Context, options transactionOptions, work
 // change is transact for work that takes a lock which readers wait for.
 func (s *session) change(ctx context.Context, table string, work func(*transaction) error) error {
 	for wait := firstLockWait; ; wait = min(2*wait, longestWait) {
-		err := s.transact(ctx, transactionOptions{table: table, lockWait: wait}, work)
+		err := s.transact(ctx, transactionOptions{table: table, lockWait: wait, brief: true}, work)
 		if codeOf(err) != lockNotAvailable {
 			return err
 		}
@@ -146,14 +161,11 @@ func (t *transaction) attempt(ctx context.Context, work func(*transaction) error
 	if err != nil {
 		return err
 	}
-	if err := work(&transaction{Tx: point, schema: t.schema}); err != nil {
+	if err := work(&transaction{Tx: point, namespace: t.namespace}); err != nil {
 		return errors.Join(err, point.Rollback(ctx))
 	}
 	return point.Commit(ctx)
 }
-
-// name is that of a table or a view in the schema of the feed.
-func (t *transaction) name(name string) string { return pgx.Identifier{t.schema, name}.Sanitize() }
 
 func identifier(name string) string { return pgx.Identifier{name}.Sanitize() }
 
@@ -217,12 +229,12 @@ func feedIssueOf(err error) *v1.Issue {
 	switch {
 	case code == undefinedSchema:
 		return wrongSetting(schemaSetting)
-	// The server is a replica or takes no writes now, or something of the customer's holds on to a table that is
-	// not for reading.
-	case code == readOnly, code == dependentObjects:
+	// Something of the customer's holds on to a table that is not for reading.
+	case code == dependentObjects:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-	// Somebody dropped the table under the call. The next one finds that out.
-	case code == undefinedTable:
+	// The server takes no writes now, as in a failover, which passes by itself: the check tells one that never
+	// will. Or somebody dropped the table under the call, which the next one finds out.
+	case code == readOnly, code == undefinedTable:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
 	case code == insufficientPrivilege:
 		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}

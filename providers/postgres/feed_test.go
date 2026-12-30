@@ -3,6 +3,9 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +22,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -586,7 +590,7 @@ func TestReadsAPropertyOfAnyValue(t *testing.T) {
 			},
 			v1.WarehouseType_WAREHOUSE_TYPE_TIME: {
 				`"2026-03-04T05:06:07Z"`: "2026-03-04 05:06:07+00", `"2026-03-04t05:06:07.1239999z"`: "2026-03-04 05:06:07.123999+00",
-				`"2026-03-04T05:06:60Z"`: "2026-03-04 05:07:00+00", `"2026-03-04T05:06:07-15:59"`: "2026-03-04 21:05:07+00", `"2026-03-04T05:06:07+16:00"`: "null",
+				`"2026-03-04T05:06:60Z"`: "2026-03-04 05:07:00+00", `"2026-03-04T23:59:60.9Z"`: "null", `"2026-03-04T23:59:60.0Z"`: "2026-03-05 00:00:00+00", `"2026-03-04T05:06:07-15:59"`: "2026-03-04 21:05:07+00", `"2026-03-04T05:06:07+16:00"`: "null",
 				`"2026-03-04T24:00:00Z"`: "null", `"2026-02-30T05:06:07Z"`: "null", `"2026-03-04T05:06:07"`: "null", `"2026-03-04 05:06:07Z"`: "null",
 				`"9999-12-31T23:59:59.9999999Z"`: "9999-12-31 23:59:59.999999+00", `"now"`: "null",
 			},
@@ -725,7 +729,7 @@ func TestTakesNoLostGrantForADroppedTable(t *testing.T) {
 					}
 				}
 				db.answers(t, "SELECT id FROM NAME.events__internal", "1")
-				db.run("ALTER SCHEMA NAME OWNER TO NAME; ALTER TABLE NAME.events__internal OWNER TO NAME; GRANT ALL ON NAME.events__internal TO NAME; GRANT ALL ON SCHEMA NAME TO NAME")
+				db.run("ALTER SCHEMA NAME OWNER TO NAME; ALTER TABLE NAME.events__internal OWNER TO NAME; ALTER TABLE IF EXISTS NAME.events__new OWNER TO NAME; GRANT ALL ON NAME.events__internal TO NAME; GRANT ALL ON SCHEMA NAME TO NAME")
 				continued := db.target("events")
 				continued.Continues = true
 				send(t, executor, continued, nil, event(3, 1, nil))
@@ -738,18 +742,24 @@ func TestTakesNoLostGrantForADroppedTable(t *testing.T) {
 func TestNamesTheSettingToChange(t *testing.T) {
 	certificate, pemText := selfSignedFrom(t, time.Now().Add(-time.Hour))
 	expired, expiredText := selfSignedFrom(t, time.Now().Add(-3*time.Hour))
+	common, namelessText := signed(t, &x509.Certificate{Subject: pkix.Name{CommonName: "127.0.0.1"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)})
+	nameless := server{certificate: &common, answer: refusal("3D000")}
 	secured, late := server{certificate: &certificate, answer: refusal("3D000")}, server{certificate: &expired, answer: refusal("3D000")}
 	for name, c := range map[string]struct {
 		server server
 		change map[string]string
 		want   string
 	}{
-		"the authority is unknown":     {secured, nil, "caCertificate"},
-		"the authority cannot be read": {secured, map[string]string{"caCertificate": "example"}, "caCertificate"},
-		"the certificate has expired":  {late, map[string]string{"caCertificate": expiredText}, ""},
-		"the host has another name":    {secured, map[string]string{"caCertificate": pemText, "host": "localhost"}, "host"},
-		"the host does not exist":      {secured, map[string]string{"host": "db.example.invalid"}, "host"},
-		"the database does not exist":  {secured, map[string]string{"caCertificate": pemText}, "database"},
+		"the authority is unknown":      {secured, nil, "caCertificate"},
+		"the authority cannot be read":  {secured, map[string]string{"caCertificate": "example"}, "caCertificate"},
+		"the certificate has expired":   {late, map[string]string{"caCertificate": expiredText}, ""},
+		"the host has another name":     {secured, map[string]string{"caCertificate": pemText, "host": "localhost"}, "host"},
+		"the host does not exist":       {secured, map[string]string{"host": "db.example.invalid"}, "host"},
+		"the database does not exist":   {secured, map[string]string{"caCertificate": pemText}, "database"},
+		"the certificate names no host": {nameless, map[string]string{"caCertificate": namelessText}, ""},
+		"the pooler takes no transaction": {server{answer: []pgproto3.BackendMessage{&pgproto3.ErrorResponse{
+			Severity: "FATAL", SeverityUnlocalized: "FATAL", Code: "08P01", Message: "transaction blocks not allowed in statement pooling mode",
+		}}}, map[string]string{"tls": "disable"}, ""},
 		"the server does not take TLS": {server{answer: refusal("3D000")}, nil, "tls"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -777,7 +787,7 @@ func guide(t testing.TB, db *feedDatabase) []string {
 	for _, block := range strings.Split(string(text), "```sql\n")[1:] {
 		block, _, _ = strings.Cut(block, "```")
 		block = regexp.MustCompile(`\b(sync|analyst)\b`).ReplaceAllString(block, "${1}_"+db.schema)
-		blocks = append(blocks, regexp.MustCompile(`\bSCHEMA feed\b`).ReplaceAllString(block, "SCHEMA "+db.schema))
+		blocks = append(blocks, regexp.MustCompile(`\b(SCHEMA )?feed\b`).ReplaceAllString(block, "${1}"+db.schema))
 	}
 	return blocks
 }
@@ -786,7 +796,7 @@ func guide(t testing.TB, db *feedDatabase) []string {
 func TestDoesWhatTheGuideSays(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		blocks := guide(t, db)
-		if len(blocks) != 8 {
+		if len(blocks) != 9 {
 			t.Fatalf("the guide has %d blocks", len(blocks))
 		}
 		db.run("DROP SCHEMA NAME")
@@ -840,6 +850,12 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 			"broadcasts": {broadcast(1, "Spring"), broadcast(2, "Summer")}, "automations": nil, "tags": {tag(1, "vip"), tag(2, "new")},
 		}
 		analyst := db.connect("analyst_" + db.schema)
+		defer func() {
+			db.answersTo(t, analyst, "BEGIN; SELECT count(*) FROM NAME.events", "4")
+			if lines, err := db.ask(db.admin, blocks[8]); err != nil || len(lines) != 1 || lines[0][1] != "analyst_"+db.schema {
+				t.Errorf("who reads the Events is %v, %v", lines, err)
+			}
+		}()
 		for turn := range 3 {
 			for table, given := range rows {
 				if turn == 1 {
@@ -857,6 +873,242 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 			} {
 				db.answersTo(t, analyst, "SET TimeZone TO 'UTC'; SET search_path TO NAME; "+blocks[3+i], want...)
 			}
+		}
+	})
+}
+
+// The network goes away while the swap keeps readers out. The server hears nothing of it, and lets them in after
+// seconds, not when the call would have ended.
+func TestKeepsReadersOutForSecondsOnly(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		send(t, executor, db.target("events"), nil, event(1, 1, nil))
+		target := db.beside(t, executor, "events", "anew", event(2, 1, nil))
+		locked := false
+		target.Credentials = db.through(func(sent []byte) ([]byte, bool) {
+			if locked {
+				return nil, false
+			}
+			locked = bytes.Contains(sent, []byte("LOCK TABLE"))
+			return sent, true
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+		defer cancel()
+		if response, err := executor.SwapWarehouseTable(ctx, target); err == nil {
+			t.Errorf("a swap that broke off answers %v", response)
+		}
+		began := time.Now()
+		db.answers(t, "SELECT id FROM NAME.events", "1")
+		if waited := time.Since(began); waited > 8*time.Second {
+			t.Errorf("a reader waited %s", waited)
+		}
+	})
+}
+
+// A person who was erased does not wait for a report, nor for a view that a customer built.
+func TestRemovesBeforeItChangesAnything(t *testing.T) {
+	text, whole := v1.WarehouseType_WAREHOUSE_TYPE_TEXT, v1.WarehouseType_WAREHOUSE_TYPE_INTEGER
+	fewer := func(target *v1.WarehouseTableTarget) {
+		target.Table.Columns = slices.DeleteFunc(target.GetTable().GetColumns(), func(column *v1.WarehouseColumn) bool { return column.GetName() == "channel" })
+	}
+	for name, c := range map[string]struct {
+		before func(*v1.WarehouseTableTarget)
+		own    string
+		report string
+		after  []*v1.WarehouseViewProperty
+		want   v1.IssueKind
+		shows  []string
+	}{
+		"a view that is read gains a column": {
+			report: "message_clicked", after: []*v1.WarehouseViewProperty{property("seats", text), property("more", text)},
+			shows: []string{"SELECT seats, more FROM NAME.message_clicked", "3|null"},
+		},
+		"a view that the customer's view reads changes a type": {
+			own: "CREATE VIEW NAME.own AS SELECT seats FROM NAME.message_clicked", report: "own", after: []*v1.WarehouseViewProperty{property("seats", whole)},
+			shows: []string{"SELECT pg_typeof(seats), seats FROM NAME.message_clicked", "text|3"},
+		},
+		"the table gains a column": {
+			before: fewer, report: "events", after: []*v1.WarehouseViewProperty{property("seats", text)}, want: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+				target := db.target("events")
+				target.Views = clicked(property("seats", text))
+				if c.before != nil {
+					c.before(target)
+				}
+				send(t, executor, target, nil, event(1, 1, by(10)))
+				if c.own != "" {
+					db.run(c.own)
+				}
+				report := db.connect("")
+				db.answersTo(t, report, "BEGIN; SELECT count(*) FROM NAME."+c.report, "1")
+
+				target = db.target("events")
+				target.Views = clicked(c.after...)
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				defer cancel()
+				later := event(2, 1, with(`{"seats":3}`))
+				response, err := executor.LoadWarehouseTable(ctx, target, listOf([]*v1.WarehouseRemoval{removeContact(10)}), listOf([]*v1.WarehouseRow{later}))
+				if err != nil || response.GetIssue().GetKind() != c.want {
+					t.Errorf("a load under a report answers %v, %v", response, err)
+				}
+				db.answers(t, "SELECT count(*) FROM NAME.events WHERE id = 1", "0")
+
+				db.answersTo(t, report, "ROLLBACK")
+				send(t, executor, target, nil, later)
+				db.answers(t, "SELECT id FROM NAME.events", "2")
+				if c.shows != nil {
+					db.answers(t, c.shows[0], c.shows[1:]...)
+				}
+			})
+		})
+	}
+}
+
+// A view that is as it should be costs a load nothing, however far the server is.
+func TestAsksOnceForAllViews(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		sent := func(views int) int {
+			target := db.target("events")
+			for i := range views {
+				target.Views = append(target.Views, &v1.WarehouseView{Name: fmt.Sprintf("view_%d", i), Action: "message.clicked", Columns: []string{"id"}})
+			}
+			send(t, executor, target, nil)
+			messages := 0
+			target.Credentials = db.through(func(sent []byte) ([]byte, bool) { messages++; return sent, true })
+			send(t, executor, target, nil, event(1, 1, nil))
+			return messages
+		}
+		// The network may part a message in two.
+		if none, many := sent(0), sent(20); many > none+10 {
+			t.Errorf("a load sends %d messages with no view and %d with 20", none, many)
+		}
+	})
+}
+
+// Somebody who may use the rights of the feed's user is not that user: what they make belongs to them, and the
+// views in front of it would no longer be allowed to read it.
+func TestSwapsForTheOwnerAlone(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		send(t, executor, db.target("events"), nil, event(1, 1, nil))
+		analyst := db.connect(db.analyst())
+		db.run("GRANT SELECT ON NAME.events TO analyst_NAME")
+		db.run("CREATE ROLE next_NAME LOGIN PASSWORD '" + feedPassword + "'; GRANT NAME TO next_NAME")
+		t.Cleanup(func() { db.run("DROP OWNED BY next_NAME CASCADE; DROP ROLE next_NAME") })
+		db.credentials["username"] = "next_" + db.schema
+		target := db.beside(t, executor, "events", "anew", event(2, 1, nil))
+		response, err := executor.SwapWarehouseTable(t.Context(), target)
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
+			t.Errorf("a swap by another user answers %v, %v", response, err)
+		}
+		db.answersTo(t, analyst, "SELECT id FROM NAME.events", "1")
+		// As the guide says.
+		db.run("REASSIGN OWNED BY NAME TO next_NAME")
+		swap(t, executor, target)
+		db.answersTo(t, analyst, "SELECT id FROM NAME.events", "2")
+	})
+}
+
+// A server that takes no writes for a while, as in a failover, needs nobody to act.
+func TestWaitsForAServerThatTakesNoWrites(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		target := db.beside(t, executor, "tags", "anew")
+		db.run("ALTER ROLE NAME SET default_transaction_read_only = on")
+		load, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
+		if err != nil || load.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+			t.Errorf("a load answers %v, %v", load, err)
+		}
+		response, err := executor.SwapWarehouseTable(t.Context(), target)
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
+			t.Errorf("a swap answers %v, %v", response, err)
+		}
+	})
+}
+
+// Who may read a view, which columns of it and with whose rights stays as the customer left it.
+func TestKeepsRightsAndOptionsOfAView(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		db.analyst()
+		if _, err := db.ask(db.connect(db.schema), "ALTER DEFAULT PRIVILEGES IN SCHEMA NAME GRANT SELECT ON TABLES TO analyst_NAME"); err != nil {
+			t.Fatal(err)
+		}
+		target := db.target("events")
+		target.Views = clicked(property("seats", v1.WarehouseType_WAREHOUSE_TYPE_TEXT))
+		send(t, executor, target, nil, event(1, 1, with(`{"seats":3}`)))
+		db.run("REVOKE SELECT ON NAME.message_clicked FROM analyst_NAME; GRANT SELECT (id) ON NAME.message_clicked TO analyst_NAME WITH GRANT OPTION")
+		db.run("ALTER VIEW NAME.message_clicked SET (security_barrier = true); ALTER VIEW NAME.events SET (security_barrier = true, security_invoker = true)")
+		db.run("GRANT SELECT (id) ON NAME.events TO PUBLIC; GRANT SELECT (id) ON NAME.events__internal TO PUBLIC")
+		held := func() string {
+			t.Helper()
+			lines, err := db.ask(db.admin, `SELECT relname, reloptions, has_table_privilege('analyst_NAME', oid, 'SELECT'), has_column_privilege('analyst_NAME', oid, 'id', 'SELECT WITH GRANT OPTION'),
+				(SELECT array_agg(attname || attacl::text ORDER BY attnum) FROM pg_attribute WHERE attrelid = c.oid AND attacl IS NOT NULL)
+				FROM pg_class c WHERE relnamespace = 'NAME'::regnamespace AND relkind IN ('r', 'v') ORDER BY relname`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fmt.Sprint(lines)
+		}
+		before := held()
+		target.Views = clicked(property("seats", v1.WarehouseType_WAREHOUSE_TYPE_INTEGER))
+		send(t, executor, target, nil)
+		db.answers(t, "SELECT pg_typeof(seats) FROM NAME.message_clicked", "bigint")
+		swap(t, executor, db.beside(t, executor, "events", "anew", event(2, 1, nil)))
+		db.answers(t, "SELECT id FROM NAME.events", "2")
+		if after := held(); after != before {
+			t.Errorf("the rights are\n%s\nand were\n%s", after, before)
+		}
+	})
+}
+
+// A row that the table refused would be sent again for ever, and with it all that comes after.
+func TestTakesARowThatFitsNoIndexAndNoCalendar(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		// It does not compress, as a long text of one letter would.
+		long := strings.Builder{}
+		for long.Len() < 20_000 {
+			long.WriteString(rand.Text() + "é")
+		}
+		action := func(row *v1.WarehouseEvent) { row.Action = long.String() }
+		target := db.target("events")
+		target.Views = clicked()
+		target.Views[0].Action = long.String()
+		send(t, executor, target, nil, event(1, 1, action))
+		db.answers(t, "SELECT id, octet_length(action) BETWEEN 1900 AND 2000, starts_with('"+long.String()+"', action) FROM NAME.events", "1|t|t")
+		db.answers(t, "SELECT id FROM NAME.message_clicked", "1")
+		send(t, executor, db.target("contacts"), nil, contact(1, func(row *v1.WarehouseContact) { row.Birthday = proto.String("0000-02-29") }))
+		db.answers(t, "SELECT id, birthday FROM NAME.contacts", "1|null")
+	})
+}
+
+// Somebody else who may make tables in the schema copies the mark. What the feed wrote there would be theirs, and a
+// trigger of theirs would run as the feed's user.
+func TestWritesToNoTableOfSomebodyElse(t *testing.T) {
+	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+		send(t, executor, db.target("tags"), nil)
+		mark, err := db.ask(db.admin, "SELECT obj_description('NAME.tags__internal'::regclass)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.run("DROP TABLE NAME.tags__internal CASCADE")
+		other := db.connect(db.analyst())
+		db.run("GRANT CREATE ON SCHEMA NAME TO analyst_NAME")
+		for _, statement := range []string{
+			"CREATE TABLE NAME.tags__internal (id bigint PRIMARY KEY, version bigint, name text)", "COMMENT ON TABLE NAME.tags__internal IS '" + mark[0][0] + "'",
+			"GRANT ALL ON NAME.tags__internal TO PUBLIC",
+		} {
+			if _, err := db.ask(other, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+		row := &v1.WarehouseRow{Row: &v1.WarehouseRow_Tag{Tag: &v1.WarehouseTag{Id: 1, Name: "vip"}}}
+		response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, listOf([]*v1.WarehouseRow{row}))
+		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
+			t.Errorf("a load answers %v, %v", response, err)
+		}
+		db.answers(t, "SELECT count(*) FROM NAME.tags__internal", "0")
+		if got := checkFeed(t, executor, db.credentials); !slices.Equal(got.GetMissingRights(), []string{"OWNER"}) {
+			t.Errorf("the check says %v", got)
 		}
 	})
 }
