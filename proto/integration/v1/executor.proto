@@ -1192,6 +1192,9 @@ message PermissionCheck {
 enum Permission {
   PERMISSION_UNSPECIFIED = 0;
   PERMISSION_ACCOUNT_BALANCE_READ = 1;
+  // What EventSourceTrack.deal is told from. An account without this right keeps its access and its Events, which then
+  // say nothing of a winning. A Provider that needs no right of its own for it leaves it out.
+  PERMISSION_WON_DEALS_READ = 2;
 }
 
 message AccountBalance {

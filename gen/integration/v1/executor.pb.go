@@ -1367,6 +1367,9 @@ type Permission int32
 const (
 	Permission_PERMISSION_UNSPECIFIED          Permission = 0
 	Permission_PERMISSION_ACCOUNT_BALANCE_READ Permission = 1
+	// What EventSourceTrack.deal is told from. An account without this right keeps its access and its Events, which then
+	// say nothing of a winning. A Provider that needs no right of its own for it leaves it out.
+	Permission_PERMISSION_WON_DEALS_READ Permission = 2
 )
 
 // Enum value maps for Permission.
@@ -1374,10 +1377,12 @@ var (
 	Permission_name = map[int32]string{
 		0: "PERMISSION_UNSPECIFIED",
 		1: "PERMISSION_ACCOUNT_BALANCE_READ",
+		2: "PERMISSION_WON_DEALS_READ",
 	}
 	Permission_value = map[string]int32{
 		"PERMISSION_UNSPECIFIED":          0,
 		"PERMISSION_ACCOUNT_BALANCE_READ": 1,
+		"PERMISSION_WON_DEALS_READ":       2,
 	}
 )
 
@@ -13623,11 +13628,12 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\x16HOOK_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19HOOK_STATE_SETUP_REQUIRED\x10\x01\x12\x19\n" +
 	"\x15HOOK_STATE_CONFIGURED\x10\x02\x12\x17\n" +
-	"\x13HOOK_STATE_VERIFIED\x10\x03*M\n" +
+	"\x13HOOK_STATE_VERIFIED\x10\x03*l\n" +
 	"\n" +
 	"Permission\x12\x1a\n" +
 	"\x16PERMISSION_UNSPECIFIED\x10\x00\x12#\n" +
-	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x01*O\n" +
+	"\x1fPERMISSION_ACCOUNT_BALANCE_READ\x10\x01\x12\x1d\n" +
+	"\x19PERMISSION_WON_DEALS_READ\x10\x02*O\n" +
 	"\n" +
 	"OAuthGrant\x12\x1c\n" +
 	"\x18O_AUTH_GRANT_UNSPECIFIED\x10\x00\x12#\n" +

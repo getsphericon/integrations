@@ -152,7 +152,8 @@ type stage struct {
 	At       time.Time `json:"CREATED_TIME"`
 }
 
-// history are the stages the deal has had, the latest first and 50 at most. It is empty when Bitrix24 does not tell.
+// history are the stages the deal has had, the latest first and 50 at most. It is empty when Bitrix24 refuses it for
+// good; a failure that passes is an issue.
 func (a *Adapter) history(ctx context.Context, acc account, id int64) ([]stage, *v1.Issue, error) {
 	var found struct{ Items []stage }
 	said, err := a.call(ctx, acc, "crm.stagehistory.list", map[string]any{
@@ -165,7 +166,7 @@ func (a *Adapter) history(ctx context.Context, acc account, id int64) ([]stage, 
 }
 
 // run is when the deal came to be won, or not to be, as it is by the latest record, and whether an earlier record
-// says that it was the opposite before. The time is zero when the latest record itself says the opposite.
+// says that it was the opposite before.
 func run(history []stage, won bool) (start time.Time, changed bool) {
 	for i, record := range history {
 		if (record.Semantic == wonSemantic) != won {
@@ -247,6 +248,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if err != nil || issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
+	if len(history) != 0 && (history[0].Semantic == wonSemantic) != won {
+		// The deal moved between the two reads, or its last move is not in the history yet.
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
+	}
 	start, changed := run(history, won)
 	// Added in a won stage and in one ever since: the event of its adding tells of the winning, and no other does.
 	added := won && !changed && !start.IsZero() && found.addedAt(start)
@@ -255,11 +260,12 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		if added {
 			track.Deal = deals.Won(found.ID, at, found.Opportunity, found.Currency)
 		}
-	case won:
-		if start.IsZero() {
-			// Bitrix24 does not tell the history.
-			start = at
+	case won && len(history) == 0:
+		// Without the history a move between pipelines looks like a winning, so the Event says nothing of one.
+		if action == "" {
+			return skip("the deal's stage did not change"), nil
 		}
+	case won:
 		since := happened.Sub(start)
 		switch {
 		case action == "" && (added || since < 0 || since > movedWithin):
