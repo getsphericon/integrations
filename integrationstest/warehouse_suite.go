@@ -510,6 +510,11 @@ func checkNewerVersionOfEveryTable(t testing.TB, feed feedOf) {
 		}
 		want := maps.Clone(samples[1].want)
 		want[table.GetKeyColumn()], want[table.GetVersionColumn()] = int64(1), version
+		if event := newer.GetEvent(); event != nil {
+			// The versions of an Event share its action and its time.
+			event.Action = samples[0].row.GetEvent().GetAction()
+			want["action"] = event.GetAction()
+		}
 		feed.load(t, table, nil, samples[0].row)
 		feed.load(t, table, nil, newer)
 		feed.load(t, table, nil, samples[0].row)
