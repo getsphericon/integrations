@@ -96,6 +96,9 @@ func (a *Adapter) run(ctx context.Context, target *v1.WarehouseTableTarget, work
 	if _, yielded := errors.AsType[yieldedError](err); yielded {
 		return nil, refusal{}, err
 	}
+	if _, unseen := errors.AsType[unseenError](err); unseen {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: accessDenied}, refusal{}, nil
+	}
 	return issueOf(err), refusal{}, nil
 }
 
@@ -106,9 +109,9 @@ func (f *feed) survey(ctx context.Context) error {
 		made := eventView(eventsTable, described)
 		f.views, f.names = append(f.views, made), append(f.names, made.name)
 	}
-	var err error
-	if f.stands, err = f.look(ctx, f.names); err != nil {
-		return err
+	blind := f.see(ctx)
+	if _, unseen := errors.AsType[unseenError](blind); blind != nil && !unseen {
+		return blind
 	}
 	refused := refusal{foreignTable: foreign(f.place, f.stands, f.target.GetFeed())}
 	for _, made := range f.views {
@@ -116,8 +119,30 @@ func (f *feed) survey(ctx context.Context) error {
 			refused.foreignViews = append(refused.foreignViews, made.name)
 		}
 	}
+	// What is seen is there, whatever else is hidden.
 	if refused.foreignTable || len(refused.foreignViews) != 0 {
 		return refused
+	}
+	return blind
+}
+
+// unseenError is the answer to a user from whom the server may hide what stands.
+type unseenError struct{}
+
+func (unseenError) Error() string { return "the user may not see every table of the database" }
+
+// see finds what stands. The server leaves out of its lists what the user has no right on, so a table that is
+// not in them is known to be gone only while the user may see every table of the database, with its columns:
+// https://clickhouse.com/docs/reference/statements/grant#show
+func (f *feed) see(ctx context.Context) error {
+	var err error
+	if f.stands, err = f.look(ctx, f.names); err != nil {
+		return err
+	}
+	if all, err := f.granted(ctx, nil, "SHOW TABLES", "SHOW COLUMNS"); err != nil {
+		return err
+	} else if !all {
+		return unseenError{}
 	}
 	return nil
 }
@@ -342,8 +367,7 @@ func (f *feed) swap(ctx context.Context) error {
 			if err := f.move(ctx, at.beside, at.old); err != nil {
 				return err
 			}
-			var err error
-			if f.stands, err = f.look(ctx, f.names); err != nil {
+			if err := f.see(ctx); err != nil {
 				return err
 			}
 		case f.stands[at.rows].reload == name:
