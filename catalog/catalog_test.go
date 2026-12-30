@@ -176,7 +176,7 @@ func TestEveryAdapterWithWonDealsIsHeldToTheirContract(t *testing.T) {
 	}
 	declared := 0
 	for _, manifest := range listByID(t, registry) {
-		if manifest.GetDataSource().GetReceiveEvents().GetWonDeals() {
+		if manifest.GetDataSource().GetWonDeals() {
 			declared++
 		}
 	}

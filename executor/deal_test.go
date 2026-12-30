@@ -3,6 +3,7 @@ package executor_test
 import (
 	"testing"
 
+	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -60,10 +61,51 @@ func TestWhatATrackSaysOfADealIsChecked(t *testing.T) {
 	}
 }
 
-func TestWonDealsNeedAnAccount(t *testing.T) {
-	manifest := contractManifest(v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED)
-	manifest.DataSource.ReceiveEvents.WonDeals = true
-	if err := executor.NewRegistry().Register(contractProvider{manifest: manifest}.provider()); err == nil {
-		t.Error("a forwarded source declared won deals")
+// A Provider that declares won deals has an account and a way to tell of a deal.
+func TestWhoMayDeclareWonDeals(t *testing.T) {
+	direct, forwarded := v1.EventReceptionMode_EVENT_RECEPTION_MODE_DIRECT, v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED
+	stream := func(reader v1.ImportReader) []*v1.ImportStream {
+		return []*v1.ImportStream{{Id: "deals", DisplayName: "Deals", SyncModes: []string{"all"}, Reader: reader}}
+	}
+	events := stream(v1.ImportReader_IMPORT_READER_EVENTS)
+	for name, test := range map[string]struct {
+		mode      v1.EventReceptionMode
+		streams   []*v1.ImportStream
+		noAccount bool
+		refused   bool
+	}{
+		"a direct reception":               {mode: direct},
+		"a stream of Events":               {streams: events},
+		"a forwarded source with a stream": {mode: forwarded, streams: events},
+		"neither":                          {refused: true},
+		"a forwarded source":               {mode: forwarded, refused: true},
+		"a stream of people":               {streams: stream(v1.ImportReader_IMPORT_READER_CUSTOMERS), refused: true},
+		"a stream without an account":      {streams: events, noAccount: true, refused: true},
+		"a reception without an account":   {mode: direct, noAccount: true, refused: true},
+	} {
+		manifest := contractManifest(direct)
+		manifest.DataSource = &v1.DataSourceDefinition{WonDeals: true, ImportStreams: test.streams}
+		if test.mode != v1.EventReceptionMode_EVENT_RECEPTION_MODE_UNSPECIFIED {
+			manifest.DataSource.ReceiveEvents = &v1.EventReception{Mode: test.mode}
+		}
+		if test.noAccount {
+			manifest.AccountSchemaJson = ""
+		}
+		adapter := contractProvider{manifest: manifest}
+		provider := integrations.Provider{Manifest: manifest, Connection: adapter}
+		switch test.mode {
+		case direct:
+			provider.Callbacks = adapter
+		case forwarded:
+			provider.EventSource = adapter
+		case v1.EventReceptionMode_EVENT_RECEPTION_MODE_UNSPECIFIED:
+		}
+		if len(test.streams) != 0 {
+			provider.ImportStreams = adapter
+		}
+		err := executor.NewRegistry().Register(provider)
+		if (err != nil) != test.refused {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

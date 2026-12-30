@@ -2354,8 +2354,11 @@ type DataSourceDefinition struct {
 	ReceiveEvents      *EventReception        `protobuf:"bytes,1,opt,name=receive_events,json=receiveEvents,proto3" json:"receive_events,omitempty"`
 	SubscriptionTopics []*SubscriptionTopic   `protobuf:"bytes,2,rep,name=subscription_topics,json=subscriptionTopics,proto3" json:"subscription_topics,omitempty"`
 	ImportStreams      []*ImportStream        `protobuf:"bytes,3,rep,name=import_streams,json=importStreams,proto3" json:"import_streams,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The Provider is a CRM that reports deals: a Track says by EventSourceTrack.deal that a deal was won or left Won. It
+	// tells of them by a direct reception, by an Import stream of Events, or both, always of an account.
+	WonDeals      bool `protobuf:"varint,4,opt,name=won_deals,json=wonDeals,proto3" json:"won_deals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DataSourceDefinition) Reset() {
@@ -2409,6 +2412,13 @@ func (x *DataSourceDefinition) GetImportStreams() []*ImportStream {
 	return nil
 }
 
+func (x *DataSourceDefinition) GetWonDeals() bool {
+	if x != nil {
+		return x.WonDeals
+	}
+	return false
+}
+
 type EventReception struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Mode               EventReceptionMode     `protobuf:"varint,1,opt,name=mode,proto3,enum=integration.v1.EventReceptionMode" json:"mode,omitempty"`
@@ -2425,10 +2435,8 @@ type EventReception struct {
 	// and keeps it as long as the address: an answer that is lost then loses no secret. The settings
 	// schema does not name it, for the Member never enters it.
 	AddressSecretSetting string `protobuf:"bytes,7,opt,name=address_secret_setting,json=addressSecretSetting,proto3" json:"address_secret_setting,omitempty"`
-	// The Provider is a CRM that reports deals: a Track says by EventSourceTrack.deal that a deal was won or left Won.
-	WonDeals      bool `protobuf:"varint,8,opt,name=won_deals,json=wonDeals,proto3" json:"won_deals,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *EventReception) Reset() {
@@ -2501,13 +2509,6 @@ func (x *EventReception) GetAddressSecretSetting() string {
 		return x.AddressSecretSetting
 	}
 	return ""
-}
-
-func (x *EventReception) GetWonDeals() bool {
-	if x != nil {
-		return x.WonDeals
-	}
-	return false
 }
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
@@ -10654,7 +10655,7 @@ type EventSourceTrack struct {
 	// Only a native direct adapter may supply evidence for this person's email.
 	ConsentSubmission *ConsentSubmission `protobuf:"bytes,3,opt,name=consent_submission,json=consentSubmission,proto3" json:"consent_submission,omitempty"`
 	// What the Event says of a deal, whatever its action: a deal added as won is won too. Only a Provider that declares
-	// EventReception.won_deals sets it.
+	// DataSourceDefinition.won_deals sets it, in a callback, a read Notification or an Import read.
 	//
 	// Types that are valid to be assigned to Deal:
 	//
@@ -12804,19 +12805,19 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"permission\x18\x02 \x01(\tR\n" +
 	"permission\"?\n" +
 	"\x14AdAudienceDefinition\x12'\n" +
-	"\x0fminimum_members\x18\x01 \x01(\rR\x0eminimumMembers\"\xf6\x01\n" +
+	"\x0fminimum_members\x18\x01 \x01(\rR\x0eminimumMembers\"\x93\x02\n" +
 	"\x14DataSourceDefinition\x12E\n" +
 	"\x0ereceive_events\x18\x01 \x01(\v2\x1e.integration.v1.EventReceptionR\rreceiveEvents\x12R\n" +
 	"\x13subscription_topics\x18\x02 \x03(\v2!.integration.v1.SubscriptionTopicR\x12subscriptionTopics\x12C\n" +
-	"\x0eimport_streams\x18\x03 \x03(\v2\x1c.integration.v1.ImportStreamR\rimportStreams\"\x93\x03\n" +
+	"\x0eimport_streams\x18\x03 \x03(\v2\x1c.integration.v1.ImportStreamR\rimportStreams\x12\x1b\n" +
+	"\twon_deals\x18\x04 \x01(\bR\bwonDeals\"\x87\x03\n" +
 	"\x0eEventReception\x126\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\".integration.v1.EventReceptionModeR\x04mode\x120\n" +
 	"\x14settings_schema_json\x18\x02 \x01(\tR\x12settingsSchemaJson\x127\n" +
 	"\x17notification_references\x18\x04 \x01(\bR\x16notificationReferences\x12@\n" +
 	"\rconsent_forms\x18\x05 \x03(\v2\x1b.integration.v1.ConsentFormR\fconsentForms\x122\n" +
 	"\x15account_consent_forms\x18\x06 \x01(\bR\x13accountConsentForms\x124\n" +
-	"\x16address_secret_setting\x18\a \x01(\tR\x14addressSecretSetting\x12\x1b\n" +
-	"\twon_deals\x18\b \x01(\bR\bwonDealsJ\x04\b\x03\x10\x04R\x0frequest_headers\"\xd7\x02\n" +
+	"\x16address_secret_setting\x18\a \x01(\tR\x14addressSecretSettingJ\x04\b\x03\x10\x04J\x04\b\b\x10\tR\x0frequest_headersR\twon_deals\"\xd7\x02\n" +
 	"\x17ListConsentFormsRequest\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12)\n" +
