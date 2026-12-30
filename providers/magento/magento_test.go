@@ -254,7 +254,7 @@ func TestTheDefaultClientRefusesAPrivateAddress(t *testing.T) {
 func customer(id int, subscribed bool) string {
 	n := strconv.Itoa(id)
 	return `{"id":` + n + `,"email":"c` + n + `@example.com","firstname":"Jane","lastname":"Doe","addresses":[{"telephone":"555"},` +
-		`{"telephone":"+1 (555) 555-5555","default_billing":true}],"extension_attributes":{"is_subscribed":` + strconv.FormatBool(subscribed) + `}}`
+		`{"telephone":"+1 (415) 555-0100","default_billing":true}],"extension_attributes":{"is_subscribed":` + strconv.FormatBool(subscribed) + `}}`
 }
 
 // after is the entity id a search reads past.
@@ -288,7 +288,7 @@ func TestCustomersArePagedByID(t *testing.T) {
 			for _, operation := range page.GetOperations() {
 				c := operation.GetCustomer()
 				total++
-				if c.GetPhone() != "+15555555555" || c.GetFirstName() != "Jane" {
+				if c.GetPhone() != "+14155550100" || c.GetFirstName() != "Jane" {
 					t.Fatalf("customer = %v", c)
 				}
 				if c.GetEmailSubscription() != nil {

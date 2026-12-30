@@ -147,7 +147,7 @@ func submission(id, created, status, answers string) string {
 }
 
 var answered = given(map[string]string{
-	"2": `"laura@example.com"`, "3": `{"first":"Laura","last":"Smith"}`, "4": `{"full":"+1 (555) 123-4567"}`, "5": `"Morning"`,
+	"2": `"laura@example.com"`, "3": `{"first":"Laura","last":"Smith"}`, "4": `{"full":"+1 (415) 555-0123"}`, "5": `"Morning"`,
 	"6": `{"0":"Go","other":"private-value"}`, "7": `"private-value"`, "8": `"4"`, "9": `{"year":"2023","month":"06","day":"28"}`,
 	"10": `"private-value"`, "11": `"private-value"`, "12": `"laura@example.com"`,
 })
@@ -239,7 +239,7 @@ func TestASubmissionIsReadAndIsAnEventAboutItsOneEmail(t *testing.T) {
 			track.GetTrack().GetAction() != "Form Submitted" || track.GetTrack().GetConsentSubmission() != nil {
 			t.Fatalf("items = %v", items)
 		}
-		want := `{"email":"laura@example.com","firstName":"Laura","lastName":"Smith","phone":"+15551234567"}`
+		want := `{"email":"laura@example.com","firstName":"Laura","lastName":"Smith","phone":"+14155550123"}`
 		if got := object(t, identify.GetIdentify().GetTraitsJson()); got != want {
 			t.Errorf("traits = %s", got)
 		}
