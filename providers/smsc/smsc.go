@@ -154,21 +154,18 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	code := responseCode(answer)
 	if code == 0 && answer.Issue == nil && answer.Status == http.StatusOK && response.Error == "" &&
 		response.Count > 0 && messageID.MatchString(string(response.ID)) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: string(response.ID)}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: string(response.ID)}, nil
 	}
-	failure := answer.Failure()
+	result := answer.Failure()
 	if code != 0 {
-		failure = exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: answer.Issue.GetRetryAfter()}.
-			As(sendFailure(code))
+		result = answer.RefusedFor(sendFailure(code))
+		result.ErrorCode = int32(code)
 	}
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
-		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendSMSResponse{Result: result}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // sendFailure classifies the error_code of a send. 6 forbids by the text or by the sender name and

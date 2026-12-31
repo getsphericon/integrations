@@ -101,7 +101,7 @@ func TestSendNamesTheSenderAndTheConfigurationSet(t *testing.T) {
 				request := sendRequest()
 				request.Settings["messageType"] = messageType
 				response, err := executor.SendSMS(t.Context(), request)
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED ||
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED ||
 					response.GetMessageId() != "862a8790-60c0-4430-9b2b-658bdexample" {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
@@ -154,12 +154,12 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				calls = 0
 				response, err := executor.SendSMS(t.Context(), sendRequest())
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || calls != 1 {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind || calls != 1 {
 					t.Fatalf("unexpected result after %d calls: %v, %v", calls, response, err)
 				}
 				// FORBIDDEN makes the caller hold the whole sender.
-				if tc.kind == v1.FailureKind_FAILURE_KIND_DESTINATION && response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED {
-					t.Fatalf("diagnostic = %v", response.GetDiagnostic())
+				if tc.kind == v1.FailureKind_FAILURE_KIND_DESTINATION && response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED {
+					t.Fatalf("diagnostic = %v", response.GetResult().GetDiagnostic())
 				}
 			})
 		}
@@ -176,8 +176,8 @@ func TestASendThatFoundNoConnectionIsRefused(t *testing.T) {
 	}
 	for mode, executor := range both(t, awssms.New(&http.Client{Transport: redirect{address}})) {
 		response, err := executor.SendSMS(t.Context(), sendRequest())
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-			response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+			response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
 			t.Errorf("%s: unexpected result: %v, %v", mode, response, err)
 		}
 	}
@@ -200,8 +200,8 @@ func TestBadSettingsMakeNoRequest(t *testing.T) {
 				change(request)
 				response, err := executor.SendSMS(t.Context(), request)
 				// The registry refuses an unknown settings version itself.
-				if name != "version" && (err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-					response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION) {
+				if name != "version" && (err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION) {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -465,7 +465,7 @@ func TestSettingsVersions(t *testing.T) {
 			Account: &v1.Account{ProviderId: awssms.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 			To: "+12025550101", Body: "Example",
 		})
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 			t.Fatalf("unexpected result: %v, %v", response, err)
 		}
 	})

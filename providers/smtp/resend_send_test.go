@@ -58,7 +58,7 @@ func TestResendAcceptanceNamesTheEmail(t *testing.T) {
 				EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"member@example.com"},
 				Mime: []byte("Subject: example\r\n\r\nHello\r\n"),
 			})
-			if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || out.GetMessageId() != tc.want {
+			if err != nil || out.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || out.GetMessageId() != tc.want {
 				t.Fatalf("got %v %v, want id %q", out, err, tc.want)
 			}
 		})

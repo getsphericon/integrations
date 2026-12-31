@@ -48,7 +48,7 @@ func (telemetryProvider) manifest() *v1.ProviderManifest {
 }
 
 func (telemetryProvider) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED}, nil
+	return &v1.SendSMSResponse{Result: &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED}}, nil
 }
 
 func (telemetryProvider) OAuth(_ context.Context, request *v1.OAuthRequest) (*v1.OAuthResponse, error) {
@@ -100,7 +100,7 @@ func TestExecutorTelemetryCorrelatesWithoutProviderPayloads(t *testing.T) {
 			response, err := calls.SendSMS(ctx, &v1.SendSMSRequest{
 				Account: &v1.Account{ProviderId: "fixture", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"password": fixtureCredential})}, To: "person@example.com", Body: "private-message",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
 				t.Fatalf("expected provider refusal, got %v", err)
 			}
 			_, err = calls.OAuth(ctx, &v1.OAuthRequest{

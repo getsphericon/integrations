@@ -127,7 +127,7 @@ func TestSendRequest(t *testing.T) {
 					req.Title, req.Text = tc.title, tc.text
 				}
 				response := send(t, executor, req)
-				if response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
+				if response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 					t.Fatalf("unexpected result: %v", response)
 				}
 			})
@@ -177,8 +177,8 @@ func TestSendAnswers(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response := send(t, executor, sendRequest())
-				if response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetDiagnostic() != tc.diagnostic || response.GetRetryAfter().GetSeconds() != tc.retry {
+				if response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
+					response.GetResult().GetDiagnostic() != tc.diagnostic || response.GetResult().GetRetryAfter().GetSeconds() != tc.retry {
 					t.Fatalf("unexpected result: %v", response)
 				}
 			})
@@ -192,7 +192,7 @@ func TestBadAccountIsRefusedWithoutARequest(t *testing.T) {
 			t.Run(name+" "+mode, func(t *testing.T) {
 				req := sendRequest()
 				req.Account.GetCredentials().GetValues()[name] = value
-				if response := send(t, executor, req); response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+				if response := send(t, executor, req); response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v", response)
 				}
 			})
@@ -333,7 +333,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			req := sendRequest()
 			req.Account.SettingsVersion, req.Account.Access, req.Settings = version, integrations.ByCredentials(example.Account), example.Sender
-			if response := send(t, executor, req); response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if response := send(t, executor, req); response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send returned %v", response)
 			}
 		})

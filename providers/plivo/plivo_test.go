@@ -67,7 +67,7 @@ func TestPlivoSendContract(t *testing.T) {
 						Settings: map[string]string{"from": "+12025550102"},
 						To:       "+12025550101", Body: "Example", DeliveryCallbackUrl: plivoCallback,
 					})
-					if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || response.GetMessageId() != tc.id {
+					if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind || response.GetMessageId() != tc.id {
 						t.Fatalf("unexpected result: %v, %v", response, err)
 					}
 				})
@@ -90,8 +90,8 @@ func TestPlivoRefusesASendThatFoundNoConnection(t *testing.T) {
 				Account:  &v1.Account{ProviderId: "plivo", SettingsVersion: 1, Access: integrations.ByCredentials(plivoCredentials())},
 				Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101", Body: "Example",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
 				t.Fatalf("unexpected result: %v, %v", response, err)
 			}
 		})

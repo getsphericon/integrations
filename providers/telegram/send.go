@@ -5,27 +5,24 @@ import (
 	"strconv"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/mymmrac/telego"
 )
 
 func (a *Adapter) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) (*v1.SendTelegramResponse, error) {
 	bot, ok := a.accountBot(req.GetAccount().GetCredentials().GetValues()["token"])
 	if !ok {
-		return &v1.SendTelegramResponse{
-			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: 401, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN,
-		}, nil
+		return &v1.SendTelegramResponse{Result: invalidToken()}, nil
 	}
-	messageID, out := send(ctx, bot, req)
-	return &v1.SendTelegramResponse{
-		Outcome: out.outcome, MessageId: messageID, ErrorCode: out.code,
-		Diagnostic: out.diagnostic, RetryAfter: out.retryAfter,
-	}, nil
+	return send(ctx, bot, req), nil
 }
 
-func send(ctx context.Context, bot *telego.Bot, msg *v1.SendTelegramRequest) (int64, result) {
+func send(ctx context.Context, bot *telego.Bot, msg *v1.SendTelegramRequest) *v1.SendTelegramResponse {
 	chat, err := strconv.ParseInt(msg.GetChatId(), 10, 64)
 	if err != nil {
-		return 0, refused(400, v1.Diagnostic_DIAGNOSTIC_INVALID_CHAT)
+		return &v1.SendTelegramResponse{
+			Result: exchange.Refused(v1.Diagnostic_DIAGNOSTIC_INVALID_CHAT, v1.FailureKind_FAILURE_KIND_DESTINATION),
+		}
 	}
 	// The markup is the interface itself, nil without buttons: a nil *InlineKeyboardMarkup in it
 	// would be sent as "reply_markup": null, which the Bot API refuses.
@@ -62,29 +59,24 @@ func send(ctx context.Context, bot *telego.Bot, msg *v1.SendTelegramRequest) (in
 		sent, err = bot.SendMessage(ctx, params)
 	}
 	if err != nil {
-		return 0, failure(err)
+		return &v1.SendTelegramResponse{Result: failure(err)}
 	}
 	if sent == nil || sent.MessageID <= 0 {
-		return 0, unconfirmed()
+		return &v1.SendTelegramResponse{Result: unconfirmed()}
 	}
-	return int64(sent.MessageID), result{outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
+	return &v1.SendTelegramResponse{Result: exchange.Accepted(), MessageId: strconv.Itoa(sent.MessageID)}
 }
 
 func (a *Adapter) AcknowledgeTelegram(ctx context.Context, req *v1.AcknowledgeTelegramRequest) (*v1.AcknowledgeTelegramResponse, error) {
 	bot, ok := a.accountBot(req.GetAccount().GetCredentials().GetValues()["token"])
 	if !ok {
-		return &v1.AcknowledgeTelegramResponse{
-			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, ErrorCode: 401, Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN,
-		}, nil
+		return &v1.AcknowledgeTelegramResponse{Result: invalidToken()}, nil
 	}
 	if err := bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: req.GetCallbackId()}); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		out := failure(err)
-		return &v1.AcknowledgeTelegramResponse{
-			Outcome: out.outcome, ErrorCode: out.code, Diagnostic: out.diagnostic, RetryAfter: out.retryAfter,
-		}, nil
+		return &v1.AcknowledgeTelegramResponse{Result: failure(err)}, nil
 	}
-	return &v1.AcknowledgeTelegramResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
+	return &v1.AcknowledgeTelegramResponse{Result: exchange.Accepted()}, nil
 }

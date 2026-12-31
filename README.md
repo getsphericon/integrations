@@ -47,12 +47,19 @@ adapters' defaults. A custom executor can assemble a different set with
 
 A send has one of three outcomes:
 
-- **Accepted** carries the provider message ID and means the service took the message for delivery.
-- **Refused** carries a diagnostic and a failure kind for a definite rejection.
+- **Accepted** means the service took the message for delivery. `message_id` beside the result is the service's id of
+  it. Only an email may have none, since a relay need not give one: it is then known by the `Message-ID` the caller
+  wrote.
+- **Refused** is a definite rejection, with a diagnostic, a failure kind or both.
   `DIAGNOSTIC_TRANSPORT_FAILURE` says that the message never reached the service, as when no connection
-  was found, and it may be sent later. `retry_after` is the wait the service asked for.
+  was found, and it may be sent later. `error_code` is the service's own code and `retry_after` the wait it asked
+  for, when it gave them.
 - **Unconfirmed** means the executor cannot establish acceptance. A send with an RPC error or
   expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
+
+Every send answers with them in one message, `SendResult`, and so does `AcknowledgeTelegram`, which answers a button
+query and makes no message. Both executors check it: an answer without an outcome, an acceptance without the id it must
+have and a refusal without a reason are errors, which leave acceptance unknown.
 
 To add a bundled provider, create a package under `providers/` with its adapter, manifest,
 fixtures, contract tests, a saved example of each [settings version](#settings-versions) it

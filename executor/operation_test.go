@@ -69,20 +69,24 @@ func (p everyOperation) forwarded() integrations.Provider {
 	return integrations.Provider{Manifest: forwardedManifest(), EventSource: p, Connection: p, Settings: p}
 }
 
+func accepted() *v1.SendResult {
+	return &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
+}
+
 func (p everyOperation) CheckConnection(context.Context, *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
 	return answered(p, "CheckConnection", &v1.CheckConnectionResponse{})
 }
 
 func (p everyOperation) SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {
-	return answered(p, "SendSMS", &v1.SendSMSResponse{})
+	return answered(p, "SendSMS", &v1.SendSMSResponse{Result: accepted(), MessageId: "1"})
 }
 
 func (p everyOperation) SendEmail(context.Context, *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
-	return answered(p, "SendEmail", &v1.SendEmailResponse{})
+	return answered(p, "SendEmail", &v1.SendEmailResponse{Result: accepted()})
 }
 
 func (p everyOperation) SendWhatsApp(context.Context, *v1.SendWhatsAppRequest) (*v1.SendWhatsAppResponse, error) {
-	return answered(p, "SendWhatsApp", &v1.SendWhatsAppResponse{})
+	return answered(p, "SendWhatsApp", &v1.SendWhatsAppResponse{Result: accepted(), MessageId: "1"})
 }
 
 func (p everyOperation) ListWhatsAppTemplates(context.Context, *v1.ListWhatsAppTemplatesRequest) (*v1.ListWhatsAppTemplatesResponse, error) {
@@ -90,15 +94,15 @@ func (p everyOperation) ListWhatsAppTemplates(context.Context, *v1.ListWhatsAppT
 }
 
 func (p everyOperation) SendMobilePush(context.Context, *v1.SendMobilePushRequest) (*v1.SendMobilePushResponse, error) {
-	return answered(p, "SendMobilePush", &v1.SendMobilePushResponse{})
+	return answered(p, "SendMobilePush", &v1.SendMobilePushResponse{Result: accepted(), MessageId: "1"})
 }
 
 func (p everyOperation) SendTelegram(context.Context, *v1.SendTelegramRequest) (*v1.SendTelegramResponse, error) {
-	return answered(p, "SendTelegram", &v1.SendTelegramResponse{})
+	return answered(p, "SendTelegram", &v1.SendTelegramResponse{Result: accepted(), MessageId: "1"})
 }
 
 func (p everyOperation) AcknowledgeTelegram(context.Context, *v1.AcknowledgeTelegramRequest) (*v1.AcknowledgeTelegramResponse, error) {
-	return answered(p, "AcknowledgeTelegram", &v1.AcknowledgeTelegramResponse{})
+	return answered(p, "AcknowledgeTelegram", &v1.AcknowledgeTelegramResponse{Result: accepted()})
 }
 
 func (p everyOperation) ListOptions(context.Context, *v1.ListOptionsRequest) (*v1.ListOptionsResponse, error) {
@@ -352,8 +356,8 @@ var readByID = []string{
 // unsupported tells whether an answer says that the provider does not offer the operation.
 func unsupported(response proto.Message) bool {
 	switch response := response.(type) {
-	case interface{ GetDiagnostic() v1.Diagnostic }:
-		return response.GetDiagnostic() == v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER
+	case interface{ GetResult() *v1.SendResult }:
+		return response.GetResult().GetDiagnostic() == v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER
 	case interface{ GetIssue() *v1.Issue }:
 		return response.GetIssue().GetKind() == v1.IssueKind_ISSUE_KIND_UNSUPPORTED
 	case interface{ GetOutcome() v1.CallbackOutcome }:
@@ -367,11 +371,8 @@ func unsupported(response proto.Message) bool {
 // leave its acceptance unknown.
 func invalid(response proto.Message, err error, diagnostic v1.Diagnostic) bool {
 	switch response := response.(type) {
-	case interface {
-		GetOutcome() v1.SendOutcome
-		GetDiagnostic() v1.Diagnostic
-	}:
-		return err == nil && response.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_REFUSED && response.GetDiagnostic() == diagnostic
+	case interface{ GetResult() *v1.SendResult }:
+		return err == nil && response.GetResult().GetOutcome() == v1.SendOutcome_SEND_OUTCOME_REFUSED && response.GetResult().GetDiagnostic() == diagnostic
 	case *v1.VerifyCallbackResponse:
 		return err == nil && response.GetOutcome() == v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
 	default:

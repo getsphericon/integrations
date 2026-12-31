@@ -90,7 +90,7 @@ func TestSendGivesEachMessageItsOwnID(t *testing.T) {
 	}) {
 		for range 2 {
 			response, err := executor.SendSMS(t.Context(), sendRequest())
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || !randomID.MatchString(response.GetMessageId()) ||
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || !randomID.MatchString(response.GetMessageId()) ||
 				ids[response.GetMessageId()] {
 				t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
 			}
@@ -134,8 +134,8 @@ func TestSendOutcomes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for mode, executor := range executors(t, answer(tc.status, tc.body)) {
 				response, err := executor.SendSMS(t.Context(), sendRequest())
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetErrorCode() != tc.code || response.GetMessageId() != tc.id || strings.Contains(response.String(), "2025550101") {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
+					response.GetResult().GetErrorCode() != tc.code || response.GetMessageId() != tc.id || strings.Contains(response.String(), "2025550101") {
 					t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
 				}
 			}
@@ -154,7 +154,7 @@ func TestSendRefusesBadInputWithoutARequest(t *testing.T) {
 			req := sendRequest()
 			change(req)
 			response, err := executor.SendSMS(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED {
 				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
 			}
 		}
@@ -173,9 +173,9 @@ func TestSendRefusesTextSMSCReadsAsACommand(t *testing.T) {
 			req := sendRequest()
 			req.Body = body
 			response, err := executor.SendSMS(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
-				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_CONTENT {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
+				response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_CONTENT {
 				t.Fatalf("%s %q: unexpected result: %v, %v", mode, body, response, err)
 			}
 		}
@@ -183,7 +183,7 @@ func TestSendRefusesTextSMSCReadsAsACommand(t *testing.T) {
 			req := sendRequest()
 			req.Body = body
 			response, err := executor.SendSMS(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("%s %q: unexpected result: %v, %v", mode, body, response, err)
 			}
 		}

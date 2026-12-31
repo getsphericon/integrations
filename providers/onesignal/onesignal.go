@@ -124,13 +124,11 @@ func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequ
 		return nil, err
 	}
 	if answer.Issue != nil || reply.ID == nil {
-		failure := answer.Failure()
+		result := answer.Failure()
 		if answer.Status == http.StatusNotFound {
-			failure = failure.As(v1.FailureKind_FAILURE_KIND_VALIDATION)
+			result = answer.RefusedFor(v1.FailureKind_FAILURE_KIND_VALIDATION)
 		}
-		return &v1.SendMobilePushResponse{
-			Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
-		}, nil
+		return &v1.SendMobilePushResponse{Result: result}, nil
 	}
 	// An empty id says that nothing was sent, whatever the status.
 	// https://documentation.onesignal.com/reference/create-message
@@ -140,7 +138,7 @@ func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequ
 		}
 		return refused(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED), nil
 	}
-	return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: *reply.ID}, nil
+	return &v1.SendMobilePushResponse{Result: exchange.Accepted(), MessageId: *reply.ID}, nil
 }
 
 // unreachable tells whether the errors of an unsent message name the person: nobody subscribed, or
@@ -159,5 +157,5 @@ func unreachable(raw json.RawMessage) bool {
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendMobilePushResponse {
-	return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendMobilePushResponse{Result: exchange.Refused(diagnostic, kind)}
 }

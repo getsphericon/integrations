@@ -165,21 +165,19 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, err
 	}
 	if answer.Issue == nil && answer.Status == http.StatusCreated && messageSID.MatchString(response.SID) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: response.SID}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: response.SID}, nil
 	}
-	failure, code := answer.Failure(), 0
+	result := answer.Failure()
 	if answer.Refused() {
-		code = errorCode(answer.Body)
-		failure = failure.As(classify(answer.Status, code, kind))
+		code := errorCode(answer.Body)
+		result = answer.RefusedFor(classify(answer.Status, code, kind))
+		result.ErrorCode = int32(code)
 	}
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
-		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendSMSResponse{Result: result}, nil
 }
 
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 func classify(status, code int, kind Sender) v1.FailureKind {

@@ -377,13 +377,11 @@ message SendEmailRequest {
 }
 
 message SendEmailResponse {
-  // Acceptance means the relay took responsibility, not that a mailbox received it.
-  SendOutcome outcome = 1;
+  // Accepted means that the relay took responsibility, not that a mailbox received it.
+  SendResult result = 1;
+  // The provider's own id of an accepted message, by which its reports name it. Empty when the relay gives none:
+  // the message is then known by the Message-ID that the caller wrote.
   string message_id = 2;
-  Diagnostic diagnostic = 3;
-  FailureKind failure_kind = 4;
-  // How long the provider asked to wait after a refusal, absent when it did not say.
-  google.protobuf.Duration retry_after = 5;
 }
 
 enum HookAction {
@@ -453,15 +451,9 @@ message SendSMSRequest {
 }
 
 message SendSMSResponse {
-  SendOutcome outcome = 1;
-  // Set on acceptance. Acceptance does not establish delivery.
+  SendResult result = 1;
+  // The provider's id of an accepted message, always there on acceptance.
   string message_id = 2;
-  Diagnostic diagnostic = 3;
-  FailureKind failure_kind = 4;
-  // The provider's numeric error code of a refusal, when it gave one.
-  int32 error_code = 5;
-  // How long the provider asked to wait after a refusal, absent when it did not say.
-  google.protobuf.Duration retry_after = 6;
 }
 
 // SendWhatsApp sends one approved marketing template. Outside the 24-hour customer
@@ -518,15 +510,9 @@ message WhatsAppURLButton {
 }
 
 message SendWhatsAppResponse {
-  // Acceptance does not establish delivery.
-  SendOutcome outcome = 1;
+  SendResult result = 1;
+  // The provider's id of an accepted message, always there on acceptance.
   string message_id = 2;
-  Diagnostic diagnostic = 3;
-  FailureKind failure_kind = 4;
-  // The provider's numeric error code of a refusal, when it gave one.
-  int32 error_code = 5;
-  // How long the provider asked to wait after a refusal, absent when it did not say.
-  google.protobuf.Duration retry_after = 6;
 }
 
 // ListWhatsAppTemplates reads every template of the Messaging account that the sender's settings name,
@@ -720,10 +706,26 @@ enum Diagnostic {
   DIAGNOSTIC_RECIPIENT_UNREACHABLE = 41;
 }
 
+// What became of a message, or of the answer to a button query. An answer without an outcome, or with a refusal that
+// has no reason, reaches the caller of both executors as an error, which leaves acceptance unknown.
+message SendResult {
+  SendOutcome outcome = 1;
+  // Why the message was refused, or why its acceptance is unknown. A refusal has it, a failure_kind or both.
+  Diagnostic diagnostic = 2;
+  FailureKind failure_kind = 3;
+  // The provider's own numeric code of a refusal, zero when it gave none.
+  int32 error_code = 4;
+  // How long the provider asked to wait after a refusal, absent when it did not say.
+  google.protobuf.Duration retry_after = 5;
+}
+
 enum SendOutcome {
   SEND_OUTCOME_UNSPECIFIED = 0;
+  // The provider took the message. It does not establish delivery.
   SEND_OUTCOME_ACCEPTED = 1;
+  // The message was definitely not taken, so sending it again makes no second one.
   SEND_OUTCOME_REFUSED = 2;
+  // The provider may have taken the message, so it must not be sent again.
   SEND_OUTCOME_UNCONFIRMED = 3;
 }
 
@@ -965,18 +967,13 @@ message SendMobilePushRequest {
 }
 
 message SendMobilePushResponse {
-  // Acceptance does not establish delivery. A push service that knows the person has no subscribed
-  // device refuses with FAILURE_KIND_DESTINATION; one that learns it later says so in a DeliveryNotice.
-  // A DeliveryNotice of a push may speak of one device of the person, so one message can have several,
-  // in any order: a delivery or a click on one device outweighs a failure on another.
-  SendOutcome outcome = 1;
+  // A push service that knows the person has no subscribed device refuses with FAILURE_KIND_DESTINATION; one
+  // that learns it later says so in a DeliveryNotice. A DeliveryNotice of a push may speak of one device of the
+  // person, so one message can have several, in any order: a delivery or a click on one device outweighs a
+  // failure on another.
+  SendResult result = 1;
+  // The provider's id of an accepted message, always there on acceptance.
   string message_id = 2;
-  Diagnostic diagnostic = 3;
-  FailureKind failure_kind = 4;
-  reserved 5;
-  reserved "retry_after_seconds";
-  // How long the provider asked to wait after a refusal, absent when it did not say.
-  google.protobuf.Duration retry_after = 6;
 }
 
 // SendTelegram sends one Telegram chat message. Unknown acceptance must not be replayed.
@@ -996,14 +993,9 @@ message TelegramButton {
 }
 
 message SendTelegramResponse {
-  SendOutcome outcome = 1;
-  int64 message_id = 2;
-  int32 error_code = 3;
-  Diagnostic diagnostic = 4;
-  reserved 5;
-  reserved "retry_after_seconds";
-  // How long the provider asked to wait after a refusal, absent when it did not say.
-  google.protobuf.Duration retry_after = 6;
+  SendResult result = 1;
+  // Telegram's id of an accepted message within its chat, always there on acceptance, written as in a TelegramUpdate.
+  string message_id = 2;
 }
 
 // AcknowledgeTelegram answers an incoming Telegram button query.
@@ -1013,13 +1005,7 @@ message AcknowledgeTelegramRequest {
 }
 
 message AcknowledgeTelegramResponse {
-  SendOutcome outcome = 1;
-  int32 error_code = 2;
-  Diagnostic diagnostic = 3;
-  reserved 4;
-  reserved "retry_after_seconds";
-  // How long the provider asked to wait after a refusal, absent when it did not say.
-  google.protobuf.Duration retry_after = 5;
+  SendResult result = 1;
 }
 
 message TelegramUpdate {

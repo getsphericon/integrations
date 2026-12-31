@@ -135,23 +135,21 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, err
 	}
 	if answer.Issue == nil && uuid.MatchString(accepted.Data.ID) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.Data.ID}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: accepted.Data.ID}, nil
 	}
-	failure, code := answer.Failure(), 0
+	result := answer.Failure()
 	if answer.Refused() {
-		code = errorCode(answer.Body)
+		code := errorCode(answer.Body)
 		if kind := codeKind(code); kind != v1.FailureKind_FAILURE_KIND_UNSPECIFIED {
-			failure = failure.As(kind)
+			result = answer.RefusedFor(kind)
 		}
+		result.ErrorCode = int32(code)
 	}
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
-		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendSMSResponse{Result: result}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // errorCode is the numeric code of the first error Telnyx gave, zero when it gave none.

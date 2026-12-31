@@ -138,7 +138,7 @@ func TestRelayTransportAndAcceptance(t *testing.T) {
 					Account:      &v1.Account{ProviderId: smtp.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"host": host, "port": port})},
 					EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"}, Mime: raw,
 				})
-				if err != nil || report.GetOutcome() != tc.outcome || report.GetDiagnostic() != tc.diagnostic {
+				if err != nil || report.GetResult().GetOutcome() != tc.outcome || report.GetResult().GetDiagnostic() != tc.diagnostic {
 					t.Fatalf("send returned %v, %v, want %v and %v", report, err, tc.outcome, tc.diagnostic)
 				}
 				if tc.delivered {

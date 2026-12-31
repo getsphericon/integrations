@@ -184,7 +184,7 @@ func TestRetryAfter(t *testing.T) {
 		if (got == nil) != (want == 0) || (got.AsDuration()-want).Abs() > time.Minute {
 			t.Errorf("%q: want %v, got %v", value, want, got)
 		}
-		if sent := answer.Failure().RetryAfter; (sent == nil) != (want == 0) {
+		if sent := answer.Failure().GetRetryAfter(); (sent == nil) != (want == 0) {
 			t.Errorf("%q: the send waits %v", value, sent)
 		}
 	}
@@ -219,8 +219,8 @@ func TestWhetherAMessageWasTaken(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			answer := do(t, serve(t, tc.handler), new(struct{}))
 			got := answer.Failure()
-			if got.Outcome != tc.outcome || got.Diagnostic != tc.diagnostic || got.Kind != tc.kind {
-				t.Errorf("got %+v", got)
+			if got.GetOutcome() != tc.outcome || got.GetDiagnostic() != tc.diagnostic || got.GetFailureKind() != tc.kind {
+				t.Errorf("got %v", got)
 			}
 			if answer.Refused() != (tc.outcome == refused) {
 				t.Errorf("refused = %v", answer.Refused())
@@ -245,8 +245,8 @@ func TestARequestThatFoundNoConnectionIsRefused(t *testing.T) {
 		answer := do(t, address, nil)
 		failure := answer.Failure()
 		if answer.Issue.GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE ||
-			failure.Outcome != v1.SendOutcome_SEND_OUTCOME_REFUSED || failure.Diagnostic != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
-			t.Errorf("%s: %v, %+v", name, answer.Issue, failure)
+			failure.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || failure.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+			t.Errorf("%s: %v, %v", name, answer.Issue, failure)
 		}
 	}
 }

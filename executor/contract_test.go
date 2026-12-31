@@ -97,9 +97,17 @@ func contractExecutors(t *testing.T, provider contractProvider) map[string]integ
 	if err := registry.Register(provider.provider()); err != nil {
 		t.Fatal(err)
 	}
+	return map[string]integrations.Executor{
+		"embedded": registry, "remote": integrationstest.Remote(t, registry), "unchecked server": served(t, uncheckedExecutor{provider, nothingElse{executor.NewRegistry()}}),
+	}
+}
+
+// served is a client of a server that runs an executor which may check nothing.
+func served(t *testing.T, behind integrations.Executor) integrations.Executor {
+	t.Helper()
 	listener := bufconn.Listen(1 << 16)
 	server := grpc.NewServer()
-	executor.RegisterServer(server, uncheckedExecutor{provider, nothingElse{executor.NewRegistry()}})
+	executor.RegisterServer(server, behind)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	conn, err := grpc.NewClient("passthrough:///unchecked", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -108,9 +116,7 @@ func contractExecutors(t *testing.T, provider contractProvider) map[string]integ
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return map[string]integrations.Executor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry), "unchecked server": executor.NewRemote(conn),
-	}
+	return executor.NewRemote(conn)
 }
 
 // A manifest that reaches the caller from a server is held to what Register holds it to.

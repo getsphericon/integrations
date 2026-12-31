@@ -19,7 +19,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if err != nil {
 		report := classify(err, v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION)
 		issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}
-		switch report.GetFailureKind() {
+		switch report.GetResult().GetFailureKind() {
 		case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
 			issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}
 		case v1.FailureKind_FAILURE_KIND_PERMISSION:

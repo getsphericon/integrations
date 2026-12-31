@@ -28,7 +28,7 @@ func (*pushService) manifest() *v1.ProviderManifest {
 
 func (p *pushService) SendMobilePush(_ context.Context, req *v1.SendMobilePushRequest) (*v1.SendMobilePushResponse, error) {
 	p.got = req
-	return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: "message"}, nil
+	return &v1.SendMobilePushResponse{Result: &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, MessageId: "message"}, nil
 }
 
 func TestSendMobilePush(t *testing.T) {
@@ -69,11 +69,11 @@ func TestSendMobilePush(t *testing.T) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				service.got = nil
 				response, err := executor.SendMobilePush(t.Context(), tc.req)
-				if err != nil || response.GetDiagnostic() != tc.want {
+				if err != nil || response.GetResult().GetDiagnostic() != tc.want {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
-				if sent := tc.want == accepted; sent != (response.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_ACCEPTED) || sent != (service.got != nil) {
-					t.Fatalf("outcome = %v, reached the provider: %v", response.GetOutcome(), service.got != nil)
+				if sent := tc.want == accepted; sent != (response.GetResult().GetOutcome() == v1.SendOutcome_SEND_OUTCOME_ACCEPTED) || sent != (service.got != nil) {
+					t.Fatalf("outcome = %v, reached the provider: %v", response.GetResult().GetOutcome(), service.got != nil)
 				}
 				if service.got != nil && !proto.Equal(service.got, tc.req) {
 					t.Fatalf("the provider got %v", service.got)

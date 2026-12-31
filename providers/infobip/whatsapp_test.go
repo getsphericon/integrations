@@ -71,7 +71,7 @@ func TestSendWhatsApp(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendWhatsApp(t.Context(), tc.req)
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -114,8 +114,8 @@ func TestSendWhatsAppRefusalsAndUnknownAcceptance(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendWhatsApp(t.Context(), whatsAppRequest())
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetDiagnostic() != tc.diagnostic || response.GetErrorCode() != tc.code {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
+					response.GetResult().GetDiagnostic() != tc.diagnostic || response.GetResult().GetErrorCode() != tc.code {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -135,8 +135,8 @@ func TestSendWhatsAppBadSettings(t *testing.T) {
 				req := whatsAppRequest()
 				change(req)
 				response, err := executor.SendWhatsApp(t.Context(), req)
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-					response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -301,9 +301,9 @@ func TestSendWhatsAppRefusesANamedButtonParameterBeforeAnyCall(t *testing.T) {
 			request := whatsAppRequest()
 			request.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "ann", ParameterName: "code"}}
 			response, err := executor.SendWhatsApp(t.Context(), request)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
-				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
+				response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
 				t.Fatalf("want a refusal, got %v, %v", response, err)
 			}
 		})

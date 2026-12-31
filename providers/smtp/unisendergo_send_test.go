@@ -78,7 +78,7 @@ func TestUnisenderGoMessagesAlwaysAskForNoFooterAndNoTracking(t *testing.T) {
 					},
 					EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"member@example.com"}, Mime: []byte(tc.sent),
 				})
-				if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+				if err != nil || out.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 					t.Fatalf("got %v %v", out, err)
 				}
 				if raw := <-got; !bytes.Equal(raw, []byte(tc.want)) {

@@ -81,8 +81,7 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	if !validCredentials(credentials) || req.GetAccount().GetSettingsVersion() != 1 ||
 		!sender.MatchString(from) || !number.MatchString(req.GetTo()) || req.GetBody() == "" {
 		return &v1.SendSMSResponse{
-			Outcome:    v1.SendOutcome_SEND_OUTCOME_REFUSED,
-			Diagnostic: v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, FailureKind: v1.FailureKind_FAILURE_KIND_VALIDATION,
+			Result: exchange.Refused(v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, v1.FailureKind_FAILURE_KIND_VALIDATION),
 		}, nil
 	}
 	data := map[string]string{"src": from, "dst": req.GetTo(), "text": req.GetBody()}
@@ -98,10 +97,7 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, err
 	}
 	if answer.Issue == nil && answer.Status == http.StatusAccepted && len(response.IDs) == 1 && messageID.MatchString(response.IDs[0]) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: response.IDs[0]}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: response.IDs[0]}, nil
 	}
-	failure := answer.Failure()
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendSMSResponse{Result: answer.Failure()}, nil
 }

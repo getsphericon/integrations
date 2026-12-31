@@ -278,7 +278,7 @@ func TestSendsNamedParameters(t *testing.T) {
 			UrlButtons:     []*v1.WhatsAppURLButton{{ParameterName: "code", Suffix: "ann"}},
 		}
 		response, err := send(t, executor, request)
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 			t.Fatalf("want acceptance, got %v, %v", response, err)
 		}
 	})

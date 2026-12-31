@@ -91,10 +91,10 @@ func (p *VersionedMail) ListOptions(_ context.Context, req *v1.ListOptionsReques
 func (p *VersionedMail) SendEmail(_ context.Context, req *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
 	server, key := p.read(req.GetAccount().GetSettingsVersion(), req.GetAccount().GetCredentials().GetValues())
 	if key == "" {
-		return &v1.SendEmailResponse{
+		return &v1.SendEmailResponse{Result: &v1.SendResult{
 			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED,
 			FailureKind: v1.FailureKind_FAILURE_KIND_AUTHENTICATION,
-		}, nil
+		}}, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -102,7 +102,7 @@ func (p *VersionedMail) SendEmail(_ context.Context, req *v1.SendEmailRequest) (
 		Version: req.GetAccount().GetSettingsVersion(), Server: server, Key: key,
 		Address: req.GetSettings()[versionedNames[req.GetAccount().GetSettingsVersion()].address], To: req.GetEnvelopeTo()[0],
 	})
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: req.GetEnvelopeTo()[0]}, nil
+	return &v1.SendEmailResponse{Result: &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, MessageId: req.GetEnvelopeTo()[0]}, nil
 }
 
 func (p *VersionedMail) MigrateSettings(_ context.Context, req *v1.MigrateSettingsRequest) (*v1.MigrateSettingsResponse, error) {

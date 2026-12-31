@@ -22,15 +22,6 @@ type Answer struct {
 	unsent bool
 }
 
-// Failure is why a message was not accepted.
-type Failure struct {
-	// Outcome is REFUSED when the service has not taken the message, UNCONFIRMED when it may have.
-	Outcome    v1.SendOutcome
-	Diagnostic v1.Diagnostic
-	Kind       v1.FailureKind
-	RetryAfter *durationpb.Duration
-}
-
 // Refuses tells whether a status says that a message was not taken. A timeout, a conflict and a request
 // the service saw canceled leave that open, as does everything outside 4xx.
 func Refuses(status int) bool {
@@ -41,30 +32,32 @@ func Refuses(status int) bool {
 	return status >= 400 && status < 500
 }
 
-// Failure reads the answer to a send that did not end in acceptance, by its status. An adapter whose
-// service gives a closer reason names it with As.
-func (a Answer) Failure() Failure {
-	unconfirmed := Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Kind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}
+// Failure is the result of a send that did not end in acceptance, by the status of its answer. An adapter
+// whose service gives a closer reason answers with RefusedFor.
+func (a Answer) Failure() *v1.SendResult {
 	switch {
 	case a.unsent:
-		return Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE}
+		return Refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 	case a.Status == 0:
-		unconfirmed.Diagnostic = v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT
-		return unconfirmed
+		return Unconfirmed(v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT)
 	case a.Status >= 200 && a.Status < 300:
-		unconfirmed.Diagnostic = v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE
-		return unconfirmed
+		return Unconfirmed(v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE)
 	case !Refuses(a.Status):
-		unconfirmed.Diagnostic = v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS
-		return unconfirmed
+		return Unconfirmed(v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS)
 	}
-	return Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: RetryAfter(a.Header)}.
-		As(statusKinds[a.Status])
+	return a.RefusedFor(statusKinds[a.Status])
 }
 
-// Refused tells whether the service answered the send and has not taken the message. Only then does the
-// answer give a reason to read.
+// Refused tells whether the status of the answer says that the service has not taken the message, so that its
+// body may give the reason.
 func (a Answer) Refused() bool { return Refuses(a.Status) }
+
+// RefusedFor is a refusal for a reason that the adapter read in the answer, with the wait the service asked for.
+func (a Answer) RefusedFor(kind v1.FailureKind) *v1.SendResult {
+	result := RefusedFor(kind)
+	result.RetryAfter = RetryAfter(a.Header)
+	return result
+}
 
 var statusKinds = map[int]v1.FailureKind{
 	http.StatusBadRequest:          v1.FailureKind_FAILURE_KIND_VALIDATION,
@@ -75,22 +68,37 @@ var statusKinds = map[int]v1.FailureKind{
 	http.StatusTooManyRequests:     v1.FailureKind_FAILURE_KIND_THROTTLED,
 }
 
-// As is the failure with a closer reason, and the diagnostic that goes with it.
-func (f Failure) As(kind v1.FailureKind) Failure {
-	f.Kind = kind
+// Accepted is the result of a send that the service took.
+func Accepted() *v1.SendResult {
+	return &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
+}
+
+// Refused is the result of a send whose message was definitely not taken.
+func Refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendResult {
+	return &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+}
+
+// RefusedFor is a refusal by the service, with the diagnostic that goes with its kind.
+func RefusedFor(kind v1.FailureKind) *v1.SendResult {
+	diagnostic := v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
 	switch kind {
 	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		f.Diagnostic = v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
 	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		f.Diagnostic = v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
 	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		f.Diagnostic = v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
 	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		f.Diagnostic = v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		f.Diagnostic = v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
+		diagnostic = v1.Diagnostic_DIAGNOSTIC_THROTTLED
 	}
-	return f
+	return Refused(diagnostic, kind)
+}
+
+// Unconfirmed is the result of a send whose message the service may have taken.
+func Unconfirmed(diagnostic v1.Diagnostic) *v1.SendResult {
+	return &v1.SendResult{
+		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: diagnostic, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+	}
 }
 
 // RetryAfter is the wait an answer asks for in seconds or by a date, nil when it names none. It is for a

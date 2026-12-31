@@ -88,7 +88,7 @@ func TestSendersAreSentAsTelnyxNamesThem(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), sendRequest(tc.settings))
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -128,10 +128,10 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), sendRequest(map[string]string{"senderKind": "number", "from": "+12025550102"}))
 				// FORBIDDEN makes the caller hold the whole sender.
-				if tc.kind == v1.FailureKind_FAILURE_KIND_DESTINATION && response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED {
-					t.Fatalf("diagnostic = %v", response.GetDiagnostic())
+				if tc.kind == v1.FailureKind_FAILURE_KIND_DESTINATION && response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED {
+					t.Fatalf("diagnostic = %v", response.GetResult().GetDiagnostic())
 				}
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || response.GetErrorCode() != tc.code {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind || response.GetResult().GetErrorCode() != tc.code {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -143,7 +143,7 @@ func TestIncompleteSenderIsRefusedWithoutARequest(t *testing.T) {
 	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
 		t.Run(mode, func(t *testing.T) {
 			response, err := executor.SendSMS(t.Context(), sendRequest(map[string]string{"senderKind": "alphanumeric", "from": "Example"}))
-			if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+			if err != nil || response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 				t.Fatalf("unexpected result: %v, %v", response, err)
 			}
 		})
@@ -351,7 +351,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 				Account: &v1.Account{ProviderId: "telnyx", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send returned %v, %v", response, err)
 			}
 		})

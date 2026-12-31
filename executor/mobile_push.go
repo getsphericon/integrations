@@ -14,9 +14,10 @@ var sendMobilePush = operation[integrations.MobilePushExecutor, *v1.SendMobilePu
 	of:     func(p integrations.Provider) integrations.MobilePushExecutor { return p.MobilePush },
 	method: integrations.MobilePushExecutor.SendMobilePush, rpc: v1.ExecutorV6ServiceClient.SendMobilePush,
 	declared: withCapability(v1.Capability_CAPABILITY_MOBILE_PUSH_SEND),
-	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendMobilePushResponse {
-		return &v1.SendMobilePushResponse{Outcome: outcome, Diagnostic: diagnostic, FailureKind: kind}
+	refuse: withRefusal(func(result *v1.SendResult) *v1.SendMobilePushResponse {
+		return &v1.SendMobilePushResponse{Result: result}
 	}),
+	sound: validSendWithID,
 	check: invalidUnless(func(req *v1.SendMobilePushRequest) bool {
 		return req.GetTo() != "" && req.GetTitle() != "" && req.GetText() != "" &&
 			validPushLink(req.GetLink()) && validPushImage(req.GetImageUrl())

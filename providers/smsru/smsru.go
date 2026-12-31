@@ -152,28 +152,22 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 				return refusal(answer, message.Code), nil
 			}
 			if message.Status == "OK" && message.Code == statusOK && messageID.MatchString(message.ID) {
-				return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: message.ID}, nil
+				return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: message.ID}, nil
 			}
 		}
 	}
-	return failed(answer.Failure(), 0), nil
+	return &v1.SendSMSResponse{Result: answer.Failure()}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // refusal answers a send that SMS.ru refused with a code in an answer of status 200.
 func refusal(answer exchange.Answer, code int) *v1.SendSMSResponse {
-	failure := exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, RetryAfter: answer.Issue.GetRetryAfter()}
-	return failed(failure.As(sendFailure(code)), code)
-}
-
-func failed(failure exchange.Failure, code int) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
-		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
-	}
+	result := answer.RefusedFor(sendFailure(code))
+	result.ErrorCode = int32(code)
+	return &v1.SendSMSResponse{Result: result}
 }
 
 // sendFailure classifies a status_code of a refusal. https://sms.ru/api/send

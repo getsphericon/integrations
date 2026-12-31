@@ -113,7 +113,7 @@ func TestPublishedRequest(t *testing.T) {
 				req := sendRequest()
 				req.Link, req.ImageUrl = tc.link, tc.image
 				response, err := send(t, executor, req)
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != publish {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != publish {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -147,7 +147,7 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				before := requests
 				response, err := send(t, executor, sendRequest())
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || requests != before+1 {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind || requests != before+1 {
 					t.Fatalf("unexpected result: %v, %v after %d requests", response, err, requests-before)
 				}
 			})
@@ -162,7 +162,7 @@ func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, 
 func TestTransportFailureAndEndedContext(t *testing.T) {
 	adapter := pusherbeams.New(&http.Client{Transport: failing{errors.New("connection reset")}})
 	response, err := adapter.MobilePush.SendMobilePush(t.Context(), sendRequest())
-	if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
+	if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
 		t.Fatalf("unexpected result: %v, %v", response, err)
 	}
 	ended, cancel := context.WithCancel(t.Context())
@@ -191,7 +191,7 @@ func TestRefusedWithoutARequest(t *testing.T) {
 				req := sendRequest()
 				change(req)
 				response, err := send(t, executor, req)
-				if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+				if err != nil || response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -200,8 +200,8 @@ func TestRefusedWithoutARequest(t *testing.T) {
 			req := sendRequest()
 			req.To = strings.Repeat("u", 165)
 			response, err := send(t, executor, req)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_DESTINATION {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_DESTINATION {
 				t.Fatalf("unexpected result: %v, %v", response, err)
 			}
 		})
@@ -343,7 +343,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 				Account: &v1.Account{ProviderId: "pusher-beams", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "user-001", Title: "Hello", Text: "Example",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send returned %v, %v", response, err)
 			}
 		})

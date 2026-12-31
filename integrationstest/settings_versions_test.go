@@ -40,7 +40,7 @@ func TestVersionedMail(t *testing.T) {
 						Settings: example.Sender,
 						Mime:     []byte("Subject: hi\r\n\r\nhi"), EnvelopeFrom: "news@example.com", EnvelopeTo: []string{"reader@example.com"},
 					})
-					if err != nil || sent.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+					if err != nil || sent.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 						t.Fatalf("send: %v, %v", sent, err)
 					}
 					deliveries := adapter.Deliveries()

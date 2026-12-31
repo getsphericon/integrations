@@ -30,7 +30,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 				Account: &v1.Account{ProviderId: "twilio", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send returned %v, %v", response, err)
 			}
 		})

@@ -58,7 +58,7 @@ func TestTwilioSendsThroughMessagingService(t *testing.T) {
 				Settings: map[string]string{"senderKind": "service", "from": twilioService},
 				To:       "+12025550101", Body: "Example", DeliveryCallbackUrl: "https://example.com/hook",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != twilioMessage {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != twilioMessage {
 				t.Fatalf("want provider acceptance ID, got %v, %v", response, err)
 			}
 		})
@@ -476,8 +476,8 @@ func TestTwilioReadsWhatARefusedSendMeansInBothModes(t *testing.T) {
 					Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
 					To:       "+12025550101", Body: "Example",
 				})
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-					response.GetFailureKind() != tc.want || response.GetErrorCode() != tc.code {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetResult().GetFailureKind() != tc.want || response.GetResult().GetErrorCode() != tc.code {
 					t.Fatalf("%s: want refusal %v with code %d, got %v, %v", mode, tc.want, tc.code, response, err)
 				}
 			}
@@ -500,7 +500,7 @@ func TestTwilioLeavesAcceptanceUnknownInBothModes(t *testing.T) {
 			Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
 			To:       "+12025550101", Body: "Example",
 		})
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
 			t.Fatalf("%s: want unknown acceptance, got %v, %v", mode, response, err)
 		}
 	}
@@ -532,7 +532,7 @@ func TestTwilioSendsFromANumberWithAnAPIKey(t *testing.T) {
 			Settings: map[string]string{"senderKind": "number", "from": "+12025550102"},
 			To:       "+12025550101", Body: "Example",
 		})
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 			t.Fatalf("%s: want acceptance, got %v, %v", mode, response, err)
 		}
 	}

@@ -133,21 +133,18 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, err
 	}
 	if sent.messageID != "" {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.messageID}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: sent.messageID}, nil
 	}
-	return &v1.SendSMSResponse{
-		Outcome: sent.failure.Outcome, Diagnostic: sent.failure.Diagnostic, FailureKind: sent.failure.Kind,
-		ErrorCode: sent.status.ID, RetryAfter: sent.failure.RetryAfter,
-	}, nil
+	return &v1.SendSMSResponse{Result: sent.failure}, nil
 }
 
 // sendResult is what Infobip answered to the send of one message.
 type sendResult struct {
 	// messageID is that of an accepted message, empty when failure tells why it was not.
 	messageID string
-	failure   exchange.Failure
-	// status is the message status of a refusal, empty when the request as a whole was refused.
-	status status
+	failure   *v1.SendResult
+	// statusName is that of the refused message, empty when the request as a whole was refused.
+	statusName string
 }
 
 // send posts one message and reads the answer, which SMS and WhatsApp give alike.
@@ -170,15 +167,16 @@ func (a *Adapter) send(ctx context.Context, host, key, path string, input any) (
 				return sendResult{messageID: sent.ID}, nil
 			}
 		case "REJECTED", "UNDELIVERABLE":
-			failure := exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED}
-			return sendResult{failure: failure.As(statusFailure(sent.Status.Name)), status: sent.Status}, nil
+			failure := answer.RefusedFor(statusFailure(sent.Status.Name))
+			failure.ErrorCode = sent.Status.ID
+			return sendResult{failure: failure, statusName: sent.Status.Name}, nil
 		}
 	}
 	return sendResult{failure: answer.Failure()}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // statusFailure classifies the name of a message status.
