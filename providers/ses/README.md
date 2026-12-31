@@ -16,3 +16,11 @@ through the application so it can persist verified delivery, bounce and complain
 verified SNS subscription confirmation asks the caller to confirm the subscription.
 
 Logo: [source](https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/main/dist/BusinessApplications/SimpleEmailService.png)
+
+### Gmail Feedback-ID
+
+The email use schema declares `x-feedback-id: inputs`. SendEmail takes the optional
+per-message settings `feedbackIdA` (origin) and `feedbackIdB` (Workspace). The adapter
+passes them as SES's feedback tags alongside any Test send tag. SES writes the header.
+The caller leaves it out of MIME. A live check of the delivered header and its DKIM
+coverage is still pending.

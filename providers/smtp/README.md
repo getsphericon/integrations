@@ -99,3 +99,10 @@ Resend, SendGrid, SMTP2GO, SocketLabs and Unisender Go have fixed relays.
 - [smtp2go](https://avatars.githubusercontent.com/u/25889135?s=128&v=4)
 - [socketlabs](https://avatars.githubusercontent.com/u/279523?s=128&v=4)
 - [unisender go](https://unisender.com/apple-icon-180x180.png), Unisender's mark, which the Unisender Go documentation uses, scaled to 128 pixels
+
+### Gmail Feedback-ID
+
+The email use schema declares `x-feedback-id: header` except for Unisender Go,
+whose relay strips the header. Where declared, the caller can include one
+Feedback-ID in the signed MIME. A live check of the delivered header and its DKIM
+coverage is still pending for each relay.
