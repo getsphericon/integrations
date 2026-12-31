@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This Go module owns provider adapters, manifests and the versioned Protobuf executor contract.
+This Go module owns provider adapters, manifests and the Protobuf executor contract.
 Keep adapters stateless. Callers retain control of consent, queues, credentials at rest,
 retries and delivery records.
 
@@ -19,6 +19,8 @@ Run Go builds, vet, lint and tests through `heavy --`, on the packages the chang
 Run live tests only upon explicit request. Follow the
 documented opt-in command in the provider's README.
 
-Edit `proto/` and regenerate its Go stubs with `mise run generate`. Never edit `gen/` by hand. Version provider settings
-independently of the RPC package. Preserve the distinction between definite refusal and
-unknown acceptance. Keep secrets and message content out of errors and logs.
+Edit `proto/` and regenerate its Go stubs with `mise run generate`. Never edit `gen/` by hand. Any change of a `.proto`
+file, a comment too, makes an executor and a caller built before it refuse each other, so leave `proto/` alone in a fix
+of an adapter. A removed field leaves no `reserved` line. Version provider settings independently of the contract.
+Preserve the distinction between definite refusal and unknown acceptance. Keep secrets and message content out of
+errors and logs.

@@ -11,7 +11,7 @@ var sendSMS = operation[integrations.SMSExecutor, *v1.SendSMSRequest, *v1.SendSM
 	name: "SendSMS", timeout: integrations.SendTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.SMSExecutor { return p.SMS },
-	method: integrations.SMSExecutor.SendSMS, rpc: v1.ExecutorV6ServiceClient.SendSMS,
+	method: integrations.SMSExecutor.SendSMS, rpc: v1.ExecutorServiceClient.SendSMS,
 	declared: withCapability(v1.Capability_CAPABILITY_SMS_SEND),
 	refuse: withRefusal(func(result *v1.SendResult) *v1.SendSMSResponse {
 		return &v1.SendSMSResponse{Result: result}

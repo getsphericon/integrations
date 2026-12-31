@@ -12,7 +12,7 @@ var sendMobilePush = operation[integrations.MobilePushExecutor, *v1.SendMobilePu
 	name: "SendMobilePush", timeout: integrations.SendTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.MobilePushExecutor { return p.MobilePush },
-	method: integrations.MobilePushExecutor.SendMobilePush, rpc: v1.ExecutorV6ServiceClient.SendMobilePush,
+	method: integrations.MobilePushExecutor.SendMobilePush, rpc: v1.ExecutorServiceClient.SendMobilePush,
 	declared: withCapability(v1.Capability_CAPABILITY_MOBILE_PUSH_SEND),
 	refuse: withRefusal(func(result *v1.SendResult) *v1.SendMobilePushResponse {
 		return &v1.SendMobilePushResponse{Result: result}

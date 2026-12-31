@@ -2,8 +2,8 @@ package executor_test
 
 import (
 	"context"
-	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -11,7 +11,6 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -105,18 +104,11 @@ func contractExecutors(t *testing.T, provider contractProvider) map[string]integ
 // served is a client of a server that runs an executor which may check nothing.
 func served(t *testing.T, behind integrations.Executor) integrations.Executor {
 	t.Helper()
-	listener := bufconn.Listen(1 << 16)
 	server := grpc.NewServer()
 	executor.RegisterServer(server, behind)
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	conn, err := grpc.NewClient("passthrough:///unchecked", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return executor.NewRemote(conn)
+	var current atomic.Pointer[bufconn.Listener]
+	current.Store(serveAt(t, server))
+	return executor.NewRemote(dialCurrent(t, &current))
 }
 
 // A manifest that reaches the caller from a server is held to what Register holds it to.

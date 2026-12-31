@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,9 +17,7 @@ import (
 	"github.com/getsphericon/integrations/warehouse"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -383,12 +380,12 @@ func invalid(response proto.Message, err error, diagnostic v1.Diagnostic) bool {
 // A new RPC joins the table, and with it every test below.
 func TestTheTableHoldsEveryOperation(t *testing.T) {
 	want := []string{}
-	for _, method := range v1.ExecutorV6Service_ServiceDesc.Methods {
+	for _, method := range v1.ExecutorService_ServiceDesc.Methods {
 		if method.MethodName != "ListProviders" {
 			want = append(want, method.MethodName)
 		}
 	}
-	for _, stream := range v1.ExecutorV6Service_ServiceDesc.Streams {
+	for _, stream := range v1.ExecutorService_ServiceDesc.Streams {
 		want = append(want, stream.StreamName)
 	}
 	slices.Sort(want)
@@ -652,24 +649,6 @@ func TestRegistrationNamesEveryMissingAdapter(t *testing.T) {
 		// Any adapter may do without its choices, and says so by having no adapter for them.
 		if named := err != nil && strings.Contains(err.Error(), "declares "+operation+" without"); named == (operation == "ListOptions") {
 			t.Errorf("%s: %v", operation, err)
-		}
-	}
-}
-
-func TestAnOperationAnOlderRemoteLacksIsUnsupported(t *testing.T) {
-	listener := bufconn.Listen(1 << 16)
-	server := grpc.NewServer()
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	conn, err := grpc.NewClient("passthrough:///older", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	for operation, call := range operationCalls {
-		if response, err := call(t.Context(), executor.NewRemote(conn), leastAccount(operation, 2)); err != nil || !unsupported(response) {
-			t.Errorf("%s answered %v, %v", operation, response, err)
 		}
 	}
 }

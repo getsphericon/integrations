@@ -45,7 +45,7 @@ var swapWarehouseTable = operation[integrations.WarehouseFeedExecutor, *v1.Wareh
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.WarehouseFeedExecutor { return p.WarehouseFeed },
 	method: integrations.WarehouseFeedExecutor.SwapWarehouseTable,
-	rpc: func(client v1.ExecutorV6ServiceClient, ctx context.Context, target *v1.WarehouseTableTarget, options ...grpc.CallOption) (*v1.SwapWarehouseTableResponse, error) {
+	rpc: func(client v1.ExecutorServiceClient, ctx context.Context, target *v1.WarehouseTableTarget, options ...grpc.CallOption) (*v1.SwapWarehouseTableResponse, error) {
 		return client.SwapWarehouseTable(ctx, &v1.SwapWarehouseTableRequest{Target: target}, options...)
 	},
 	declared: declaresWarehouseFeed,
@@ -156,7 +156,7 @@ func (l *warehouseLoad) allRows(yield func(*v1.WarehouseRow, error) bool) {
 func (r *remote) LoadWarehouseTable(ctx context.Context, target *v1.WarehouseTableTarget, removals integrations.WarehouseRemovalList, rows integrations.WarehouseRowList) (*v1.LoadWarehouseTableResponse, error) {
 	load := &warehouseLoad{table: target.GetTable(), removals: removals, rows: rows}
 	op := loadWarehouseTable
-	op.rpc = func(client v1.ExecutorV6ServiceClient, ctx context.Context, target *v1.WarehouseTableTarget, options ...grpc.CallOption) (*v1.LoadWarehouseTableResponse, error) {
+	op.rpc = func(client v1.ExecutorServiceClient, ctx context.Context, target *v1.WarehouseTableTarget, options ...grpc.CallOption) (*v1.LoadWarehouseTableResponse, error) {
 		// The context ends with the call, which cancels the stream: that tells the server that a list broke off.
 		stream, err := client.LoadWarehouseTable(ctx, options...)
 		if err != nil {

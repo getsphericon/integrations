@@ -60,7 +60,7 @@ type uncheckedSender struct {
 // sends are the operations of the contract that answer with a SendResult, so that a new one joins the test.
 func sends() []string {
 	var names []string
-	methods := v1.File_integration_v1_executor_proto.Services().ByName("ExecutorV6Service").Methods()
+	methods := v1.File_integration_v1_executor_proto.Services().ByName("ExecutorService").Methods()
 	for i := range methods.Len() {
 		result := methods.Get(i).Output().Fields().ByName("result")
 		if result != nil && result.Message() != nil && result.Message().FullName() == (&v1.SendResult{}).ProtoReflect().Descriptor().FullName() {

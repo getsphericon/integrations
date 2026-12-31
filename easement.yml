@@ -12,7 +12,7 @@ exclude: ['**/*_test.go']
 # A bare `warehouse` would match the file warehouse.go of the root too, so a directory is written with `/**`.
 components:
   contract: { in: '*.go' }
-  proto: { in: 'gen/**' }
+  proto: { in: ['gen/**', 'proto/**'] }
   warehouse: { in: 'warehouse/**' }
   executor: { in: 'executor/**' }
   # What several adapters share.

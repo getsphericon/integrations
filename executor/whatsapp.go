@@ -15,7 +15,7 @@ var sendWhatsApp = operation[integrations.WhatsAppExecutor, *v1.SendWhatsAppRequ
 	name: "SendWhatsApp", timeout: integrations.SendTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.WhatsAppExecutor { return p.WhatsApp },
-	method: integrations.WhatsAppExecutor.SendWhatsApp, rpc: v1.ExecutorV6ServiceClient.SendWhatsApp,
+	method: integrations.WhatsAppExecutor.SendWhatsApp, rpc: v1.ExecutorServiceClient.SendWhatsApp,
 	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_SEND),
 	refuse: withRefusal(func(result *v1.SendResult) *v1.SendWhatsAppResponse {
 		return &v1.SendWhatsAppResponse{Result: result}

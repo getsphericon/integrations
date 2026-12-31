@@ -11,7 +11,7 @@ import (
 )
 
 // ErrInvalidRequest means that the caller built a request no adapter takes, so that no adapter saw it.
-// A send answers such a request with a refusal instead, since an error leaves its acceptance unknown.
+// A send answers such a request with a refusal instead, since an execution error leaves its acceptance unknown.
 var ErrInvalidRequest = errors.New("invalid executor request")
 
 // MaxCallDuration is the longest a call of an executor lasts: a list is as long as the caller reads

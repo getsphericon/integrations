@@ -55,7 +55,8 @@ A send has one of three outcomes:
   was found, and it may be sent later. `error_code` is the service's own code and `retry_after` the wait it asked
   for, when it gave them.
 - **Unconfirmed** means the executor cannot establish acceptance. A send with an RPC error or
-  expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
+  expired deadline also has unknown acceptance. Never replay or fall back after these outcomes. The one exception is
+  `ErrIncompatibleProtocol`, after which [nothing was sent](#why-an-operation-was-not-carried-out).
 
 Every send answers with them in one message, `SendResult`, and so does `AcknowledgeTelegram`, which answers a button
 query and makes no message. Both executors check it: an answer without an outcome, an acceptance without the id it must
@@ -153,6 +154,9 @@ To run [several copies](#several-copies) of your server, register the standard
 `keepalive.EnforcementPolicy` to a `MinTime` of 5 seconds with `PermitWithoutStream`: by default
 gRPC closes the connection of a client that pings more than once in 5 minutes, as Sphericon does.
 The listener is for trusted operator network access. Keep request payloads out of RPC debug logs, traces and metrics.
+An interceptor of your own never answers `Unimplemented`, which a caller reads as
+[another contract](#rpc-compatibility). The name of a method that a stream interceptor, a client interceptor or a stats
+handler sees has the digest of the contract in it.
 
 ## Manifest and send contract
 
@@ -221,14 +225,17 @@ is not right, when the adapter can tell.
 | `REQUEST_REFUSED`         | The service refuses this very request, and repeating it brings the same    |
 | `UNSUPPORTED`             | The adapter or the account has no such operation                           |
 
-The registry answers `UNSUPPORTED` for what the manifest does not declare, and so does the remote client for an
-operation that its executor is too old to know.
+The registry answers `UNSUPPORTED` for what the manifest does not declare. The remote client returns
+`ErrIncompatibleProtocol` for every request that reaches an executor of [another contract](#rpc-compatibility). Nothing
+ran then: it is the one error that says a message was certainly not sent. What the client refuses by itself, as below,
+is refused before that.
 
 A request that no adapter takes, such as one without a provider or a settings version, is the caller's own
 mistake: the operation returns `ErrInvalidRequest`, and no adapter sees it. A send answers it with a refusal
-instead, `DIAGNOSTIC_INVALID_REQUEST`, `DIAGNOSTIC_INVALID_UTF8` or `DIAGNOSTIC_MESSAGE_TOO_LARGE`, since an
-error of a send leaves its acceptance unknown, and `VerifyCallback` answers `MALFORMED`. A request is at most
-256 KiB, embedded as well as remote; an email and an event delivery are at most 4 MiB, and a callback's body 1 MiB.
+instead, `DIAGNOSTIC_INVALID_REQUEST`, `DIAGNOSTIC_INVALID_UTF8` or `DIAGNOSTIC_MESSAGE_TOO_LARGE`, since any error of
+a send but `ErrIncompatibleProtocol` leaves its acceptance unknown, and `VerifyCallback` answers `MALFORMED`. A
+request is at most 256 KiB, embedded as well as remote; an email and an event delivery are at most 4 MiB, and a
+callback's body 1 MiB.
 
 An adapter that returns neither an answer nor an error has failed: the caller gets an error. The remote client
 repeats no operation, whatever retry policy its connection has: whether to repeat one is the caller's decision.
@@ -297,8 +304,8 @@ A provider that keeps an address for the whole account beside each sender's read
 An adapter without the capability leaves setup to the operator. An adapter with it returns `UNSUPPORTED` for an account
 or sender that has no callback to set. A registration answered with `REQUEST_REFUSED`, or with no `issue` and
 `registered: false`, leaves setup to the operator too.
-The settings version identifies the stored configuration format independently of the RPC package
-version. The v1 wire contract lives in [executor.proto](proto/integration/v1/executor.proto).
+The settings version identifies the stored configuration format independently of the wire contract, which lives in
+[executor.proto](proto/integration/v1/executor.proto).
 
 ## The account of a request
 
@@ -538,9 +545,19 @@ one table, loses an answer, drops a table and makes writes and swaps wait.
 
 ## RPC compatibility
 
-The Go module tag, RPC package version and provider settings versions evolve independently.
-The contract is not yet stable: a release may change the wire contract and the generated client API, so
-the app and the executor upgrade together. CI lints the schema with Buf.
+The Go module tag and the provider settings versions evolve independently of the contract. The contract keeps no
+compatibility: a release may change it and the generated client API, so the app and the executor upgrade together.
+CI lints the schema with Buf.
+
+The two sides work together exactly when they were built from the same files of [proto/](proto). The service is served
+and called as `integration.v1.ExecutorService.<digest>`, where the digest is that of those files
+([proto.Digest](proto/proto.go)). gRPC itself then refuses each call between different contracts, also one on a
+connection that was made again to another copy, and the caller gets `ErrIncompatibleProtocol`. No number is raised by
+hand. A release that leaves `proto/` as it was, such as one with a fix of an adapter, works with an app released before
+it. A release that changes a comment there does not, since a comment says what a field means.
+
+Remove a field by deleting it, without a `reserved` line. Its number is free for another field, so a message kept as
+bytes is read only by a program of the contract it was written under.
 
 ## Tests
 

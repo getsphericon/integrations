@@ -12,7 +12,7 @@ var resolveNotification = operation[integrations.NotificationResolver, *v1.Resol
 	name: "ResolveNotification", timeout: integrations.ReadTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.NotificationResolver { return p.Notifications },
-	method: integrations.NotificationResolver.ResolveNotification, rpc: v1.ExecutorV6ServiceClient.ResolveNotification,
+	method: integrations.NotificationResolver.ResolveNotification, rpc: v1.ExecutorServiceClient.ResolveNotification,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetNotificationReferences()
 	},

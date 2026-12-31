@@ -9,8 +9,9 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "integration/v1/warehouse.proto";
 
-// The service name gates every operation, including calls on a reconnected transport.
-service ExecutorV6Service {
+// executor.NewRemote and executor.RegisterServer call and serve it by this name and the digest of the contract, so
+// that no operation passes between two sides of different contracts (README, "RPC compatibility").
+service ExecutorService {
   rpc CheckConnection(CheckConnectionRequest) returns (CheckConnectionResponse);
   rpc ListConsentForms(ListConsentFormsRequest) returns (ListConsentFormsResponse);
   rpc ListOptions(ListOptionsRequest) returns (ListOptionsResponse);
@@ -51,13 +52,10 @@ service ExecutorV6Service {
   rpc VerifyCallback(VerifyCallbackRequest) returns (VerifyCallbackResponse);
 }
 
-message ListProvidersRequest {
-  uint32 protocol_version = 1;
-}
+message ListProvidersRequest {}
 
 message ListProvidersResponse {
   repeated ProviderManifest providers = 1;
-  uint32 protocol_version = 2;
 }
 
 // The account an operation works on, and what reaches it. Every operation on an account takes this message. What
@@ -205,8 +203,6 @@ enum EventReceptionMode {
 message EventReception {
   EventReceptionMode mode = 1;
   string settings_schema_json = 2;
-  reserved 3;
-  reserved "request_headers";
   // This direct receiver can return a reference that needs an account-bound read.
   bool notification_references = 4;
   // Native forms whose providers report each person's own answer.
@@ -219,8 +215,6 @@ message EventReception {
   // and keeps it as long as the address: an answer that is lost then loses no secret. The settings
   // schema does not name it, for the Member never enters it.
   string address_secret_setting = 7;
-  reserved 8;
-  reserved "won_deals";
 }
 
 // ListConsentForms reads the forms of an account that ask for consent, without changing provider state.
@@ -334,11 +328,6 @@ enum Capability {
   CAPABILITY_DELIVERY_CALLBACK = 2;
   CAPABILITY_TELEGRAM_BOT = 3;
   CAPABILITY_EMAIL_SEND = 4;
-  reserved 5;
-  reserved "CAPABILITY_COMMERCE_SYNC";
-  reserved 6;
-  reserved "CAPABILITY_BUSINESS_EVENTS";
-  reserved 7, 9, 10;
   CAPABILITY_WHATSAPP_SEND = 8;
   // Inspect, register and release callbacks on an account or sender.
   CAPABILITY_HOOK_SETUP = 11;
@@ -417,9 +406,7 @@ message ConfigureHookResponse {
   // A registration took effect. A release answers false with no issue when it is done or the
   // provider no longer pointed at the URL.
   bool registered = 2;
-  reserved 3;
-  reserved "error_code";
-  bool held_elsewhere = 4;
+  bool held_elsewhere = 3;
 }
 
 // InspectHook reads an account's or sender's callback configuration without changing it.
@@ -436,18 +423,14 @@ message InspectHookResponse {
   string url = 2;
   // True when a separate configuration holds the route even if its address matches or is empty.
   bool held_elsewhere = 3;
-  reserved 4;
-  reserved "error_code";
 }
 
 message SendSMSRequest {
   Account account = 1;
-  reserved 2, 3, 4;
-  reserved "api_key", "api_secret", "from";
-  string to = 5;
-  string body = 6;
-  string delivery_callback_url = 7;
-  map<string, string> settings = 8;
+  string to = 2;
+  string body = 3;
+  string delivery_callback_url = 4;
+  map<string, string> settings = 5;
 }
 
 message SendSMSResponse {
@@ -470,15 +453,13 @@ message SendWhatsAppRequest {
 message WhatsAppTemplate {
   string name = 1;
   string language = 2;
-  reserved 3, 4, 5;
-  reserved "category";
   // Values for the body variables: in the order of their numbers, or each under its name.
-  repeated WhatsAppParameter body_parameters = 8;
+  repeated WhatsAppParameter body_parameters = 3;
   oneof header {
-    WhatsAppParameter header_text = 9;
-    WhatsAppMedia header_media = 6;
+    WhatsAppParameter header_text = 4;
+    WhatsAppMedia header_media = 5;
   }
-  repeated WhatsAppURLButton url_buttons = 7;
+  repeated WhatsAppURLButton url_buttons = 6;
 }
 
 // The value of one template variable.
@@ -526,9 +507,7 @@ message ListWhatsAppTemplatesResponse {
   // The whole list. It is empty when issue is set: a list that could not be read to its end is not
   // returned in part.
   repeated WhatsAppTemplateDefinition templates = 1;
-  reserved 2, 3, 4;
-  reserved "diagnostic", "failure_kind", "error_code";
-  Issue issue = 5;
+  Issue issue = 2;
 }
 
 // A template as the Messaging account holds it.
@@ -841,8 +820,6 @@ message NotificationReference {
 }
 
 message NotificationPerson {
-  reserved 1;
-  reserved "user_id";
   string email = 2;
   string phone = 3;
 }
@@ -1032,15 +1009,13 @@ message CheckConnectionRequest {
   // The URL the Provider's callbacks are expected to reach, when the caller knows one. Compare in
   // the adapter so a URL registered on the Provider's side never leaves it.
   string expected_hook_url = 3;
-  reserved 4;
-  reserved "configuration_set";
   // The values of the sender use the account is checked for, keyed by its use schema's properties.
-  map<string, string> use_settings = 5;
+  map<string, string> use_settings = 4;
   // The Warehouse feed the database is checked for, named as in WarehouseTableTarget.feed. The answer has a
   // FeatureCheck of CAPABILITY_WAREHOUSE_FEED. Empty leaves the feed out of the check, as it should be for an
   // account that has no feed and is to get none: what a feed needs beside the Provider's other uses, a right or
   // a setting, would be reported as missing.
-  string warehouse_feed = 6;
+  string warehouse_feed = 5;
 }
 
 message CheckConnectionResponse {
@@ -1053,17 +1028,15 @@ message CheckConnectionResponse {
   repeated string granted_scopes = 6;
   // Absent on a successful account check means that the Provider does not tell its quota.
   SendQuota send_quota = 7;
-  reserved 8;
-  reserved "configuration_set_exists";
-  MailFromCheck mail_from = 9;
+  MailFromCheck mail_from = 8;
   // What the check found wrong with a sender's setting, never an upstream message.
-  repeated CheckWarning warnings = 10;
+  repeated CheckWarning warnings = 9;
   // The Provider's stable, non-secret account identifier. Credential-based Data sources supply
   // it on a successful account check so rotating credentials preserves the same origin.
-  string account_id = 11;
+  string account_id = 10;
   // Restrictions are scoped to declared resource IDs. A resource missing here inherits access.
-  repeated ResourceAccess import_streams = 12;
-  repeated ResourceAccess subscription_topics = 13;
+  repeated ResourceAccess import_streams = 11;
+  repeated ResourceAccess subscription_topics = 12;
 }
 
 message ResourceAccess {
@@ -1095,16 +1068,13 @@ message SendQuota {
 // the Provider's default envelope; the records then describe a recommended custom setup. Empty
 // record fields mean that there is none to recommend.
 message MailFromCheck {
-  reserved 1, 3, 4, 5;
-  reserved "region", "verified_for_sending";
-
-  string domain = 2;
-  MailFromStatus status = 6;
-  MxFailureBehavior mx_failure_behavior = 7;
-  string mx_target = 8;
-  uint32 mx_preference = 9;
-  string spf_include = 10;
-  string recommended_txt = 11;
+  string domain = 1;
+  MailFromStatus status = 2;
+  MxFailureBehavior mx_failure_behavior = 3;
+  string mx_target = 4;
+  uint32 mx_preference = 5;
+  string spf_include = 6;
+  string recommended_txt = 7;
 }
 
 enum MailFromStatus {

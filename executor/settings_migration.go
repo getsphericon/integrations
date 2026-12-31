@@ -13,7 +13,7 @@ var migrateSettings = operation[integrations.SettingsMigrator, *v1.MigrateSettin
 	name: "MigrateSettings", timeout: integrations.SettingsMigrationTimeout,
 	to:     noAccount,
 	of:     func(p integrations.Provider) integrations.SettingsMigrator { return p.Settings },
-	method: integrations.SettingsMigrator.MigrateSettings, rpc: v1.ExecutorV6ServiceClient.MigrateSettings,
+	method: integrations.SettingsMigrator.MigrateSettings, rpc: v1.ExecutorServiceClient.MigrateSettings,
 	// An adapter that reads one version may still offer it, and has nothing to translate.
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetSettingsVersionsRead()) > 1 },
 	unsaid:   true,

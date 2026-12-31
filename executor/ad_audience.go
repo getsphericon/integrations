@@ -40,7 +40,7 @@ var readAdAudience = operation[integrations.AdAudienceExecutor, *v1.ReadAdAudien
 	name: "ReadAdAudience", timeout: integrations.AdAudienceTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
-	method: integrations.AdAudienceExecutor.ReadAdAudience, rpc: v1.ExecutorV6ServiceClient.ReadAdAudience,
+	method: integrations.AdAudienceExecutor.ReadAdAudience, rpc: v1.ExecutorServiceClient.ReadAdAudience,
 	declared: declaresAdAudiences,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.ReadAdAudienceResponse { return &v1.ReadAdAudienceResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ReadAdAudienceRequest) bool {
@@ -53,7 +53,7 @@ var deleteAdAudience = operation[integrations.AdAudienceExecutor, *v1.DeleteAdAu
 	name: "DeleteAdAudience", timeout: integrations.AdAudienceTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.AdAudienceExecutor { return p.AdAudiences },
-	method: integrations.AdAudienceExecutor.DeleteAdAudience, rpc: v1.ExecutorV6ServiceClient.DeleteAdAudience,
+	method: integrations.AdAudienceExecutor.DeleteAdAudience, rpc: v1.ExecutorServiceClient.DeleteAdAudience,
 	declared: declaresAdAudiences,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.DeleteAdAudienceResponse { return &v1.DeleteAdAudienceResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.DeleteAdAudienceRequest) bool {
@@ -152,7 +152,7 @@ func (l *trackedList) all(yield func(*v1.AdAudienceMember, error) bool) {
 func (r *remote) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTarget, members integrations.AdAudienceList) (*v1.ReplaceAdAudienceResponse, error) {
 	list := &trackedList{members: sendable(members)}
 	op := replaceAdAudience
-	op.rpc = func(client v1.ExecutorV6ServiceClient, ctx context.Context, target *v1.AdAudienceTarget, options ...grpc.CallOption) (*v1.ReplaceAdAudienceResponse, error) {
+	op.rpc = func(client v1.ExecutorServiceClient, ctx context.Context, target *v1.AdAudienceTarget, options ...grpc.CallOption) (*v1.ReplaceAdAudienceResponse, error) {
 		// The context ends with the call, which cancels the stream: that tells the server that a list broke off.
 		stream, err := client.ReplaceAdAudience(ctx, options...)
 		if err != nil {

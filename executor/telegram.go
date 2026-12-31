@@ -11,7 +11,7 @@ var sendTelegram = operation[integrations.TelegramExecutor, *v1.SendTelegramRequ
 	name: "SendTelegram", timeout: integrations.SendTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.TelegramExecutor { return p.Telegram },
-	method: integrations.TelegramExecutor.SendTelegram, rpc: v1.ExecutorV6ServiceClient.SendTelegram,
+	method: integrations.TelegramExecutor.SendTelegram, rpc: v1.ExecutorServiceClient.SendTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
 	refuse: withRefusal(func(result *v1.SendResult) *v1.SendTelegramResponse {
 		return &v1.SendTelegramResponse{Result: result}
@@ -36,7 +36,7 @@ var acknowledgeTelegram = operation[integrations.TelegramExecutor, *v1.Acknowled
 	name: "AcknowledgeTelegram", timeout: integrations.SendTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.TelegramExecutor { return p.Telegram },
-	method: integrations.TelegramExecutor.AcknowledgeTelegram, rpc: v1.ExecutorV6ServiceClient.AcknowledgeTelegram,
+	method: integrations.TelegramExecutor.AcknowledgeTelegram, rpc: v1.ExecutorServiceClient.AcknowledgeTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
 	refuse: withRefusal(func(result *v1.SendResult) *v1.AcknowledgeTelegramResponse {
 		return &v1.AcknowledgeTelegramResponse{Result: result}

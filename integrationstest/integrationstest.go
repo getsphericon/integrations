@@ -14,7 +14,6 @@ import (
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
-	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -46,7 +45,7 @@ func Remote(t testing.TB, registry *executor.Registry, options ...grpc.ServerOpt
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(`{
 			"methodConfig": [{
-				"name": [{"service": "`+integrationv1.ExecutorV6Service_ServiceDesc.ServiceName+`"}],
+				"name": [{}],
 				"retryPolicy": {
 					"MaxAttempts": 3,
 					"InitialBackoff": "0.001s",
