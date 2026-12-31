@@ -290,6 +290,9 @@ account, or writes by a name of its own, does not use it.
   A read sees what a deal is and not how it changed, so an adapter that reads takes each winning and leaving, with its
   time, from the service's own history of the deal. Its Event occurred then, and every read gives it the same `message_id`.
   Such an adapter's tests run `integrationstest.WonDeals`.
+- `email_proven` of a customer says that the service records a click on a link in an email sent to that
+  address. It is apart from the consent, and false says nothing, so it takes no earlier proof back. The README of an
+  adapter that sets it names the values it reads.
 - An import page names a record the adapter could not return as `skipped`, with its reason.
 
 `CAPABILITY_HOOK_SETUP` advertises hook inspection, registration, and release for an account or

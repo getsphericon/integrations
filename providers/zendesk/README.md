@@ -11,6 +11,9 @@ incremental user export, without agents, deleted and suspended users. An end use
 address nor a phone number is returned as `skipped`. The export takes no end of a period, so a user
 changed at or after it is left for the next read.
 
+No address is `email_proven`: Zendesk's documentation contradicts itself on whether the `users:read` scope can read how an
+address was verified.
+
 Subscribing to the `tickets` topic creates the webhook of the `Ticket created` and
 `Ticket status changed` events at the address and returns the secret Zendesk signs it with as
 `signingSecret` in `verification_settings`. Each repeat returns the secret again, activates a

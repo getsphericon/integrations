@@ -21,6 +21,21 @@ last 60 days unless the app has `read_all_orders`, so a later change of an older
 found. The import names a paid order the contract cannot hold, and a customer without a readable id, as
 `skipped`; a line the contract cannot hold is left out.
 
+A customer's address is `email_proven` when its `marketingState` is `SUBSCRIBED` and its `marketingOptInLevel` is
+[`CONFIRMED_OPT_IN`](https://shopify.dev/docs/api/admin-graphql/2026-10/enums/CustomerMarketingOptInLevel): the customer
+had to confirm before any marketing. With Shopify's own double opt-in that is
+[a click on a link in an email](https://help.shopify.com/en/manual/promoting-marketing/create-marketing/shopify-messaging/email/subscriber-list-management).
+Shopify does not tell who wrote the level. An app with `write_customers`
+[can set it](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/customerEmailMarketingConsentUpdate), as when it
+moves a list whose people confirmed elsewhere, so the proof is worth what the store's own apps are worth. Staff can also
+[merge two profiles](https://help.shopify.com/en/manual/customers/manage-customers), one subscribed and one not, and
+choose which address is kept, and staff or the customer can change a profile's address. Shopify does not document what
+becomes of the level then.
+
+A `PENDING` customer has not confirmed yet. `SINGLE_OPT_IN` and `UNKNOWN` prove nothing, and `verifiedEmail` is not read: it is
+[`true` by default](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Customer) for a customer made in the admin or
+by the API.
+
 Historical reads and live callbacks describe the same purchase: compare them by store and order ID
 before applying effects. See
 [Shopify setup and order coverage](https://getsphericon.com/docs/integrations/shopify).

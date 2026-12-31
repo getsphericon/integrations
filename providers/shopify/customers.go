@@ -16,7 +16,7 @@ var customerID = regexp.MustCompile(`^gid://shopify/Customer/([0-9]+)$`)
 
 const customerFields = `{
   id firstName lastName locale
-  defaultEmailAddress { emailAddress marketingState marketingUpdatedAt }
+  defaultEmailAddress { emailAddress marketingState marketingUpdatedAt marketingOptInLevel }
   defaultPhoneNumber { phoneNumber }
   metafields(first: 10, namespace: "custom") {
     nodes { namespace key type value }
@@ -57,8 +57,8 @@ type metafields struct {
 type customer struct {
 	ID, FirstName, LastName, Locale string
 	DefaultEmailAddress             struct {
-		EmailAddress, MarketingState string
-		MarketingUpdatedAt           time.Time
+		EmailAddress, MarketingState, MarketingOptInLevel string
+		MarketingUpdatedAt                                time.Time
 	}
 	DefaultPhoneNumber struct{ PhoneNumber string }
 	Metafields         metafields
@@ -126,7 +126,7 @@ func (a *Adapter) readCustomerPage(ctx context.Context, req *v1.ReadImportPageRe
 		out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
 			ExternalId: match[1], Email: row.DefaultEmailAddress.EmailAddress, Phone: row.DefaultPhoneNumber.PhoneNumber,
 			FirstName: row.FirstName, LastName: row.LastName, Locale: row.Locale, Properties: props,
-			EmailSubscription: row.emailSubscription(),
+			EmailSubscription: row.emailSubscription(), EmailProven: row.emailProven(),
 		}}})
 	}
 	return out, nil
@@ -150,6 +150,14 @@ func (row customer) emailSubscription() *v1.EmailSubscription {
 		subscription.RecordedAt = timestamppb.New(address.MarketingUpdatedAt)
 	}
 	return subscription
+}
+
+// emailProven says whether Shopify records a confirmed opt-in for the address. The README says what that is worth. The
+// level is the one in force when the consent was given, so a PENDING customer has it before the click, and an
+// UNSUBSCRIBED one may never have clicked.
+func (row customer) emailProven() bool {
+	address := row.DefaultEmailAddress
+	return address.EmailAddress != "" && address.MarketingState == "SUBSCRIBED" && address.MarketingOptInLevel == "CONFIRMED_OPT_IN"
 }
 
 func (a *Adapter) customerProperties(ctx context.Context, shop *v1.Account, row customer) (map[string]*structpb.Value, *v1.Issue, error) {

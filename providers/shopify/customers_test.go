@@ -107,3 +107,54 @@ func TestShopifyCustomerEmailSubscription(t *testing.T) {
 		}
 	}
 }
+
+func TestShopifyCustomerEmailProven(t *testing.T) {
+	for name, test := range map[string]struct {
+		address string
+		proven  bool
+	}{
+		"confirmed":                  {`"marketingState":"SUBSCRIBED","marketingOptInLevel":"CONFIRMED_OPT_IN"`, true},
+		"single opt-in":              {`"marketingState":"SUBSCRIBED","marketingOptInLevel":"SINGLE_OPT_IN"`, false},
+		"unknown":                    {`"marketingState":"SUBSCRIBED","marketingOptInLevel":"UNKNOWN"`, false},
+		"no level":                   {`"marketingState":"SUBSCRIBED","marketingOptInLevel":null`, false},
+		"waiting for the click":      {`"marketingState":"PENDING","marketingOptInLevel":"CONFIRMED_OPT_IN"`, false},
+		"unsubscribed":               {`"marketingState":"UNSUBSCRIBED","marketingOptInLevel":"CONFIRMED_OPT_IN"`, false},
+		"never subscribed":           {`"marketingState":"NOT_SUBSCRIBED","marketingOptInLevel":"CONFIRMED_OPT_IN"`, false},
+		"invalid":                    {`"marketingState":"INVALID","marketingOptInLevel":"CONFIRMED_OPT_IN"`, false},
+		"verifiedEmail alone":        {`"marketingState":"NOT_SUBSCRIBED","marketingOptInLevel":null`, false},
+		"confirmed, without address": {`"emailAddress":"","marketingState":"SUBSCRIBED","marketingOptInLevel":"CONFIRMED_OPT_IN"`, false},
+	} {
+		for _, mode := range []string{"embedded", "grpc"} {
+			t.Run(name+" "+mode, func(t *testing.T) {
+				client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+					if query, err := io.ReadAll(req.Body); err != nil || !strings.Contains(string(query), "marketingOptInLevel") {
+						t.Error("the opt-in level was not asked for")
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
+						`{"data":{"customers":{"nodes":[{"id":"gid://shopify/Customer/42","verifiedEmail":true,"defaultEmailAddress":{"emailAddress":"ada@example.com",` + test.address + `},"metafields":{"nodes":[]}}],"pageInfo":{"hasNextPage":false}}}}`))}, nil
+				})}
+				registry := executor.NewRegistry()
+				if err := registry.Register(shopify.New(client)); err != nil {
+					t.Fatal(err)
+				}
+				var executor integrations.ImportStreamReader = registry
+				if mode == "grpc" {
+					executor = integrationstest.Remote(t, registry)
+				}
+				page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+					Account: &v1.Account{
+						ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Id: "sample-store.myshopify.com",
+						Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
+					},
+					StreamId: "customers", SyncMode: "all",
+				})
+				if err != nil || len(page.GetOperations()) != 1 {
+					t.Fatalf("expected one customer, issue=%v error=%v", page.GetIssue().GetKind(), err)
+				}
+				if got := page.GetOperations()[0].GetCustomer().GetEmailProven(); got != test.proven {
+					t.Fatalf("expected proven %v, got %v", test.proven, got)
+				}
+			})
+		}
+	}
+}

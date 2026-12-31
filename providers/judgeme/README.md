@@ -23,6 +23,10 @@ can name an email address its author did not confirm; `verifiedBuyer` is then fa
 No consent and no opt-out is reported: Judge.me copies marketing consent from the store platform, and
 its unsubscribe stops its own review requests.
 
+Judge.me records a click on the link of its [confirmation email](https://judge.me/help/en/articles/14167848-review-confirmation-emails),
+and the adapter does not report it: it reports events, and only a `Customer` carries `email_proven`. Judge.me also gives
+no consent to go with it.
+
 The `reviews` Import stream reads past reviews as events with the same message IDs as the live ones.
 A review without a submission time or an email address is reported as `skipped` and invalid. The list
 takes no date filter and is read by page number: a review added meanwhile is not passed over, one

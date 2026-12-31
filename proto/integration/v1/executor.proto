@@ -1366,6 +1366,12 @@ message Customer {
   // What the store records of email marketing to this exact address. Absent when the store says
   // neither: a customer who never answered is not one who unsubscribed.
   EmailSubscription email_subscription = 8;
+  // The service records that the person pressed a link in an email sent to this exact address, so the address is
+  // theirs. It is no consent, and a consent does not set it. False says nothing: not that the address is unproven, and
+  // not that an earlier proof is gone. An adapter sets it only from a value documented to mean that confirmation, and its
+  // README names the value. Where others than the service can write that value too, the README says so. An email delivered
+  // or opened, an order, a consent, and a flag that is not documented to mean the confirmation never set it.
+  bool email_proven = 9;
 }
 
 message EmailSubscription {

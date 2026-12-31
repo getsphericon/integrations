@@ -15,6 +15,8 @@ parameter and add the scope `communication_preferences.read`. HubSpot answers fo
 time, so such a page takes several seconds. A subscription that HubSpot records on a legitimate
 interest or a contract is reported as no answer: the person did not give it.
 
+No address is `email_proven`: HubSpot does not document the API value of its status for a clicked double opt-in.
+
 ## Deals
 
 The `deals` stream reads Deal Created, Deal Stage Changed, Deal Won and Deal Lost from the
