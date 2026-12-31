@@ -477,20 +477,26 @@ they are sent again, and the old one stays beside it, no longer written. Whether
 the old column depends on the database, and the adapter's README says it. So `contacts.source`, now `created_via`, is
 filled for every Contact by loading `contacts` anew.
 
-A view shows the Events of one action with their properties as ordinary columns. The caller describes it in the
-`views` of a load: its name, the action, whether it leaves out what software did, the columns of the table it shows
+A view is over a table of Events or over another, and the caller describes it in the `views` of a load. One with an
+`action` shows the Events of it with their properties as ordinary columns: its description has a name, the action, whether it leaves out what software did, the columns of the table it shows
 and the properties, each a path and a type. The adapter makes it, and changes it when the description changed. A
-property that is absent or of another type reads as empty and fails no query. A view that a load does not name stays
+property that is absent or of another type reads as empty and fails no query, and so does a placeholder that an ad
+platform left in an address, where the property asks for it. The table keeps what was sent. A view that a load does not name stays
 as it is. So does one that a view of the customer's reads, where the database binds the two and refuses the change:
 neither is dropped, the load goes on, and a later one changes the view once the customer's is gone.
+
+One with a `subject` shows every row of its table and says what the row is about, where some rows give an id and others
+a name alone: about its id, else about the only id that the rows of the whole table give with exactly that name, else
+about its name. So the campaigns of `ad_spend` are told apart by the names of all the spend there is, whatever part of
+it a query reads, and only by its newest rows. A column beside it says whether it is an id.
 
 What the caller does:
 
 - It names the feed in every load, always the same. The adapter marks the tables it makes with that name.
 - It sends removals and rows a bounded part at a time, and moves its own position after a success. After an error or
   an `issue` it sends the same load again: what was written may stay, and a load sent twice changes nothing in the end.
-- After it took a release of this module that added or renamed a column, it loads that table anew, which fills the
-  column in every row.
+- After it took a release of this module that added or renamed a column, it loads that table anew, or sends every row
+  again in the version it has. Either fills the column in every row.
 - It gives every row a `version` that grows with each change of the row. Of two versions the newer one wins in
   whatever order they arrive. Rows with one id and one version are the same row.
 - It removes a row by its id, or by a Contact's id every row that carries it. A removal comes before the rows of the

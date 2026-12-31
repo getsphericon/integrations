@@ -109,7 +109,7 @@ func (a *Adapter) run(ctx context.Context, target *v1.WarehouseTableTarget, work
 func (f *feed) survey(ctx context.Context) error {
 	f.names = f.place.names()
 	for _, described := range f.target.GetViews() {
-		made := eventView(eventsTable, described)
+		made := viewOver(f.place.plain, described)
 		f.views, f.names = append(f.views, made), append(f.names, made.name)
 	}
 	blind := f.see(ctx)

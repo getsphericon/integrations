@@ -73,19 +73,40 @@ message WarehouseColumn {
   bool nullable = 3;
 }
 
-// A view over a table of Events, which shows those of one action with their properties as ordinary columns. The
-// order of the columns is the adapter's own.
+// A view over a table. It has an `action` or a `subject`, never both:
+//   - with an action it is over a table of Events, and shows those of the action with their properties as ordinary
+//     columns;
+//   - with a subject it shows every row of its table and what the row is about.
+// A table that is read through a view of its newest rows is read through it here too. The order of the columns is the
+// adapter's own.
 message WarehouseView {
   // 1 to 63 lowercase letters, digits and single `_`, a letter first, as the names of its columns. No table of
   // WarehouseRow has it.
   string name = 1;
-  // What the table's column `action` holds in the rows of the view.
+  // What the table's column `action` holds in the rows of the view. Empty in a view with a subject, which has neither
+  // `without_machine` nor `properties`.
   string action = 2;
   // The rows whose column `machine` is true are left out.
   bool without_machine = 3;
   // The columns of the table that the view shows as they are, the key among them.
   repeated string columns = 4;
   repeated WarehouseViewProperty properties = 5;
+  WarehouseViewSubject subject = 6;
+}
+
+// Two columns of a view that say what each row is about, in a table where some rows give an id and others a name
+// alone, as the campaigns of `ad_spend`.
+//
+// A row is about its id. One without an id is about the only id that the rows of the whole table give together with
+// exactly the same name. When they give none or several, it is about its name.
+message WarehouseViewSubject {
+  // The column of the view with that id or that name, a TEXT.
+  string name = 1;
+  // The column of the view that says it is an id, a BOOLEAN: the id of one can read as the name of another.
+  string known_by_id = 2;
+  // The TEXT columns of the table with the id, which can be empty, and with the name, which cannot.
+  string id_column = 3;
+  string name_column = 4;
 }
 
 // A column of a view, read from the table's column `properties`.
@@ -102,6 +123,9 @@ message WarehouseViewProperty {
   // The keys that lead to the property, the outermost first. Each has 1 to 63 letters, digits and `_`, with no
   // digit first.
   repeated string path = 3;
+  // A TEXT that is nothing but a placeholder which an ad platform puts into an address and did not fill, `{x}`, `{{x}}`
+  // or `__X__`, reads as empty too. The table keeps it.
+  bool without_placeholder = 4;
 }
 
 message WarehouseRow {
@@ -169,6 +193,34 @@ message WarehouseContact {
   // Custom fields by their keys, `{}` when there are none.
   string custom_fields = 16 [(warehouse_type) = WAREHOUSE_TYPE_JSON];
   repeated int64 tag_ids = 17;
+  // What first brought the person, such as `paid_search` or `direct`. Empty when it is not known, which `direct` is
+  // not, and so is the rest of the source then.
+  optional string first_source_kind = 18;
+  // When the visit started or the lead was left.
+  optional google.protobuf.Timestamp first_source_occurred_at = 19;
+  // The campaign as the address or the lead names it.
+  optional string first_source_campaign_id = 20;
+  optional string first_source_campaign_name = 21;
+  optional string first_source_utm_source = 22;
+  optional string first_source_utm_medium = 23;
+  optional string first_source_utm_term = 24;
+  optional string first_source_utm_content = 25;
+  optional string first_source_referrer = 26;
+  // The Broadcast or the Automation whose message brought them, never both.
+  optional int64 first_source_broadcast_id = 27;
+  optional int64 first_source_automation_id = 28;
+  // What last brought them, by the same columns.
+  optional string last_source_kind = 29;
+  optional google.protobuf.Timestamp last_source_occurred_at = 30;
+  optional string last_source_campaign_id = 31;
+  optional string last_source_campaign_name = 32;
+  optional string last_source_utm_source = 33;
+  optional string last_source_utm_medium = 34;
+  optional string last_source_utm_term = 35;
+  optional string last_source_utm_content = 36;
+  optional string last_source_referrer = 37;
+  optional int64 last_source_broadcast_id = 38;
+  optional int64 last_source_automation_id = 39;
 }
 
 // An Order without an amount: revenue is the sum of its movements.

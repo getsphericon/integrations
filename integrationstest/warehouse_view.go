@@ -8,22 +8,36 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/warehouse"
 )
 
 // decimalText is a decimal of the contract.
 var decimalText = regexp.MustCompile(`^-?[0-9]{1,29}(\.[0-9]{1,9})?$`)
+
+var placeholder = regexp.MustCompile(warehouse.Placeholder)
 
 type warehouseView struct {
 	// feed is the mark, empty on a view of somebody else's.
 	feed string
 	// over is the name of the table it reads.
 	over string
-	// made is its description. One without an action shows every row.
+	// made is its description. One of somebody else's has neither an action nor a subject, and shows every row.
 	made *v1.WarehouseView
 }
 
 func (v *warehouseView) read(rows []map[string]any) []map[string]any {
 	var shown []map[string]any
+	subject := v.made.GetSubject()
+	// ids are those that the rows give with each name.
+	ids := map[any]map[any]bool{}
+	for _, row := range rows {
+		if id, name := row[subject.GetIdColumn()], row[subject.GetNameColumn()]; id != nil {
+			if ids[name] == nil {
+				ids[name] = map[any]bool{}
+			}
+			ids[name][id] = true
+		}
+	}
 	for _, row := range rows {
 		if (v.made.GetAction() != "" && row["action"] != v.made.GetAction()) || (v.made.GetWithoutMachine() && row["machine"] == true) {
 			continue
@@ -36,6 +50,22 @@ func (v *warehouseView) read(rows []map[string]any) []map[string]any {
 		properties, _ := row["properties"].(json.RawMessage)
 		for _, property := range v.made.GetProperties() {
 			values[property.GetName()] = warehouseProperty(property, properties)
+			if text, ok := values[property.GetName()].(string); ok && property.GetWithoutPlaceholder() && placeholder.MatchString(text) {
+				values[property.GetName()] = nil
+			}
+		}
+		if subject != nil {
+			about := row[subject.GetIdColumn()]
+			if named := ids[row[subject.GetNameColumn()]]; about == nil && len(named) == 1 {
+				for id := range named {
+					about = id
+				}
+			}
+			values[subject.GetKnownById()] = about != nil
+			if about == nil {
+				about = row[subject.GetNameColumn()]
+			}
+			values[subject.GetName()] = about
 		}
 		shown = append(shown, values)
 	}

@@ -186,7 +186,7 @@ func TestSaysWhatHoldsATable(t *testing.T) {
 					t.Errorf("a swap answers %v, %v, want %v", response, err, want.GetIssue())
 				}
 				// The guide has a customer find the same.
-				lines, err := db.ask(db.admin, guide(t, db)[8])
+				lines, err := db.ask(db.admin, guide(t, db)[9])
 				if err != nil || (len(lines) != 0) != c.held {
 					t.Errorf("the guide finds %v, %v", lines, err)
 				}
@@ -201,7 +201,7 @@ func TestSaysWhatHoldsATable(t *testing.T) {
 			if got := checkFeed(t, executor, db.credentials); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
 				t.Errorf("the check says %v", got)
 			}
-			db.answers(t, guide(t, db)[8], db.schema+".tags__new|view "+db.schema+".own")
+			db.answers(t, guide(t, db)[9], db.schema+".tags__new|view "+db.schema+".own")
 		})
 	})
 }

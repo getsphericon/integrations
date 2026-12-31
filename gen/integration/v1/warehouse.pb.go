@@ -300,20 +300,27 @@ func (x *WarehouseColumn) GetNullable() bool {
 	return false
 }
 
-// A view over a table of Events, which shows those of one action with their properties as ordinary columns. The
-// order of the columns is the adapter's own.
+// A view over a table. It has an `action` or a `subject`, never both:
+//   - with an action it is over a table of Events, and shows those of the action with their properties as ordinary
+//     columns;
+//   - with a subject it shows every row of its table and what the row is about.
+//
+// A table that is read through a view of its newest rows is read through it here too. The order of the columns is the
+// adapter's own.
 type WarehouseView struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 to 63 lowercase letters, digits and single `_`, a letter first, as the names of its columns. No table of
 	// WarehouseRow has it.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// What the table's column `action` holds in the rows of the view.
+	// What the table's column `action` holds in the rows of the view. Empty in a view with a subject, which has neither
+	// `without_machine` nor `properties`.
 	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
 	// The rows whose column `machine` is true are left out.
 	WithoutMachine bool `protobuf:"varint,3,opt,name=without_machine,json=withoutMachine,proto3" json:"without_machine,omitempty"`
 	// The columns of the table that the view shows as they are, the key among them.
 	Columns       []string                 `protobuf:"bytes,4,rep,name=columns,proto3" json:"columns,omitempty"`
 	Properties    []*WarehouseViewProperty `protobuf:"bytes,5,rep,name=properties,proto3" json:"properties,omitempty"`
+	Subject       *WarehouseViewSubject    `protobuf:"bytes,6,opt,name=subject,proto3" json:"subject,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -383,6 +390,89 @@ func (x *WarehouseView) GetProperties() []*WarehouseViewProperty {
 	return nil
 }
 
+func (x *WarehouseView) GetSubject() *WarehouseViewSubject {
+	if x != nil {
+		return x.Subject
+	}
+	return nil
+}
+
+// Two columns of a view that say what each row is about, in a table where some rows give an id and others a name
+// alone, as the campaigns of `ad_spend`.
+//
+// A row is about its id. One without an id is about the only id that the rows of the whole table give together with
+// exactly the same name. When they give none or several, it is about its name.
+type WarehouseViewSubject struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The column of the view with that id or that name, a TEXT.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The column of the view that says it is an id, a BOOLEAN: the id of one can read as the name of another.
+	KnownById string `protobuf:"bytes,2,opt,name=known_by_id,json=knownById,proto3" json:"known_by_id,omitempty"`
+	// The TEXT columns of the table with the id, which can be empty, and with the name, which cannot.
+	IdColumn      string `protobuf:"bytes,3,opt,name=id_column,json=idColumn,proto3" json:"id_column,omitempty"`
+	NameColumn    string `protobuf:"bytes,4,opt,name=name_column,json=nameColumn,proto3" json:"name_column,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WarehouseViewSubject) Reset() {
+	*x = WarehouseViewSubject{}
+	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseViewSubject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseViewSubject) ProtoMessage() {}
+
+func (x *WarehouseViewSubject) ProtoReflect() protoreflect.Message {
+	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseViewSubject.ProtoReflect.Descriptor instead.
+func (*WarehouseViewSubject) Descriptor() ([]byte, []int) {
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *WarehouseViewSubject) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WarehouseViewSubject) GetKnownById() string {
+	if x != nil {
+		return x.KnownById
+	}
+	return ""
+}
+
+func (x *WarehouseViewSubject) GetIdColumn() string {
+	if x != nil {
+		return x.IdColumn
+	}
+	return ""
+}
+
+func (x *WarehouseViewSubject) GetNameColumn() string {
+	if x != nil {
+		return x.NameColumn
+	}
+	return ""
+}
+
 // A column of a view, read from the table's column `properties`.
 //
 // Only a value of the column's type is shown: INTEGER takes a whole number of 64 bits, NUMBER every number, whole
@@ -397,14 +487,17 @@ type WarehouseViewProperty struct {
 	Type  WarehouseType          `protobuf:"varint,2,opt,name=type,proto3,enum=integration.v1.WarehouseType" json:"type,omitempty"`
 	// The keys that lead to the property, the outermost first. Each has 1 to 63 letters, digits and `_`, with no
 	// digit first.
-	Path          []string `protobuf:"bytes,3,rep,name=path,proto3" json:"path,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Path []string `protobuf:"bytes,3,rep,name=path,proto3" json:"path,omitempty"`
+	// A TEXT that is nothing but a placeholder which an ad platform puts into an address and did not fill, `{x}`, `{{x}}`
+	// or `__X__`, reads as empty too. The table keeps it.
+	WithoutPlaceholder bool `protobuf:"varint,4,opt,name=without_placeholder,json=withoutPlaceholder,proto3" json:"without_placeholder,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *WarehouseViewProperty) Reset() {
 	*x = WarehouseViewProperty{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +509,7 @@ func (x *WarehouseViewProperty) String() string {
 func (*WarehouseViewProperty) ProtoMessage() {}
 
 func (x *WarehouseViewProperty) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[4]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +522,7 @@ func (x *WarehouseViewProperty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseViewProperty.ProtoReflect.Descriptor instead.
 func (*WarehouseViewProperty) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{4}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *WarehouseViewProperty) GetName() string {
@@ -453,6 +546,13 @@ func (x *WarehouseViewProperty) GetPath() []string {
 	return nil
 }
 
+func (x *WarehouseViewProperty) GetWithoutPlaceholder() bool {
+	if x != nil {
+		return x.WithoutPlaceholder
+	}
+	return false
+}
+
 type WarehouseRow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Row:
@@ -472,7 +572,7 @@ type WarehouseRow struct {
 
 func (x *WarehouseRow) Reset() {
 	*x = WarehouseRow{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -484,7 +584,7 @@ func (x *WarehouseRow) String() string {
 func (*WarehouseRow) ProtoMessage() {}
 
 func (x *WarehouseRow) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[5]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -497,7 +597,7 @@ func (x *WarehouseRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseRow.ProtoReflect.Descriptor instead.
 func (*WarehouseRow) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{5}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *WarehouseRow) GetRow() isWarehouseRow_Row {
@@ -653,7 +753,7 @@ type WarehouseEvent struct {
 
 func (x *WarehouseEvent) Reset() {
 	*x = WarehouseEvent{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -665,7 +765,7 @@ func (x *WarehouseEvent) String() string {
 func (*WarehouseEvent) ProtoMessage() {}
 
 func (x *WarehouseEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[6]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -678,7 +778,7 @@ func (x *WarehouseEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseEvent.ProtoReflect.Descriptor instead.
 func (*WarehouseEvent) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{6}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *WarehouseEvent) GetId() int64 {
@@ -775,15 +875,43 @@ type WarehouseContact struct {
 	// How the Contact came to exist.
 	CreatedVia string `protobuf:"bytes,15,opt,name=created_via,json=createdVia,proto3" json:"created_via,omitempty"`
 	// Custom fields by their keys, `{}` when there are none.
-	CustomFields  string  `protobuf:"bytes,16,opt,name=custom_fields,json=customFields,proto3" json:"custom_fields,omitempty"`
-	TagIds        []int64 `protobuf:"varint,17,rep,packed,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CustomFields string  `protobuf:"bytes,16,opt,name=custom_fields,json=customFields,proto3" json:"custom_fields,omitempty"`
+	TagIds       []int64 `protobuf:"varint,17,rep,packed,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`
+	// What first brought the person, such as `paid_search` or `direct`. Empty when it is not known, which `direct` is
+	// not, and so is the rest of the source then.
+	FirstSourceKind *string `protobuf:"bytes,18,opt,name=first_source_kind,json=firstSourceKind,proto3,oneof" json:"first_source_kind,omitempty"`
+	// When the visit started or the lead was left.
+	FirstSourceOccurredAt *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=first_source_occurred_at,json=firstSourceOccurredAt,proto3,oneof" json:"first_source_occurred_at,omitempty"`
+	// The campaign as the address or the lead names it.
+	FirstSourceCampaignId   *string `protobuf:"bytes,20,opt,name=first_source_campaign_id,json=firstSourceCampaignId,proto3,oneof" json:"first_source_campaign_id,omitempty"`
+	FirstSourceCampaignName *string `protobuf:"bytes,21,opt,name=first_source_campaign_name,json=firstSourceCampaignName,proto3,oneof" json:"first_source_campaign_name,omitempty"`
+	FirstSourceUtmSource    *string `protobuf:"bytes,22,opt,name=first_source_utm_source,json=firstSourceUtmSource,proto3,oneof" json:"first_source_utm_source,omitempty"`
+	FirstSourceUtmMedium    *string `protobuf:"bytes,23,opt,name=first_source_utm_medium,json=firstSourceUtmMedium,proto3,oneof" json:"first_source_utm_medium,omitempty"`
+	FirstSourceUtmTerm      *string `protobuf:"bytes,24,opt,name=first_source_utm_term,json=firstSourceUtmTerm,proto3,oneof" json:"first_source_utm_term,omitempty"`
+	FirstSourceUtmContent   *string `protobuf:"bytes,25,opt,name=first_source_utm_content,json=firstSourceUtmContent,proto3,oneof" json:"first_source_utm_content,omitempty"`
+	FirstSourceReferrer     *string `protobuf:"bytes,26,opt,name=first_source_referrer,json=firstSourceReferrer,proto3,oneof" json:"first_source_referrer,omitempty"`
+	// The Broadcast or the Automation whose message brought them, never both.
+	FirstSourceBroadcastId  *int64 `protobuf:"varint,27,opt,name=first_source_broadcast_id,json=firstSourceBroadcastId,proto3,oneof" json:"first_source_broadcast_id,omitempty"`
+	FirstSourceAutomationId *int64 `protobuf:"varint,28,opt,name=first_source_automation_id,json=firstSourceAutomationId,proto3,oneof" json:"first_source_automation_id,omitempty"`
+	// What last brought them, by the same columns.
+	LastSourceKind         *string                `protobuf:"bytes,29,opt,name=last_source_kind,json=lastSourceKind,proto3,oneof" json:"last_source_kind,omitempty"`
+	LastSourceOccurredAt   *timestamppb.Timestamp `protobuf:"bytes,30,opt,name=last_source_occurred_at,json=lastSourceOccurredAt,proto3,oneof" json:"last_source_occurred_at,omitempty"`
+	LastSourceCampaignId   *string                `protobuf:"bytes,31,opt,name=last_source_campaign_id,json=lastSourceCampaignId,proto3,oneof" json:"last_source_campaign_id,omitempty"`
+	LastSourceCampaignName *string                `protobuf:"bytes,32,opt,name=last_source_campaign_name,json=lastSourceCampaignName,proto3,oneof" json:"last_source_campaign_name,omitempty"`
+	LastSourceUtmSource    *string                `protobuf:"bytes,33,opt,name=last_source_utm_source,json=lastSourceUtmSource,proto3,oneof" json:"last_source_utm_source,omitempty"`
+	LastSourceUtmMedium    *string                `protobuf:"bytes,34,opt,name=last_source_utm_medium,json=lastSourceUtmMedium,proto3,oneof" json:"last_source_utm_medium,omitempty"`
+	LastSourceUtmTerm      *string                `protobuf:"bytes,35,opt,name=last_source_utm_term,json=lastSourceUtmTerm,proto3,oneof" json:"last_source_utm_term,omitempty"`
+	LastSourceUtmContent   *string                `protobuf:"bytes,36,opt,name=last_source_utm_content,json=lastSourceUtmContent,proto3,oneof" json:"last_source_utm_content,omitempty"`
+	LastSourceReferrer     *string                `protobuf:"bytes,37,opt,name=last_source_referrer,json=lastSourceReferrer,proto3,oneof" json:"last_source_referrer,omitempty"`
+	LastSourceBroadcastId  *int64                 `protobuf:"varint,38,opt,name=last_source_broadcast_id,json=lastSourceBroadcastId,proto3,oneof" json:"last_source_broadcast_id,omitempty"`
+	LastSourceAutomationId *int64                 `protobuf:"varint,39,opt,name=last_source_automation_id,json=lastSourceAutomationId,proto3,oneof" json:"last_source_automation_id,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *WarehouseContact) Reset() {
 	*x = WarehouseContact{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -795,7 +923,7 @@ func (x *WarehouseContact) String() string {
 func (*WarehouseContact) ProtoMessage() {}
 
 func (x *WarehouseContact) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[7]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -808,7 +936,7 @@ func (x *WarehouseContact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseContact.ProtoReflect.Descriptor instead.
 func (*WarehouseContact) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{7}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *WarehouseContact) GetId() int64 {
@@ -930,6 +1058,160 @@ func (x *WarehouseContact) GetTagIds() []int64 {
 	return nil
 }
 
+func (x *WarehouseContact) GetFirstSourceKind() string {
+	if x != nil && x.FirstSourceKind != nil {
+		return *x.FirstSourceKind
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FirstSourceOccurredAt
+	}
+	return nil
+}
+
+func (x *WarehouseContact) GetFirstSourceCampaignId() string {
+	if x != nil && x.FirstSourceCampaignId != nil {
+		return *x.FirstSourceCampaignId
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceCampaignName() string {
+	if x != nil && x.FirstSourceCampaignName != nil {
+		return *x.FirstSourceCampaignName
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceUtmSource() string {
+	if x != nil && x.FirstSourceUtmSource != nil {
+		return *x.FirstSourceUtmSource
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceUtmMedium() string {
+	if x != nil && x.FirstSourceUtmMedium != nil {
+		return *x.FirstSourceUtmMedium
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceUtmTerm() string {
+	if x != nil && x.FirstSourceUtmTerm != nil {
+		return *x.FirstSourceUtmTerm
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceUtmContent() string {
+	if x != nil && x.FirstSourceUtmContent != nil {
+		return *x.FirstSourceUtmContent
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceReferrer() string {
+	if x != nil && x.FirstSourceReferrer != nil {
+		return *x.FirstSourceReferrer
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetFirstSourceBroadcastId() int64 {
+	if x != nil && x.FirstSourceBroadcastId != nil {
+		return *x.FirstSourceBroadcastId
+	}
+	return 0
+}
+
+func (x *WarehouseContact) GetFirstSourceAutomationId() int64 {
+	if x != nil && x.FirstSourceAutomationId != nil {
+		return *x.FirstSourceAutomationId
+	}
+	return 0
+}
+
+func (x *WarehouseContact) GetLastSourceKind() string {
+	if x != nil && x.LastSourceKind != nil {
+		return *x.LastSourceKind
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastSourceOccurredAt
+	}
+	return nil
+}
+
+func (x *WarehouseContact) GetLastSourceCampaignId() string {
+	if x != nil && x.LastSourceCampaignId != nil {
+		return *x.LastSourceCampaignId
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceCampaignName() string {
+	if x != nil && x.LastSourceCampaignName != nil {
+		return *x.LastSourceCampaignName
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceUtmSource() string {
+	if x != nil && x.LastSourceUtmSource != nil {
+		return *x.LastSourceUtmSource
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceUtmMedium() string {
+	if x != nil && x.LastSourceUtmMedium != nil {
+		return *x.LastSourceUtmMedium
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceUtmTerm() string {
+	if x != nil && x.LastSourceUtmTerm != nil {
+		return *x.LastSourceUtmTerm
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceUtmContent() string {
+	if x != nil && x.LastSourceUtmContent != nil {
+		return *x.LastSourceUtmContent
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceReferrer() string {
+	if x != nil && x.LastSourceReferrer != nil {
+		return *x.LastSourceReferrer
+	}
+	return ""
+}
+
+func (x *WarehouseContact) GetLastSourceBroadcastId() int64 {
+	if x != nil && x.LastSourceBroadcastId != nil {
+		return *x.LastSourceBroadcastId
+	}
+	return 0
+}
+
+func (x *WarehouseContact) GetLastSourceAutomationId() int64 {
+	if x != nil && x.LastSourceAutomationId != nil {
+		return *x.LastSourceAutomationId
+	}
+	return 0
+}
+
 // An Order without an amount: revenue is the sum of its movements.
 type WarehouseOrder struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -954,7 +1236,7 @@ type WarehouseOrder struct {
 
 func (x *WarehouseOrder) Reset() {
 	*x = WarehouseOrder{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -966,7 +1248,7 @@ func (x *WarehouseOrder) String() string {
 func (*WarehouseOrder) ProtoMessage() {}
 
 func (x *WarehouseOrder) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[8]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -979,7 +1261,7 @@ func (x *WarehouseOrder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseOrder.ProtoReflect.Descriptor instead.
 func (*WarehouseOrder) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{8}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WarehouseOrder) GetId() int64 {
@@ -1071,7 +1353,7 @@ type WarehouseOrderMovement struct {
 
 func (x *WarehouseOrderMovement) Reset() {
 	*x = WarehouseOrderMovement{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1083,7 +1365,7 @@ func (x *WarehouseOrderMovement) String() string {
 func (*WarehouseOrderMovement) ProtoMessage() {}
 
 func (x *WarehouseOrderMovement) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[9]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1096,7 +1378,7 @@ func (x *WarehouseOrderMovement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseOrderMovement.ProtoReflect.Descriptor instead.
 func (*WarehouseOrderMovement) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{9}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WarehouseOrderMovement) GetId() int64 {
@@ -1159,7 +1441,7 @@ type WarehouseBroadcast struct {
 
 func (x *WarehouseBroadcast) Reset() {
 	*x = WarehouseBroadcast{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1171,7 +1453,7 @@ func (x *WarehouseBroadcast) String() string {
 func (*WarehouseBroadcast) ProtoMessage() {}
 
 func (x *WarehouseBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[10]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1184,7 +1466,7 @@ func (x *WarehouseBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseBroadcast.ProtoReflect.Descriptor instead.
 func (*WarehouseBroadcast) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{10}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *WarehouseBroadcast) GetId() int64 {
@@ -1219,7 +1501,7 @@ type WarehouseAutomation struct {
 
 func (x *WarehouseAutomation) Reset() {
 	*x = WarehouseAutomation{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1231,7 +1513,7 @@ func (x *WarehouseAutomation) String() string {
 func (*WarehouseAutomation) ProtoMessage() {}
 
 func (x *WarehouseAutomation) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[11]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1244,7 +1526,7 @@ func (x *WarehouseAutomation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseAutomation.ProtoReflect.Descriptor instead.
 func (*WarehouseAutomation) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{11}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WarehouseAutomation) GetId() int64 {
@@ -1279,7 +1561,7 @@ type WarehouseTag struct {
 
 func (x *WarehouseTag) Reset() {
 	*x = WarehouseTag{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[12]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1291,7 +1573,7 @@ func (x *WarehouseTag) String() string {
 func (*WarehouseTag) ProtoMessage() {}
 
 func (x *WarehouseTag) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[12]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1304,7 +1586,7 @@ func (x *WarehouseTag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseTag.ProtoReflect.Descriptor instead.
 func (*WarehouseTag) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{12}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WarehouseTag) GetId() int64 {
@@ -1356,7 +1638,7 @@ type WarehouseAdSpend struct {
 
 func (x *WarehouseAdSpend) Reset() {
 	*x = WarehouseAdSpend{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1368,7 +1650,7 @@ func (x *WarehouseAdSpend) String() string {
 func (*WarehouseAdSpend) ProtoMessage() {}
 
 func (x *WarehouseAdSpend) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[13]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1381,7 +1663,7 @@ func (x *WarehouseAdSpend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseAdSpend.ProtoReflect.Descriptor instead.
 func (*WarehouseAdSpend) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{13}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WarehouseAdSpend) GetId() int64 {
@@ -1475,7 +1757,7 @@ type WarehouseRemoval struct {
 
 func (x *WarehouseRemoval) Reset() {
 	*x = WarehouseRemoval{}
-	mi := &file_integration_v1_warehouse_proto_msgTypes[14]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1487,7 +1769,7 @@ func (x *WarehouseRemoval) String() string {
 func (*WarehouseRemoval) ProtoMessage() {}
 
 func (x *WarehouseRemoval) ProtoReflect() protoreflect.Message {
-	mi := &file_integration_v1_warehouse_proto_msgTypes[14]
+	mi := &file_integration_v1_warehouse_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1500,7 +1782,7 @@ func (x *WarehouseRemoval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WarehouseRemoval.ProtoReflect.Descriptor instead.
 func (*WarehouseRemoval) Descriptor() ([]byte, []int) {
-	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{14}
+	return file_integration_v1_warehouse_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WarehouseRemoval) GetRemoved() isWarehouseRemoval_Removed {
@@ -1597,7 +1879,7 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\x0fWarehouseColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1d.integration.v1.WarehouseTypeR\x04type\x12\x1a\n" +
-	"\bnullable\x18\x03 \x01(\bR\bnullable\"\xc5\x01\n" +
+	"\bnullable\x18\x03 \x01(\bR\bnullable\"\x85\x02\n" +
 	"\rWarehouseView\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12'\n" +
@@ -1605,11 +1887,19 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\acolumns\x18\x04 \x03(\tR\acolumns\x12E\n" +
 	"\n" +
 	"properties\x18\x05 \x03(\v2%.integration.v1.WarehouseViewPropertyR\n" +
-	"properties\"r\n" +
+	"properties\x12>\n" +
+	"\asubject\x18\x06 \x01(\v2$.integration.v1.WarehouseViewSubjectR\asubject\"\x88\x01\n" +
+	"\x14WarehouseViewSubject\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n" +
+	"\vknown_by_id\x18\x02 \x01(\tR\tknownById\x12\x1b\n" +
+	"\tid_column\x18\x03 \x01(\tR\bidColumn\x12\x1f\n" +
+	"\vname_column\x18\x04 \x01(\tR\n" +
+	"nameColumn\"\xa3\x01\n" +
 	"\x15WarehouseViewProperty\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1d.integration.v1.WarehouseTypeR\x04type\x12\x12\n" +
-	"\x04path\x18\x03 \x03(\tR\x04path\"\x90\x04\n" +
+	"\x04path\x18\x03 \x03(\tR\x04path\x12/\n" +
+	"\x13without_placeholder\x18\x04 \x01(\bR\x12withoutPlaceholder\"\x90\x04\n" +
 	"\fWarehouseRow\x126\n" +
 	"\x05event\x18\x01 \x01(\v2\x1e.integration.v1.WarehouseEventH\x00R\x05event\x12<\n" +
 	"\acontact\x18\x02 \x01(\v2 .integration.v1.WarehouseContactH\x00R\acontact\x126\n" +
@@ -1644,7 +1934,7 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\r_broadcast_idB\x10\n" +
 	"\x0e_automation_idB\n" +
 	"\n" +
-	"\b_channel\"\xd1\x05\n" +
+	"\b_channel\"\x82\x15\n" +
 	"\x10WarehouseContact\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x129\n" +
@@ -1668,7 +1958,29 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\vcreated_via\x18\x0f \x01(\tR\n" +
 	"createdVia\x12)\n" +
 	"\rcustom_fields\x18\x10 \x01(\tB\x04\xb0\xd9\x18\aR\fcustomFields\x12\x17\n" +
-	"\atag_ids\x18\x11 \x03(\x03R\x06tagIds:\x12\xaa\xd9\x18\x0e\n" +
+	"\atag_ids\x18\x11 \x03(\x03R\x06tagIds\x12/\n" +
+	"\x11first_source_kind\x18\x12 \x01(\tH\vR\x0ffirstSourceKind\x88\x01\x01\x12X\n" +
+	"\x18first_source_occurred_at\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampH\fR\x15firstSourceOccurredAt\x88\x01\x01\x12<\n" +
+	"\x18first_source_campaign_id\x18\x14 \x01(\tH\rR\x15firstSourceCampaignId\x88\x01\x01\x12@\n" +
+	"\x1afirst_source_campaign_name\x18\x15 \x01(\tH\x0eR\x17firstSourceCampaignName\x88\x01\x01\x12:\n" +
+	"\x17first_source_utm_source\x18\x16 \x01(\tH\x0fR\x14firstSourceUtmSource\x88\x01\x01\x12:\n" +
+	"\x17first_source_utm_medium\x18\x17 \x01(\tH\x10R\x14firstSourceUtmMedium\x88\x01\x01\x126\n" +
+	"\x15first_source_utm_term\x18\x18 \x01(\tH\x11R\x12firstSourceUtmTerm\x88\x01\x01\x12<\n" +
+	"\x18first_source_utm_content\x18\x19 \x01(\tH\x12R\x15firstSourceUtmContent\x88\x01\x01\x127\n" +
+	"\x15first_source_referrer\x18\x1a \x01(\tH\x13R\x13firstSourceReferrer\x88\x01\x01\x12>\n" +
+	"\x19first_source_broadcast_id\x18\x1b \x01(\x03H\x14R\x16firstSourceBroadcastId\x88\x01\x01\x12@\n" +
+	"\x1afirst_source_automation_id\x18\x1c \x01(\x03H\x15R\x17firstSourceAutomationId\x88\x01\x01\x12-\n" +
+	"\x10last_source_kind\x18\x1d \x01(\tH\x16R\x0elastSourceKind\x88\x01\x01\x12V\n" +
+	"\x17last_source_occurred_at\x18\x1e \x01(\v2\x1a.google.protobuf.TimestampH\x17R\x14lastSourceOccurredAt\x88\x01\x01\x12:\n" +
+	"\x17last_source_campaign_id\x18\x1f \x01(\tH\x18R\x14lastSourceCampaignId\x88\x01\x01\x12>\n" +
+	"\x19last_source_campaign_name\x18  \x01(\tH\x19R\x16lastSourceCampaignName\x88\x01\x01\x128\n" +
+	"\x16last_source_utm_source\x18! \x01(\tH\x1aR\x13lastSourceUtmSource\x88\x01\x01\x128\n" +
+	"\x16last_source_utm_medium\x18\" \x01(\tH\x1bR\x13lastSourceUtmMedium\x88\x01\x01\x124\n" +
+	"\x14last_source_utm_term\x18# \x01(\tH\x1cR\x11lastSourceUtmTerm\x88\x01\x01\x12:\n" +
+	"\x17last_source_utm_content\x18$ \x01(\tH\x1dR\x14lastSourceUtmContent\x88\x01\x01\x125\n" +
+	"\x14last_source_referrer\x18% \x01(\tH\x1eR\x12lastSourceReferrer\x88\x01\x01\x12<\n" +
+	"\x18last_source_broadcast_id\x18& \x01(\x03H\x1fR\x15lastSourceBroadcastId\x88\x01\x01\x12>\n" +
+	"\x19last_source_automation_id\x18' \x01(\x03H R\x16lastSourceAutomationId\x88\x01\x01:\x12\xaa\xd9\x18\x0e\n" +
 	"\bcontacts\x12\x02idB\r\n" +
 	"\v_subject_idB\b\n" +
 	"\x06_emailB\b\n" +
@@ -1683,7 +1995,29 @@ const file_integration_v1_warehouse_proto_rawDesc = "" +
 	"\a_localeB\v\n" +
 	"\t_birthdayB\a\n" +
 	"\x05_cityB\t\n" +
-	"\a_avatar\"\xfd\x03\n" +
+	"\a_avatarB\x14\n" +
+	"\x12_first_source_kindB\x1b\n" +
+	"\x19_first_source_occurred_atB\x1b\n" +
+	"\x19_first_source_campaign_idB\x1d\n" +
+	"\x1b_first_source_campaign_nameB\x1a\n" +
+	"\x18_first_source_utm_sourceB\x1a\n" +
+	"\x18_first_source_utm_mediumB\x18\n" +
+	"\x16_first_source_utm_termB\x1b\n" +
+	"\x19_first_source_utm_contentB\x18\n" +
+	"\x16_first_source_referrerB\x1c\n" +
+	"\x1a_first_source_broadcast_idB\x1d\n" +
+	"\x1b_first_source_automation_idB\x13\n" +
+	"\x11_last_source_kindB\x1a\n" +
+	"\x18_last_source_occurred_atB\x1a\n" +
+	"\x18_last_source_campaign_idB\x1c\n" +
+	"\x1a_last_source_campaign_nameB\x19\n" +
+	"\x17_last_source_utm_sourceB\x19\n" +
+	"\x17_last_source_utm_mediumB\x17\n" +
+	"\x15_last_source_utm_termB\x1a\n" +
+	"\x18_last_source_utm_contentB\x17\n" +
+	"\x15_last_source_referrerB\x1b\n" +
+	"\x19_last_source_broadcast_idB\x1c\n" +
+	"\x1a_last_source_automation_id\"\xfd\x03\n" +
 	"\x0eWarehouseOrder\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x1f\n" +
@@ -1787,54 +2121,58 @@ func file_integration_v1_warehouse_proto_rawDescGZIP() []byte {
 }
 
 var file_integration_v1_warehouse_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_integration_v1_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_integration_v1_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_integration_v1_warehouse_proto_goTypes = []any{
 	(WarehouseType)(0),                  // 0: integration.v1.WarehouseType
 	(*WarehouseTableOptions)(nil),       // 1: integration.v1.WarehouseTableOptions
 	(*WarehouseTable)(nil),              // 2: integration.v1.WarehouseTable
 	(*WarehouseColumn)(nil),             // 3: integration.v1.WarehouseColumn
 	(*WarehouseView)(nil),               // 4: integration.v1.WarehouseView
-	(*WarehouseViewProperty)(nil),       // 5: integration.v1.WarehouseViewProperty
-	(*WarehouseRow)(nil),                // 6: integration.v1.WarehouseRow
-	(*WarehouseEvent)(nil),              // 7: integration.v1.WarehouseEvent
-	(*WarehouseContact)(nil),            // 8: integration.v1.WarehouseContact
-	(*WarehouseOrder)(nil),              // 9: integration.v1.WarehouseOrder
-	(*WarehouseOrderMovement)(nil),      // 10: integration.v1.WarehouseOrderMovement
-	(*WarehouseBroadcast)(nil),          // 11: integration.v1.WarehouseBroadcast
-	(*WarehouseAutomation)(nil),         // 12: integration.v1.WarehouseAutomation
-	(*WarehouseTag)(nil),                // 13: integration.v1.WarehouseTag
-	(*WarehouseAdSpend)(nil),            // 14: integration.v1.WarehouseAdSpend
-	(*WarehouseRemoval)(nil),            // 15: integration.v1.WarehouseRemoval
-	(*timestamppb.Timestamp)(nil),       // 16: google.protobuf.Timestamp
-	(*descriptorpb.MessageOptions)(nil), // 17: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),   // 18: google.protobuf.FieldOptions
+	(*WarehouseViewSubject)(nil),        // 5: integration.v1.WarehouseViewSubject
+	(*WarehouseViewProperty)(nil),       // 6: integration.v1.WarehouseViewProperty
+	(*WarehouseRow)(nil),                // 7: integration.v1.WarehouseRow
+	(*WarehouseEvent)(nil),              // 8: integration.v1.WarehouseEvent
+	(*WarehouseContact)(nil),            // 9: integration.v1.WarehouseContact
+	(*WarehouseOrder)(nil),              // 10: integration.v1.WarehouseOrder
+	(*WarehouseOrderMovement)(nil),      // 11: integration.v1.WarehouseOrderMovement
+	(*WarehouseBroadcast)(nil),          // 12: integration.v1.WarehouseBroadcast
+	(*WarehouseAutomation)(nil),         // 13: integration.v1.WarehouseAutomation
+	(*WarehouseTag)(nil),                // 14: integration.v1.WarehouseTag
+	(*WarehouseAdSpend)(nil),            // 15: integration.v1.WarehouseAdSpend
+	(*WarehouseRemoval)(nil),            // 16: integration.v1.WarehouseRemoval
+	(*timestamppb.Timestamp)(nil),       // 17: google.protobuf.Timestamp
+	(*descriptorpb.MessageOptions)(nil), // 18: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),   // 19: google.protobuf.FieldOptions
 }
 var file_integration_v1_warehouse_proto_depIdxs = []int32{
 	3,  // 0: integration.v1.WarehouseTable.columns:type_name -> integration.v1.WarehouseColumn
 	0,  // 1: integration.v1.WarehouseColumn.type:type_name -> integration.v1.WarehouseType
-	5,  // 2: integration.v1.WarehouseView.properties:type_name -> integration.v1.WarehouseViewProperty
-	0,  // 3: integration.v1.WarehouseViewProperty.type:type_name -> integration.v1.WarehouseType
-	7,  // 4: integration.v1.WarehouseRow.event:type_name -> integration.v1.WarehouseEvent
-	8,  // 5: integration.v1.WarehouseRow.contact:type_name -> integration.v1.WarehouseContact
-	9,  // 6: integration.v1.WarehouseRow.order:type_name -> integration.v1.WarehouseOrder
-	10, // 7: integration.v1.WarehouseRow.order_movement:type_name -> integration.v1.WarehouseOrderMovement
-	11, // 8: integration.v1.WarehouseRow.broadcast:type_name -> integration.v1.WarehouseBroadcast
-	12, // 9: integration.v1.WarehouseRow.automation:type_name -> integration.v1.WarehouseAutomation
-	13, // 10: integration.v1.WarehouseRow.tag:type_name -> integration.v1.WarehouseTag
-	14, // 11: integration.v1.WarehouseRow.ad_spend:type_name -> integration.v1.WarehouseAdSpend
-	16, // 12: integration.v1.WarehouseEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	16, // 13: integration.v1.WarehouseContact.created_at:type_name -> google.protobuf.Timestamp
-	16, // 14: integration.v1.WarehouseOrder.credited_click_at:type_name -> google.protobuf.Timestamp
-	16, // 15: integration.v1.WarehouseOrderMovement.occurred_at:type_name -> google.protobuf.Timestamp
-	17, // 16: integration.v1.warehouse_table:extendee -> google.protobuf.MessageOptions
-	18, // 17: integration.v1.warehouse_type:extendee -> google.protobuf.FieldOptions
-	1,  // 18: integration.v1.warehouse_table:type_name -> integration.v1.WarehouseTableOptions
-	0,  // 19: integration.v1.warehouse_type:type_name -> integration.v1.WarehouseType
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	18, // [18:20] is the sub-list for extension type_name
-	16, // [16:18] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	6,  // 2: integration.v1.WarehouseView.properties:type_name -> integration.v1.WarehouseViewProperty
+	5,  // 3: integration.v1.WarehouseView.subject:type_name -> integration.v1.WarehouseViewSubject
+	0,  // 4: integration.v1.WarehouseViewProperty.type:type_name -> integration.v1.WarehouseType
+	8,  // 5: integration.v1.WarehouseRow.event:type_name -> integration.v1.WarehouseEvent
+	9,  // 6: integration.v1.WarehouseRow.contact:type_name -> integration.v1.WarehouseContact
+	10, // 7: integration.v1.WarehouseRow.order:type_name -> integration.v1.WarehouseOrder
+	11, // 8: integration.v1.WarehouseRow.order_movement:type_name -> integration.v1.WarehouseOrderMovement
+	12, // 9: integration.v1.WarehouseRow.broadcast:type_name -> integration.v1.WarehouseBroadcast
+	13, // 10: integration.v1.WarehouseRow.automation:type_name -> integration.v1.WarehouseAutomation
+	14, // 11: integration.v1.WarehouseRow.tag:type_name -> integration.v1.WarehouseTag
+	15, // 12: integration.v1.WarehouseRow.ad_spend:type_name -> integration.v1.WarehouseAdSpend
+	17, // 13: integration.v1.WarehouseEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	17, // 14: integration.v1.WarehouseContact.created_at:type_name -> google.protobuf.Timestamp
+	17, // 15: integration.v1.WarehouseContact.first_source_occurred_at:type_name -> google.protobuf.Timestamp
+	17, // 16: integration.v1.WarehouseContact.last_source_occurred_at:type_name -> google.protobuf.Timestamp
+	17, // 17: integration.v1.WarehouseOrder.credited_click_at:type_name -> google.protobuf.Timestamp
+	17, // 18: integration.v1.WarehouseOrderMovement.occurred_at:type_name -> google.protobuf.Timestamp
+	18, // 19: integration.v1.warehouse_table:extendee -> google.protobuf.MessageOptions
+	19, // 20: integration.v1.warehouse_type:extendee -> google.protobuf.FieldOptions
+	1,  // 21: integration.v1.warehouse_table:type_name -> integration.v1.WarehouseTableOptions
+	0,  // 22: integration.v1.warehouse_type:type_name -> integration.v1.WarehouseType
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	21, // [21:23] is the sub-list for extension type_name
+	19, // [19:21] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_integration_v1_warehouse_proto_init() }
@@ -1842,7 +2180,7 @@ func file_integration_v1_warehouse_proto_init() {
 	if File_integration_v1_warehouse_proto != nil {
 		return
 	}
-	file_integration_v1_warehouse_proto_msgTypes[5].OneofWrappers = []any{
+	file_integration_v1_warehouse_proto_msgTypes[6].OneofWrappers = []any{
 		(*WarehouseRow_Event)(nil),
 		(*WarehouseRow_Contact)(nil),
 		(*WarehouseRow_Order)(nil),
@@ -1852,11 +2190,11 @@ func file_integration_v1_warehouse_proto_init() {
 		(*WarehouseRow_Tag)(nil),
 		(*WarehouseRow_AdSpend)(nil),
 	}
-	file_integration_v1_warehouse_proto_msgTypes[6].OneofWrappers = []any{}
 	file_integration_v1_warehouse_proto_msgTypes[7].OneofWrappers = []any{}
 	file_integration_v1_warehouse_proto_msgTypes[8].OneofWrappers = []any{}
-	file_integration_v1_warehouse_proto_msgTypes[13].OneofWrappers = []any{}
-	file_integration_v1_warehouse_proto_msgTypes[14].OneofWrappers = []any{
+	file_integration_v1_warehouse_proto_msgTypes[9].OneofWrappers = []any{}
+	file_integration_v1_warehouse_proto_msgTypes[14].OneofWrappers = []any{}
+	file_integration_v1_warehouse_proto_msgTypes[15].OneofWrappers = []any{
 		(*WarehouseRemoval_RowId)(nil),
 		(*WarehouseRemoval_ContactId)(nil),
 	}
@@ -1866,7 +2204,7 @@ func file_integration_v1_warehouse_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_integration_v1_warehouse_proto_rawDesc), len(file_integration_v1_warehouse_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 2,
 			NumServices:   0,
 		},

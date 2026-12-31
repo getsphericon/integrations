@@ -35,7 +35,7 @@ func ValidTarget(target *v1.WarehouseTableTarget) bool {
 		named[column.GetName()] = true
 	}
 	return named[table.GetKeyColumn()] && named[table.GetVersionColumn()] && (table.GetContactColumn() == "" || named[table.GetContactColumn()]) &&
-		validViews(target.GetViews(), table.GetKeyColumn(), named)
+		validViews(target.GetViews(), record.table, named)
 }
 
 // ValidRow tells whether row is one of table that every database takes.

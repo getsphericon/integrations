@@ -853,6 +853,22 @@ func TestSaysThatATableWasChanged(t *testing.T) {
 	})
 }
 
+// spend is what a campaign spent, id empty for one that has only a name.
+func spend(row int64, id, name, amount string) *v1.WarehouseRow {
+	spent := &v1.WarehouseAdSpend{Id: row, Version: 1, Origin: "file", CampaignName: name, Day: "2026-03-04", Currency: "EUR", Spend: amount}
+	if id != "" {
+		spent.CampaignId = proto.String(id)
+	}
+	return &v1.WarehouseRow{Row: &v1.WarehouseRow_AdSpend{AdSpend: spent}}
+}
+
+func campaignSpend() []*v1.WarehouseView {
+	return []*v1.WarehouseView{{
+		Name: "campaign_spend", Columns: []string{"id", "currency", "spend"},
+		Subject: &v1.WarehouseViewSubject{Name: "campaign", KnownById: "campaign_has_id", IdColumn: "campaign_id", NameColumn: "campaign_name"},
+	}}
+}
+
 // guide is the blocks of SQL in the README, with the names of this test in the place of its own.
 func guide(t testing.TB, db *database) []string {
 	t.Helper()
@@ -943,10 +959,14 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 				{Row: &v1.WarehouseRow_Tag{Tag: &v1.WarehouseTag{Id: 1, Version: 1, Name: "vip"}}},
 				{Row: &v1.WarehouseRow_Tag{Tag: &v1.WarehouseTag{Id: 2, Version: 1, Name: "new"}}},
 			},
+			"ad_spend": {spend(1, "1", "Spring", "10.10"), spend(2, "", "Spring", "5"), spend(3, "", "Poster", "3")},
 		}
 		target := db.target("events")
 		target.Views = []*v1.WarehouseView{{Name: "message_clicked", Action: "message.clicked", Columns: []string{"id"}}}
 		send(t, executor, target, nil)
+		spent := db.target("ad_spend")
+		spent.Views = campaignSpend()
+		send(t, executor, spent, nil)
 		db.runAll(own)
 		wants := map[string][]string{
 			"AS revenue":   {"2026-03-04	EUR	9.9", "2026-03-04	JPY	500", "2026-03-05	EUR	5"},
@@ -960,6 +980,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 			"AS automation":  {"Welcome	2", "Return	1"},
 			"AS tag":         {"vip	2", "new	1"},
 			"AS total":       {"5.5"},
+			"AS spend":       {"1	true	EUR	15.1", "Poster	false	EUR	3"},
 		}
 		// asked runs each query of the guide as the reader.
 		asked := func() {

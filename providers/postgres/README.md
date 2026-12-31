@@ -94,6 +94,7 @@ feed's. The check sees this when it runs, and a load does not look for it.
 | Name                                                                                   | What it is                                   |
 | -------------------------------------------------------------------------------------- | -------------------------------------------- |
 | `events`, `contacts`, `orders`, `order_movements`, `broadcasts`, `automations`, `tags`, `ad_spend` | A view of the rows, each once in its newest version |
+| `campaign_spend`, as the caller names it                                               | A view of `ad_spend` with the campaign of each row |
 | Any other                                                                              | A view of the Events of one action           |
 | `<name>__internal`                                                                     | Not for reading: the table behind the view   |
 | `<name>__new`                                                                          | Not for reading: a table that is loaded anew |
@@ -145,6 +146,16 @@ FROM contacts CROSS JOIN unnest(tag_ids) AS tag_id
 JOIN tags ON tags.id = tag_id
 GROUP BY tags.id, tags.name
 ORDER BY people DESC, tag;
+```
+
+What each campaign spent, in each currency. A row that gives only a name is of the campaign whose id the other rows give
+with that name, when there is one such id. `campaign_has_id` keeps an id apart from a name that reads the same:
+
+```sql
+SELECT campaign, campaign_has_id, currency, sum(spend) AS spend
+FROM campaign_spend
+GROUP BY campaign, campaign_has_id, currency
+ORDER BY campaign, campaign_has_id, currency;
 ```
 
 `events` has an index on `action` with `occurred_at` and one on `contact_id` with `occurred_at`, for one action over a

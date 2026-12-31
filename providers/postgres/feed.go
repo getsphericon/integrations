@@ -277,7 +277,7 @@ func (f *feed) shape(ctx context.Context, t *transaction, into string) error {
 // rows must not wait for it, and a later load changes it.
 func (f *feed) makeViews(ctx context.Context) error {
 	for _, described := range f.target.GetViews() {
-		made, stands := f.eventView(f.place.plain, described), f.stands[described.GetName()]
+		made, stands := f.viewOver(f.place.plain, described), f.stands[described.GetName()]
 		if stands.View == made.digest() {
 			continue
 		}

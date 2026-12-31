@@ -60,6 +60,7 @@ other and drops all. It names what is missing in `missing_rights`.
 | `<name>__internal`                                                           | Not for reading: the rows behind such a view |
 | `<name>__new`                                                                | Not for reading: a table that is loaded anew |
 | `<name>__old`                                                                | Not for reading: the one it replaced, about to be dropped |
+| `campaign_spend`, as the caller names it                                     | A view of `ad_spend` with the campaign of each row |
 | Any other                                                                    | A view of the Events of one action          |
 
 All tables are
@@ -136,6 +137,16 @@ FROM contacts ARRAY JOIN tag_ids AS tag_id
 JOIN tags ON tags.id = tag_id
 GROUP BY tags.id, tags.name
 ORDER BY people DESC, tag;
+```
+
+What each campaign spent, in each currency. A row that gives only a name is of the campaign whose id the other rows give
+with that name, when there is one such id. `campaign_has_id` keeps an id apart from a name that reads the same:
+
+```sql
+SELECT campaign, campaign_has_id, currency, sum(spend) AS spend
+FROM campaign_spend
+GROUP BY campaign, campaign_has_id, currency
+ORDER BY campaign, campaign_has_id, currency;
 ```
 
 ## Properties and Custom fields
