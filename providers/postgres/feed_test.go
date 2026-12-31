@@ -796,6 +796,22 @@ func TestNamesTheSettingToChange(t *testing.T) {
 	}
 }
 
+// spend is what a campaign spent, id empty for one that has only a name.
+func spend(row int64, id, name, amount string) *v1.WarehouseRow {
+	spent := &v1.WarehouseAdSpend{Id: row, Version: 1, Origin: "file", CampaignName: name, Day: "2026-03-04", Currency: "EUR", Spend: amount}
+	if id != "" {
+		spent.CampaignId = proto.String(id)
+	}
+	return &v1.WarehouseRow{Row: &v1.WarehouseRow_AdSpend{AdSpend: spent}}
+}
+
+func campaignSpend() []*v1.WarehouseView {
+	return []*v1.WarehouseView{{
+		Name: "campaign_spend", Columns: []string{"id", "currency", "spend"},
+		Subject: &v1.WarehouseViewSubject{Name: "campaign", KnownById: "campaign_has_id", IdColumn: "campaign_id", NameColumn: "campaign_name"},
+	}}
+}
+
 // guide is the blocks of SQL in the README, with the names of this test in the place of its own.
 func guide(t testing.TB, db *feedDatabase) []string {
 	t.Helper()
@@ -816,7 +832,7 @@ func guide(t testing.TB, db *feedDatabase) []string {
 func TestDoesWhatTheGuideSays(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		blocks := guide(t, db)
-		if len(blocks) != 10 {
+		if len(blocks) != 11 {
 			t.Fatalf("the guide has %d blocks", len(blocks))
 		}
 		db.run("DROP SCHEMA NAME")
@@ -867,15 +883,19 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 			"order_movements": {
 				movement(1, "EUR", "10.10", morning), movement(2, "EUR", "-0.2", morning), movement(3, "JPY", "500", morning), movement(4, "EUR", "5", next),
 			},
-			"broadcasts": {broadcast(1, "Spring"), broadcast(2, "Summer")}, "automations": nil, "tags": {tag(1, "vip"), tag(2, "new")}, "ad_spend": nil,
+			"broadcasts": {broadcast(1, "Spring"), broadcast(2, "Summer")}, "automations": nil, "tags": {tag(1, "vip"), tag(2, "new")},
+			"ad_spend": {spend(1, "1", "Spring", "10.10"), spend(2, "", "Spring", "5"), spend(3, "", "Poster", "3")},
 		}
 		analyst := db.connect("analyst_" + db.schema)
 		defer func() {
 			db.answersTo(t, analyst, "BEGIN; SELECT count(*) FROM NAME.events", "4")
-			if lines, err := db.ask(db.admin, blocks[9]); err != nil || len(lines) != 1 || lines[0][1] != "analyst_"+db.schema {
+			if lines, err := db.ask(db.admin, blocks[10]); err != nil || len(lines) != 1 || lines[0][1] != "analyst_"+db.schema {
 				t.Errorf("who reads the Events is %v, %v", lines, err)
 			}
 		}()
+		target := db.target("ad_spend")
+		target.Views = campaignSpend()
+		send(t, executor, target, nil)
 		for turn := range 3 {
 			for table, given := range rows {
 				if turn == 1 {
@@ -890,6 +910,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 				{"2026-03-04 05:06:07+00|message.clicked|email|{}", "2026-03-05 05:06:07+00|message.clicked|email|{}"},
 				{"Tea|2", "Cup|1"},
 				{"vip|2", "new|1"},
+				{"1|t|EUR|15.10", "Poster|f|EUR|3"},
 			} {
 				db.answersTo(t, analyst, "SET TimeZone TO 'UTC'; SET search_path TO NAME; "+blocks[3+i], want...)
 			}

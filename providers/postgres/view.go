@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
+	"github.com/getsphericon/integrations/warehouse"
 )
 
 const (
@@ -20,8 +21,8 @@ const (
 type view struct {
 	name    string
 	columns []viewColumn
-	// over is the table or the view that it reads, and where the condition on its rows.
-	over, where string
+	// over is the table or the view that it reads, joined what it is joined to, and where the condition on its rows.
+	over, joined, where string
 	// text is what its comment says to a person.
 	text string
 }
@@ -41,7 +42,7 @@ func (v view) query(present []string) string {
 	for i, column := range columns {
 		written[i] = column.value + " AS " + identifier(column.name)
 	}
-	return "SELECT " + strings.Join(written, ", ") + " FROM " + v.over + v.where
+	return "SELECT " + strings.Join(written, ", ") + " FROM " + v.over + v.joined + v.where
 }
 
 // digest tells a description from another. It has nothing of the table, which a load anew replaces.
@@ -105,6 +106,34 @@ func (n namespace) plainView(at place, over string, columns []field) view {
 	return made
 }
 
+// viewOver is a view of the contract over the view of a table that readers know.
+func (n namespace) viewOver(table string, described *v1.WarehouseView) view {
+	if described.GetSubject() != nil {
+		return n.subjectView(table, described)
+	}
+	return n.eventView(table, described)
+}
+
+// subjectView joins each row that has a name alone to the one id that the table gives with the name. The names are
+// read of the whole table: a condition on the view narrows the rows and not them.
+func (n namespace) subjectView(table string, described *v1.WarehouseView) view {
+	subject := described.GetSubject()
+	id, name := identifier(subject.GetIdColumn()), identifier(subject.GetNameColumn())
+	made := view{
+		name: described.GetName(), text: "The rows of " + table + ", each with what it is about.",
+		over: n.name(table) + " AS r",
+		joined: " LEFT JOIN (SELECT " + name + " AS name, min(" + id + ") AS id FROM " + n.name(table) +
+			" WHERE " + id + " IS NOT NULL GROUP BY " + name + " HAVING min(" + id + ") = max(" + id + ")) AS named ON r." + id + " IS NULL AND named.name = r." + name,
+	}
+	for _, column := range described.GetColumns() {
+		made.columns = append(made.columns, viewColumn{column, "r." + identifier(column)})
+	}
+	made.columns = append(made.columns,
+		viewColumn{subject.GetName(), "coalesce(r." + id + ", named.id, r." + name + ")"},
+		viewColumn{subject.GetKnownById(), "(r." + id + " IS NOT NULL OR named.id IS NOT NULL)"})
+	return made
+}
+
 // eventView shows the Events of one action. It reads the view of the Events, and so follows it to a new table.
 func (n namespace) eventView(events string, described *v1.WarehouseView) view {
 	made := view{name: described.GetName(), over: n.name(events) + " AS e", text: "The events of one action, with their properties as columns."}
@@ -112,7 +141,11 @@ func (n namespace) eventView(events string, described *v1.WarehouseView) view {
 		made.columns = append(made.columns, viewColumn{column, "e." + identifier(column)})
 	}
 	for _, property := range described.GetProperties() {
-		made.columns = append(made.columns, viewColumn{property.GetName(), propertyValue(property)})
+		value := propertyValue(property)
+		if property.GetWithoutPlaceholder() {
+			value = "CASE WHEN " + value + " !~ " + literal(warehouse.Placeholder) + " THEN " + value + " END"
+		}
+		made.columns = append(made.columns, viewColumn{property.GetName(), value})
 	}
 	made.where = " WHERE e." + actionColumn + " = " + literal(indexed(described.GetAction()))
 	if described.GetWithoutMachine() {

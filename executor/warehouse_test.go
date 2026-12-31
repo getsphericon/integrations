@@ -186,6 +186,9 @@ func TestAViewIsOverTheColumnsOfItsTable(t *testing.T) {
 			"a property without a type":     view(func(view *v1.WarehouseView) { view.Properties[0].Type = 0 }),
 			"a property of an unknown type": view(func(view *v1.WarehouseView) { view.Properties[0].Type = 99 }),
 			"a property without a path":     view(func(view *v1.WarehouseView) { view.Properties[0].Path = nil }),
+			"a number without a placeholder": view(func(view *v1.WarehouseView) {
+				view.Properties[0].Type, view.Properties[0].WithoutPlaceholder = v1.WarehouseType_WAREHOUSE_TYPE_NUMBER, true
+			}),
 			"a path with a quote":           view(func(view *v1.WarehouseView) { view.Properties[0].Path = []string{"it's"} }),
 			"one view twice":                func(target *v1.WarehouseTableTarget) { target.Views = append(target.Views, clicksView()) },
 			"a table without actions":       func(target *v1.WarehouseTableTarget) { target.Table = warehouseTable(t, "contacts") },
@@ -206,6 +209,47 @@ func TestAViewIsOverTheColumnsOfItsTable(t *testing.T) {
 		}
 		if got := database.Tables(); len(got) != 0 {
 			t.Errorf("%s: bad requests made %v", mode, got)
+		}
+	}
+}
+
+func TestAViewWithASubjectIsOverAnIDAndAName(t *testing.T) {
+	warehouse := &integrationstest.Warehouse{}
+	for mode, executor := range warehouseExecutors(t, warehouse.Provider()) {
+		database := warehouse.Database(mode)
+		target := func(change func(*v1.WarehouseView)) *v1.WarehouseTableTarget {
+			view := &v1.WarehouseView{
+				Name: "campaign_spend", Columns: []string{"id", "spend"},
+				Subject: &v1.WarehouseViewSubject{Name: "campaign", KnownById: "campaign_has_id", IdColumn: "campaign_id", NameColumn: "campaign_name"},
+			}
+			change(view)
+			target := feedTarget(database, warehouseTable(t, "ad_spend"))
+			target.Views = []*v1.WarehouseView{view}
+			return target
+		}
+		for name, spoil := range map[string]func(*v1.WarehouseView){
+			"an action too":                    func(view *v1.WarehouseView) { view.Action = "message.clicked" },
+			"software left out":                func(view *v1.WarehouseView) { view.WithoutMachine = true },
+			"a property":                       func(view *v1.WarehouseView) { view.Properties = clicksView().GetProperties() },
+			"no key":                           func(view *v1.WarehouseView) { view.Columns = []string{"spend"} },
+			"no name":                          func(view *v1.WarehouseView) { view.Subject.Name = "" },
+			"a name with a quote":              func(view *v1.WarehouseView) { view.Subject.Name = `a"b` },
+			"the name of a column it shows":    func(view *v1.WarehouseView) { view.Subject.Name = "spend" },
+			"the mark of the id named as well": func(view *v1.WarehouseView) { view.Subject.KnownById = "campaign" },
+			"an id the table lacks":            func(view *v1.WarehouseView) { view.Subject.IdColumn = "contact_id" },
+			"an id that is never empty":        func(view *v1.WarehouseView) { view.Subject.IdColumn = "origin" },
+			"an id that is no text":            func(view *v1.WarehouseView) { view.Subject.IdColumn = "clicks" },
+			"a name that can be empty":         func(view *v1.WarehouseView) { view.Subject.NameColumn = "account_id" },
+		} {
+			if response, err := executor.LoadWarehouseTable(t.Context(), target(spoil), nil, nil); !errors.Is(err, integrations.ErrInvalidRequest) {
+				t.Errorf("%s, %s: answers %v, %v", mode, name, response, err)
+			}
+		}
+		if got := database.Tables(); len(got) != 0 {
+			t.Errorf("%s: bad requests made %v", mode, got)
+		}
+		if response, err := executor.LoadWarehouseTable(t.Context(), target(func(*v1.WarehouseView) {}), nil, nil); err != nil || response.GetIssue() != nil {
+			t.Errorf("%s: a good view answers %v, %v", mode, response, err)
 		}
 	}
 }

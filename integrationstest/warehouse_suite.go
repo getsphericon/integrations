@@ -91,7 +91,9 @@ var warehouseChecks = []warehouseCheck{
 	{"a view shows properties of each type as columns", checkViewColumns},
 	{"a view reads whole and fractional numbers", checkViewNumbers},
 	{"a view leaves out what software did", checkViewWithoutMachine},
+	{"a view leaves out what an ad platform did not fill", checkViewPlaceholder},
 	{"a view follows its description", checkViewChanged},
+	{"a view says what each row is about", checkViewSubject},
 	{"a view that the customer's view reads is changed or stays", checkViewReadByAnother},
 	{"a view whose name is taken is refused", checkForeignView},
 	{"a table loaded anew is read after the swap", checkReload},
@@ -208,6 +210,10 @@ func (f feedOf) shows(t testing.TB, table *v1.WarehouseTable, view *v1.Warehouse
 	}
 	for _, property := range view.GetProperties() {
 		shown.Columns = append(shown.Columns, &v1.WarehouseColumn{Name: property.GetName(), Type: property.GetType()})
+	}
+	if subject := view.GetSubject(); subject != nil {
+		shown.Columns = append(shown.Columns, &v1.WarehouseColumn{Name: subject.GetName(), Type: v1.WarehouseType_WAREHOUSE_TYPE_TEXT},
+			&v1.WarehouseColumn{Name: subject.GetKnownById(), Type: v1.WarehouseType_WAREHOUSE_TYPE_BOOLEAN})
 	}
 	f.holds(t, shown, want...)
 	for i, row := range f.database.Rows(view.GetName()) {
@@ -347,17 +353,23 @@ var warehouseSamples = map[string][2]warehouseSample{
 			Phone: proto.String("+15005550006"), FirstName: proto.String("Άννα"), LastName: proto.String("O'Neil"), TimeZone: proto.String("Europe/Athens"),
 			Country: proto.String("GR"), Locale: proto.String("el-GR"), Birthday: proto.String("1948-02-29"), City: proto.String("Αθήνα"),
 			Avatar: proto.String("https://example.com/ann.png"), CreatedVia: "api", CustomFields: sampleJSON, TagIds: []int64{sampleInteger, 7},
+			FirstSourceKind: proto.String("paid_search"), FirstSourceOccurredAt: timestamppb.New(sampleTime), FirstSourceCampaignId: proto.String("9007199254740993"), FirstSourceCampaignName: proto.String(sampleName), FirstSourceUtmSource: proto.String("google"), FirstSourceUtmMedium: proto.String("cpc"), FirstSourceUtmTerm: proto.String("обувь"), FirstSourceUtmContent: proto.String("banner-1"), FirstSourceReferrer: proto.String("https://www.example.com/"), FirstSourceBroadcastId: proto.Int64(20), FirstSourceAutomationId: proto.Int64(30),
+			LastSourceKind: proto.String("message"), LastSourceOccurredAt: timestamppb.New(sampleTime), LastSourceCampaignId: proto.String("9007199254740993"), LastSourceCampaignName: proto.String(sampleName), LastSourceUtmSource: proto.String("google"), LastSourceUtmMedium: proto.String("cpc"), LastSourceUtmTerm: proto.String("обувь"), LastSourceUtmContent: proto.String("banner-1"), LastSourceReferrer: proto.String("https://www.example.com/"), LastSourceBroadcastId: proto.Int64(20), LastSourceAutomationId: proto.Int64(30),
 		}}}, map[string]any{
 			"id": int64(1), "version": int64(5), "created_at": sampleTime, "subject_id": "user-1", "email": "ann@example.com",
 			"phone": "+15005550006", "first_name": "Άννα", "last_name": "O'Neil", "time_zone": "Europe/Athens",
 			"country": "GR", "locale": "el-GR", "birthday": sampleDate, "city": "Αθήνα",
 			"avatar": "https://example.com/ann.png", "created_via": "api", "custom_fields": json.RawMessage(sampleJSON), "tag_ids": []int64{sampleInteger, 7},
+			"first_source_kind": "paid_search", "first_source_occurred_at": sampleTime, "first_source_campaign_id": "9007199254740993", "first_source_campaign_name": sampleName, "first_source_utm_source": "google", "first_source_utm_medium": "cpc", "first_source_utm_term": "обувь", "first_source_utm_content": "banner-1", "first_source_referrer": "https://www.example.com/", "first_source_broadcast_id": int64(20), "first_source_automation_id": int64(30),
+			"last_source_kind": "message", "last_source_occurred_at": sampleTime, "last_source_campaign_id": "9007199254740993", "last_source_campaign_name": sampleName, "last_source_utm_source": "google", "last_source_utm_medium": "cpc", "last_source_utm_term": "обувь", "last_source_utm_content": "banner-1", "last_source_referrer": "https://www.example.com/", "last_source_broadcast_id": int64(20), "last_source_automation_id": int64(30),
 		}},
 		{contactRow(2, 5), map[string]any{
 			"id": int64(2), "version": int64(5), "created_at": sampleTime, "subject_id": nil, "email": nil,
 			"phone": nil, "first_name": nil, "last_name": nil, "time_zone": nil,
 			"country": nil, "locale": nil, "birthday": nil, "city": nil,
 			"avatar": nil, "created_via": "import", "custom_fields": json.RawMessage(`{}`), "tag_ids": []int64{},
+			"first_source_kind": nil, "first_source_occurred_at": nil, "first_source_campaign_id": nil, "first_source_campaign_name": nil, "first_source_utm_source": nil, "first_source_utm_medium": nil, "first_source_utm_term": nil, "first_source_utm_content": nil, "first_source_referrer": nil, "first_source_broadcast_id": nil, "first_source_automation_id": nil,
+			"last_source_kind": nil, "last_source_occurred_at": nil, "last_source_campaign_id": nil, "last_source_campaign_name": nil, "last_source_utm_source": nil, "last_source_utm_medium": nil, "last_source_utm_term": nil, "last_source_utm_content": nil, "last_source_referrer": nil, "last_source_broadcast_id": nil, "last_source_automation_id": nil,
 		}},
 	},
 	"orders": {
@@ -567,6 +579,9 @@ func checkAddedColumn(t testing.TB, feed feedOf) {
 	feed.load(t, before, nil, first)
 	feed.load(t, contacts, nil, samples[0].row)
 	feed.holds(t, contacts, samples[0].want, map[string]any{"id": int64(3), "email": "ann@example.com", "city": nil, "birthday": nil})
+	// The row sent again in the version it has, now with every column, fills those that were empty.
+	feed.load(t, contacts, nil, first)
+	feed.holds(t, contacts, samples[0].want, map[string]any{"id": int64(3), "email": "ann@example.com", "city": "Αθήνα", "birthday": sampleDate})
 }
 
 func checkOtherTables(t testing.TB, feed feedOf) {
@@ -786,6 +801,31 @@ func checkViewWithoutMachine(t testing.TB, feed feedOf) {
 	feed.holds(t, events, person, machine)
 }
 
+func checkViewPlaceholder(t testing.TB, feed feedOf) {
+	events := warehouseTableNamed(t, "events")
+	filled := property("campaign", v1.WarehouseType_WAREHOUSE_TYPE_TEXT, "utm_campaign")
+	filled.WithoutPlaceholder = true
+	view := &v1.WarehouseView{
+		Name: "visit_started", Action: "visit.started", Columns: []string{"id"},
+		Properties: []*v1.WarehouseViewProperty{filled, property("sent", v1.WarehouseType_WAREHOUSE_TYPE_TEXT, "utm_campaign")},
+	}
+	var rows []*v1.WarehouseRow
+	var want []map[string]any
+	for i, visit := range []struct{ sent, campaign any }{
+		{"{campaignid}", nil}, {"{{campaign.name}}", nil}, {"__CAMPAIGN_NAME__", nil}, {nil, nil},
+		{"spring", "spring"}, {"spring {campaignid}", "spring {campaignid}"}, {"{}", "{}"}, {"__spring__", "__spring__"}, {"{a}{b}", "{a}{b}"}, {"it's \\{a}", "it's \\{a}"},
+	} {
+		sent, err := json.Marshal(map[string]any{"utm_campaign": visit.sent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, eventWith(int64(i+1), "visit.started", string(sent)))
+		want = append(want, map[string]any{"id": int64(i + 1), "campaign": visit.campaign, "sent": visit.sent})
+	}
+	feed.loadWith(t, events, []*v1.WarehouseView{view}, rows...)
+	feed.shows(t, events, view, want...)
+}
+
 func checkViewChanged(t testing.TB, feed feedOf) {
 	events := warehouseTableNamed(t, "events")
 	text, integer := v1.WarehouseType_WAREHOUSE_TYPE_TEXT, v1.WarehouseType_WAREHOUSE_TYPE_INTEGER
@@ -807,6 +847,74 @@ func checkViewChanged(t testing.TB, feed feedOf) {
 	changed := clicks(property("surface", text, "surface"), property("seats", integer, "seats"))
 	feed.loadWith(t, events, []*v1.WarehouseView{changed})
 	feed.shows(t, events, changed, map[string]any{"id": int64(1), "surface": "button", "seats": int64(3)})
+}
+
+// spendRow is spend of a campaign, id empty for one that has only a name.
+func spendRow(row, version int64, day, id, name string) *v1.WarehouseRow {
+	spend := &v1.WarehouseAdSpend{Id: row, Version: version, Origin: "file", CampaignName: name, Day: day, Currency: "EUR", Spend: "1.50"}
+	if id != "" {
+		spend.CampaignId = proto.String(id)
+	}
+	return &v1.WarehouseRow{Row: &v1.WarehouseRow_AdSpend{AdSpend: spend}}
+}
+
+func checkViewSubject(t testing.TB, feed feedOf) {
+	table := warehouseTableNamed(t, "ad_spend")
+	view := &v1.WarehouseView{
+		Name: "campaign_spend", Columns: []string{"id", "campaign_id", "campaign_name", "day", "spend"},
+		Subject: &v1.WarehouseViewSubject{Name: "campaign", KnownById: "campaign_has_id", IdColumn: "campaign_id", NameColumn: "campaign_name"},
+	}
+	var want []map[string]any
+	is := func(row int64, campaign string, id bool) {
+		want = append(want, map[string]any{"id": row, "spend": "1.50", "campaign": campaign, "campaign_has_id": id})
+	}
+	shows := func() {
+		t.Helper()
+		feed.shows(t, table, view, want...)
+		want = nil
+	}
+	feed.loadWith(t, table, []*v1.WarehouseView{view},
+		spendRow(1, 5, "2024-01-01", "1", "Spring"), spendRow(2, 5, "2026-03-04", "", "Spring"),
+		// One campaign goes by two names, and the ids of a day long past count.
+		spendRow(3, 5, "2024-01-02", "1", "Spring sale"), spendRow(4, 5, "2026-03-04", "", "Spring sale"),
+		spendRow(5, 5, "2024-01-01", "2", "Brand"), spendRow(6, 5, "2024-01-01", "3", "Brand"), spendRow(7, 5, "2026-03-04", "", "Brand"),
+		spendRow(8, 5, "2026-03-04", "", "Alone"), spendRow(9, 5, "2026-03-04", "", "spring"),
+		// An id that reads as the name of another campaign.
+		spendRow(10, 5, "2026-03-04", "Alone", "Another"))
+	is(1, "1", true)
+	is(2, "1", true)
+	is(3, "1", true)
+	is(4, "1", true)
+	is(5, "2", true)
+	is(6, "3", true)
+	is(7, "Brand", false)
+	is(8, "Alone", false)
+	is(9, "spring", false)
+	is(10, "Alone", true)
+	shows()
+
+	// Only the newest version of a row gives a name, and a removed row gives none.
+	target := feed.target(table)
+	target.Views = []*v1.WarehouseView{view}
+	feed.send(t, target, []*v1.WarehouseRemoval{byRow(1)}, spendRow(6, 6, "2024-01-01", "3", "Brand abroad"))
+	is(2, "Spring", false)
+	is(3, "1", true)
+	is(4, "1", true)
+	is(5, "2", true)
+	is(6, "3", true)
+	is(7, "2", true)
+	is(8, "Alone", false)
+	is(9, "spring", false)
+	is(10, "Alone", true)
+	shows()
+
+	// It reads the table that takes the place of this one.
+	feed.part(t, table, &v1.WarehouseReload{Name: "reload-1", First: true, Last: true}, nil,
+		spendRow(2, 5, "2026-03-04", "", "Spring"), spendRow(11, 5, "2024-01-01", "4", "Spring"))
+	feed.swapped(t, table, "reload-1")
+	is(2, "4", true)
+	is(11, "4", true)
+	shows()
 }
 
 // checkViewReadByAnother changes a view under one of the customer's. A database that binds the two may refuse the
