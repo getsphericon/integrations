@@ -247,7 +247,7 @@ func (a *Adapter) ReplaceAdAudience(ctx context.Context, target *v1.AdAudienceTa
 	if !ok {
 		return &v1.ReplaceAdAudienceResponse{ExternalId: external, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
-	open, err := a.open(ctx, held)
+	open, err := a.open(ctx, held, scope)
 	response := &v1.ReplaceAdAudienceResponse{ExternalId: external}
 	switch {
 	case err != nil:
@@ -479,7 +479,7 @@ func (a *Adapter) ReadAdAudience(ctx context.Context, req *v1.ReadAdAudienceRequ
 		}
 		under = &read
 	}
-	open, err := a.open(ctx, held)
+	open, err := a.open(ctx, held, scope)
 	switch {
 	case err != nil:
 	case under != nil:
@@ -513,7 +513,7 @@ func (a *Adapter) DeleteAdAudience(ctx context.Context, req *v1.DeleteAdAudience
 	if !listID.MatchString(req.GetExternalId()) {
 		return &v1.DeleteAdAudienceResponse{}, nil
 	}
-	open, err := a.open(ctx, held)
+	open, err := a.open(ctx, held, scope)
 	if err == nil {
 		err = open.delete(ctx, req.GetExternalId())
 	}
