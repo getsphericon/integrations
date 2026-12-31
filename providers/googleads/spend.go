@@ -249,7 +249,7 @@ func (s *session) spendPageAt(ctx context.Context, at position, last string) (*v
 // ReadAdSpend reads what the campaigns of the account spent. A manager account is not expanded into its
 // accounts: each of them is connected by itself, so no spend is counted twice.
 func (a *Adapter) ReadAdSpend(ctx context.Context, req *v1.ReadAdSpendRequest) (*v1.ReadAdSpendResponse, error) {
-	held, ok := accountOf(req.GetCredentials(), req.GetAccountId())
+	held, ok := accountOf(req.GetAccount().GetCredentials().GetValues(), req.GetAccount().GetId())
 	if !ok {
 		return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
