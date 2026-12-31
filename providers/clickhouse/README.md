@@ -227,7 +227,8 @@ before it drops the old table, and undoes such a one.
 `CLICKHOUSE_TEST_URL=http://default:password@127.0.0.1:8123 go test ./providers/clickhouse` makes databases and users
 there and drops them. It needs a user who may do so, such as `default` of the official image with
 `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1`; the tests put TLS in front of the server themselves. Without the variable
-they are skipped, except in CI, which runs them on the oldest and the newest server.
+the tests skip locally and fail in CI.
+CI runs them on ClickHouse 26.12.
 
 ## Deployment option
 
