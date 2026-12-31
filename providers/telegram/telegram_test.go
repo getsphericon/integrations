@@ -273,13 +273,18 @@ func TestTelegramHookOperationSaysWhyItFailed(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer fixture.Close()
-			adapter := telegram.New(fixture.Client(), fixture.URL)
-			reply, err := adapter.Hooks.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
-				Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})},
-				Action:  v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
-			})
-			if err != nil || reply.GetIssue().GetKind() != tc.want || reply.GetRegistered() {
-				t.Fatalf("want %v, got %v, %v", tc.want, reply, err)
+			registry := executor.NewRegistry()
+			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+				t.Fatal(err)
+			}
+			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+				reply, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+					Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})},
+					Action:  v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
+				})
+				if err != nil || reply.GetIssue().GetKind() != tc.want || reply.GetRegistered() {
+					t.Errorf("%s: want %v, got %v, %v", mode, tc.want, reply, err)
+				}
 			}
 		})
 	}
