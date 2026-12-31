@@ -254,20 +254,39 @@ func TestTelegramCannotTakeAForeignHook(t *testing.T) {
 	}
 }
 
-func TestTelegramHookOperationReportsARefusedToken(t *testing.T) {
-	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"ok":false,"error_code":401,"description":"Unauthorized"}`))
-	}))
-	defer fixture.Close()
-	adapter := telegram.New(fixture.Client(), fixture.URL)
-	reply, err := adapter.Hooks.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
-		Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})},
-		Action:  v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
-	})
-	if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || reply.GetRegistered() {
-		t.Fatalf("want invalid credentials, got %v, %v", reply, err)
+func TestTelegramHookOperationSaysWhyItFailed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		want   v1.IssueKind
+	}{
+		"refused token": {401, `{"ok":false,"error_code":401,"description":"Unauthorized"}`, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"another call at the same time": {
+			409, `{"ok":false,"error_code":409,"description":"Conflict: terminated by other setWebhook"}`,
+			v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer fixture.Close()
+			registry := executor.NewRegistry()
+			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+				t.Fatal(err)
+			}
+			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+				reply, err := executor.ConfigureHook(t.Context(), &v1.ConfigureHookRequest{
+					Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})},
+					Action:  v1.HookAction_HOOK_ACTION_REGISTER, Url: "https://example.com/hooks/abc",
+				})
+				if err != nil || reply.GetIssue().GetKind() != tc.want || reply.GetRegistered() {
+					t.Errorf("%s: want %v, got %v, %v", mode, tc.want, reply, err)
+				}
+			}
+		})
 	}
 }
 
@@ -329,23 +348,40 @@ func TestTelegramSendDoesNotReplayWhenTheResponseIsLost(t *testing.T) {
 	}
 }
 
-func TestTelegramAnswerThatSaysNothingLeavesASendUnconfirmed(t *testing.T) {
-	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{}`)
-	}))
-	t.Cleanup(fixture.Close)
-	registry := executor.NewRegistry()
-	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
-		t.Fatal(err)
+func TestTelegramAnswerThatLeavesASendOpenIsUnconfirmed(t *testing.T) {
+	want := &v1.SendResult{
+		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
+		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
 	}
-	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
-		out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
-			Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})}, ChatId: "42", Text: "hello",
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+	}{
+		"says nothing":     {200, `{}`},
+		"timeout":          {408, `{"ok":false,"error_code":408,"description":"Example"}`},
+		"conflict":         {409, `{"ok":false,"error_code":409,"description":"Example"}`},
+		"canceled request": {499, `{"ok":false,"error_code":499,"description":"Example"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(fixture.Close)
+			registry := executor.NewRegistry()
+			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+				t.Fatal(err)
+			}
+			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+				out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
+					Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})}, ChatId: "42", Text: "hello",
+				})
+				if err != nil || !proto.Equal(out.GetResult(), want) {
+					t.Errorf("%s: the send returned %v, %v", mode, out, err)
+				}
+			}
 		})
-		if err != nil || out.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
-			t.Fatalf("send returned %v, %v", out, err)
-		}
 	}
 }
 

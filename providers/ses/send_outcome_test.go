@@ -29,7 +29,9 @@ func TestSESSendsReturnTypedOutcomesWithoutRetrying(t *testing.T) {
 		{"paused sending", 400, "SendingPausedException", "private provider detail", v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.Diagnostic_DIAGNOSTIC_SENDER_REFUSED, v1.FailureKind_FAILURE_KIND_PERMISSION},
 		{"throttled", 429, "TooManyRequestsException", "maximum sending rate exceeded", v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED},
 		{"daily quota", 429, "TooManyRequestsException", "daily message quota exceeded", v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, v1.FailureKind_FAILURE_KIND_QUOTA},
-		{"temporarily unavailable", 503, "ServiceUnavailableException", "private provider detail", v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED},
+		{"internal failure", 500, "InternalFailure", "private provider detail", v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		{"temporarily unavailable", 503, "ServiceUnavailable", "private provider detail", v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
+		{"temporarily unavailable, by its other name", 503, "ServiceUnavailableException", "private provider detail", v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 		{"lost acknowledgement", 504, "", "gateway response after acceptance", v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, v1.FailureKind_FAILURE_KIND_AMBIGUOUS},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
