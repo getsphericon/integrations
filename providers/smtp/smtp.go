@@ -130,11 +130,15 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	}
 	// The end marker can reach the relay while its answer is lost. A missing answer
 	// at this point never authorizes another delivery attempt.
-	if err := data.Close(); err != nil {
-		if _, isReply := errors.AsType[*textproto.Error](err); !isReply {
-			return &v1.SendEmailResponse{Result: exchange.Unconfirmed(v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN)}, nil
-		}
+	err = data.Close()
+	// The client takes 250 alone for success. By RFC 5321, sections 4.2.1 and 4.2.5, any 2yz takes the
+	// message, 4yz and 5yz say that it was not taken, and no other reply says either.
+	switch replyCode(conn, err) / 100 {
+	case 2:
+	case 4, 5:
 		return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
+	default:
+		return &v1.SendEmailResponse{Result: exchange.Unconfirmed(v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN)}, nil
 	}
 	accepted := &v1.SendEmailResponse{Result: exchange.Accepted()}
 	// Resend replaces the Message-ID and names a message by its own id in its events, so the caller
@@ -146,6 +150,25 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	}
 	_ = conn.Quit()
 	return accepted, nil
+}
+
+// replyCode is the code of the reply to the end of a message, whose reading ended with err. It is zero
+// without a whole reply.
+func replyCode(conn *smtpclient.Client, err error) int {
+	// textproto takes a last line that a lost connection cut off for a whole one, so its end is read again.
+	if conn.Text.R.UnreadByte() != nil {
+		return 0
+	}
+	if end, _ := conn.Text.R.ReadByte(); end != '\n' {
+		return 0
+	}
+	if err == nil {
+		return 250
+	}
+	if reply, ok := errors.AsType[*textproto.Error](err); ok {
+		return reply.Code
+	}
+	return 0
 }
 
 type relayCredentials struct {

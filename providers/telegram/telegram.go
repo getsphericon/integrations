@@ -102,7 +102,8 @@ func failure(err error) *v1.SendResult {
 	}
 	// telego wraps a nil error when an answer is neither ok nor says what went wrong.
 	var api *telegoapi.Error
-	if !errors.As(err, &api) || api == nil || api.ErrorCode < 400 || api.ErrorCode >= 500 {
+	// The Bot API documents no 408, 409 or 499 as the refusal of a message.
+	if !errors.As(err, &api) || api == nil || !exchange.Refuses(api.ErrorCode) {
 		return unconfirmed()
 	}
 	out := refusal(api.ErrorCode, strings.ToLower(api.Description))

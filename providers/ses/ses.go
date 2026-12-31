@@ -231,8 +231,6 @@ func classify(err error, unsent bool) *v1.SendEmailResponse {
 			return refused(v1.Diagnostic_DIAGNOSTIC_MESSAGE_REJECTED, v1.FailureKind_FAILURE_KIND_CONTENT)
 		case "BadRequestException":
 			return refused(v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST, v1.FailureKind_FAILURE_KIND_VALIDATION)
-		case "InternalFailure", "ServiceUnavailable", "ServiceUnavailableException":
-			return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 		}
 		if invalidCredentials(api.ErrorCode()) {
 			return refused(v1.Diagnostic_DIAGNOSTIC_SENDER_CONFIGURATION, v1.FailureKind_FAILURE_KIND_AUTHENTICATION)
@@ -241,8 +239,10 @@ func classify(err error, unsent bool) *v1.SendEmailResponse {
 	if throttles.IsErrorThrottle(err) == aws.TrueTernary {
 		return refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
 	}
-	// A client refusal is definite. A gateway error, timeout or malformed success
-	// response may arrive after the Provider accepted the message.
+	// A client refusal is definite. A server or gateway error, timeout or malformed success
+	// response may arrive after the Provider accepted the message. AWS documents InternalFailure and
+	// ServiceUnavailable as "try again later", which does not say that the message was not taken:
+	// https://docs.aws.amazon.com/ses/latest/APIReference-V2/CommonErrors.html
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
 		if exchange.Refuses(response.HTTPStatusCode()) {
 			return refused(v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
