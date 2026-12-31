@@ -19,45 +19,61 @@ import (
 )
 
 func TestSESRawEmail(t *testing.T) {
-	raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nX-Custom: signed\r\n\r\n\xff\r\n")
-	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var got struct {
-			Content struct {
-				Raw struct{ Data []byte }
-			}
-			ConfigurationSetName string
-			EmailTags            []struct{ Name, Value string }
-		}
-		if r.URL.Path != "/v2/email/outbound-emails" || json.NewDecoder(r.Body).Decode(&got) != nil ||
-			!bytes.Equal(got.Content.Raw.Data, raw) || got.ConfigurationSetName != "verified-set" {
-			t.Error("SES did not receive raw MIME and the configuration set")
-		}
-		want := []struct{ Name, Value string }{{"sphericon-origin", "test"}, {"ses:feedback-id-a", "test"}, {"ses:feedback-id-b", "w_example"}}
-		if !slices.Equal(got.EmailTags, want) {
-			t.Errorf("unexpected email tags: %v", got.EmailTags)
-		}
-		_, _ = w.Write([]byte(`{"MessageId":"message-accepted"}`))
-	}))
-	t.Cleanup(endpoint.Close)
-	registry := executor.NewRegistry()
-	if err := registry.Register(ses.New(endpoint.Client())); err != nil {
-		t.Fatal(err)
-	}
-	for mode, executor := range map[string]integrations.EmailExecutor{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry),
+	type tag struct{ Name, Value string }
+	base := tag{"sphericon-origin", "test"}
+	a := tag{"ses:feedback-id-a", "test"}
+	b := tag{"ses:feedback-id-b", "w_example"}
+	for _, tc := range []struct {
+		name, origin, workspace string
+		want                    []tag
+	}{
+		{"both", "test", "w_example", []tag{base, a, b}},
+		{"workspace only", "", "w_example", []tag{base, b}},
+		{"invalid origin", "bad:origin", "w_example", []tag{base, b}},
+		{"duplicate", "test", "test", []tag{base, a}},
 	} {
-		t.Run(mode, func(t *testing.T) {
-			response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
-				Account: &v1.Account{
-					ProviderId: ses.ID, SettingsVersion: 1,
-					Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
-				},
-				Settings:     map[string]string{"configurationSet": "verified-set", "testSend": "true", "feedbackIdA": "test", "feedbackIdB": "w_example"},
-				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
-				Mime: raw,
-			})
-			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "message-accepted" {
-				t.Fatalf("unexpected acceptance: %v %v", response, err)
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nX-Custom: signed\r\n\r\n\xff\r\n")
+			endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var got struct {
+					Content struct {
+						Raw struct{ Data []byte }
+					}
+					ConfigurationSetName string
+					EmailTags            []tag
+				}
+				if r.URL.Path != "/v2/email/outbound-emails" || json.NewDecoder(r.Body).Decode(&got) != nil ||
+					!bytes.Equal(got.Content.Raw.Data, raw) || got.ConfigurationSetName != "verified-set" {
+					t.Error("SES did not receive raw MIME and the configuration set")
+				}
+
+				if !slices.Equal(got.EmailTags, tc.want) {
+					t.Errorf("unexpected email tags: %v", got.EmailTags)
+				}
+				_, _ = w.Write([]byte(`{"MessageId":"message-accepted"}`))
+			}))
+			t.Cleanup(endpoint.Close)
+			registry := executor.NewRegistry()
+			if err := registry.Register(ses.New(endpoint.Client())); err != nil {
+				t.Fatal(err)
+			}
+			for mode, executor := range map[string]integrations.EmailExecutor{
+				"embedded": registry, "remote": integrationstest.Remote(t, registry),
+			} {
+				t.Run(mode, func(t *testing.T) {
+					response, err := executor.SendEmail(t.Context(), &v1.SendEmailRequest{
+						Account: &v1.Account{
+							ProviderId: ses.ID, SettingsVersion: 1,
+							Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
+						},
+						Settings:     map[string]string{"configurationSet": "verified-set", "testSend": "true", "feedbackIdA": tc.origin, "feedbackIdB": tc.workspace},
+						EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
+						Mime: raw,
+					})
+					if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "message-accepted" {
+						t.Fatalf("unexpected acceptance: %v %v", response, err)
+					}
+				})
 			}
 		})
 	}

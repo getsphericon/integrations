@@ -102,6 +102,7 @@ Resend, SendGrid, SMTP2GO, SocketLabs and Unisender Go have fixed relays.
 
 ### Gmail Feedback-ID
 
-The email use schema declares `x-feedback-id: header`. The caller can include one
+The email use schema declares `x-feedback-id: header` except for Unisender Go,
+whose relay strips the header. Where declared, the caller can include one
 Feedback-ID in the signed MIME. A live check of the delivered header and its DKIM
 coverage is still pending for each relay.

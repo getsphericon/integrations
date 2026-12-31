@@ -42,6 +42,11 @@ func New(conn Connection, allowPrivate bool) integrations.Provider {
 }
 
 func (a *Adapter) Manifest() *v1.ProviderManifest {
+	feedbackID := `"x-feedback-id":"header",`
+	if a.providerID == UnisenderGoID {
+		// The relay drops headers outside its allowlist, including Feedback-ID.
+		feedbackID = ""
+	}
 	manifest := &v1.ProviderManifest{
 		ProviderId: a.providerID, DisplayName: "SMTP", SettingsVersion: 1, SettingsVersionsRead: []uint32{1},
 		Maturity:             v1.Maturity_MATURITY_STABLE,
@@ -51,7 +56,7 @@ func (a *Adapter) Manifest() *v1.ProviderManifest {
 		Description:          "Send email through an SMTP relay. SMTP alone reports no delivery, bounce or complaint feedback.",
 		AccountSchemaJson:    a.accountSchema(),
 		DocumentationUrl:     "https://getsphericon.com/docs/integrations/" + a.providerID,
-		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-sender-name":"fromName","x-feedback-id":"header","properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
+		UseSchemasJson:       map[string]string{"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-sender-name":"fromName",` + feedbackID + `"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"}}}`},
 	}
 	if a.providerID == ID {
 		manifest.InboundAdapters = relayAdapters()

@@ -173,11 +173,12 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if req.GetSettings()["testSend"] == "true" {
 		input.EmailTags = []types.MessageTag{{Name: new("sphericon-origin"), Value: new("test")}}
 	}
-	if origin := req.GetSettings()["feedbackIdA"]; feedbackField.MatchString(origin) {
+	origin := req.GetSettings()["feedbackIdA"]
+	if feedbackField.MatchString(origin) {
 		input.EmailTags = append(input.EmailTags, types.MessageTag{Name: new("ses:feedback-id-a"), Value: &origin})
-		if workspace := req.GetSettings()["feedbackIdB"]; feedbackField.MatchString(workspace) && workspace != origin {
-			input.EmailTags = append(input.EmailTags, types.MessageTag{Name: new("ses:feedback-id-b"), Value: &workspace})
-		}
+	}
+	if workspace := req.GetSettings()["feedbackIdB"]; feedbackField.MatchString(workspace) && workspace != origin {
+		input.EmailTags = append(input.EmailTags, types.MessageTag{Name: new("ses:feedback-id-b"), Value: &workspace})
 	}
 	ctx, span := otel.Tracer("github.com/getsphericon/integrations/providers/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
