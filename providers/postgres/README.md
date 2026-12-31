@@ -289,8 +289,8 @@ write-ahead log and your backups for as long as you keep them.
 ## Tests
 
 `POSTGRES_TEST_URL=postgres://user:password@host/database go test ./providers/postgres` makes schemas, users and a
-database there and drops them, so it needs a superuser. Without the variable they are skipped, except in CI, which runs
-them on the oldest and the newest server that takes a feed.
+database there and drops them, so it needs a superuser. Without the variable the tests skip locally and fail in CI.
+CI runs them on PostgreSQL 19.
 
 ## Deployment option
 
