@@ -13,7 +13,7 @@ var listConsentForms = operation[integrations.ConsentFormLister, *v1.ListConsent
 	name: "ListConsentForms", timeout: integrations.SubscriptionTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.ConsentFormLister { return p.ConsentForms },
-	method: integrations.ConsentFormLister.ListConsentForms, rpc: v1.ExecutorV6ServiceClient.ListConsentForms,
+	method: integrations.ConsentFormLister.ListConsentForms, rpc: v1.ExecutorServiceClient.ListConsentForms,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetAccountConsentForms()
 	},

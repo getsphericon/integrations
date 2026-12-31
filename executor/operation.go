@@ -10,8 +10,6 @@ import (
 	"github.com/getsphericon/integrations/executor/internal/manifest"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -41,7 +39,7 @@ type operation[Adapter comparable, Request, Response message] struct {
 	// of is the adapter a provider has for the operation, nil when it does not offer it.
 	of     func(integrations.Provider) Adapter
 	method func(Adapter, context.Context, Request) (Response, error)
-	rpc    func(v1.ExecutorV6ServiceClient, context.Context, Request, ...grpc.CallOption) (Response, error)
+	rpc    func(v1.ExecutorServiceClient, context.Context, Request, ...grpc.CallOption) (Response, error)
 	// options are those of the RPC.
 	options []grpc.CallOption
 	// refuse answers a call that reaches no adapter. For what is wrong with the request itself it may
@@ -142,10 +140,6 @@ func (op operation[Adapter, Request, Response]) call(ctx context.Context, r *rem
 	// so that a configured gRPC retry policy cannot replay it after the remote executor may have run it.
 	options := append([]grpc.CallOption{grpc.MaxRetryRPCBufferSize(0)}, op.options...)
 	response, err := op.rpc(r.client, ctx, req, options...)
-	if status.Code(err) == codes.Unimplemented {
-		// An executor older than the operation: gRPC answered, and nothing ran.
-		return op.refuse(v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER), nil
-	}
 	var none Response
 	if err != nil {
 		return none, safeRPCError(err)

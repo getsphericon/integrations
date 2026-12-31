@@ -6,7 +6,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 )
 
-// SMSExecutor sends one SMS. An error leaves acceptance unknown. The caller must not retry that message.
+// SMSExecutor sends one SMS. An execution error leaves acceptance unknown. The caller must not retry that message.
 type SMSExecutor interface {
 	SendSMS(context.Context, *v1.SendSMSRequest) (*v1.SendSMSResponse, error)
 }

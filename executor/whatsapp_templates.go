@@ -17,7 +17,7 @@ var listWhatsAppTemplates = operation[integrations.WhatsAppTemplateLister, *v1.L
 	name: "ListWhatsAppTemplates", timeout: integrations.TemplatesTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.WhatsAppTemplateLister { return p.WhatsAppTemplates },
-	method: integrations.WhatsAppTemplateLister.ListWhatsAppTemplates, rpc: v1.ExecutorV6ServiceClient.ListWhatsAppTemplates,
+	method: integrations.WhatsAppTemplateLister.ListWhatsAppTemplates, rpc: v1.ExecutorServiceClient.ListWhatsAppTemplates,
 	options:  []grpc.CallOption{grpc.MaxCallRecvMsgSize(templatesResponseLimit)},
 	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_TEMPLATES),
 	refuse: withIssue(func(issue *v1.Issue) *v1.ListWhatsAppTemplatesResponse {

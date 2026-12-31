@@ -20,7 +20,7 @@ var checkConnection = operation[integrations.ConnectionChecker, *v1.CheckConnect
 	},
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.ConnectionChecker { return p.Connection },
-	method: integrations.ConnectionChecker.CheckConnection, rpc: v1.ExecutorV6ServiceClient.CheckConnection,
+	method: integrations.ConnectionChecker.CheckConnection, rpc: v1.ExecutorServiceClient.CheckConnection,
 	// An adapter with any other account may offer the check too.
 	declared: func(m *v1.ProviderManifest) bool {
 		return manifest.UsesDataSourceAccount(m) || m.GetAdAudiences() != nil || m.GetAdSpend() != nil ||

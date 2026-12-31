@@ -13,7 +13,7 @@ var readImportPage = operation[integrations.ImportStreamReader, *v1.ReadImportPa
 	name: "ReadImportPage", timeout: integrations.ReadTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.ImportStreamReader { return p.ImportStreams },
-	method: integrations.ImportStreamReader.ReadImportPage, rpc: v1.ExecutorV6ServiceClient.ReadImportPage,
+	method: integrations.ImportStreamReader.ReadImportPage, rpc: v1.ExecutorServiceClient.ReadImportPage,
 	declared: func(manifest *v1.ProviderManifest) bool { return len(manifest.GetDataSource().GetImportStreams()) != 0 },
 	accepts: func(manifest *v1.ProviderManifest, req *v1.ReadImportPageRequest) bool {
 		return slices.ContainsFunc(manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) bool {

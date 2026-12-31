@@ -11,7 +11,7 @@ var oauth = operation[integrations.OAuthExecutor, *v1.OAuthRequest, *v1.OAuthRes
 	name: "OAuth", timeout: integrations.OAuthTimeout,
 	to:     authorizingAccount,
 	of:     func(p integrations.Provider) integrations.OAuthExecutor { return p.OAuth },
-	method: integrations.OAuthExecutor.OAuth, rpc: v1.ExecutorV6ServiceClient.OAuth,
+	method: integrations.OAuthExecutor.OAuth, rpc: v1.ExecutorServiceClient.OAuth,
 	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetOauth() != nil },
 	accepts:  offersOAuth,
 	refuse:   withIssue(func(issue *v1.Issue) *v1.OAuthResponse { return &v1.OAuthResponse{Issue: issue} }),

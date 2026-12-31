@@ -19,7 +19,7 @@ var verifyCallback = operation[integrations.CallbackExecutor, *v1.VerifyCallback
 	name: "VerifyCallback", timeout: integrations.CallbackTimeout, limit: maxCallbackBodyBytes + maxRequestBytes,
 	to:     callbackAccount,
 	of:     func(p integrations.Provider) integrations.CallbackExecutor { return p.Callbacks },
-	method: integrations.CallbackExecutor.VerifyCallback, rpc: v1.ExecutorV6ServiceClient.VerifyCallback,
+	method: integrations.CallbackExecutor.VerifyCallback, rpc: v1.ExecutorServiceClient.VerifyCallback,
 	// The inbound adapters read callbacks too: those of the services behind a plain relay, which reports
 	// nothing by itself and so has no capability for it.
 	declared: func(m *v1.ProviderManifest) bool {

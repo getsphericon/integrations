@@ -11,7 +11,7 @@ var listOptions = operation[integrations.OptionLister, *v1.ListOptionsRequest, *
 	name: "ListOptions", timeout: integrations.OptionsTimeout,
 	to:     reachedAccount,
 	of:     func(p integrations.Provider) integrations.OptionLister { return p.Options },
-	method: integrations.OptionLister.ListOptions, rpc: v1.ExecutorV6ServiceClient.ListOptions,
+	method: integrations.OptionLister.ListOptions, rpc: v1.ExecutorServiceClient.ListOptions,
 	unsaid: true,
 	refuse: withIssue(func(issue *v1.Issue) *v1.ListOptionsResponse { return &v1.ListOptionsResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ListOptionsRequest) bool {

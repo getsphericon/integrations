@@ -19,7 +19,7 @@ var setTopicSubscription = operation[integrations.TopicSubscriber, *v1.TopicSubs
 	name: "TopicSubscription", timeout: integrations.SubscriptionTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.TopicSubscriber { return p.Topics },
-	method: integrations.TopicSubscriber.SetTopicSubscription, rpc: v1.ExecutorV6ServiceClient.TopicSubscription,
+	method: integrations.TopicSubscriber.SetTopicSubscription, rpc: v1.ExecutorServiceClient.TopicSubscription,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return len(manifest.GetDataSource().GetSubscriptionTopics()) != 0
 	},

@@ -14,7 +14,7 @@ var normalizeEventSource = operation[integrations.EventSourceNormalizer, *v1.Nor
 	name: "NormalizeEventSource", timeout: integrations.SendTimeout, limit: maxEventSourceBytes,
 	to:     noAccount,
 	of:     func(p integrations.Provider) integrations.EventSourceNormalizer { return p.EventSource },
-	method: integrations.EventSourceNormalizer.NormalizeEventSource, rpc: v1.ExecutorV6ServiceClient.NormalizeEventSource,
+	method: integrations.EventSourceNormalizer.NormalizeEventSource, rpc: v1.ExecutorServiceClient.NormalizeEventSource,
 	declared: func(manifest *v1.ProviderManifest) bool {
 		return manifest.GetDataSource().GetReceiveEvents().GetMode() == v1.EventReceptionMode_EVENT_RECEPTION_MODE_FORWARDED
 	},

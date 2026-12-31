@@ -14,7 +14,7 @@ var readAdSpend = operation[integrations.AdSpendReader, *v1.ReadAdSpendRequest, 
 	name: "ReadAdSpend", timeout: integrations.ReadTimeout,
 	to:     knownAccount,
 	of:     func(p integrations.Provider) integrations.AdSpendReader { return p.AdSpend },
-	method: integrations.AdSpendReader.ReadAdSpend, rpc: v1.ExecutorV6ServiceClient.ReadAdSpend,
+	method: integrations.AdSpendReader.ReadAdSpend, rpc: v1.ExecutorServiceClient.ReadAdSpend,
 	declared: func(manifest *v1.ProviderManifest) bool { return manifest.GetAdSpend() != nil },
 	refuse:   withIssue(func(issue *v1.Issue) *v1.ReadAdSpendResponse { return &v1.ReadAdSpendResponse{Issue: issue} }),
 	check: invalidUnless(func(req *v1.ReadAdSpendRequest) bool {
