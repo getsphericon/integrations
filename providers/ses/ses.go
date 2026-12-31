@@ -187,17 +187,15 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	if out == nil || aws.ToString(out.MessageId) == "" {
 		return unconfirmed(), nil
 	}
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: aws.ToString(out.MessageId)}, nil
+	return &v1.SendEmailResponse{Result: exchange.Accepted(), MessageId: aws.ToString(out.MessageId)}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendEmailResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 func unconfirmed() *v1.SendEmailResponse {
-	return &v1.SendEmailResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-	}
+	return &v1.SendEmailResponse{Result: exchange.Unconfirmed(v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN)}
 }
 
 var throttles = retry.IsErrorThrottles(retry.DefaultThrottles)

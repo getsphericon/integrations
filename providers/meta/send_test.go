@@ -62,7 +62,7 @@ func TestSendsAMarketingTemplateToTheMarketingEndpoint(t *testing.T) {
 		answer(t, w, http.StatusOK, `{"messaging_product":"whatsapp","contacts":[{"input":"12025550101","wa_id":"12025550101"}],"messages":[{"id":"wamid.ACCEPTED"}]}`)
 	}), func(t *testing.T, executor integrations.Executor) {
 		response, err := send(t, executor, sendRequest())
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "wamid.ACCEPTED" {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "wamid.ACCEPTED" {
 			t.Fatalf("want acceptance, got %v, %v", response, err)
 		}
 	})
@@ -81,7 +81,7 @@ func TestSendsTextHeaderAndOmitsEmptyComponents(t *testing.T) {
 		request := sendRequest()
 		request.Template = &v1.WhatsAppTemplate{Name: "hello", Language: "en", Header: &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Text: "Hi"}}}
 		response, err := send(t, executor, request)
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 			t.Fatalf("want acceptance, got %v, %v", response, err)
 		}
 	})
@@ -99,7 +99,7 @@ func TestSendNeverFallsBackToTheMessagesEndpoint(t *testing.T) {
 	}), func(t *testing.T, executor integrations.Executor) {
 		calls.Store(0)
 		response, err := send(t, executor, sendRequest())
-		if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TEMPLATE_UNAVAILABLE || calls.Load() != 1 {
+		if err != nil || response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TEMPLATE_UNAVAILABLE || calls.Load() != 1 {
 			t.Fatalf("want an unavailable template after one call, got %v, %v, %d calls", response, err, calls.Load())
 		}
 	})
@@ -143,9 +143,9 @@ func TestSendClassifiesMetasRefusals(t *testing.T) {
 						`{"error":{"message":"leaks %s","error_data":{"details":"leaks the recipient"},"code":%d}}`, token, code))
 				}), func(t *testing.T, executor integrations.Executor) {
 					response, err := send(t, executor, sendRequest())
-					got := verdict{response.GetDiagnostic(), response.GetFailureKind()}
-					if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || got != tc.want ||
-						response.GetErrorCode() != code || response.GetMessageId() != "" {
+					got := verdict{response.GetResult().GetDiagnostic(), response.GetResult().GetFailureKind()}
+					if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || got != tc.want ||
+						response.GetResult().GetErrorCode() != code || response.GetMessageId() != "" {
 						t.Fatalf("want %+v with code %d, got %v, %v", tc.want, code, response, err)
 					}
 					if strings.Contains(response.String(), "leaks") {
@@ -163,8 +163,8 @@ func TestSendIsThrottledByABare429(t *testing.T) {
 		answer(t, w, http.StatusTooManyRequests, `slow down`)
 	}), func(t *testing.T, executor integrations.Executor) {
 		response, err := send(t, executor, sendRequest())
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-			response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_THROTTLED || response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_THROTTLED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+			response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_THROTTLED || response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_THROTTLED {
 			t.Fatalf("want a throttled refusal, got %v, %v", response, err)
 		}
 	})
@@ -189,8 +189,8 @@ func TestSendLeavesAcceptanceUnknown(t *testing.T) {
 				answer(t, w, tc.status, tc.body)
 			}), func(t *testing.T, executor integrations.Executor) {
 				response, err := send(t, executor, sendRequest())
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
-					response.GetDiagnostic() != tc.diagnostic || response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_AMBIGUOUS {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
+					response.GetResult().GetDiagnostic() != tc.diagnostic || response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_AMBIGUOUS {
 					t.Fatalf("want unknown acceptance with %v, got %v, %v", tc.diagnostic, response, err)
 				}
 			})
@@ -207,8 +207,8 @@ func TestSendDoesNotReplayALostResponse(t *testing.T) {
 	}), func(t *testing.T, executor integrations.Executor) {
 		calls.Store(0)
 		response, err := send(t, executor, sendRequest())
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
-			response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT || calls.Load() != 1 {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
+			response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_PROVIDER_TRANSPORT || calls.Load() != 1 {
 			t.Fatalf("want unknown acceptance after one call, got %v, %v, %d calls", response, err, calls.Load())
 		}
 	})
@@ -224,8 +224,8 @@ func TestASendThatFoundNoConnectionIsRefused(t *testing.T) {
 	}
 	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
 		response, err := send(t, executor, sendRequest())
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-			response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+			response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE {
 			t.Errorf("%s: unexpected result: %v, %v", mode, response, err)
 		}
 	}
@@ -267,8 +267,8 @@ func TestSendRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
 			request := sendRequest()
 			tc.mutate(request)
 			response, err := send(t, executor, request)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetDiagnostic() != tc.diagnostic || response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetDiagnostic() != tc.diagnostic || response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
 				t.Errorf("%s: want %v, got %v, %v", name, tc.diagnostic, response, err)
 			}
 		}

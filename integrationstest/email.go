@@ -68,15 +68,18 @@ func (p Email) SendEmail(_ context.Context, req *v1.SendEmailRequest) (*v1.SendE
 	switch req.GetEnvelopeTo()[0] {
 	case "unanswered@example.com":
 		if p.loseAcknowledgement {
-			return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN}, nil
+			return &v1.SendEmailResponse{Result: &v1.SendResult{
+				Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN,
+				FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
+			}}, nil
 		}
 	case "revoked@example.com":
-		return &v1.SendEmailResponse{
+		return &v1.SendEmailResponse{Result: &v1.SendResult{
 			Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED,
 			FailureKind: v1.FailureKind_FAILURE_KIND_AUTHENTICATION,
-		}, nil
+		}}, nil
 	}
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: "receipt-123"}, nil
+	return &v1.SendEmailResponse{Result: &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, MessageId: "receipt-123"}, nil
 }
 
 func (p Email) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {

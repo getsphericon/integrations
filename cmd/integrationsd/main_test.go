@@ -156,7 +156,7 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 		To:       "+447700900000", Body: "Fixture message",
 	}
 	response, err := remote.SendSMS(ctx, request)
-	if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != messageID {
+	if err != nil || response.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != messageID {
 		t.Fatalf("expected fixture acceptance: %v, %v", response, err)
 	}
 	localResponse, err := embedded.SendSMS(ctx, request)

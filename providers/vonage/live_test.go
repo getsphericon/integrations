@@ -33,7 +33,7 @@ func TestLiveVonageSMS(t *testing.T) {
 		To:       to,
 		Body:     "Sphericon SMS integration test",
 	})
-	if err != nil || result.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || result.GetMessageId() == "" {
-		t.Fatalf("SMS acceptance failed with outcome %s and diagnostic %s: %v", result.GetOutcome(), result.GetDiagnostic(), err)
+	if err != nil || result.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || result.GetMessageId() == "" {
+		t.Fatalf("SMS acceptance failed with outcome %s and diagnostic %s: %v", result.GetResult().GetOutcome(), result.GetResult().GetDiagnostic(), err)
 	}
 }

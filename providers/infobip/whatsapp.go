@@ -143,30 +143,27 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 		return nil, err
 	}
 	if sent.messageID != "" {
-		return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.messageID}, nil
+		return &v1.SendWhatsAppResponse{Result: exchange.Accepted(), MessageId: sent.messageID}, nil
 	}
-	failure := sent.failure
-	if failure.Outcome == v1.SendOutcome_SEND_OUTCOME_REFUSED {
-		failure.Diagnostic = whatsAppDiagnostic(failure, sent.status.Name)
+	result := sent.failure
+	if result.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_REFUSED {
+		result.Diagnostic = whatsAppDiagnostic(result, sent.statusName)
 	}
-	return &v1.SendWhatsAppResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
-		ErrorCode: sent.status.ID, RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendWhatsAppResponse{Result: result}, nil
 }
 
 func refusedWhatsApp(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendWhatsAppResponse {
-	return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendWhatsAppResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
-func whatsAppDiagnostic(failure exchange.Failure, statusName string) v1.Diagnostic {
+func whatsAppDiagnostic(refusal *v1.SendResult, statusName string) v1.Diagnostic {
 	switch {
 	case statusName == "REJECTED_FLOODING_FILTER":
 		return v1.Diagnostic_DIAGNOSTIC_RECIPIENT_LIMITED
-	case failure.Kind == v1.FailureKind_FAILURE_KIND_DESTINATION:
+	case refusal.GetFailureKind() == v1.FailureKind_FAILURE_KIND_DESTINATION:
 		return v1.Diagnostic_DIAGNOSTIC_RECIPIENT_UNREACHABLE
 	default:
-		return failure.Diagnostic
+		return refusal.GetDiagnostic()
 	}
 }
 

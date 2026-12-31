@@ -23,9 +23,9 @@ func TestSendWhatsAppRefusesAnUnsupportedProvider(t *testing.T) {
 					Name: "hello", Language: "en",
 				},
 			})
-			if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER ||
-				response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED {
+			if err != nil || response.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER ||
+				response.GetResult().GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_UNSUPPORTED {
 				t.Fatalf("want an unsupported refusal, got %v, %v", response, err)
 			}
 		})

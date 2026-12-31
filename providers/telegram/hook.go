@@ -71,13 +71,13 @@ func hookFailure(ctx context.Context, err error) (*v1.ConfigureHookResponse, err
 		return nil, ctx.Err()
 	}
 	out := failure(err)
-	issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, ErrorCode: out.code, RetryAfter: out.retryAfter}
+	issue := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, ErrorCode: out.GetErrorCode(), RetryAfter: out.GetRetryAfter()}
 	switch {
-	case out.code == 401 || out.code == 403:
+	case out.GetErrorCode() == 401 || out.GetErrorCode() == 403:
 		issue.Kind = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
-	case out.code == http.StatusTooManyRequests:
+	case out.GetErrorCode() == http.StatusTooManyRequests:
 		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
-	case out.outcome == v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || out.diagnostic == v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED:
+	case out.GetOutcome() == v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || out.GetDiagnostic() == v1.Diagnostic_DIAGNOSTIC_NOT_CONNECTED:
 		issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	}
 	return &v1.ConfigureHookResponse{Issue: issue}, nil

@@ -17,9 +17,10 @@ var sendWhatsApp = operation[integrations.WhatsAppExecutor, *v1.SendWhatsAppRequ
 	of:     func(p integrations.Provider) integrations.WhatsAppExecutor { return p.WhatsApp },
 	method: integrations.WhatsAppExecutor.SendWhatsApp, rpc: v1.ExecutorV6ServiceClient.SendWhatsApp,
 	declared: withCapability(v1.Capability_CAPABILITY_WHATSAPP_SEND),
-	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendWhatsAppResponse {
-		return &v1.SendWhatsAppResponse{Outcome: outcome, Diagnostic: diagnostic, FailureKind: kind}
+	refuse: withRefusal(func(result *v1.SendResult) *v1.SendWhatsAppResponse {
+		return &v1.SendWhatsAppResponse{Result: result}
 	}),
+	sound: validSendWithID,
 	check: invalidUnless(validWhatsApp),
 }
 

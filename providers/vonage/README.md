@@ -5,10 +5,7 @@ for account authorization and a separate approved sender ID or number. Supply th
 message body with each send. Vonage accepts E.164 numbers with digits only. The adapter strips a
 leading plus sign before sending them. [Vonage Messages API](https://developer.vonage.com/en/api/messages)
 
-- **Accepted** carries the provider message ID and means Vonage queued the SMS for delivery.
-- **Refused** carries a diagnostic and a failure kind for a definite rejection.
-- **Unconfirmed** means the executor cannot establish acceptance. A send with an RPC error or
-  expired deadline also has unknown acceptance. Never replay or fall back after these outcomes.
+Acceptance means that Vonage queued the SMS for delivery.
 
 The executor caps sends at 15 seconds and honors shorter caller deadlines. The HTTP adapter
 does one POST.

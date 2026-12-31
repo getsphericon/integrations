@@ -127,8 +127,8 @@ func TestSend(t *testing.T) {
 				if tc.outcome == accepted {
 					wantID = message
 				}
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetErrorCode() != tc.code || response.GetMessageId() != wantID {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
+					response.GetResult().GetErrorCode() != tc.code || response.GetMessageId() != wantID {
 					t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
 				}
 				if strings.Contains(response.String(), "2025550101") || strings.Contains(response.String(), apiID) {
@@ -152,8 +152,8 @@ func TestSendRefusesBadInputWithoutARequest(t *testing.T) {
 			"no text":   {Account: account(credentials()), Settings: map[string]string{"from": "Example"}, To: "+12025550101"},
 		} {
 			response, err := executor.SendSMS(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
 				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
 			}
 		}
@@ -235,7 +235,7 @@ func TestSenderIsAtMostElevenCharacters(t *testing.T) {
 			Account:  &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
 			Settings: map[string]string{"from": "TwelveLetter"}, To: "+12025550101", Body: "Example",
 		})
-		if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+		if err != nil || response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 			t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
 		}
 	}

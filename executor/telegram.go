@@ -13,9 +13,10 @@ var sendTelegram = operation[integrations.TelegramExecutor, *v1.SendTelegramRequ
 	of:     func(p integrations.Provider) integrations.TelegramExecutor { return p.Telegram },
 	method: integrations.TelegramExecutor.SendTelegram, rpc: v1.ExecutorV6ServiceClient.SendTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
-	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, _ v1.FailureKind) *v1.SendTelegramResponse {
-		return &v1.SendTelegramResponse{Outcome: outcome, Diagnostic: diagnostic}
+	refuse: withRefusal(func(result *v1.SendResult) *v1.SendTelegramResponse {
+		return &v1.SendTelegramResponse{Result: result}
 	}),
+	sound: validSendWithID,
 	check: invalidUnless(func(req *v1.SendTelegramRequest) bool { return req.GetChatId() != "" }),
 }
 
@@ -37,9 +38,10 @@ var acknowledgeTelegram = operation[integrations.TelegramExecutor, *v1.Acknowled
 	of:     func(p integrations.Provider) integrations.TelegramExecutor { return p.Telegram },
 	method: integrations.TelegramExecutor.AcknowledgeTelegram, rpc: v1.ExecutorV6ServiceClient.AcknowledgeTelegram,
 	declared: withCapability(v1.Capability_CAPABILITY_TELEGRAM_BOT),
-	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, _ v1.FailureKind) *v1.AcknowledgeTelegramResponse {
-		return &v1.AcknowledgeTelegramResponse{Outcome: outcome, Diagnostic: diagnostic}
+	refuse: withRefusal(func(result *v1.SendResult) *v1.AcknowledgeTelegramResponse {
+		return &v1.AcknowledgeTelegramResponse{Result: result}
 	}),
+	sound: validSend,
 	check: invalidUnless(func(req *v1.AcknowledgeTelegramRequest) bool { return req.GetCallbackId() != "" }),
 }
 

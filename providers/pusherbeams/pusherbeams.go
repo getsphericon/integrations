@@ -133,17 +133,15 @@ func (a *Adapter) SendMobilePush(ctx context.Context, req *v1.SendMobilePushRequ
 		return nil, err
 	}
 	if answer.Issue == nil && answer.Status == http.StatusOK && publishID.MatchString(accepted.PublishID) {
-		return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.PublishID}, nil
+		return &v1.SendMobilePushResponse{Result: exchange.Accepted(), MessageId: accepted.PublishID}, nil
 	}
-	failure := answer.Failure()
+	result := answer.Failure()
 	if answer.Refused() {
 		if kind := refusalKind(answer.Status, answer.Body); kind != v1.FailureKind_FAILURE_KIND_UNSPECIFIED {
-			failure = failure.As(kind)
+			result = answer.RefusedFor(kind)
 		}
 	}
-	return &v1.SendMobilePushResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendMobilePushResponse{Result: result}, nil
 }
 
 // publish posts to the users endpoint of the instance's own host.
@@ -171,5 +169,5 @@ func refusalKind(status int, body []byte) v1.FailureKind {
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendMobilePushResponse {
-	return &v1.SendMobilePushResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendMobilePushResponse{Result: exchange.Refused(diagnostic, kind)}
 }

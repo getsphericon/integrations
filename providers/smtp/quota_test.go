@@ -125,8 +125,8 @@ func TestSpentQuotaIsToldFromAPermanentRefusal(t *testing.T) {
 						EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 						Mime: []byte("From: sender@example.com\r\nTo: recipient@example.com\r\n\r\nMessage\r\n"),
 					})
-					if err != nil || report.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-						report.GetFailureKind() != tc.kind || report.GetDiagnostic() != diagnostic {
+					if err != nil || report.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+						report.GetResult().GetFailureKind() != tc.kind || report.GetResult().GetDiagnostic() != diagnostic {
 						t.Errorf("%s: send returned %v, %v, want a refusal with %v and %v", mode, report, err, tc.kind, diagnostic)
 					}
 				}

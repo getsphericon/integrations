@@ -108,7 +108,7 @@ func TestSendersAreSentAsBirdNamesThem(t *testing.T) {
 				req := sendRequest(tc.settings)
 				req.Account.Access = integrations.ByCredentials(account(tc.region, tc.key))
 				response, err := executor.SendSMS(t.Context(), req)
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -157,7 +157,7 @@ func TestSendRefusalsAndUnknownAcceptance(t *testing.T) {
 		}) {
 			t.Run(tc.name+" "+mode, func(t *testing.T) {
 				response, err := executor.SendSMS(t.Context(), sendRequest(numberSender()))
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind || response.GetErrorCode() != tc.code {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind || response.GetResult().GetErrorCode() != tc.code {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -188,7 +188,7 @@ func TestBadSettingsAreRefusedWithoutARequest(t *testing.T) {
 				req := sendRequest(numberSender())
 				change(req)
 				response, err := executor.SendSMS(t.Context(), req)
-				if err != nil || response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+				if err != nil || response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 					t.Fatalf("unexpected result: %v, %v", response, err)
 				}
 			})
@@ -389,7 +389,7 @@ func TestSavedSettingsVersions(t *testing.T) {
 				Account: &v1.Account{ProviderId: "bird", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)}, Settings: example.Sender,
 				To: "+12025550101", Body: "Example",
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("send returned %v, %v", response, err)
 			}
 		})

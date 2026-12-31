@@ -106,7 +106,7 @@ func TestSendsTemplatesToTheMarketingEndpoint(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"messaging_product":"whatsapp","contacts":[{"input":"12025550101","wa_id":"12025550101"}],"messages":[{"id":"wamid.X","message_status":%q}]}`, status)
 			}, func(t *testing.T, executor integrations.Executor) {
 				response, err := send(t, executor, sendRequest())
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "wamid.X" {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "wamid.X" {
 					t.Fatalf("want acceptance, got %v, %v", response, err)
 				}
 			})
@@ -130,7 +130,7 @@ func TestSendsNamedParameters(t *testing.T) {
 		request.Template.BodyParameters = []*v1.WhatsAppParameter{{Name: "first_name", Text: "Ann"}}
 		request.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "abc", ParameterName: "code"}}
 		response, err := send(t, executor, request)
-		if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 			t.Fatalf("want acceptance, got %v, %v", response, err)
 		}
 	})
@@ -160,8 +160,8 @@ func TestSendClassifiesRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, answer(tc.status, tc.body), func(t *testing.T, executor integrations.Executor) {
 				response, err := send(t, executor, sendRequest())
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetDiagnostic() != tc.diagnostic ||
-					response.GetFailureKind() != tc.kind || response.GetErrorCode() != tc.code || response.GetMessageId() != "" {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED || response.GetResult().GetDiagnostic() != tc.diagnostic ||
+					response.GetResult().GetFailureKind() != tc.kind || response.GetResult().GetErrorCode() != tc.code || response.GetMessageId() != "" {
 					t.Fatalf("want %v/%v with code %d, got %v, %v", tc.diagnostic, tc.kind, tc.code, response, err)
 				}
 			})
@@ -190,8 +190,8 @@ func TestSendLeavesAcceptanceUnknown(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor) {
 				calls.Store(0)
 				response, err := send(t, executor, sendRequest())
-				if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || response.GetDiagnostic() != tc.diagnostic ||
-					response.GetFailureKind() != v1.FailureKind_FAILURE_KIND_AMBIGUOUS || calls.Load() != 1 {
+				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || response.GetResult().GetDiagnostic() != tc.diagnostic ||
+					response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_AMBIGUOUS || calls.Load() != 1 {
 					t.Fatalf("want unknown acceptance after one call, got %v, %v, %d calls", response, err, calls.Load())
 				}
 			})
@@ -212,8 +212,8 @@ func TestSendRefusesBadSettingsWithoutACall(t *testing.T) {
 			request := sendRequest()
 			request.Account.Access = integrations.ByCredentials(incomplete)
 			response, err := send(t, executor, request)
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
+				response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
 				t.Errorf("want invalid settings, got %v, %v", response, err)
 			}
 		}

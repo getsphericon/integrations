@@ -93,28 +93,26 @@ func (a *Adapter) SendSMS(ctx context.Context, sms *integrationv1.SendSMSRequest
 	if _, err := url.Parse(a.endpoint); err != nil {
 		return refused(integrationv1.Diagnostic_DIAGNOSTIC_INVALID_ENDPOINT, integrationv1.FailureKind_FAILURE_KIND_VALIDATION), nil
 	}
-	var result struct {
+	var accepted struct {
 		MessageID string `json:"message_uuid"`
 	}
-	answer, err := a.call(ctx, key, secret, http.MethodPost, a.endpoint, message, &result)
+	answer, err := a.call(ctx, key, secret, http.MethodPost, a.endpoint, message, &accepted)
 	if err != nil {
 		return nil, err
 	}
-	if answer.Issue == nil && answer.Status == http.StatusAccepted && messageID.MatchString(result.MessageID) {
+	if answer.Issue == nil && answer.Status == http.StatusAccepted && messageID.MatchString(accepted.MessageID) {
 		return &integrationv1.SendSMSResponse{
-			Outcome:   integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED,
-			MessageId: result.MessageID,
+			Result:    exchange.Accepted(),
+			MessageId: accepted.MessageID,
 		}, nil
 	}
-	failure := answer.Failure()
+	result := answer.Failure()
 	// Vonage answers both for a message it does not take as written.
 	// https://developer.vonage.com/en/api/messages
 	if answer.Status == http.StatusBadRequest || answer.Status == http.StatusUnprocessableEntity {
-		failure.Diagnostic = integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE
+		result.Diagnostic = integrationv1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE
 	}
-	return &integrationv1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
-	}, nil
+	return &integrationv1.SendSMSResponse{Result: result}, nil
 }
 
 // call sends one request with the account's key and decodes a successful answer into output.
@@ -137,9 +135,5 @@ type outboundSMS struct {
 }
 
 func refused(diagnostic integrationv1.Diagnostic, kind integrationv1.FailureKind) *integrationv1.SendSMSResponse {
-	return &integrationv1.SendSMSResponse{
-		Outcome:     integrationv1.SendOutcome_SEND_OUTCOME_REFUSED,
-		Diagnostic:  diagnostic,
-		FailureKind: kind,
-	}
+	return &integrationv1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }

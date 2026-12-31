@@ -68,7 +68,7 @@ func TestExecutorAcceptsSMS(t *testing.T) {
 			t.Fatalf("expected a small Vonage PNG, got %d bytes: %v", len(logo), err)
 		}
 		response, err := executor.SendSMS(ctx, testRequest())
-		if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != acceptedID {
+		if err != nil || response.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != acceptedID {
 			t.Fatalf("expected provider acceptance ID, got %v, %v", response, err)
 		}
 	})
@@ -101,8 +101,8 @@ func TestExecutorClassifiesProviderOutcomes(t *testing.T) {
 				}
 			}), func(t *testing.T, executor integrations.Executor) {
 				response, err := executor.SendSMS(t.Context(), testRequest())
-				if err != nil || response.GetOutcome() != tc.outcome || response.GetFailureKind() != tc.kind ||
-					response.GetDiagnostic() != tc.code || response.GetMessageId() != "" {
+				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
+					response.GetResult().GetDiagnostic() != tc.code || response.GetMessageId() != "" {
 					t.Fatalf("expected %v/%v with diagnostic %s, got %v, %v", tc.outcome, tc.kind, tc.code, response, err)
 				}
 			})
@@ -132,9 +132,9 @@ func TestExecutorRefusesInvalidUTF8BeforeDispatch(t *testing.T) {
 				req := testRequest()
 				field.set(req, string([]byte{0xff}))
 				response, err := executor.SendSMS(t.Context(), req)
-				if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
-					response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
-					response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_INVALID_UTF8 {
+				if err != nil || response.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetResult().GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
+					response.GetResult().GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_INVALID_UTF8 {
 					t.Fatalf("expected invalid_utf8 refusal, got %v, %v", response, err)
 				}
 			})
@@ -170,9 +170,9 @@ func TestExecutorDistinguishesMissingSettingsFromMissingInput(t *testing.T) {
 				req := testRequest()
 				tc.clear(req)
 				response, err := executor.SendSMS(t.Context(), req)
-				if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
-					response.GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
-					response.GetDiagnostic() != tc.code {
+				if err != nil || response.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_REFUSED ||
+					response.GetResult().GetFailureKind() != integrationv1.FailureKind_FAILURE_KIND_VALIDATION ||
+					response.GetResult().GetDiagnostic() != tc.code {
 					t.Fatalf("expected %s refusal, got %v, %v", tc.code, response, err)
 				}
 			})
@@ -251,8 +251,8 @@ func TestExecutorDoesNotReplayWhenProviderResponseIsLost(t *testing.T) {
 	}), func(t *testing.T, executor integrations.Executor) {
 		before := attempts.Load()
 		response, err := executor.SendSMS(t.Context(), testRequest())
-		if err != nil || response.GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
-			response.GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE {
+		if err != nil || response.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_UNCONFIRMED ||
+			response.GetResult().GetDiagnostic() != integrationv1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE {
 			t.Fatalf("expected unconfirmed after truncated acceptance, got %v, %v", response, err)
 		}
 		if got := attempts.Load() - before; got != 1 {
@@ -300,7 +300,7 @@ func TestRemoteRejectsPreviousExecutorProtocol(t *testing.T) {
 		}},
 		{MethodName: "SendSMS", Handler: func(_ any, _ context.Context, _ func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
 			sends.Add(1)
-			return &integrationv1.SendSMSResponse{Outcome: integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED}, nil
+			return &integrationv1.SendSMSResponse{Result: accepted(), MessageId: acceptedID}, nil
 		}},
 	}
 	server.RegisterService(&oldService, &integrationv1.UnimplementedExecutorV6ServiceServer{})
@@ -345,7 +345,7 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 	registryServer := grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		response, err := handler(ctx, req)
 		if info.FullMethod == integrationv1.ExecutorV6Service_SendSMS_FullMethodName && err == nil {
-			if response.(*integrationv1.SendSMSResponse).GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if response.(*integrationv1.SendSMSResponse).GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				return nil, status.Error(codes.Internal, "fixture provider did not accept the message")
 			}
 			return nil, status.Error(codes.Unavailable, "fixture dropped the response")

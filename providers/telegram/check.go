@@ -26,12 +26,12 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 			return nil, ctx.Err()
 		}
 		out := failure(err)
-		if out.code == 401 || out.code == 403 {
+		if out.GetErrorCode() == 401 || out.GetErrorCode() == 403 {
 			return invalidCredentials(), nil
 		}
-		if out.code == http.StatusTooManyRequests {
+		if out.GetErrorCode() == http.StatusTooManyRequests {
 			return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{
-				Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: out.code, RetryAfter: out.retryAfter,
+				Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: out.GetErrorCode(), RetryAfter: out.GetRetryAfter(),
 			}}, nil
 		}
 	}

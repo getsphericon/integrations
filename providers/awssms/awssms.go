@@ -165,8 +165,7 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		// A server error, a redirect or no answer may follow acceptance.
 		if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
 			if exchange.Refuses(response.HTTPStatusCode()) {
-				kind := refusalKind(err)
-				return refused(diagnostic(kind), kind), nil
+				return &v1.SendSMSResponse{Result: exchange.RefusedFor(refusalKind(err))}, nil
 			}
 		}
 		return unconfirmed(), nil
@@ -174,18 +173,15 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 	if aws.ToString(out.MessageId) == "" {
 		return unconfirmed(), nil
 	}
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: aws.ToString(out.MessageId)}, nil
+	return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: aws.ToString(out.MessageId)}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 func unconfirmed() *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{
-		Outcome:    v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED,
-		Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-	}
+	return &v1.SendSMSResponse{Result: exchange.Unconfirmed(v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN)}
 }
 
 // refusalKind classifies a refused send by the exception and its Reason.
@@ -264,21 +260,6 @@ func accessDenied(err error) bool {
 var throttles = retry.IsErrorThrottles(retry.DefaultThrottles)
 
 func throttled(err error) bool { return throttles.IsErrorThrottle(err) == aws.TrueTernary }
-
-func diagnostic(kind v1.FailureKind) v1.Diagnostic {
-	switch kind {
-	case v1.FailureKind_FAILURE_KIND_AUTHENTICATION:
-		return v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED
-	case v1.FailureKind_FAILURE_KIND_PERMISSION:
-		return v1.Diagnostic_DIAGNOSTIC_FORBIDDEN
-	case v1.FailureKind_FAILURE_KIND_QUOTA:
-		return v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED
-	case v1.FailureKind_FAILURE_KIND_THROTTLED:
-		return v1.Diagnostic_DIAGNOSTIC_THROTTLED
-	default:
-		return v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
-	}
-}
 
 // Only propagate the send span: baggage may contain data the endpoint should never receive.
 type tracedSend struct{ client pinpointsmsvoicev2.HTTPClient }

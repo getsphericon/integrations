@@ -241,14 +241,39 @@ func withIssue[Response message](response func(*v1.Issue) Response) func(v1.Diag
 }
 
 // withRefusal refuses a send.
-func withRefusal[Response message](response func(v1.SendOutcome, v1.Diagnostic, v1.FailureKind) Response) func(v1.Diagnostic) Response {
+func withRefusal[Response message](response func(*v1.SendResult) Response) func(v1.Diagnostic) Response {
 	return func(diagnostic v1.Diagnostic) Response {
 		kind := v1.FailureKind_FAILURE_KIND_VALIDATION
 		if diagnostic == v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER {
 			kind = v1.FailureKind_FAILURE_KIND_UNSUPPORTED
 		}
-		return response(v1.SendOutcome_SEND_OUTCOME_REFUSED, diagnostic, kind)
+		return response(&v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind})
 	}
+}
+
+// sendAnswer is the answer of every send, and of the acknowledgement of a button query.
+type sendAnswer interface{ GetResult() *v1.SendResult }
+
+// validSend is what every send is held to. An answer that fails it becomes an error, which leaves acceptance
+// unknown: a caller may send a refused message again, so nothing is a refusal by default.
+func validSend[Response sendAnswer](response Response) bool {
+	switch result := response.GetResult(); result.GetOutcome() {
+	case v1.SendOutcome_SEND_OUTCOME_ACCEPTED, v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED:
+		return true
+	case v1.SendOutcome_SEND_OUTCOME_REFUSED:
+		return result.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED || result.GetFailureKind() != v1.FailureKind_FAILURE_KIND_UNSPECIFIED
+	default:
+		return false
+	}
+}
+
+// validSendWithID is validSend for a send whose service names every message it accepts.
+func validSendWithID[Response interface {
+	sendAnswer
+	GetMessageId() string
+}](response Response) bool {
+	return validSend(response) &&
+		(response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "")
 }
 
 // withCapability is the declaration of an operation by any of the capabilities.

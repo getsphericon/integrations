@@ -159,17 +159,14 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, err
 	}
 	if answer.Issue == nil && answer.Status == http.StatusOK && messageID.MatchString(accepted.MessageID) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.MessageID}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: accepted.MessageID}, nil
 	}
 	// A refusal names no code beyond the status, so nothing tells a recipient apart from the rest.
-	failure := answer.Failure()
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind, RetryAfter: failure.RetryAfter,
-	}, nil
+	return &v1.SendSMSResponse{Result: answer.Failure()}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // tokenRefusal answers a send that got no token. The message endpoint was never reached, so the
@@ -183,7 +180,7 @@ func tokenRefusal(answer exchange.Answer) *v1.SendSMSResponse {
 		return refused(v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, v1.FailureKind_FAILURE_KIND_PERMISSION)
 	case http.StatusTooManyRequests:
 		out := refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED)
-		out.RetryAfter = answer.Issue.GetRetryAfter()
+		out.Result.RetryAfter = answer.Issue.GetRetryAfter()
 		return out
 	default:
 		return refused(v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE, v1.FailureKind_FAILURE_KIND_UNSPECIFIED)

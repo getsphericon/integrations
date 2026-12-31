@@ -13,9 +13,10 @@ var sendSMS = operation[integrations.SMSExecutor, *v1.SendSMSRequest, *v1.SendSM
 	of:     func(p integrations.Provider) integrations.SMSExecutor { return p.SMS },
 	method: integrations.SMSExecutor.SendSMS, rpc: v1.ExecutorV6ServiceClient.SendSMS,
 	declared: withCapability(v1.Capability_CAPABILITY_SMS_SEND),
-	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-		return &v1.SendSMSResponse{Outcome: outcome, Diagnostic: diagnostic, FailureKind: kind}
+	refuse: withRefusal(func(result *v1.SendResult) *v1.SendSMSResponse {
+		return &v1.SendSMSResponse{Result: result}
 	}),
+	sound: validSendWithID,
 }
 
 func (r *Registry) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.SendSMSResponse, error) {

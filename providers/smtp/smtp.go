@@ -16,6 +16,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/wneessen/go-mail"
 	smtpclient "github.com/wneessen/go-mail/smtp"
 )
@@ -126,14 +127,11 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	// at this point never authorizes another delivery attempt.
 	if err := data.Close(); err != nil {
 		if _, isReply := errors.AsType[*textproto.Error](err); !isReply {
-			return &v1.SendEmailResponse{
-				Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN,
-				FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-			}, nil
+			return &v1.SendEmailResponse{Result: exchange.Unconfirmed(v1.Diagnostic_DIAGNOSTIC_ACCEPTANCE_UNKNOWN)}, nil
 		}
 		return classify(err, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_REJECTED), nil
 	}
-	accepted := &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}
+	accepted := &v1.SendEmailResponse{Result: exchange.Accepted()}
 	// Resend replaces the Message-ID and names a message by its own id in its events, so the caller
 	// is given that id. It is read for a plain SMTP account of Resend's relay too.
 	if strings.EqualFold(credentials.host, Host(ResendID, nil)) {
@@ -196,7 +194,7 @@ func (a *Adapter) dial(ctx context.Context, credentials relayCredentials) (*smtp
 	return conn, cleanup, nil
 }
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {
-	return &v1.SendEmailResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendEmailResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // quotaReplies are the 5xx replies that report a spent sending quota, which comes back, and not a

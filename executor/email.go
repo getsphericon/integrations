@@ -15,9 +15,11 @@ var sendEmail = operation[integrations.EmailExecutor, *v1.SendEmailRequest, *v1.
 	of:     func(p integrations.Provider) integrations.EmailExecutor { return p.Email },
 	method: integrations.EmailExecutor.SendEmail, rpc: v1.ExecutorV6ServiceClient.SendEmail,
 	declared: withCapability(v1.Capability_CAPABILITY_EMAIL_SEND),
-	refuse: withRefusal(func(outcome v1.SendOutcome, diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendEmailResponse {
-		return &v1.SendEmailResponse{Outcome: outcome, Diagnostic: diagnostic, FailureKind: kind}
+	refuse: withRefusal(func(result *v1.SendResult) *v1.SendEmailResponse {
+		return &v1.SendEmailResponse{Result: result}
 	}),
+	// A relay need not give an id: the caller has the Message-ID it wrote.
+	sound: validSend,
 	check: func(req *v1.SendEmailRequest) v1.Diagnostic {
 		switch {
 		case len(req.GetMime()) > integrations.MaxEmailMIMEBytes:

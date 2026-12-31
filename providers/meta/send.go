@@ -12,15 +12,13 @@ import (
 )
 
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendWhatsAppResponse {
-	return &v1.SendWhatsAppResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind, ErrorCode: int32(code),
-	}
+	result := exchange.Refused(diagnostic, kind)
+	result.ErrorCode = int32(code)
+	return &v1.SendWhatsAppResponse{Result: result}
 }
 
 func unconfirmed(diagnostic v1.Diagnostic) *v1.SendWhatsAppResponse {
-	return &v1.SendWhatsAppResponse{
-		Outcome: v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED, Diagnostic: diagnostic, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS,
-	}
+	return &v1.SendWhatsAppResponse{Result: exchange.Unconfirmed(diagnostic)}
 }
 
 func parameterOf(p *v1.WhatsAppParameter) whatsapp.Parameter {
@@ -73,7 +71,7 @@ func (a *Adapter) SendWhatsApp(ctx context.Context, req *v1.SendWhatsAppRequest)
 		}
 		return sendFailure(err), nil
 	}
-	return &v1.SendWhatsAppResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: sent.ID}, nil
+	return &v1.SendWhatsAppResponse{Result: exchange.Accepted(), MessageId: sent.ID}, nil
 }
 
 // sendFailure reads the client's error. Only Meta's own answer with a refusing status is a definite refusal.

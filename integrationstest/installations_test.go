@@ -78,7 +78,7 @@ func checkEmail(t *testing.T, executor integrations.Executor, sends <-chan *v1.S
 			EnvelopeTo: []string{scenario.destination}, Mime: []byte("Subject: Welcome\r\n\r\nWelcome."),
 		}
 		sent, sendErr := executor.SendEmail(ctx, request)
-		if sendErr != nil || sent.GetOutcome() != scenario.outcome || sent.GetMessageId() != scenario.receipt {
+		if sendErr != nil || sent.GetResult().GetOutcome() != scenario.outcome || sent.GetMessageId() != scenario.receipt {
 			t.Fatalf("unexpected send result for %q: %v, %v", scenario.destination, sent, sendErr)
 		}
 		select {

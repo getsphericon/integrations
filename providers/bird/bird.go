@@ -181,29 +181,27 @@ func (a *Adapter) SendSMS(ctx context.Context, req *v1.SendSMSRequest) (*v1.Send
 		return nil, err
 	}
 	if answer.Issue == nil && answer.Status == http.StatusAccepted && messageID.MatchString(accepted.ID) {
-		return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED, MessageId: accepted.ID}, nil
+		return &v1.SendSMSResponse{Result: exchange.Accepted(), MessageId: accepted.ID}, nil
 	}
-	failure, code := answer.Failure(), errorCode(answer.Body)
+	result, code := answer.Failure(), errorCode(answer.Body)
 	switch {
 	case answer.Refused():
 	// A 409 for a request still in progress, or one that says nothing, does not settle whether the message
 	// is accepted. Any other does. https://bird.com/docs/guides/sms/delivery-errors
 	case answer.Status == http.StatusConflict && code != requestInProgress && code != 0:
-		failure = exchange.Failure{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED}
+		result = answer.RefusedFor(v1.FailureKind_FAILURE_KIND_UNSPECIFIED)
 	default:
 		code = 0
 	}
 	if kind, ok := refusalKind(answer.Status, code); ok {
-		failure = failure.As(kind)
+		result = answer.RefusedFor(kind)
 	}
-	return &v1.SendSMSResponse{
-		Outcome: failure.Outcome, Diagnostic: failure.Diagnostic, FailureKind: failure.Kind,
-		ErrorCode: int32(code), RetryAfter: failure.RetryAfter,
-	}, nil
+	result.ErrorCode = int32(code)
+	return &v1.SendSMSResponse{Result: result}, nil
 }
 
 func refused(diagnostic v1.Diagnostic, kind v1.FailureKind) *v1.SendSMSResponse {
-	return &v1.SendSMSResponse{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind}
+	return &v1.SendSMSResponse{Result: exchange.Refused(diagnostic, kind)}
 }
 
 // errorCode is the number of Bird's error code without its E, zero when the body gave none.

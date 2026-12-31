@@ -47,7 +47,7 @@ func TestSESSendSpanNamesTheCodeOfAFailedCall(t *testing.T) {
 			for mode, recorded := range send {
 				t.Run(mode, func(t *testing.T) {
 					response, spans := recorded()
-					if response.GetDiagnostic() != fixture.diagnostic || response.GetFailureKind() != fixture.kind {
+					if response.GetResult().GetDiagnostic() != fixture.diagnostic || response.GetResult().GetFailureKind() != fixture.kind {
 						t.Fatalf("unexpected response: %v", response)
 					}
 					span := spanNamed(t, spans, "SES.SendEmail")

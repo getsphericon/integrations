@@ -59,7 +59,7 @@ func TestSESSendsReturnTypedOutcomesWithoutRetrying(t *testing.T) {
 						EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 						Mime: []byte("Subject: private message\r\n\r\nPrivate body\r\n"),
 					})
-					if err != nil || got.GetOutcome() != fixture.outcome || got.GetDiagnostic() != fixture.diagnostic || got.GetFailureKind() != fixture.kind {
+					if err != nil || got.GetResult().GetOutcome() != fixture.outcome || got.GetResult().GetDiagnostic() != fixture.diagnostic || got.GetResult().GetFailureKind() != fixture.kind {
 						t.Fatalf("unexpected outcome: %v, %v", got, err)
 					}
 					if attempts := requests.Load() - before; attempts != 1 {

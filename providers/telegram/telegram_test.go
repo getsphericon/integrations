@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 func TestTelegramIdentifiesBot(t *testing.T) {
@@ -115,7 +118,7 @@ func TestTelegramLeavesAnotherWebhookAndAuthenticatesUpdates(t *testing.T) {
 				Account:    &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})},
 				CallbackId: fact.GetCallbackId(),
 			})
-			if err != nil || acknowledged.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
+			if err != nil || acknowledged.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
 				t.Fatalf("acknowledgement returned %v, %v", acknowledged, err)
 			}
 		})
@@ -285,7 +288,7 @@ func TestTelegramSendChecksProviderAndVersion(t *testing.T) {
 				},
 				ChatId: "42",
 			})
-			if err != nil || out.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER {
+			if err != nil || out.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSUPPORTED_PROVIDER {
 				t.Fatalf("a request naming an unsupported Provider or settings version returned %v, %v", out, err)
 			}
 		}
@@ -320,7 +323,7 @@ func TestTelegramSendDoesNotReplayWhenTheResponseIsLost(t *testing.T) {
 		out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
 			Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})}, ChatId: "42", Text: "hello",
 		})
-		if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || attempts.Load() != 1 {
+		if err != nil || out.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED || attempts.Load() != 1 {
 			t.Fatalf("send returned %v, %v after %d attempts", out, err, attempts.Load())
 		}
 	}
@@ -340,7 +343,109 @@ func TestTelegramAnswerThatSaysNothingLeavesASendUnconfirmed(t *testing.T) {
 		out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
 			Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})}, ChatId: "42", Text: "hello",
 		})
-		if err != nil || out.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
+		if err != nil || out.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED {
+			t.Fatalf("send returned %v, %v", out, err)
+		}
+	}
+}
+
+func TestTelegramSaysWhomARefusalConcerns(t *testing.T) {
+	const token = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	answer := func(code int, description string) string {
+		return fmt.Sprintf(`{"ok":false,"error_code":%d,"description":%q}`, code, description)
+	}
+	refused := func(diagnostic v1.Diagnostic, kind v1.FailureKind, code int32) *v1.SendResult {
+		return &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: diagnostic, FailureKind: kind, ErrorCode: code}
+	}
+	throttled := refused(v1.Diagnostic_DIAGNOSTIC_THROTTLED, v1.FailureKind_FAILURE_KIND_THROTTLED, 429)
+	throttled.RetryAfter = &durationpb.Duration{Seconds: 35}
+	const destination, unknown = v1.FailureKind_FAILURE_KIND_DESTINATION, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED
+	for name, tc := range map[string]struct {
+		body string
+		want *v1.SendResult
+	}{
+		"blocked":              {answer(403, "Forbidden: bot was blocked by the user"), refused(v1.Diagnostic_DIAGNOSTIC_BOT_BLOCKED, destination, 403)},
+		"deactivated":          {answer(403, "Forbidden: user is deactivated"), refused(v1.Diagnostic_DIAGNOSTIC_USER_DEACTIVATED, destination, 403)},
+		"removed from a group": {answer(403, "Forbidden: bot was kicked from the group chat"), refused(unknown, destination, 403)},
+		"no such chat":         {answer(400, "Bad Request: chat not found"), refused(v1.Diagnostic_DIAGNOSTIC_CHAT_NOT_FOUND, destination, 400)},
+		"broken markup": {
+			answer(400, "Bad Request: can't parse entities: Unsupported start tag"),
+			refused(v1.Diagnostic_DIAGNOSTIC_CANNOT_PARSE_ENTITIES, v1.FailureKind_FAILURE_KIND_CONTENT, 400),
+		},
+		"another bad request": {answer(400, "Bad Request: BUTTON_URL_INVALID"), refused(unknown, v1.FailureKind_FAILURE_KIND_VALIDATION, 400)},
+		"a revoked token":     {answer(401, "Unauthorized"), refused(v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, 401)},
+		"too many messages": {
+			`{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 35","parameters":{"retry_after":35}}`, throttled,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(int(tc.want.GetErrorCode()))
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(fixture.Close)
+			registry := executor.NewRegistry()
+			if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+				t.Fatal(err)
+			}
+			account := &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": token})}
+			for mode, executor := range map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)} {
+				sent, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{Account: account, ChatId: "42", Text: "hello"})
+				if err != nil || !proto.Equal(sent.GetResult(), tc.want) {
+					t.Errorf("%s: the send returned %v, %v", mode, sent, err)
+				}
+				acknowledged, err := executor.AcknowledgeTelegram(t.Context(), &v1.AcknowledgeTelegramRequest{Account: account, CallbackId: "pressed-6"})
+				if err != nil || !proto.Equal(acknowledged.GetResult(), tc.want) {
+					t.Errorf("%s: the acknowledgement returned %v, %v", mode, acknowledged, err)
+				}
+			}
+		})
+	}
+}
+
+// What Telegram was never asked has no code of Telegram's.
+func TestTelegramIsNotAskedWithABadTokenOrChat(t *testing.T) {
+	registry := executor.NewRegistry()
+	if err := registry.Register(telegram.New(http.DefaultClient, "http://127.0.0.1:1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		for _, tc := range []struct {
+			token, chat string
+			diagnostic  v1.Diagnostic
+			kind        v1.FailureKind
+		}{
+			{"not a token", "42", v1.Diagnostic_DIAGNOSTIC_INVALID_TOKEN, v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
+			{"123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "somebody", v1.Diagnostic_DIAGNOSTIC_INVALID_CHAT, v1.FailureKind_FAILURE_KIND_DESTINATION},
+		} {
+			out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
+				Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": tc.token})},
+				ChatId:  tc.chat, Text: "hello",
+			})
+			want := &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: tc.diagnostic, FailureKind: tc.kind}
+			if err != nil || !proto.Equal(out.GetResult(), want) {
+				t.Errorf("got %v, %v", out, err)
+			}
+		}
+	}
+}
+
+func TestTelegramNamesASentMessageAsItsUpdatesDo(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":6,"date":1767052800,"chat":{"id":42,"type":"private"}}}`)
+	}))
+	t.Cleanup(fixture.Close)
+	registry := executor.NewRegistry()
+	if err := registry.Register(telegram.New(fixture.Client(), fixture.URL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, executor := range []integrations.Executor{registry, integrationstest.Remote(t, registry)} {
+		out, err := executor.SendTelegram(t.Context(), &v1.SendTelegramRequest{
+			Account: &v1.Account{ProviderId: telegram.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"token": "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})}, ChatId: "42", Text: "hello",
+		})
+		if err != nil || out.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || out.GetMessageId() != "6" {
 			t.Fatalf("send returned %v, %v", out, err)
 		}
 	}

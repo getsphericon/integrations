@@ -50,7 +50,7 @@ func TestSESRawEmail(t *testing.T) {
 				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 				Mime: raw,
 			})
-			if err != nil || response.GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "message-accepted" {
+			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != "message-accepted" {
 				t.Fatalf("unexpected acceptance: %v %v", response, err)
 			}
 		})

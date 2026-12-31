@@ -44,9 +44,8 @@ func observe[Response message](ctx context.Context, telemetry providerTelemetry,
 	labels := attribute.NewSet(attribute.String("operation", operation), attribute.String("result", result))
 	span.SetAttributes(labels.ToSlice()...)
 	// Why a call did not succeed goes on the span only, the duration metric is not labelled by it.
-	if answer, ok := any(response).(interface{ GetDiagnostic() v1.Diagnostic }); ok &&
-		err == nil && answer.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
-		span.SetAttributes(attribute.String("provider.diagnostic", answer.GetDiagnostic().String()))
+	if answer, ok := any(response).(sendAnswer); ok && err == nil && answer.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
+		span.SetAttributes(attribute.String("provider.diagnostic", answer.GetResult().GetDiagnostic().String()))
 	}
 	if telemetry.duration != nil {
 		telemetry.duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributeSet(labels))
@@ -64,8 +63,8 @@ func providerResult(response any, err error) string {
 		return "error"
 	}
 	switch result := response.(type) {
-	case interface{ GetOutcome() v1.SendOutcome }:
-		switch result.GetOutcome() {
+	case sendAnswer:
+		switch result.GetResult().GetOutcome() {
 		case v1.SendOutcome_SEND_OUTCOME_ACCEPTED:
 			return "ok"
 		case v1.SendOutcome_SEND_OUTCOME_REFUSED:
@@ -81,10 +80,6 @@ func providerResult(response any, err error) string {
 		}
 		if incomplete, ok := response.(interface{ GetIncomplete() bool }); ok && incomplete.GetIncomplete() {
 			return "partial"
-		}
-	case interface{ GetDiagnostic() v1.Diagnostic }:
-		if result.GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_UNSPECIFIED {
-			return "refused"
 		}
 	case interface{ GetIssue() *v1.Issue }:
 		if result.GetIssue() != nil {
