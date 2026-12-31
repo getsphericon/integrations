@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/googleads"
@@ -147,7 +148,7 @@ func spent(campaign int, day, spend string) *v1.AdSpendRow {
 
 func spendRequest(settings map[string]string, first, last string) *v1.ReadAdSpendRequest {
 	return &v1.ReadAdSpendRequest{
-		ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, AccountId: customer, Credentials: settings,
+		Account:  &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(settings)},
 		FirstDay: first, LastDay: last,
 	}
 }
@@ -433,7 +434,7 @@ func TestASlowGoogleAdsDoesNotFailTheCheck(t *testing.T) {
 		g := newGoogle(t)
 		g.scope, g.ads.hang = checkScope, true
 		provider := googleads.New(&http.Client{Transport: g})
-		report, err := provider.Connection.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Credentials: settings()})
+		report, err := provider.Connection.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: &v1.Account{Access: integrations.ByCredentials(settings())}})
 		if err != nil || report.GetAccess() != available || !reads(report, unknown) {
 			t.Errorf("answers %v, %v", report, err)
 		}
@@ -462,7 +463,7 @@ func TestACheckNearItsDeadlineKeepsWhatItKnows(t *testing.T) {
 			provider := googleads.New(&http.Client{Transport: delayed{g, wait}})
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			report, err := provider.Connection.CheckConnection(ctx, &v1.CheckConnectionRequest{Credentials: settings()})
+			report, err := provider.Connection.CheckConnection(ctx, &v1.CheckConnectionRequest{Account: &v1.Account{Access: integrations.ByCredentials(settings())}})
 			if err != nil || ctx.Err() != nil || report.GetAccess() != available || !reads(report, unknown) {
 				t.Errorf("after %v a request answers %v, %v", wait, report, err)
 			}
