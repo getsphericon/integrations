@@ -9419,8 +9419,14 @@ type Customer struct {
 	// What the store records of email marketing to this exact address. Absent when the store says
 	// neither: a customer who never answered is not one who unsubscribed.
 	EmailSubscription *EmailSubscription `protobuf:"bytes,8,opt,name=email_subscription,json=emailSubscription,proto3" json:"email_subscription,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The service records that the person pressed a link in an email sent to this exact address, so the address is
+	// theirs. It is no consent, and a consent does not set it. False says nothing: not that the address is unproven, and
+	// not that an earlier proof is gone. An adapter sets it only from a value documented to mean that confirmation, and its
+	// README names the value. Where others than the service can write that value too, the README says so. An email delivered
+	// or opened, an order, a consent, and a flag that is not documented to mean the confirmation never set it.
+	EmailProven   bool `protobuf:"varint,9,opt,name=email_proven,json=emailProven,proto3" json:"email_proven,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Customer) Reset() {
@@ -9507,6 +9513,13 @@ func (x *Customer) GetEmailSubscription() *EmailSubscription {
 		return x.EmailSubscription
 	}
 	return nil
+}
+
+func (x *Customer) GetEmailProven() bool {
+	if x != nil {
+		return x.EmailProven
+	}
+	return false
 }
 
 type EmailSubscription struct {
@@ -12964,7 +12977,7 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\rSkippedRecord\x12\x1f\n" +
 	"\vexternal_id\x18\x01 \x01(\tR\n" +
 	"externalId\x12;\n" +
-	"\x06reason\x18\x02 \x01(\x0e2#.integration.v1.SkippedRecordReasonR\x06reason\"\x9e\x03\n" +
+	"\x06reason\x18\x02 \x01(\x0e2#.integration.v1.SkippedRecordReasonR\x06reason\"\xc1\x03\n" +
 	"\bCustomer\x12\x1f\n" +
 	"\vexternal_id\x18\x01 \x01(\tR\n" +
 	"externalId\x12\x14\n" +
@@ -12977,7 +12990,8 @@ const file_integration_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"properties\x18\a \x03(\v2(.integration.v1.Customer.PropertiesEntryR\n" +
 	"properties\x12P\n" +
-	"\x12email_subscription\x18\b \x01(\v2!.integration.v1.EmailSubscriptionR\x11emailSubscription\x1aU\n" +
+	"\x12email_subscription\x18\b \x01(\v2!.integration.v1.EmailSubscriptionR\x11emailSubscription\x12!\n" +
+	"\femail_proven\x18\t \x01(\bR\vemailProven\x1aU\n" +
 	"\x0fPropertiesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
 	"\x05value\x18\x02 \x01(\v2\x16.google.protobuf.ValueR\x05value:\x028\x01\"\x8e\x01\n" +
