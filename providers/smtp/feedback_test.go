@@ -232,6 +232,28 @@ func TestEmailUseSchemasShowASenderByItsFromAddressAndName(t *testing.T) {
 	}
 }
 
+func TestFeedbackIDRequiresARelayThatPreservesTheHeader(t *testing.T) {
+	for _, tc := range []struct {
+		provider integrations.Provider
+		want     string
+	}{
+		{smtp.New(smtp.Connection{}, false), "header"},
+		{smtp.NewUnisenderGo(smtp.Connection{}, false), ""},
+	} {
+		manifest := tc.provider.Manifest
+		raw := manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_EMAIL_SEND.String()]
+		var schema struct {
+			Feedback string `json:"x-feedback-id"`
+		}
+		if err := json.Unmarshal([]byte(raw), &schema); err != nil {
+			t.Fatal(err)
+		}
+		if schema.Feedback != tc.want {
+			t.Errorf("%s: got %q, want %q", manifest.GetProviderId(), schema.Feedback, tc.want)
+		}
+	}
+}
+
 func TestARelayReadsAdapterCallbacksByTheAdapterSetting(t *testing.T) {
 	relay := smtp.New(smtp.Connection{}, false)
 	out, err := relay.Callbacks.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
