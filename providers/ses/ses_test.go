@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,10 +26,15 @@ func TestSESRawEmail(t *testing.T) {
 				Raw struct{ Data []byte }
 			}
 			ConfigurationSetName string
+			EmailTags            []struct{ Name, Value string }
 		}
 		if r.URL.Path != "/v2/email/outbound-emails" || json.NewDecoder(r.Body).Decode(&got) != nil ||
 			!bytes.Equal(got.Content.Raw.Data, raw) || got.ConfigurationSetName != "verified-set" {
 			t.Error("SES did not receive raw MIME and the configuration set")
+		}
+		want := []struct{ Name, Value string }{{"sphericon-origin", "test"}, {"ses:feedback-id-a", "test"}, {"ses:feedback-id-b", "w_example"}}
+		if !slices.Equal(got.EmailTags, want) {
+			t.Errorf("unexpected email tags: %v", got.EmailTags)
 		}
 		_, _ = w.Write([]byte(`{"MessageId":"message-accepted"}`))
 	}))
@@ -46,7 +52,7 @@ func TestSESRawEmail(t *testing.T) {
 					ProviderId: ses.ID, SettingsVersion: 1,
 					Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret", "endpoint": endpoint.URL}),
 				},
-				Settings:     map[string]string{"configurationSet": "verified-set"},
+				Settings:     map[string]string{"configurationSet": "verified-set", "testSend": "true", "feedbackIdA": "test", "feedbackIdB": "w_example"},
 				EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
 				Mime: raw,
 			})

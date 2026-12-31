@@ -92,7 +92,7 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 		RequiredCapabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
 		AccountSchemaJson:    accountSchema,
 		UseSchemasJson: map[string]string{
-			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-sender-name":"fromName","x-checked":["configurationSet"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
+			"CAPABILITY_EMAIL_SEND": `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["from"],"x-identity":["from"],"x-sender-name":"fromName","x-feedback-id":"inputs","x-checked":["configurationSet"],"properties":{"from":{"type":"string","title":"From address"},"fromName":{"type":"string","title":"From name"},"configurationSet":{"type":"string","title":"Configuration set"}}}`,
 		},
 		InboundAdapters: sesfeedback.InboundAdapters(),
 	}
@@ -141,6 +141,9 @@ func (a *Adapter) clientFor(values map[string]string) *sesv2.Client {
 	return sesv2.New(options)
 }
 
+// Invalid optional metadata must not cause SES to refuse mail.
+var feedbackField = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
+
 func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.SendEmailResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -169,6 +172,12 @@ func (a *Adapter) SendEmail(ctx context.Context, req *v1.SendEmailRequest) (*v1.
 	}
 	if req.GetSettings()["testSend"] == "true" {
 		input.EmailTags = []types.MessageTag{{Name: new("sphericon-origin"), Value: new("test")}}
+	}
+	if origin := req.GetSettings()["feedbackIdA"]; feedbackField.MatchString(origin) {
+		input.EmailTags = append(input.EmailTags, types.MessageTag{Name: new("ses:feedback-id-a"), Value: &origin})
+		if workspace := req.GetSettings()["feedbackIdB"]; feedbackField.MatchString(workspace) && workspace != origin {
+			input.EmailTags = append(input.EmailTags, types.MessageTag{Name: new("ses:feedback-id-b"), Value: &workspace})
+		}
 	}
 	ctx, span := otel.Tracer("github.com/getsphericon/integrations/providers/ses").Start(ctx, "SES.SendEmail", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
