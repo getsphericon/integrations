@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,13 +16,31 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/stripe"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const (
 	liveKey = "rk_live_example"
 	testKey = "rk_test_example"
 	secret  = "whsec_example_signing_secret"
+
+	customerID     = "cus_Na6dX7aXxi11N4"
+	eventID        = "evt_1NG8Du2eZvKYlo2CUI79vXWy"
+	invoiceID      = "in_1MtHbELkdIwHu7ixl4OzzPMv"
+	productID      = "prod_NWjs8kKbJWmuuc"
+	subscriptionID = "sub_1MowQVLkdIwHu7ixeRlqHVzs"
+)
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
 )
 
 // account answers GET requests by path and keeps those it was sent.
@@ -36,9 +54,10 @@ type account struct {
 
 func (a *account) RoundTrip(req *http.Request) (*http.Response, error) {
 	auth := req.Header.Get("Authorization")
-	if req.Method != http.MethodGet || req.URL.Host != "api.stripe.com" || req.Header.Get("Stripe-Version") == "" ||
+	if req.Method != http.MethodGet || req.URL.Scheme != "https" || req.URL.Host != "api.stripe.com" || req.Header.Get("Stripe-Version") == "" ||
 		(auth != "Bearer "+liveKey && auth != "Bearer "+testKey) {
-		return nil, fmt.Errorf("unexpected request")
+		a.sent = append(a.sent, "unexpected "+req.Method+" "+req.URL.Host)
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	call := req.URL.RequestURI()
 	a.sent = append(a.sent, call)
@@ -64,9 +83,7 @@ func each(t *testing.T, open func() *account, run func(t *testing.T, executor in
 		t.Run(mode, func(t *testing.T) {
 			a := open()
 			registry := executor.NewRegistry()
-			if err := registry.Register(stripe.New(&http.Client{Transport: a})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(stripe.New(&http.Client{Transport: a})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -81,9 +98,7 @@ func check(t *testing.T, executor integrations.Executor, key string) *v1.CheckCo
 	reply, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion, Access: integrations.ByCredentials(map[string]string{"apiKey": key})},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
@@ -93,56 +108,86 @@ func working() *account {
 	}}
 }
 
+// The requests of a check, in their order.
+const (
+	accountCall   = "/v1/account"
+	customersCall = "/v1/customers?limit=1"
+	productsCall  = "/v1/products?limit=1"
+)
+
 func TestTheAccountIsNamedApartInTestMode(t *testing.T) {
-	for key, want := range map[string]string{liveKey: "acct_1Nv0FGQ9RKHgCVdK", testKey: "acct_1Nv0FGQ9RKHgCVdK:test"} {
-		each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
-			if reply := check(t, executor, key); reply.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || reply.GetAccountId() != want {
-				t.Errorf("check = %v, want account %s", reply, want)
-			}
+	for name, test := range map[string]struct{ key, want string }{
+		"live": {liveKey, "acct_1Nv0FGQ9RKHgCVdK"},
+		"test": {testKey, "acct_1Nv0FGQ9RKHgCVdK:test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, working, func(t *testing.T, executor integrations.Executor, a *account) {
+				reply := check(t, executor, test.key)
+				assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, reply.GetAccess())
+				assert.Equal(t, test.want, reply.GetAccountId())
+				assert.Nil(t, reply.GetIssue())
+				assert.Equal(t, []string{accountCall, customersCall, productsCall}, a.sent)
+			})
 		})
 	}
 }
 
 func TestARefusedConnection(t *testing.T) {
-	available, unknown := v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
+	unavailable, unknown := v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
 	for name, test := range map[string]struct {
 		key, path string
 		status    int
 		access    v1.CheckState
 		issue     v1.IssueKind
+		sent      []string
 	}{
-		"a secret key":      {"sk_live_example", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no key":            {"", "", 0, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"an expired key":    {liveKey, "/v1/account", 401, available, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"no account read":   {liveKey, "/v1/account", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no customers read": {liveKey, "/v1/customers", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no products read":  {liveKey, "/v1/products", 403, available, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled":         {liveKey, "/v1/account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"a secret key":    {"sk_live_example", "", 0, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, nil},
+		"no key":          {"", "", 0, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, nil},
+		"an expired key":  {liveKey, "/v1/account", 401, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{accountCall}},
+		"no account read": {liveKey, "/v1/account", 403, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{accountCall}},
+		"no customers read": {liveKey, "/v1/customers", 403, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+			[]string{accountCall, customersCall}},
+		"no products read": {liveKey, "/v1/products", 403, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
+			[]string{accountCall, customersCall, productsCall}},
+		"throttled": {liveKey, "/v1/account", 429, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, []string{accountCall}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
 				a := working()
 				a.status = map[string]int{test.path: test.status}
 				return a
-			}, func(t *testing.T, executor integrations.Executor, _ *account) {
-				if reply := check(t, executor, test.key); reply.GetAccess() != test.access || reply.GetIssue().GetKind() != test.issue || reply.GetAccountId() != "" {
-					t.Errorf("check = %v", reply)
-				}
+			}, func(t *testing.T, executor integrations.Executor, a *account) {
+				reply := check(t, executor, test.key)
+				assert.Equal(t, test.access, reply.GetAccess())
+				assert.Equal(t, test.issue, reply.GetIssue().GetKind())
+				assert.Empty(t, reply.GetAccountId())
+				assert.Equal(t, test.sent, a.sent)
 			})
 		})
 	}
 }
 
-func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
-	t.Helper()
-	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+func importRequest(checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageRequest {
+	return &v1.ReadImportPageRequest{
 		Account: &v1.Account{ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion, Id: "acct_1", Access: integrations.ByCredentials(map[string]string{"apiKey": liveKey})}, StreamId: "customers", SyncMode: "all",
 		Checkpoint: []byte(checkpoint), Window: window,
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+}
+
+func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
+	t.Helper()
+	page, err := executor.ReadImportPage(t.Context(), importRequest(checkpoint, window))
+	require.NoError(t, err)
 	return page
+}
+
+// imported are the operations of a page that holds these customers.
+func imported(customers ...*v1.Customer) []*v1.ImportOperation {
+	var all []*v1.ImportOperation
+	for _, customer := range customers {
+		all = append(all, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: customer}})
+	}
+	return all
 }
 
 func TestCustomersAreImportedByPages(t *testing.T) {
@@ -152,38 +197,43 @@ func TestCustomersAreImportedByPages(t *testing.T) {
 			{"id":"cus_2","object":"customer","email":null,"name":null,"phone":null,"preferred_locales":[]}]}`}}
 	}, func(t *testing.T, executor integrations.Executor, a *account) {
 		page := read(t, executor, "cus_1", nil)
-		if page.GetComplete() || string(page.GetCheckpoint()) != "cus_2" || len(page.GetOperations()) != 2 {
-			t.Fatalf("page = %v", page)
-		}
-		if !slices.Equal(a.sent, []string{"/v1/customers?limit=100&starting_after=cus_1"}) {
-			t.Errorf("sent %v", a.sent)
-		}
-		person := page.GetOperations()[0].GetCustomer()
-		if person.GetExternalId() != "cus_NffrFeUfNV2Hib" || person.GetEmail() != "ada@example.com" || person.GetPhone() != "+442079460958" ||
-			person.GetLocale() != "en-GB" || person.GetProperties()["custom.name"].GetStringValue() != "Ada Lovelace" || person.GetEmailSubscription() != nil {
-			t.Errorf("customer = %v", person)
-		}
+		assert.Nil(t, page.GetIssue())
+		assert.False(t, page.GetComplete())
+		assert.Equal(t, "cus_2", string(page.GetCheckpoint()))
+		assert.Equal(t, []string{"/v1/customers?limit=100&starting_after=cus_1"}, a.sent)
+		// Neither has an email subscription: Stripe records no consent.
+		assert.Empty(t, cmp.Diff(imported(
+			&v1.Customer{
+				ExternalId: "cus_NffrFeUfNV2Hib", Email: "ada@example.com", Phone: "+442079460958", Locale: "en-GB",
+				Properties: map[string]*structpb.Value{"custom.name": structpb.NewStringValue("Ada Lovelace")},
+			},
+			&v1.Customer{ExternalId: "cus_2"},
+		), page.GetOperations(), protocmp.Transform()))
 	})
 }
 
 func TestTheLastPageAndRefusedReads(t *testing.T) {
+	first := []string{"/v1/customers?limit=100"}
 	for name, test := range map[string]struct {
-		status int
-		window *v1.ImportReadWindow
-		issue  v1.IssueKind
+		status   int
+		window   *v1.ImportReadWindow
+		issue    v1.IssueKind
+		complete bool
+		sent     []string
 	}{
-		"last page": {0, nil, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
-		"changes":   {0, &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z"}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED},
-		"refused":   {401, nil, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"last page": {0, nil, v1.IssueKind_ISSUE_KIND_UNSPECIFIED, true, first},
+		"changes":   {0, &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T00:00:00Z"}, v1.IssueKind_ISSUE_KIND_UNSUPPORTED, false, nil},
+		"refused":   {401, nil, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, false, first},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
 				return &account{answers: map[string]string{"/v1/customers": `{"has_more":false,"data":[]}`}, status: map[string]int{"/v1/customers": test.status}}
-			}, func(t *testing.T, executor integrations.Executor, _ *account) {
+			}, func(t *testing.T, executor integrations.Executor, a *account) {
 				page := read(t, executor, "", test.window)
-				if page.GetIssue().GetKind() != test.issue || page.GetComplete() != (test.issue == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
-					t.Errorf("page = %v", page)
-				}
+				assert.Equal(t, test.issue, page.GetIssue().GetKind())
+				assert.Equal(t, test.complete, page.GetComplete())
+				assert.Empty(t, page.GetOperations())
+				assert.Equal(t, test.sent, a.sent)
 			})
 		})
 	}
@@ -201,49 +251,70 @@ func header(at time.Time, body string) string {
 
 func deliver(t *testing.T, executor integrations.Executor, signature, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
+	return deliverTo(t, executor, map[string]string{"signingSecret": secret}, signature, body)
+}
+
+// deliverTo delivers to a source with these settings.
+func deliverTo(t *testing.T, executor integrations.Executor, settings map[string]string, signature, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
 	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
 		Account: &v1.Account{ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook", Body: []byte(body),
-		Settings: map[string]string{"signingSecret": secret},
+		Settings: settings,
 		Headers:  []*v1.CallbackHeader{{Name: "Stripe-Signature", Values: [][]byte{[]byte(signature)}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
+}
+
+// reference is the one that a genuine delivery of the body names.
+func reference(t *testing.T, executor integrations.Executor, body string) *v1.NotificationReference {
+	t.Helper()
+	reply := deliver(t, executor, header(time.Now(), body), body)
+	require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, reply.GetOutcome())
+	references := reply.GetBusinessEvents().GetNotificationReferences()
+	require.Len(t, references, 1)
+	return references[0]
 }
 
 // created is the time of the events: 2026-12-01T10:00:00Z.
 const created = 1796119200
 
-func event(eventType, object, previous string) string {
-	if previous != "" {
-		previous = `,"previous_attributes":` + previous
+// event is a delivery about content, whose changed attributes had the values of previous, nil when it is no update.
+func event(eventType string, content, previous any) string {
+	data := object{"object": content}
+	if previous != nil {
+		data["previous_attributes"] = previous
 	}
-	return fmt.Sprintf(`{"id":"evt_1NG8Du2eZvKYlo2CUI79vXWy","object":"event","api_version":"2026-12-16.endive","created":%d,"livemode":true,
-		"type":%q,"data":{"object":%s%s}}`, created, eventType, object, previous)
+	return jsontest.Of(object{
+		"id": eventID, "object": "event", "api_version": "2026-12-16.endive", "created": created, "livemode": true, "type": eventType, "data": data,
+	})
 }
 
-func items(price string, quantity int, periodEnd int) string {
-	return fmt.Sprintf(`{"object":"list","data":[{"id":"si_1","quantity":%d,"current_period_end":%d,
-		"price":{"id":%q,"product":"prod_NWjs8kKbJWmuuc","unit_amount":2900,"currency":"eur","recurring":{"interval":"month"}}}]}`, quantity, periodEnd, price)
+func items(price string, quantity int, periodEnd int) object {
+	return object{"object": "list", "data": list{object{
+		"id": "si_1", "quantity": quantity, "current_period_end": periodEnd,
+		"price": object{"id": price, "product": productID, "unit_amount": 2900, "currency": "eur", "recurring": object{"interval": "month"}},
+	}}}
 }
 
 // subscription is a subscription object with the attributes of more over the usual ones.
-func subscription(status, more string) string {
-	object := map[string]any{}
-	_ = json.Unmarshal([]byte(`{"id":"sub_1MowQVLkdIwHu7ixeRlqHVzs","object":"subscription","customer":"cus_Na6dX7aXxi11N4","currency":"eur",
-		"status":"`+status+`","cancel_at":null,"cancel_at_period_end":false,"trial_end":null,"items":`+items("price_basic", 1, created+86400)+`}`), &object)
-	_ = json.Unmarshal([]byte("{"+more+"}"), &object)
-	raw, _ := json.Marshal(object)
-	return string(raw)
+func subscription(status string, more object) object {
+	usual := object{
+		"id": subscriptionID, "object": "subscription", "customer": customerID, "currency": "eur", "status": status,
+		"description": "for secret@example.com", "cancel_at": nil, "cancel_at_period_end": false, "trial_end": nil,
+		"items": items("price_basic", 1, created+86400),
+	}
+	maps.Copy(usual, more)
+	return usual
 }
 
-func invoice(total, paid, due int, currency string) string {
-	return fmt.Sprintf(`{"id":"in_1MtHbELkdIwHu7ixl4OzzPMv","object":"invoice","customer":"cus_Na6dX7aXxi11N4","currency":%q,"number":"A1B2C3D4-0001",
-		"total":%d,"amount_paid":%d,"amount_due":%d,"billing_reason":"subscription_cycle","attempt_count":2,"next_payment_attempt":%d,
-		"customer_email":"secret@example.com",
-		"parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_1MowQVLkdIwHu7ixeRlqHVzs"}}}`,
-		currency, total, paid, due, created+3600)
+func invoice(total, paid, due int, currency string) object {
+	return object{
+		"id": invoiceID, "object": "invoice", "customer": customerID, "currency": currency, "number": "A1B2C3D4-0001",
+		"total": total, "amount_paid": paid, "amount_due": due, "billing_reason": "subscription_cycle", "attempt_count": 2, "next_payment_attempt": created + 3600,
+		"customer_email": "secret@example.com",
+		"parent":         object{"type": "subscription_details", "subscription_details": object{"subscription": subscriptionID}},
+	}
 }
 
 func TestWhichEventsAreReported(t *testing.T) {
@@ -252,50 +323,71 @@ func TestWhichEventsAreReported(t *testing.T) {
 		updatedType = "customer.subscription.updated"
 		deletedType = "customer.subscription.deleted"
 		trialType   = "customer.subscription.trial_will_end"
+		leavesAt    = 1798000000
 	)
-	renewal := `{"latest_invoice":"in_0","items":` + items("price_basic", 1, created) + `}`
+	paid := event("invoice.paid", invoice(2900, 2900, 2900, "eur"), nil)
 	for name, test := range map[string]struct {
 		body, kind string
 	}{
-		"started":                     {event(createdType, subscription("active", ""), ""), "started"},
-		"started on trial":            {event(createdType, subscription("trialing", ""), ""), "started"},
-		"awaiting its first payment":  {event(createdType, subscription("incomplete", ""), ""), ""},
-		"first payment made":          {event(updatedType, subscription("active", ""), `{"status":"incomplete"}`), "started"},
-		"first payment never made":    {event(updatedType, subscription("incomplete_expired", ""), `{"status":"incomplete"}`), ""},
-		"expired unpaid":              {event(deletedType, subscription("incomplete_expired", ""), ""), ""},
-		"canceled":                    {event(deletedType, subscription("canceled", ""), ""), "canceled"},
-		"a renewal":                   {event(updatedType, subscription("active", ""), renewal), ""},
-		"a trial over":                {event(updatedType, subscription("active", ""), `{"status":"trialing"}`), ""},
-		"a payment overdue":           {event(updatedType, subscription("past_due", ""), `{"status":"active"}`), ""},
-		"another plan":                {event(updatedType, subscription("active", ""), `{"items":`+items("price_pro", 1, created)+`}`), "changed"},
-		"another quantity":            {event(updatedType, subscription("active", ""), `{"items":`+items("price_basic", 5, created)+`}`), "changed"},
-		"to be canceled":              {event(updatedType, subscription("active", `"cancel_at_period_end":true,"cancel_at":1798000000`), `{"cancel_at_period_end":false,"cancel_at":null}`), "cancellation"},
-		"to be canceled on a date":    {event(updatedType, subscription("active", `"cancel_at":1798000000`), `{"cancel_at":null}`), "cancellation"},
-		"another cancellation date":   {event(updatedType, subscription("active", `"cancel_at":1798000000`), `{"cancel_at":1797000000}`), ""},
-		"the cancellation withdrawn":  {event(updatedType, subscription("active", ""), `{"cancel_at_period_end":true,"cancel_at":1798000000}`), "changed"},
-		"ended by the update":         {event(updatedType, subscription("canceled", ""), `{"status":"active"}`), ""},
-		"trial about to end":          {event(trialType, subscription("trialing", fmt.Sprintf(`"trial_end":%d`, created+259200)), ""), "trial_ending"},
-		"trial ended at once":         {event(trialType, subscription("trialing", fmt.Sprintf(`"trial_end":%d`, created)), ""), ""},
-		"paid":                        {event("invoice.paid", invoice(2900, 2900, 2900, "eur"), ""), "paid"},
-		"an invoice of nothing":       {event("invoice.paid", invoice(0, 0, 0, "eur"), ""), ""},
-		"a failed payment":            {event("invoice.payment_failed", invoice(2900, 0, 2900, "eur"), ""), "failed"},
-		"an invoice without a person": {event("invoice.paid", strings.Replace(invoice(2900, 2900, 2900, "eur"), `"cus_Na6dX7aXxi11N4"`, "null", 1), ""), ""},
-		"another type":                {event("customer.created", `{"id":"cus_1"}`, ""), ""},
-		"a connected account":         {strings.Replace(event(createdType, subscription("active", ""), ""), `"livemode"`, `"account":"acct_other","livemode"`, 1), ""},
-		"a thin event":                {`{"id":"evt_1","object":"v2.core.event","type":"v1.billing.meter.error_report_triggered"}`, ""},
+		"started":                    {event(createdType, subscription("active", nil), nil), "started"},
+		"started on trial":           {event(createdType, subscription("trialing", nil), nil), "started"},
+		"awaiting its first payment": {event(createdType, subscription("incomplete", nil), nil), ""},
+		"first payment made":         {event(updatedType, subscription("active", nil), object{"status": "incomplete"}), "started"},
+		"first payment never made":   {event(updatedType, subscription("incomplete_expired", nil), object{"status": "incomplete"}), ""},
+		"expired unpaid":             {event(deletedType, subscription("incomplete_expired", nil), nil), ""},
+		"canceled":                   {event(deletedType, subscription("canceled", nil), nil), "canceled"},
+		"a renewal": {
+			event(updatedType, subscription("active", nil), object{"latest_invoice": "in_0", "items": items("price_basic", 1, created)}), "",
+		},
+		"a trial over":      {event(updatedType, subscription("active", nil), object{"status": "trialing"}), ""},
+		"a payment overdue": {event(updatedType, subscription("past_due", nil), object{"status": "active"}), ""},
+		"another plan":      {event(updatedType, subscription("active", nil), object{"items": items("price_pro", 1, created)}), "changed"},
+		"another quantity":  {event(updatedType, subscription("active", nil), object{"items": items("price_basic", 5, created)}), "changed"},
+		"to be canceled": {
+			event(updatedType, subscription("active", object{"cancel_at_period_end": true, "cancel_at": leavesAt}), object{"cancel_at_period_end": false, "cancel_at": nil}),
+			"cancellation",
+		},
+		"to be canceled on a date":  {event(updatedType, subscription("active", object{"cancel_at": leavesAt}), object{"cancel_at": nil}), "cancellation"},
+		"another cancellation date": {event(updatedType, subscription("active", object{"cancel_at": leavesAt}), object{"cancel_at": 1797000000}), ""},
+		"the cancellation withdrawn": {
+			event(updatedType, subscription("active", nil), object{"cancel_at_period_end": true, "cancel_at": leavesAt}), "changed",
+		},
+		"ended by the update": {event(updatedType, subscription("canceled", nil), object{"status": "active"}), ""},
+		// Of a subscription that goes on, the same change is a cancellation withdrawn.
+		"ended by the update as scheduled": {
+			event(updatedType, subscription("canceled", nil), object{"status": "active", "cancel_at_period_end": true, "cancel_at": leavesAt}), "",
+		},
+		"trial about to end":          {event(trialType, subscription("trialing", object{"trial_end": created + 259200}), nil), "trial_ending"},
+		"trial ended at once":         {event(trialType, subscription("trialing", object{"trial_end": created}), nil), ""},
+		"paid":                        {paid, "paid"},
+		"an invoice of nothing":       {event("invoice.paid", invoice(0, 0, 0, "eur"), nil), ""},
+		"a failed payment":            {event("invoice.payment_failed", invoice(2900, 0, 2900, "eur"), nil), "failed"},
+		"an invoice without a person": {jsontest.Edit(t, paid, jsontest.Replace("/data/object/customer", nil)), ""},
+		"another type":                {event("customer.created", object{"id": "cus_1"}, nil), ""},
+		"a connected account": {
+			jsontest.Edit(t, event(createdType, subscription("active", nil), nil), jsontest.Add("/account", "acct_other")), "",
+		},
+		"a thin event":                 {`{"id":"evt_1","object":"v2.core.event","type":"v1.billing.meter.error_report_triggered"}`, ""},
+		"a thin event of a known type": {jsontest.Edit(t, paid, jsontest.Replace("/object", "v2.core.event")), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
-				reply := deliver(t, executor, header(time.Now(), test.body), test.body)
-				want := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED
+			each(t, working, func(t *testing.T, executor integrations.Executor, a *account) {
 				if test.kind == "" {
-					want = v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED
+					reply := deliver(t, executor, header(time.Now(), test.body), test.body)
+					assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED, reply.GetOutcome())
+					assert.Nil(t, reply.GetBusinessEvents())
+					return
 				}
-				references := reply.GetBusinessEvents().GetNotificationReferences()
-				if reply.GetOutcome() != want || (test.kind != "" && (len(references) != 1 || references[0].GetKind() != test.kind ||
-					strings.Contains(string(references[0].GetFacts()), "@") || references[0].GetPerson() != nil)) {
-					t.Errorf("reply = %v", reply)
+				named := reference(t, executor, test.body)
+				assert.Equal(t, test.kind, named.GetKind())
+				assert.Nil(t, named.GetPerson())
+				var facts object
+				require.NoError(t, json.Unmarshal(named.GetFacts(), &facts))
+				assert.NotEmpty(t, facts)
+				for name, value := range facts {
+					assert.NotContains(t, fmt.Sprint(value), "@", name)
 				}
+				assert.Empty(t, a.sent)
 			})
 		})
 	}
@@ -303,36 +395,36 @@ func TestWhichEventsAreReported(t *testing.T) {
 
 // Stripe can make two events of one occurrence, which only the object and the type tell apart.
 func TestAFactIsNamedByWhatHappensOnce(t *testing.T) {
-	const subscriptionID, eventID = "sub_1MowQVLkdIwHu7ixeRlqHVzs", "evt_1NG8Du2eZvKYlo2CUI79vXWy"
-	trial := fmt.Sprintf(`"trial_end":%d`, created+259200)
+	const second = "evt_second"
 	for name, test := range map[string]struct {
 		body, id string
 	}{
-		"paid":               {event("invoice.paid", invoice(2900, 2900, 2900, "eur"), ""), "paid:in_1MtHbELkdIwHu7ixl4OzzPMv"},
-		"started":            {event("customer.subscription.created", subscription("active", ""), ""), "started:" + subscriptionID},
-		"first payment made": {event("customer.subscription.updated", subscription("active", ""), `{"status":"incomplete"}`), "started:" + subscriptionID},
-		"canceled":           {event("customer.subscription.deleted", subscription("canceled", ""), ""), "canceled:" + subscriptionID},
+		"paid":               {event("invoice.paid", invoice(2900, 2900, 2900, "eur"), nil), "paid:" + invoiceID},
+		"started":            {event("customer.subscription.created", subscription("active", nil), nil), "started:" + subscriptionID},
+		"first payment made": {event("customer.subscription.updated", subscription("active", nil), object{"status": "incomplete"}), "started:" + subscriptionID},
+		"canceled":           {event("customer.subscription.deleted", subscription("canceled", nil), nil), "canceled:" + subscriptionID},
 		"trial about to end": {
-			event("customer.subscription.trial_will_end", subscription("trialing", trial), ""),
+			event("customer.subscription.trial_will_end", subscription("trialing", object{"trial_end": created + 259200}), nil),
 			fmt.Sprintf("trial_ending:%s:%d", subscriptionID, created+259200),
 		},
-		"changed":          {event("customer.subscription.updated", subscription("active", ""), `{"items":`+items("price_pro", 1, created)+`}`), eventID},
-		"to be canceled":   {event("customer.subscription.updated", subscription("active", `"cancel_at":1798000000`), `{"cancel_at":null}`), eventID},
-		"a failed payment": {event("invoice.payment_failed", invoice(2900, 0, 2900, "eur"), ""), eventID},
+		"changed":          {event("customer.subscription.updated", subscription("active", nil), object{"items": items("price_pro", 1, created)}), eventID},
+		"to be canceled":   {event("customer.subscription.updated", subscription("active", object{"cancel_at": 1798000000}), object{"cancel_at": nil}), eventID},
+		"a failed payment": {event("invoice.payment_failed", invoice(2900, 0, 2900, "eur"), nil), eventID},
 	} {
 		t.Run(name, func(t *testing.T) {
+			again := test.id
+			if test.id == eventID {
+				again = second
+			}
 			each(t, known, func(t *testing.T, executor integrations.Executor, _ *account) {
-				second := strings.Replace(test.body, eventID, "evt_second", 1)
-				want := []string{test.id, test.id}
-				if test.id == eventID {
-					want[1] = "evt_second"
-				}
-				for i, body := range []string{test.body, second} {
-					reference := deliver(t, executor, header(time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()[0]
-					operations := resolve(t, executor, liveKey, body).GetOperations().GetItems()
-					if reference.GetDeliveryId() != want[i] || len(operations) != 2 || operations[1].GetMessageId() != want[i] {
-						t.Errorf("delivery %q, operations %v, want %q", reference.GetDeliveryId(), operations, want[i])
-					}
+				for _, delivery := range []struct{ body, want string }{
+					{test.body, test.id},
+					{jsontest.Edit(t, test.body, jsontest.Replace("/id", second)), again},
+				} {
+					assert.Equal(t, delivery.want, reference(t, executor, delivery.body).GetDeliveryId())
+					operations := resolve(t, executor, liveKey, delivery.body).GetOperations().GetItems()
+					require.Len(t, operations, 2)
+					assert.Equal(t, delivery.want, operations[1].GetMessageId())
 				}
 			})
 		})
@@ -342,57 +434,56 @@ func TestAFactIsNamedByWhatHappensOnce(t *testing.T) {
 // The body is hashed once however many signatures the header lists, or anyone could keep the
 // receiver busy with one request.
 func TestManySignaturesCostOneDigest(t *testing.T) {
-	registry := executor.NewRegistry()
-	if err := registry.Register(stripe.New(nil)); err != nil {
-		t.Fatal(err)
-	}
-	signatures := fmt.Sprintf("t=%d", time.Now().Unix()) + strings.Repeat(",v1="+strings.Repeat("0", 64), 800)
-	body := strings.Repeat(" ", 1<<20)
-	started := time.Now()
-	for range 10 {
-		if reply := deliver(t, registry, signatures, body); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
-			t.Fatalf("outcome = %v", reply.GetOutcome())
+	each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
+		now := time.Now()
+		signatures := fmt.Sprintf("t=%d", now.Unix()) + strings.Repeat(",v1="+strings.Repeat("0", 64), 800)
+		body := strings.Repeat(" ", 1<<20)
+		started := time.Now()
+		for range 10 {
+			require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, deliver(t, executor, signatures, body).GetOutcome())
 		}
-	}
-	// 800 digests of a megabyte, ten times over, take seconds. One each takes milliseconds.
-	if spent := time.Since(started); spent > time.Second {
-		t.Errorf("ten forged callbacks took %v", spent)
-	}
+		// 800 digests of a megabyte, ten times over, take seconds. One each takes milliseconds.
+		assert.LessOrEqual(t, time.Since(started), time.Second)
+		// Every signature was read: a right one after the forged ones lets the body through, which is no event.
+		signed := deliver(t, executor, signatures+",v1="+sign(secret, now, body), body)
+		assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED, signed.GetOutcome())
+	})
 }
 
 // Stripe gives every customer an id, so an answer without one is broken.
 func TestACustomerWithoutAnIdFailsThePage(t *testing.T) {
 	each(t, func() *account {
 		return &account{answers: map[string]string{"/v1/customers": `{"has_more":false,"data":[{"email":"ada@example.com"}]}`}}
-	}, func(t *testing.T, executor integrations.Executor, _ *account) {
-		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			Account: &v1.Account{ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion, Id: "acct_1", Access: integrations.ByCredentials(map[string]string{"apiKey": liveKey})}, StreamId: "customers", SyncMode: "all",
-		})
-		if err == nil {
-			t.Fatalf("page = %v", page)
-		}
+	}, func(t *testing.T, executor integrations.Executor, a *account) {
+		_, err := executor.ReadImportPage(t.Context(), importRequest("", nil))
+		// The executor keeps the adapter's own error to itself.
+		require.ErrorContains(t, err, "failed")
+		assert.Equal(t, []string{"/v1/customers?limit=100"}, a.sent)
 	})
 }
 
 func TestARefusedCursorStartsTheListingOver(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound} {
-		each(t, func() *account {
-			return &account{
-				answers: map[string]string{"/v1/customers": `{"has_more":true,"data":[{"id":"cus_first"}]}`},
-				refused: map[string]int{"/v1/customers?limit=100&starting_after=cus_gone": status},
-			}
-		}, func(t *testing.T, executor integrations.Executor, a *account) {
-			page := read(t, executor, "cus_gone", nil)
-			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || string(page.GetCheckpoint()) != "cus_first" || len(page.GetOperations()) != 1 ||
-				!slices.Equal(a.sent, []string{"/v1/customers?limit=100&starting_after=cus_gone", "/v1/customers?limit=100"}) {
-				t.Errorf("page = %v after %v", page, a.sent)
-			}
+	for name, status := range map[string]int{"bad request": http.StatusBadRequest, "not found": http.StatusNotFound} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *account {
+				return &account{
+					answers: map[string]string{"/v1/customers": `{"has_more":true,"data":[{"id":"cus_first"}]}`},
+					refused: map[string]int{"/v1/customers?limit=100&starting_after=cus_gone": status},
+				}
+			}, func(t *testing.T, executor integrations.Executor, a *account) {
+				page := read(t, executor, "cus_gone", nil)
+				assert.Nil(t, page.GetIssue())
+				assert.False(t, page.GetComplete())
+				assert.Equal(t, "cus_first", string(page.GetCheckpoint()))
+				assert.Empty(t, cmp.Diff(imported(&v1.Customer{ExternalId: "cus_first"}), page.GetOperations(), protocmp.Transform()))
+				assert.Equal(t, []string{"/v1/customers?limit=100&starting_after=cus_gone", "/v1/customers?limit=100"}, a.sent)
+			})
 		})
 	}
 }
 
 func TestSignatures(t *testing.T) {
-	body := event("invoice.paid", invoice(2900, 2900, 2900, "eur"), "")
+	body := event("invoice.paid", invoice(2900, 2900, 2900, "eur"), nil)
 	now := time.Now()
 	verified, forged := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC
 	for name, test := range map[string]struct {
@@ -412,25 +503,43 @@ func TestSignatures(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
-				if reply := deliver(t, executor, test.signature, body); reply.GetOutcome() != test.want {
-					t.Errorf("outcome = %v", reply.GetOutcome())
-				}
+				reply := deliver(t, executor, test.signature, body)
+				assert.Equal(t, test.want, reply.GetOutcome())
+				assert.Equal(t, test.want == verified, reply.GetBusinessEvents() != nil)
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	body := event("invoice.paid", invoice(2900, 2900, 2900, "eur"), nil)
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"signingSecret": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
+				now := time.Now()
+				// Anyone can sign with an empty key.
+				reply := deliverTo(t, executor, settings, fmt.Sprintf("t=%d,v1=%s", now.Unix(), sign("", now, body)), body)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})
 	}
 }
 
 func TestAnUnreadableEventIsMalformed(t *testing.T) {
+	paid := event("invoice.paid", invoice(2900, 2900, 2900, "eur"), nil)
 	for name, body := range map[string]string{
 		"not JSON":             `event`,
-		"no id":                `{"object":"event","type":"invoice.paid","created":1,"data":{"object":{}}}`,
-		"an object unreadable": event("invoice.paid", `"in_1"`, ""),
+		"no id":                jsontest.Edit(t, paid, jsontest.Remove("/id")),
+		"no time":              jsontest.Edit(t, paid, jsontest.Remove("/created")),
+		"an empty object":      event("invoice.paid", object{}, nil),
+		"an object unreadable": event("invoice.paid", "in_1", nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, working, func(t *testing.T, executor integrations.Executor, _ *account) {
-				if reply := deliver(t, executor, header(time.Now(), body), body); reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED {
-					t.Errorf("outcome = %v", reply.GetOutcome())
-				}
+				reply := deliver(t, executor, header(time.Now(), body), body)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})
 	}
@@ -439,136 +548,138 @@ func TestAnUnreadableEventIsMalformed(t *testing.T) {
 func TestAReferenceIsNamedByTheObjectAndKeepsTheFacts(t *testing.T) {
 	// A business chooses some ids itself, and they can be long.
 	long := strings.Repeat("p", 500)
-	for body, id := range map[string]string{
-		event("customer.subscription.created", strings.ReplaceAll(subscription("active", ""), "price_basic", long), ""): "sub_1MowQVLkdIwHu7ixeRlqHVzs",
-		event("invoice.paid", invoice(2900, 2900, 2900, "eur"), ""):                                                     "in_1MtHbELkdIwHu7ixl4OzzPMv",
+	for name, test := range map[string]struct{ body, id, price string }{
+		"a subscription": {
+			event("customer.subscription.created", subscription("active", object{"items": items(long, 1, created+86400)}), nil), subscriptionID, long,
+		},
+		"an invoice": {event("invoice.paid", invoice(2900, 2900, 2900, "eur"), nil), invoiceID, ""},
 	} {
-		each(t, known, func(t *testing.T, executor integrations.Executor, _ *account) {
-			references := deliver(t, executor, header(time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()
-			if len(references) != 1 || references[0].GetId() != id || !integrations.ValidNotificationReference(references[0]) {
-				t.Fatalf("references = %v", references)
-			}
-			items := resolve(t, executor, liveKey, body).GetOperations().GetItems()
-			if strings.Contains(body, long) && !strings.Contains(string(items[1].GetTrack().GetPropertiesJson()), long) {
-				t.Errorf("properties = %s", items[1].GetTrack().GetPropertiesJson())
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, known, func(t *testing.T, executor integrations.Executor, _ *account) {
+				named := reference(t, executor, test.body)
+				assert.Equal(t, test.id, named.GetId())
+				assert.True(t, integrations.ValidNotificationReference(named))
+				operations := resolve(t, executor, liveKey, test.body).GetOperations().GetItems()
+				require.Len(t, operations, 2)
+				var properties struct{ PriceID string }
+				require.NoError(t, json.Unmarshal(operations[1].GetTrack().GetPropertiesJson(), &properties))
+				assert.Equal(t, test.price, properties.PriceID)
+			})
 		})
 	}
 }
 
 func resolve(t *testing.T, executor integrations.Executor, key, body string) *v1.ResolveNotificationResponse {
 	t.Helper()
-	reference := deliver(t, executor, header(time.Now(), body), body).GetBusinessEvents().GetNotificationReferences()[0]
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		Account: &v1.Account{ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion, Id: "acct_1", Access: integrations.ByCredentials(map[string]string{"apiKey": key})}, Reference: reference,
+		Account:   &v1.Account{ProviderId: stripe.ID, SettingsVersion: stripe.SettingsVersion, Id: "acct_1", Access: integrations.ByCredentials(map[string]string{"apiKey": key})},
+		Reference: reference(t, executor, body),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
 const (
-	customerPath = "/v1/customers/cus_Na6dX7aXxi11N4"
-	productPath  = "/v1/products/prod_NWjs8kKbJWmuuc"
+	customerPath = "/v1/customers/" + customerID
+	productPath  = "/v1/products/" + productID
 )
 
 func known() *account {
 	return &account{answers: map[string]string{
-		customerPath: `{"id":"cus_Na6dX7aXxi11N4","object":"customer","email":"ada@example.com","name":"Ada Lovelace"}`,
-		productPath:  `{"id":"prod_NWjs8kKbJWmuuc","object":"product","name":"Pro"}`,
+		customerPath: jsontest.Of(object{"id": customerID, "object": "customer", "email": "ada@example.com", "name": "Ada Lovelace"}),
+		productPath:  jsontest.Of(object{"id": productID, "object": "product", "name": "Pro"}),
 	}}
 }
 
+// subscribed are the recorded properties of a subscription: the usual ones and those of more.
+func subscribed(status string, more object) object {
+	usual := object{
+		"currentPeriodEndsAt": "2026-12-02T10:00:00Z", "interval": "month", "priceId": "price_basic", "productId": productID,
+		"quantity": 1, "status": status, "subscriptionId": subscriptionID,
+	}
+	maps.Copy(usual, more)
+	return usual
+}
+
+// invoiced are the recorded properties of an invoice: the usual ones and those of more.
+func invoiced(currency string, more object) object {
+	usual := object{
+		"billingReason": "subscription_cycle", "currency": currency, "invoiceId": invoiceID, "invoiceNumber": "A1B2C3D4-0001", "subscriptionId": subscriptionID,
+	}
+	maps.Copy(usual, more)
+	return usual
+}
+
 func TestAnEventIsAboutItsCustomer(t *testing.T) {
+	// paid is an invoice of a sum in minor units that was paid in full, and recorded is the sum as the event has it.
+	paid := func(sum int, currency string) string {
+		return event("invoice.paid", invoice(sum, sum, sum, currency), nil)
+	}
+	recorded := func(amount json.Number) object { return object{"amountPaid": amount, "total": amount} }
 	for name, test := range map[string]struct {
-		body, action, properties string
+		body, action string
+		properties   object
 	}{
 		"a price in another currency than the subscription": {
-			event("customer.subscription.created", subscription("active", `"currency":"jpy"`), ""), "Subscription Started",
-			`{"currency":"JPY","currentPeriodEndsAt":"2026-12-02T10:00:00Z","interval":"month","plan":"Pro","priceId":"price_basic",` +
-				`"productId":"prod_NWjs8kKbJWmuuc","quantity":1,"status":"active","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs"}`,
+			event("customer.subscription.created", subscription("active", object{"currency": "jpy"}), nil), "Subscription Started",
+			subscribed("active", object{"currency": "JPY", "plan": "Pro"}),
 		},
 		"a subscription": {
-			event("customer.subscription.created", subscription("trialing", fmt.Sprintf(`"trial_end":%d`, created+86400)), ""), "Subscription Started",
-			`{"currency":"EUR","currentPeriodEndsAt":"2026-12-02T10:00:00Z","interval":"month","plan":"Pro","priceId":"price_basic",` +
-				`"productId":"prod_NWjs8kKbJWmuuc","quantity":1,"status":"trialing","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs",` +
-				`"trialEndsAt":"2026-12-02T10:00:00Z","unitAmount":29.00}`,
+			event("customer.subscription.created", subscription("trialing", object{"trial_end": created + 86400}), nil), "Subscription Started",
+			subscribed("trialing", object{"currency": "EUR", "plan": "Pro", "trialEndsAt": "2026-12-02T10:00:00Z", "unitAmount": json.Number("29.00")}),
 		},
+		// The balance of the customer covered a part, and the payment was more than the rest.
 		"a payment": {
-			event("invoice.paid", invoice(2905, 2905, 2905, "eur"), ""), "Invoice Paid",
-			`{"amountPaid":29.05,"billingReason":"subscription_cycle","currency":"EUR","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":29.05}`,
+			event("invoice.paid", invoice(2905, 2505, 2405, "eur"), nil), "Invoice Paid",
+			invoiced("EUR", object{"amountPaid": json.Number("25.05"), "total": json.Number("29.05")}),
 		},
 		"a failure in a currency without cents": {
-			event("invoice.payment_failed", invoice(500, 0, 500, "jpy"), ""), "Payment Failed",
-			`{"amountDue":500,"attemptCount":2,"billingReason":"subscription_cycle","currency":"JPY","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","nextPaymentAttemptAt":"2026-12-01T11:00:00Z","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":500}`,
+			event("invoice.payment_failed", invoice(500, 0, 400, "jpy"), nil), "Payment Failed",
+			invoiced("JPY", object{"amountDue": 400, "attemptCount": 2, "nextPaymentAttemptAt": "2026-12-01T11:00:00Z", "total": 500}),
 		},
-		"a currency without cents in hundredths": {
-			event("invoice.paid", invoice(500, 500, 500, "isk"), ""), "Invoice Paid",
-			`{"amountPaid":5.00,"billingReason":"subscription_cycle","currency":"ISK","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":5.00}`,
-		},
-		"another in hundredths": {
-			event("invoice.paid", invoice(500, 500, 500, "ugx"), ""), "Invoice Paid",
-			`{"amountPaid":5.00,"billingReason":"subscription_cycle","currency":"UGX","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":5.00}`,
-		},
-		"a currency in whole units": {
-			event("invoice.paid", invoice(500, 500, 500, "mga"), ""), "Invoice Paid",
-			`{"amountPaid":500,"billingReason":"subscription_cycle","currency":"MGA","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":500}`,
-		},
-		"a code that ISO 4217 has no more": {
-			event("invoice.paid", invoice(500, 500, 500, "std"), ""), "Invoice Paid",
-			`{"amountPaid":5.00,"billingReason":"subscription_cycle","currency":"STD","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":5.00}`,
-		},
-		"an unknown currency": {
-			event("invoice.paid", invoice(500, 500, 500, "zzz"), ""), "Invoice Paid",
-			`{"billingReason":"subscription_cycle","currency":"ZZZ","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs"}`,
-		},
-		"a currency of three decimals": {
-			event("invoice.paid", invoice(5, 5, 5, "kwd"), ""), "Invoice Paid",
-			`{"amountPaid":0.005,"billingReason":"subscription_cycle","currency":"KWD","invoiceId":"in_1MtHbELkdIwHu7ixl4OzzPMv",` +
-				`"invoiceNumber":"A1B2C3D4-0001","subscriptionId":"sub_1MowQVLkdIwHu7ixeRlqHVzs","total":0.005}`,
-		},
+		"a currency without cents in hundredths": {paid(500, "isk"), "Invoice Paid", invoiced("ISK", recorded("5.00"))},
+		"another in hundredths":                  {paid(500, "ugx"), "Invoice Paid", invoiced("UGX", recorded("5.00"))},
+		"a currency in whole units":              {paid(500, "mga"), "Invoice Paid", invoiced("MGA", recorded("500"))},
+		"a code that ISO 4217 has no more":       {paid(500, "std"), "Invoice Paid", invoiced("STD", recorded("5.00"))},
+		"an unknown currency":                    {paid(500, "zzz"), "Invoice Paid", invoiced("ZZZ", nil)},
+		"a currency of three decimals":           {paid(5, "kwd"), "Invoice Paid", invoiced("KWD", recorded("0.005"))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, known, func(t *testing.T, executor integrations.Executor, _ *account) {
-				items := resolve(t, executor, liveKey, test.body).GetOperations().GetItems()
-				if len(items) != 2 {
-					t.Fatalf("items = %v", items)
-				}
-				track := items[1]
-				if string(items[0].GetIdentify().GetTraitsJson()) != `{"email":"ada@example.com","name":"Ada Lovelace"}` || items[0].GetUserId() != "" ||
-					track.GetTrack().GetAction() != test.action || string(track.GetTrack().GetPropertiesJson()) != test.properties ||
-					track.GetMessageId() == "" || items[0].GetMessageId() != track.GetMessageId() || track.GetOccurredAt().GetSeconds() != created {
-					t.Errorf("items = %v\n%s", items, track.GetTrack().GetPropertiesJson())
-				}
+				operations := resolve(t, executor, liveKey, test.body).GetOperations().GetItems()
+				require.Len(t, operations, 2)
+				person, track := operations[0], operations[1]
+				jsontest.Same(t, person.GetIdentify().GetTraitsJson(), `{"email":"ada@example.com","name":"Ada Lovelace"}`)
+				assert.Empty(t, person.GetUserId())
+				assert.Equal(t, test.action, track.GetTrack().GetAction())
+				jsontest.Same(t, track.GetTrack().GetPropertiesJson(), jsontest.Of(test.properties))
+				assert.NotEmpty(t, track.GetMessageId())
+				assert.Equal(t, track.GetMessageId(), person.GetMessageId())
+				assert.EqualValues(t, created, track.GetOccurredAt().GetSeconds())
 			})
 		})
 	}
 }
 
 func TestAnEventThatCannotBeResolved(t *testing.T) {
-	body := event("customer.subscription.created", subscription("active", ""), "")
+	const notFound = v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND
+	body := event("customer.subscription.created", subscription("active", nil), nil)
+	person := []string{customerPath}
 	for name, test := range map[string]struct {
 		key, path, answer string
 		status            int
 		ignored           v1.NotificationIgnoreReason
 		issue             v1.IssueKind
-		reason            bool
+		reason            string
+		sent              []string
 	}{
-		"no email":            {key: liveKey, path: customerPath, answer: `{"id":"cus_1","email":null}`, reason: true},
-		"a test key":          {key: testKey, reason: true},
-		"a deleted customer":  {key: liveKey, path: customerPath, answer: `{"id":"cus_1","deleted":true}`, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"no customer":         {key: liveKey, path: customerPath, status: 404, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"a lost permission":   {key: liveKey, path: customerPath, status: 403, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"a refused key":       {key: liveKey, path: customerPath, status: 401, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a throttled product": {key: liveKey, path: productPath, status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"no email":            {key: liveKey, path: customerPath, answer: `{"id":"cus_1","email":null}`, reason: "no email address", sent: person},
+		"a test key":          {key: testKey, reason: "different modes"},
+		"a deleted customer":  {key: liveKey, path: customerPath, answer: `{"id":"cus_1","deleted":true}`, ignored: notFound, sent: person},
+		"no customer":         {key: liveKey, path: customerPath, status: 404, ignored: notFound, sent: person},
+		"a lost permission":   {key: liveKey, path: customerPath, status: 403, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, sent: person},
+		"a refused key":       {key: liveKey, path: customerPath, status: 401, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, sent: person},
+		"a throttled product": {key: liveKey, path: productPath, status: 429, issue: v1.IssueKind_ISSUE_KIND_THROTTLED, sent: []string{customerPath, productPath}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account {
@@ -578,69 +689,71 @@ func TestAnEventThatCannotBeResolved(t *testing.T) {
 					a.answers[test.path] = test.answer
 				}
 				return a
-			}, func(t *testing.T, executor integrations.Executor, _ *account) {
+			}, func(t *testing.T, executor integrations.Executor, a *account) {
 				reply := resolve(t, executor, test.key, body)
-				items := reply.GetOperations().GetItems()
-				if reply.GetIgnored() != test.ignored || reply.GetIssue().GetKind() != test.issue ||
-					test.reason != (len(items) == 1 && items[0].GetIgnore().GetReason() != "") {
-					t.Errorf("reply = %v", reply)
+				assert.Equal(t, test.ignored, reply.GetIgnored())
+				assert.Equal(t, test.issue, reply.GetIssue().GetKind())
+				assert.Equal(t, test.sent, a.sent)
+				operations := reply.GetOperations().GetItems()
+				if test.reason == "" {
+					assert.Empty(t, operations)
+					return
 				}
+				require.Len(t, operations, 1)
+				assert.Contains(t, operations[0].GetIgnore().GetReason(), test.reason)
 			})
 		})
 	}
 }
 
 func TestAPlanThatIsGoneIsLeftOut(t *testing.T) {
+	body := event("customer.subscription.deleted", subscription("canceled", object{
+		"cancellation_details": object{"reason": "cancellation_requested", "feedback": "too_expensive", "comment": "private words"},
+	}), nil)
 	each(t, func() *account {
 		a := known()
 		delete(a.answers, productPath)
 		return a
-	}, func(t *testing.T, executor integrations.Executor, _ *account) {
-		items := resolve(t, executor, liveKey, event("customer.subscription.deleted", subscription("canceled",
-			`"cancellation_details":{"reason":"cancellation_requested","feedback":"too_expensive","comment":"private words"}`), "")).GetOperations().GetItems()
-		if len(items) != 2 {
-			t.Fatalf("items = %v", items)
-		}
-		properties := string(items[1].GetTrack().GetPropertiesJson())
-		if strings.Contains(properties, "plan") || strings.Contains(properties, "private words") ||
-			!strings.Contains(properties, `"cancellationFeedback":"too_expensive","cancellationReason":"cancellation_requested"`) {
-			t.Errorf("properties = %s", properties)
-		}
+	}, func(t *testing.T, executor integrations.Executor, a *account) {
+		operations := resolve(t, executor, liveKey, body).GetOperations().GetItems()
+		require.Len(t, operations, 2)
+		// The comment is the customer's own words, so it is left out too.
+		jsontest.Same(t, operations[1].GetTrack().GetPropertiesJson(), jsontest.Of(subscribed("canceled", object{
+			"currency": "EUR", "unitAmount": json.Number("29.00"), "cancellationFeedback": "too_expensive", "cancellationReason": "cancellation_requested",
+		})))
+		assert.Equal(t, []string{customerPath, productPath}, a.sent)
 	})
 }
 
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(stripe.New(&http.Client{Transport: working()})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(stripe.New(&http.Client{Transport: working()})))
 	integrationstest.SettingsVersions(t, registry, stripe.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: stripe.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
 		})
 }
 
 func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
 	for name, test := range map[string]struct {
-		body string
-		want v1.IssueKind
+		body     string
+		want     v1.IssueKind
+		complete bool
 	}{
-		"missing": {`{"has_more":false}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"empty":   {`{"has_more":false,"data":[]}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"missing": {`{"has_more":false}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, false},
+		"empty":   {`{"has_more":false,"data":[]}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *account { return &account{answers: map[string]string{"/v1/customers": test.body}} },
 				func(t *testing.T, executor integrations.Executor, _ *account) {
 					page := read(t, executor, "", nil)
-					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
-						t.Errorf("page = %v", page)
-					}
+					assert.Equal(t, test.want, page.GetIssue().GetKind())
+					assert.Equal(t, test.complete, page.GetComplete())
 				})
 		})
 	}

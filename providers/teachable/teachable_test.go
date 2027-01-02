@@ -2,12 +2,9 @@ package teachable_test
 
 import (
 	_ "embed"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +13,12 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/teachable"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 var (
@@ -30,9 +32,22 @@ var (
 	sampleEnrollment string
 )
 
-const address = "https://example.com/hook?token=a-long-webhook-token"
+const (
+	address = "https://example.com/hook?token=a-long-webhook-token"
+	// salesPage is what the import asks for the first transactions before the end of its window.
+	salesPage = "/v1/transactions?end=2023-01-01T00%3A00%3A00Z&page=1&per=10"
+)
 
-var credentials = map[string]string{"apiKey": "example-key"}
+var (
+	credentials = map[string]string{"apiKey": "example-key"}
+	before      = &v1.ImportReadWindow{OccurredBefore: "2023-01-01T00:00:00Z"}
+)
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
 
 type reply struct {
 	status  int
@@ -60,6 +75,7 @@ func school() map[string]reply {
 func (s *api) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet || req.URL.Scheme != "https" || req.URL.Host != "developers.teachable.com" ||
 		req.Header.Get("apiKey") != "example-key" {
+		s.calls = append(s.calls, "unexpected "+req.Method+" "+req.URL.Host)
 		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	s.calls = append(s.calls, req.URL.RequestURI())
@@ -89,9 +105,7 @@ func each(t *testing.T, change func(map[string]reply), run func(t *testing.T, ex
 				change(s.replies)
 			}
 			registry := executor.NewRegistry()
-			if err := registry.Register(teachable.New(&http.Client{Transport: s})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(teachable.New(&http.Client{Transport: s})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -105,14 +119,16 @@ func answering(path string, r reply) func(map[string]reply) {
 	return func(replies map[string]reply) { replies[path] = r }
 }
 
+func without(path string) func(map[string]reply) {
+	return func(replies map[string]reply) { delete(replies, path) }
+}
+
 func check(t *testing.T, executor integrations.Executor, account string) *v1.CheckConnectionResponse {
 	t.Helper()
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: teachable.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return report
 }
 
@@ -126,47 +142,44 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 		Account: &v1.Account{ProviderId: teachable.ID, SettingsVersion: 1, Id: "7", Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
 		Checkpoint: []byte(checkpoint), Window: window,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return page
 }
 
-func TestTheFirstUserNamesTheSchool(t *testing.T) {
-	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if report := check(t, executor, ""); report.GetAccountId() != "7" || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Errorf("report = %v", report)
-		}
-		if report := check(t, executor, "7"); report.GetAccountId() != "7" {
-			t.Errorf("bound = %v", report)
-		}
-		if report := check(t, executor, "8"); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-			t.Errorf("the user is gone = %v", report)
-		}
-	})
-	each(t, answering("/v1/users", reply{body: `{"users":[],"meta":{}}`}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if report := check(t, executor, ""); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-			t.Errorf("empty school = %v", report)
-		}
-	})
-}
-
-func TestTheOwnerNamesTheSchool(t *testing.T) {
+func TestAUserNamesTheSchool(t *testing.T) {
 	two := `{"users":[{"id":7,"email":"first@example.com"},{"id":9,"email":"owner@example.com"}],"meta":{"number_of_pages":1}}`
-	each(t, func(replies map[string]reply) {
-		replies["/v1/users"] = reply{body: two}
-		replies["/v1/users/9"] = reply{body: `{"id":9,"role":"owner"}`}
-	}, func(t *testing.T, executor integrations.Executor, _ *api) {
-		if report := check(t, executor, ""); report.GetAccountId() != "9" {
-			t.Errorf("report = %v", report)
-		}
-	})
-	shown := strings.Replace(two, `"id":9,`, `"id":9,"role":"owner",`, 1)
-	each(t, answering("/v1/users", reply{body: shown}), func(t *testing.T, executor integrations.Executor, s *api) {
-		if report := check(t, executor, ""); report.GetAccountId() != "9" || len(s.calls) != 2 {
-			t.Errorf("report = %v after %v", report, s.calls)
-		}
-	})
+	const users, transactions = "/v1/users?per=20", "/v1/transactions?per=1"
+	for name, test := range map[string]struct {
+		account string
+		change  func(map[string]reply)
+		want    string
+		calls   []string
+	}{
+		"the first":   {"", nil, "7", []string{users, "/v1/users/7", transactions}},
+		"the bound":   {"7", nil, "7", []string{"/v1/users/7", users, transactions}},
+		"one gone":    {"8", nil, "", []string{"/v1/users/8"}},
+		"none at all": {"", answering("/v1/users", reply{body: `{"users":[],"meta":{}}`}), "", []string{users}},
+		"the owner": {"", func(replies map[string]reply) {
+			replies["/v1/users"] = reply{body: two}
+			replies["/v1/users/9"] = reply{body: `{"id":9,"role":"owner"}`}
+		}, "9", []string{users, "/v1/users/7", "/v1/users/9", transactions}},
+		"the owner the list shows": {"", answering("/v1/users", reply{body: jsontest.Edit(t, two, jsontest.Add("/users/1/role", "owner"))}),
+			"9", []string{users, transactions}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, test.change, func(t *testing.T, executor integrations.Executor, s *api) {
+				report := check(t, executor, test.account)
+				access, issue := v1.CheckState_CHECK_STATE_AVAILABLE, v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+				if test.want == "" {
+					access, issue = v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+				}
+				assert.Equal(t, test.want, report.GetAccountId())
+				assert.Equal(t, access, report.GetAccess())
+				assert.Equal(t, issue, report.GetIssue().GetKind())
+				assert.Equal(t, test.calls, s.calls)
+			})
+		})
+	}
 }
 
 func TestWhatAnAnswerMeans(t *testing.T) {
@@ -174,170 +187,184 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		reply reply
 		issue v1.IssueKind
 	}{
-		"forbidden":   {reply{status: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"not found":   {reply{status: 404}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"forbidden":   {reply{status: http.StatusForbidden}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":   {reply{status: http.StatusNotFound}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
 		"unreachable": {reply{failure: errors.New("example-key leaked")}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, answering("/v1/users", want.reply), func(t *testing.T, executor integrations.Executor, s *api) {
 				report := check(t, executor, "")
-				if report.GetIssue().GetKind() != want.issue || strings.Contains(report.String(), "example-") || len(s.calls) != 1 {
-					t.Errorf("report = %v after %v", report, s.calls)
-				}
+				assert.Equal(t, want.issue, report.GetIssue().GetKind())
+				assert.NotContains(t, report.String(), "example-")
+				assert.Equal(t, []string{"/v1/users?per=20"}, s.calls)
 			})
 		})
 	}
 }
 
+func skipped(id string, reason v1.SkippedRecordReason) *v1.ImportOperation {
+	return &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{ExternalId: id, Reason: reason}}}
+}
+
 func TestUsersArePagedToTheEnd(t *testing.T) {
-	people := func(meta string) func(map[string]reply) {
-		return answering("/v1/users", reply{body: `{"users":[{"id":70,"name":"John Van Doe","email":"student@example.com"},{"id":71,"name":null,"email":""}],"meta":` + meta + `}`})
+	people := []*v1.ImportOperation{
+		{Effect: &v1.ImportOperation_Customer{Customer: &v1.Customer{
+			ExternalId: "70", Email: "student@example.com", FirstName: "John", LastName: "Van Doe",
+		}}},
+		skipped("71", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID),
 	}
-	each(t, people(`{"number_of_pages":2}`), func(t *testing.T, executor integrations.Executor, s *api) {
-		page := read(t, executor, "users", "", nil)
-		if page.GetComplete() || string(page.GetCheckpoint()) != "p:2" || len(page.GetOperations()) != 2 {
-			t.Fatalf("page = %v", page)
-		}
-		person := page.GetOperations()[0].GetCustomer()
-		if person.GetFirstName() != "John" || person.GetLastName() != "Van Doe" || person.GetEmailSubscription() != nil ||
-			page.GetOperations()[1].GetSkipped().GetExternalId() != "71" {
-			t.Errorf("page = %v", page)
-		}
-		if page := read(t, executor, "users", "p:2", nil); !page.GetComplete() || len(page.GetCheckpoint()) != 0 {
-			t.Errorf("last page = %v", page)
-		}
-		// The last page a number reaches gives a cursor.
-		if page := read(t, executor, "users", "p:500", nil); !page.GetComplete() {
-			t.Errorf("page = %v", page)
-		}
-	})
-	each(t, people(`{"number_of_pages":600}`), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if page := read(t, executor, "users", "p:500", nil); string(page.GetCheckpoint()) != "a:71" {
-			t.Errorf("page = %v", page)
-		}
-	})
-	each(t, people(`{"has_more_results":true}`), func(t *testing.T, executor integrations.Executor, s *api) {
-		if page := read(t, executor, "users", "a:60", nil); string(page.GetCheckpoint()) != "a:71" || page.GetComplete() {
-			t.Errorf("page = %v", page)
-		}
-		if !slices.Contains(s.calls, "/v1/users?per=20&search_after=60") {
-			t.Errorf("calls = %v", s.calls)
-		}
-	})
-	each(t, people(`{"has_more_results":false}`), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if page := read(t, executor, "users", "a:60", nil); !page.GetComplete() {
-			t.Errorf("page = %v", page)
-		}
-	})
+	for name, test := range map[string]struct {
+		meta       object
+		checkpoint string
+		asked      string
+		// next is empty after the last page.
+		next string
+	}{
+		"the first page":              {object{"number_of_pages": 2}, "", "/v1/users?page=1&per=20", "p:2"},
+		"the last page":               {object{"number_of_pages": 2}, "p:2", "/v1/users?page=2&per=20", ""},
+		"past the last page":          {object{"number_of_pages": 2}, "p:500", "/v1/users?page=500&per=20", ""},
+		"the last a number reaches":   {object{"number_of_pages": 600}, "p:500", "/v1/users?page=500&per=20", "a:71"},
+		"a cursor":                    {object{"has_more_results": true}, "a:60", "/v1/users?per=20&search_after=60", "a:71"},
+		"the last page past a cursor": {object{"has_more_results": false}, "a:60", "/v1/users?per=20&search_after=60", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := jsontest.Of(object{"users": list{
+				object{"id": 70, "name": "John Van Doe", "email": "student@example.com"}, object{"id": 71, "name": nil, "email": ""},
+			}, "meta": test.meta})
+			each(t, answering("/v1/users", reply{body: body}), func(t *testing.T, executor integrations.Executor, s *api) {
+				page := read(t, executor, "users", test.checkpoint, nil)
+				assert.Nil(t, page.GetIssue())
+				assert.Empty(t, cmp.Diff(people, page.GetOperations(), protocmp.Transform()))
+				assert.Equal(t, test.next, string(page.GetCheckpoint()))
+				assert.Equal(t, test.next == "", page.GetComplete())
+				assert.Equal(t, []string{"/v1/users/7", test.asked}, s.calls)
+			})
+		})
+	}
 }
 
-func row(changes ...string) reply {
-	return reply{body: strings.NewReplacer(changes...).Replace(sampleTransactions)}
+// sale is the sample transaction as the contract has it, after changes.
+func sale(changes ...func(*v1.Order)) *v1.Order {
+	order := &v1.Order{
+		ExternalId: "12345", OccurredAt: "2022-05-27T19:04:00Z", UpdatedAt: "2022-05-27T19:04:00Z",
+		Currency: "USD", Total: "2.20", Email: "student@example.com",
+		Lines: []*v1.OrderLine{{ProductId: "55", VariantId: "90", Name: "Cake Pops 101", Quantity: "1", UnitPrice: "2.00"}},
+	}
+	for _, change := range changes {
+		change(order)
+	}
+	return order
 }
 
-var before = &v1.ImportReadWindow{OccurredBefore: "2023-01-01T00:00:00Z"}
+func imported(order *v1.Order) *v1.ImportOperation {
+	return &v1.ImportOperation{Effect: &v1.ImportOperation_Event{
+		Event: &v1.EventSourceResult{Operation: &v1.EventSourceResult_Order{Order: order}},
+	}}
+}
+
+// assertSales reads the transactions, which are one page.
+func assertSales(t *testing.T, executor integrations.Executor, window *v1.ImportReadWindow, want ...*v1.ImportOperation) {
+	t.Helper()
+	page := read(t, executor, "transactions", "", window)
+	assert.Empty(t, cmp.Diff(&v1.ReadImportPageResponse{Complete: true, Operations: want}, page, protocmp.Transform()))
+}
 
 func TestAPastTransaction(t *testing.T) {
-	each(t, nil, func(t *testing.T, executor integrations.Executor, s *api) {
-		page := read(t, executor, "transactions", "", before)
-		order := page.GetOperations()[0].GetEvent().GetOrder()
-		line := order.GetLines()[0]
-		if !page.GetComplete() || order.GetExternalId() != "12345" || order.GetTotal() != "2.20" || order.GetCurrency() != "USD" ||
-			order.GetEmail() != "student@example.com" || order.GetOccurredAt() != "2022-05-27T19:04:00Z" ||
-			line.GetName() != "Cake Pops 101" || line.GetProductId() != "55" || line.GetVariantId() != "90" || line.GetUnitPrice() != "2.00" ||
-			len(order.GetRefunds()) != 0 {
-			t.Errorf("order = %v", order)
-		}
-		if !slices.Contains(s.calls, "/v1/transactions?end=2023-01-01T00%3A00%3A00Z&page=1&per=10") {
-			t.Errorf("calls = %v", s.calls)
-		}
-		if page := read(t, executor, "transactions", "", &v1.ImportReadWindow{OccurredBefore: "2022-05-27T19:04:00Z"}); len(page.GetOperations()) != 0 {
-			t.Errorf("the end is exclusive: %v", page)
-		}
-		if page := read(t, executor, "transactions", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
-			t.Errorf("unbounded = %v", page)
-		}
+	t.Run("before the end", func(t *testing.T) {
+		each(t, nil, func(t *testing.T, executor integrations.Executor, s *api) {
+			assertSales(t, executor, before, imported(sale()))
+			assert.Contains(t, s.calls, salesPage)
+		})
+	})
+	t.Run("at the end", func(t *testing.T) {
+		each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
+			assertSales(t, executor, &v1.ImportReadWindow{OccurredBefore: "2022-05-27T19:04:00Z"})
+		})
+	})
+	t.Run("no end", func(t *testing.T) {
+		each(t, nil, func(t *testing.T, executor integrations.Executor, s *api) {
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_UNSUPPORTED, read(t, executor, "transactions", "", nil).GetIssue().GetKind())
+			assert.Empty(t, s.calls)
+		})
 	})
 }
 
 func TestAPageReadsNothingTwice(t *testing.T) {
-	two := strings.Replace(sampleTransactions, `{"transactions": [`, `{"transactions": [
-  {"id": 12346, "user_id": 70, "pricing_plan_id": 90, "created_at": "2022-05-27T19:04:00Z", "final_price": 200, "currency": "USD", "status": "paid"},
-  {"id": 12347, "user_id": 71, "pricing_plan_id": 90, "created_at": "2022-05-27T19:04:00Z", "final_price": 200, "currency": "POINTS", "status": "paid"},`, 1)
-	each(t, answering("/v1/transactions", reply{body: two}), func(t *testing.T, executor integrations.Executor, s *api) {
-		if page := read(t, executor, "transactions", "", before); len(page.GetOperations()) != 3 {
-			t.Fatalf("page = %v", page)
+	row := func(id, user int, currency string) object {
+		return object{
+			"id": id, "user_id": user, "pricing_plan_id": 90, "created_at": "2022-05-27T19:04:00Z", "final_price": 200, "currency": currency, "status": "paid",
 		}
+	}
+	three := jsontest.Edit(t, sampleTransactions,
+		jsontest.Add("/transactions/0", row(12347, 71, "POINTS")), jsontest.Add("/transactions/0", row(12346, 70, "USD")))
+	each(t, answering("/v1/transactions", reply{body: three}), func(t *testing.T, executor integrations.Executor, s *api) {
+		untaxed := sale(func(order *v1.Order) { order.ExternalId, order.Total = "12346", "2.00" })
+		assertSales(t, executor, before, imported(untaxed),
+			skipped("12347", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE), imported(sale()))
 		// The course is named by the buyer's record, and nothing is read of a transaction that does not fit.
-		want := []string{"/v1/users/7", "/v1/transactions?end=2023-01-01T00%3A00%3A00Z&page=1&per=10", "/v1/users/70", "/v1/pricing_plans/90"}
-		if !slices.Equal(s.calls, want) {
-			t.Errorf("calls = %v", s.calls)
-		}
+		assert.Equal(t, []string{"/v1/users/7", salesPage, "/v1/users/70", "/v1/pricing_plans/90"}, s.calls)
 	})
 }
 
 func TestWhichTransactionsWerePaid(t *testing.T) {
+	set := func(name string, value any) jsontest.Change { return jsontest.Replace("/transactions/0/"+name, value) }
+	in := func(currency, total, price string) *v1.ImportOperation {
+		return imported(sale(func(order *v1.Order) {
+			order.Currency, order.Total, order.Lines[0].UnitPrice = currency, total, price
+		}))
+	}
+	refunded := func(at, total string) *v1.ImportOperation {
+		return imported(sale(func(order *v1.Order) {
+			order.UpdatedAt, order.Refunds = at, []*v1.OrderRefund{{ExternalId: "12345", OccurredAt: at, Total: total}}
+		}))
+	}
+	const (
+		invalid         = v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
+		unrepresentable = v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE
+	)
 	for name, test := range map[string]struct {
-		change  []string
-		orders  int
-		total   string
-		refund  string
-		skipped v1.SkippedRecordReason
+		changes []jsontest.Change
+		want    []*v1.ImportOperation
 	}{
-		"unpaid":              {change: []string{`"paid"`, `null`}},
-		"free":                {change: []string{`"final_price": 200`, `"final_price": 0`, `"tax_charge": 20`, `"tax_charge": 0`}},
-		"partly refunded":     {change: []string{`"amount_refunded": 0`, `"amount_refunded": 50`}, orders: 1, total: "2.20", refund: "0.50"},
-		"fully refunded":      {change: []string{`"amount_refunded": 0`, `"amount_refunded": 220`, `"refunded_at": null`, `"refunded_at": "2022-06-01T00:00:00Z"`}, orders: 1, total: "2.20", refund: "2.20"},
-		"charged back":        {change: []string{`"has_chargeback": false`, `"has_chargeback": true`}, orders: 1, total: "2.20"},
-		"no decimals":         {change: []string{`"USD"`, `"JPY"`}, orders: 1, total: "220"},
-		"three decimals":      {change: []string{`"USD"`, `"KWD"`}, orders: 1, total: "0.220"},
-		"no currency":         {change: []string{`"USD"`, `""`}, skipped: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID},
-		"not a currency":      {change: []string{`"USD"`, `"ZZZ"`}, skipped: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE},
-		"not a currency code": {change: []string{`"USD"`, `"POINTS"`}, skipped: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE},
+		"unpaid":          {[]jsontest.Change{set("status", nil)}, nil},
+		"free":            {[]jsontest.Change{set("final_price", 0), set("tax_charge", 0)}, nil},
+		"partly refunded": {[]jsontest.Change{set("amount_refunded", 50)}, []*v1.ImportOperation{refunded("2022-05-27T19:04:00Z", "0.50")}},
+		"fully refunded": {[]jsontest.Change{set("amount_refunded", 220), set("refunded_at", "2022-06-01T00:00:00Z")},
+			[]*v1.ImportOperation{refunded("2022-06-01T00:00:00Z", "2.20")}},
+		"charged back":        {[]jsontest.Change{set("has_chargeback", true)}, []*v1.ImportOperation{imported(sale())}},
+		"no decimals":         {[]jsontest.Change{set("currency", "JPY")}, []*v1.ImportOperation{in("JPY", "220", "200")}},
+		"three decimals":      {[]jsontest.Change{set("currency", "KWD")}, []*v1.ImportOperation{in("KWD", "0.220", "0.200")}},
+		"no currency":         {[]jsontest.Change{set("currency", "")}, []*v1.ImportOperation{skipped("12345", invalid)}},
+		"not a currency":      {[]jsontest.Change{set("currency", "ZZZ")}, []*v1.ImportOperation{skipped("12345", unrepresentable)}},
+		"not a currency code": {[]jsontest.Change{set("currency", "POINTS")}, []*v1.ImportOperation{skipped("12345", unrepresentable)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, answering("/v1/transactions", row(test.change...)), func(t *testing.T, executor integrations.Executor, _ *api) {
-				page := read(t, executor, "transactions", "", before)
-				if test.skipped != 0 {
-					if page.GetOperations()[0].GetSkipped().GetReason() != test.skipped {
-						t.Errorf("page = %v", page)
-					}
-					return
-				}
-				if len(page.GetOperations()) != test.orders {
-					t.Fatalf("page = %v", page)
-				}
-				if test.orders == 0 {
-					return
-				}
-				order := page.GetOperations()[0].GetEvent().GetOrder()
-				var refunded string
-				if refunds := order.GetRefunds(); len(refunds) == 1 {
-					refunded = refunds[0].GetTotal()
-				}
-				if order.GetTotal() != test.total || refunded != test.refund {
-					t.Errorf("order = %v", order)
-				}
+			body := jsontest.Edit(t, sampleTransactions, test.changes...)
+			each(t, answering("/v1/transactions", reply{body: body}), func(t *testing.T, executor integrations.Executor, _ *api) {
+				assertSales(t, executor, before, test.want...)
 			})
 		})
 	}
 }
 
-func TestAPlanThatIsGone(t *testing.T) {
-	each(t, func(replies map[string]reply) { delete(replies, "/v1/pricing_plans/90") },
-		func(t *testing.T, executor integrations.Executor, _ *api) {
-			line := read(t, executor, "transactions", "", before).GetOperations()[0].GetEvent().GetOrder().GetLines()[0]
-			if line.GetVariantId() != "90" || line.GetName() != "" {
-				t.Errorf("line = %v", line)
-			}
+func TestATransactionWhoseRecordsAreGone(t *testing.T) {
+	unnamed := sale(func(order *v1.Order) {
+		order.Lines = []*v1.OrderLine{{VariantId: "90", Quantity: "1", UnitPrice: "2.00"}}
+	})
+	for name, test := range map[string]struct {
+		path string
+		want *v1.ImportOperation
+	}{
+		"the plan": {"/v1/pricing_plans/90", imported(unnamed)},
+		"the user": {"/v1/users/70", skipped("12345", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, without(test.path), func(t *testing.T, executor integrations.Executor, s *api) {
+				assertSales(t, executor, before, test.want)
+				assert.Contains(t, s.calls, test.path)
+			})
 		})
-	each(t, func(replies map[string]reply) { delete(replies, "/v1/users/70") },
-		func(t *testing.T, executor integrations.Executor, _ *api) {
-			page := read(t, executor, "transactions", "", before)
-			if page.GetOperations()[0].GetSkipped().GetExternalId() != "12345" {
-				t.Errorf("page = %v", page)
-			}
-		})
+	}
 }
 
 func verify(t *testing.T, executor integrations.Executor, url, body string) *v1.VerifyCallbackResponse {
@@ -346,177 +373,223 @@ func verify(t *testing.T, executor integrations.Executor, url, body string) *v1.
 		Account: &v1.Account{ProviderId: teachable.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: url, Body: []byte(body),
 		Settings: map[string]string{"webhookToken": "a-long-webhook-token"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
+}
+
+// completion is the sample enrollment's completion, after changes.
+func completion(t *testing.T, changes ...jsontest.Change) string {
+	t.Helper()
+	return jsontest.Edit(t, sampleEnrollment, append([]jsontest.Change{jsontest.Replace("/type", "Enrollment.completed")}, changes...)...)
 }
 
 func TestACallbackNamesTheRecordsAlone(t *testing.T) {
-	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
-		for body, want := range map[string]string{
-			sampleSale:       "transaction 12345 transaction:12345:0",
-			sampleEnrollment: "enrollment 55:70 enrollment:4242:1653662825",
-			strings.Replace(sampleEnrollment, "Enrollment.created", "Enrollment.completed", 1): "completion 55:70 completion:55:70:1653662825",
-		} {
-			for range 2 {
-				references := verify(t, executor, address, body).GetBusinessEvents().GetNotificationReferences()
-				if len(references) != 1 || fmt.Sprint(references[0].GetKind(), " ", references[0].GetId(), " ", references[0].GetDeliveryId()) != want ||
-					references[0].GetPerson() != nil || strings.Contains(string(references[0].GetFacts()), "example.com") {
-					t.Errorf("%s: references = %v", want, references)
+	for name, test := range map[string]struct {
+		body               string
+		kind, id, delivery string
+		facts              string
+	}{
+		"a sale":        {sampleSale, "transaction", "12345", "transaction:12345:0", `{"t":"2022-05-27T19:04:47Z","u":70}`},
+		"an enrollment": {sampleEnrollment, "enrollment", "55:70", "enrollment:4242:1653662825", `{"t":"2022-05-27T14:47:05Z"}`},
+		"a completion":  {completion(t), "completion", "55:70", "completion:55:70:1653662825", `{"t":"2022-05-27T14:47:05Z"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
+				// A delivery sent again is the same one.
+				for range 2 {
+					response := verify(t, executor, address, test.body)
+					assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+					references := response.GetBusinessEvents().GetNotificationReferences()
+					require.Len(t, references, 1)
+					assert.Equal(t, test.kind, references[0].GetKind())
+					assert.Equal(t, test.id, references[0].GetId())
+					assert.Equal(t, test.delivery, references[0].GetDeliveryId())
+					assert.Nil(t, references[0].GetPerson())
+					jsontest.Same(t, references[0].GetFacts(), test.facts)
 				}
-			}
-		}
-		for _, forged := range []string{"https://example.com/hook", "https://example.com/hook?token=other"} {
-			if got := verify(t, executor, forged, sampleSale).GetOutcome(); got != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
-				t.Errorf("%s = %v", forged, got)
-			}
-		}
-		for body, want := range map[string]v1.CallbackOutcome{
-			`{"type":"User.unsubscribe_from_marketing_emails","object":{"id":1}}`:   v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED,
-			`{"type":"Sale.subscription_canceled","object":{"id":1}}`:               v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED,
-			strings.Replace(sampleSale, `"livemode": true`, `"livemode": false`, 1): v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED,
-			`{"type":"Enrollment.created","object":{"id":1,"user_id":2}}`:           v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED,
-			`no`: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED,
-		} {
-			if got := verify(t, executor, address, body).GetOutcome(); got != want {
-				t.Errorf("%s = %v", body, got)
-			}
-		}
+			})
+		})
+	}
+}
+
+func TestCallbacksThatAreNotTaken(t *testing.T) {
+	for name, test := range map[string]struct {
+		url, body string
+		want      v1.CallbackOutcome
+	}{
+		"no token":      {"https://example.com/hook", sampleSale, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"another token": {"https://example.com/hook?token=other", sampleSale, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"an unsubscription": {address, `{"type":"User.unsubscribe_from_marketing_emails","object":{"id":1}}`,
+			v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"a canceled subscription": {address, `{"type":"Sale.subscription_canceled","object":{"id":1}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"a test":                  {address, jsontest.Edit(t, sampleSale, jsontest.Replace("/0/livemode", false)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"no course":               {address, `{"type":"Enrollment.created","object":{"id":1,"user_id":2}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"not JSON":                {address, `no`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
+				response := verify(t, executor, test.url, test.body)
+				assert.Equal(t, test.want, response.GetOutcome())
+				assert.Nil(t, response.GetBusinessEvents())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
+		response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+			Account: &v1.Account{ProviderId: teachable.ID, SettingsVersion: 1}, Method: http.MethodPost,
+			Url: "https://example.com/hook", Body: []byte(sampleSale),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, response.GetOutcome())
+		assert.Nil(t, response.GetBusinessEvents())
 	})
 }
 
-func resolve(t *testing.T, executor integrations.Executor, reference *v1.NotificationReference) *v1.ResolveNotificationResponse {
+// resolve resolves the reference the adapter makes of a delivery.
+func resolve(t *testing.T, executor integrations.Executor, delivery string) *v1.ResolveNotificationResponse {
 	t.Helper()
+	references := verify(t, executor, address, delivery).GetBusinessEvents().GetNotificationReferences()
+	require.Len(t, references, 1)
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		Account: &v1.Account{ProviderId: teachable.ID, SettingsVersion: 1, Id: "7", Access: integrations.ByCredentials(credentials)}, Reference: reference,
+		Account:   &v1.Account{ProviderId: teachable.ID, SettingsVersion: 1, Id: "7", Access: integrations.ByCredentials(credentials)},
+		Reference: references[0],
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
-}
-
-// named is the reference the adapter makes of a delivery.
-func named(t *testing.T, executor integrations.Executor, body string) *v1.NotificationReference {
-	t.Helper()
-	return verify(t, executor, address, body).GetBusinessEvents().GetNotificationReferences()[0]
-}
-
-func reason(response *v1.ResolveNotificationResponse) string {
-	items := response.GetOperations().GetItems()
-	if len(items) != 1 {
-		return ""
-	}
-	return items[0].GetIgnore().GetReason()
 }
 
 func TestATransactionWebhookIsTheOrderTheImportReads(t *testing.T) {
 	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
-		order := resolve(t, executor, named(t, executor, sampleSale)).GetOperations().GetItems()[0].GetOrder()
-		imported := read(t, executor, "transactions", "", before).GetOperations()[0].GetEvent().GetOrder()
-		if order.GetExternalId() != imported.GetExternalId() || order.GetTotal() != "2.20" || order.GetEmail() != "student@example.com" {
-			t.Errorf("order = %v, imported %v", order, imported)
-		}
+		items := resolve(t, executor, sampleSale).GetOperations().GetItems()
+		require.Len(t, items, 1)
+		assert.Empty(t, cmp.Diff(sale(), items[0].GetOrder(), protocmp.Transform()))
+		assertSales(t, executor, before, imported(sale()))
 	})
 }
 
+// now is the time of an event that the reads can still be behind.
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
 func TestATransactionNotListedYet(t *testing.T) {
-	empty := answering("/v1/transactions", reply{body: `{"transactions":[],"meta":{"number_of_pages":0}}`})
-	each(t, empty, func(t *testing.T, executor integrations.Executor, _ *api) {
-		fresh := strings.Replace(sampleSale, "2022-05-27T19:04:47+00:00", time.Now().UTC().Format(time.RFC3339), 1)
-		if got := resolve(t, executor, named(t, executor, fresh)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			t.Errorf("fresh = %v", got)
-		}
-		if got := resolve(t, executor, named(t, executor, sampleSale)); got.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
-			t.Errorf("old = %v", got)
-		}
-	})
-	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
-		refunded := strings.NewReplacer("Transaction.created", "Transaction.refunded",
-			"2022-05-27T19:04:47+00:00", time.Now().UTC().Format(time.RFC3339)).Replace(sampleSale)
-		if got := resolve(t, executor, named(t, executor, refunded)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			t.Errorf("a refund the list lacks = %v", got)
-		}
-	})
+	empty := `{"transactions":[],"meta":{"number_of_pages":0}}`
+	fresh := jsontest.Replace("/0/created", now())
+	for name, test := range map[string]struct {
+		listed, delivery string
+		issue            v1.IssueKind
+		ignored          v1.NotificationIgnoreReason
+	}{
+		"fresh": {listed: empty, delivery: jsontest.Edit(t, sampleSale, fresh), issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"old":   {listed: empty, delivery: sampleSale, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"a refund the list lacks": {
+			listed: sampleTransactions, delivery: jsontest.Edit(t, sampleSale, fresh, jsontest.Replace("/0/type", "Transaction.refunded")),
+			issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, answering("/v1/transactions", reply{body: test.listed}), func(t *testing.T, executor integrations.Executor, s *api) {
+				got := resolve(t, executor, test.delivery)
+				assert.Equal(t, test.issue, got.GetIssue().GetKind())
+				assert.Equal(t, test.ignored, got.GetIgnored())
+				assert.Equal(t, []string{"/v1/users/7", "/v1/transactions?page=1&per=20&user_id=70"}, s.calls)
+			})
+		})
+	}
 }
 
 func TestEnrollmentAndCompletion(t *testing.T) {
-	completed := strings.Replace(sampleEnrollment, "Enrollment.created", "Enrollment.completed", 1)
-	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
-		for body, want := range map[string]struct{ action, id, at string }{
-			sampleEnrollment: {"Course Enrolled", "course_enrolled:55:70:1653662817", "2022-05-27T14:46:57Z"},
-			completed:        {"Course Completed", "course_completed:55:70", "2022-05-28T10:00:00Z"},
-		} {
-			items := resolve(t, executor, named(t, executor, body)).GetOperations().GetItems()
-			var traits struct{ Email string }
-			var properties map[string]any
-			if len(items) != 2 || json.Unmarshal(items[0].GetIdentify().GetTraitsJson(), &traits) != nil ||
-				json.Unmarshal(items[1].GetTrack().GetPropertiesJson(), &properties) != nil {
-				t.Fatalf("items = %v", items)
-			}
-			track := items[1]
-			if traits.Email != "student@example.com" || track.GetUserId() != "" || track.GetTrack().GetAction() != want.action ||
-				track.GetMessageId() != want.id || track.GetOccurredAt().AsTime().Format(time.RFC3339) != want.at ||
-				properties["courseName"] != "Cake Pops 101" {
-				t.Errorf("%v %v", track, properties)
-			}
-		}
-	})
-	for change, test := range map[[2]string]struct{ body, reason string }{
-		{`"is_active_enrollment": true`, `"is_active_enrollment": false`}: {sampleEnrollment, "the user is not enrolled in the course"},
-		{`"2022-05-28T10:00:00Z"`, `null`}:                                {completed, "the course is not completed"},
-		{`"student@example.com"`, `""`}:                                   {sampleEnrollment, "the user has no email address"},
+	for name, test := range map[string]struct{ delivery, action, id, at string }{
+		"enrolled":  {sampleEnrollment, "Course Enrolled", "course_enrolled:55:70:1653662817", "2022-05-27T14:46:57Z"},
+		"completed": {completion(t), "Course Completed", "course_completed:55:70", "2022-05-28T10:00:00Z"},
 	} {
-		user := strings.Replace(sampleUser, change[0], change[1], 1)
-		each(t, answering("/v1/users/70", reply{body: user}), func(t *testing.T, executor integrations.Executor, _ *api) {
-			if got := reason(resolve(t, executor, named(t, executor, test.body))); got != test.reason {
-				t.Errorf("reason = %q, want %q", got, test.reason)
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, nil, func(t *testing.T, executor integrations.Executor, _ *api) {
+				items := resolve(t, executor, test.delivery).GetOperations().GetItems()
+				require.Len(t, items, 2)
+				for _, item := range items {
+					assert.Equal(t, test.id, item.GetMessageId())
+					assert.Equal(t, test.at, item.GetOccurredAt().AsTime().Format(time.RFC3339Nano))
+					assert.Empty(t, item.GetUserId())
+				}
+				jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"student@example.com","name":"John Van Doe"}`)
+				assert.Equal(t, test.action, items[1].GetTrack().GetAction())
+				jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), `{"courseId":"55","courseName":"Cake Pops 101"}`)
+			})
 		})
 	}
-	each(t, func(replies map[string]reply) { delete(replies, "/v1/users/70") },
-		func(t *testing.T, executor integrations.Executor, _ *api) {
-			got := resolve(t, executor, named(t, executor, sampleEnrollment))
-			if got.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
-				t.Errorf("response = %v", got)
-			}
+}
+
+func TestAnEnrollmentThatIsNotReported(t *testing.T) {
+	for name, test := range map[string]struct {
+		change           jsontest.Change
+		delivery, reason string
+	}{
+		"not enrolled":  {jsontest.Replace("/courses/0/is_active_enrollment", false), sampleEnrollment, "the user is not enrolled in the course"},
+		"not completed": {jsontest.Replace("/courses/0/completed_at", nil), completion(t), "the course is not completed"},
+		"no email":      {jsontest.Replace("/email", ""), sampleEnrollment, "the user has no email address"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			user := jsontest.Edit(t, sampleUser, test.change)
+			each(t, answering("/v1/users/70", reply{body: user}), func(t *testing.T, executor integrations.Executor, _ *api) {
+				items := resolve(t, executor, test.delivery).GetOperations().GetItems()
+				require.Len(t, items, 1)
+				assert.Equal(t, test.reason, items[0].GetIgnore().GetReason())
+			})
 		})
-	each(t, answering("/v1/users/70", reply{status: 429}), func(t *testing.T, executor integrations.Executor, _ *api) {
-		if got := resolve(t, executor, named(t, executor, sampleEnrollment)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED {
-			t.Errorf("response = %v", got)
-		}
-	})
-	each(t, func(replies map[string]reply) { delete(replies, "/v1/users/7") },
-		func(t *testing.T, executor integrations.Executor, _ *api) {
-			got := resolve(t, executor, named(t, executor, sampleEnrollment))
-			if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-				t.Errorf("another school = %v", got)
-			}
-			if page := read(t, executor, "users", "", &v1.ImportReadWindow{}); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-				t.Errorf("another school = %v", page)
-			}
+	}
+}
+
+func TestAnEnrollmentWhoseUserCannotBeRead(t *testing.T) {
+	for name, test := range map[string]struct {
+		status  int
+		ignored v1.NotificationIgnoreReason
+		issue   v1.IssueKind
+	}{
+		"gone":      {status: http.StatusNotFound, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"throttled": {status: http.StatusTooManyRequests, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, answering("/v1/users/70", reply{status: test.status}), func(t *testing.T, executor integrations.Executor, s *api) {
+				got := resolve(t, executor, sampleEnrollment)
+				assert.Equal(t, test.ignored, got.GetIgnored())
+				assert.Equal(t, test.issue, got.GetIssue().GetKind())
+				assert.Equal(t, []string{"/v1/users/7", "/v1/users/70"}, s.calls)
+			})
 		})
+	}
+}
+
+func TestAnotherSchoolIsNotRead(t *testing.T) {
+	for name, issue := range map[string]func(t *testing.T, executor integrations.Executor) *v1.Issue{
+		"notification": func(t *testing.T, executor integrations.Executor) *v1.Issue {
+			return resolve(t, executor, sampleEnrollment).GetIssue()
+		},
+		"import": func(t *testing.T, executor integrations.Executor) *v1.Issue {
+			return read(t, executor, "users", "", &v1.ImportReadWindow{}).GetIssue()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, without("/v1/users/7"), func(t *testing.T, executor integrations.Executor, s *api) {
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, issue(t, executor).GetKind())
+				assert.Equal(t, []string{"/v1/users/7"}, s.calls)
+			})
+		})
+	}
 }
 
 func TestWhatIsNotShownYetIsReadAgain(t *testing.T) {
-	now := time.Now().UTC().Format(time.RFC3339)
-	completed := strings.NewReplacer("Enrollment.created", "Enrollment.completed", "2022-05-27T14:47:05+00:00", now).Replace(sampleEnrollment)
-	for name, user := range map[string]string{
-		"not completed": strings.Replace(sampleUser, `"2022-05-28T10:00:00Z"`, `null`, 1),
-		"no course":     `{"id":70,"email":"student@example.com","courses":[]}`,
-		"no user":       "",
+	completed := completion(t, jsontest.Replace("/created", now()))
+	for name, user := range map[string]reply{
+		"not completed": {body: jsontest.Edit(t, sampleUser, jsontest.Replace("/courses/0/completed_at", nil))},
+		"no course":     {body: `{"id":70,"email":"student@example.com","courses":[]}`},
+		"no user":       {status: http.StatusNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func(replies map[string]reply) {
-				replies["/v1/users/70"] = reply{body: user}
-				if user == "" {
-					delete(replies, "/v1/users/70")
-				}
-			}, func(t *testing.T, executor integrations.Executor, _ *api) {
-				if got := resolve(t, executor, named(t, executor, completed)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-					t.Errorf("response = %v", got)
-				}
+			each(t, answering("/v1/users/70", user), func(t *testing.T, executor integrations.Executor, s *api) {
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, resolve(t, executor, completed).GetIssue().GetKind())
+				assert.Equal(t, []string{"/v1/users/7", "/v1/users/70"}, s.calls)
 			})
 		})
 	}
@@ -524,40 +597,34 @@ func TestWhatIsNotShownYetIsReadAgain(t *testing.T) {
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(teachable.New(&http.Client{Transport: &api{replies: school()}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(teachable.New(&http.Client{Transport: &api{replies: school()}})))
 	integrationstest.SettingsVersions(t, registry, teachable.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: teachable.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccountId() != "7" {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, "7", report.GetAccountId())
 		})
 }
 
 func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
 	for name, test := range map[string]struct {
-		body string
-		want v1.IssueKind
+		body     string
+		want     v1.IssueKind
+		complete bool
 	}{
-		"missing": {`{"meta":{"number_of_pages":0}}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"empty":   {`{"users":[],"transactions":[],"meta":{"number_of_pages":0}}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"missing": {`{"meta":{"number_of_pages":0}}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, false},
+		"empty":   {`{"users":[],"transactions":[],"meta":{"number_of_pages":0}}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED, true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			change := func(replies map[string]reply) {
-				replies["/v1/users"], replies["/v1/transactions"] = reply{body: test.body}, reply{body: test.body}
-			}
-			each(t, change, func(t *testing.T, executor integrations.Executor, _ *api) {
-				for stream, window := range map[string]*v1.ImportReadWindow{"users": nil, "transactions": {OccurredBefore: "2026-12-01T00:00:00Z"}} {
+		for stream, window := range map[string]*v1.ImportReadWindow{"users": nil, "transactions": before} {
+			t.Run(name+" "+stream, func(t *testing.T) {
+				each(t, answering("/v1/"+stream, reply{body: test.body}), func(t *testing.T, executor integrations.Executor, _ *api) {
 					page := read(t, executor, stream, "", window)
-					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
-						t.Errorf("%s = %v", stream, page)
-					}
-				}
+					assert.Equal(t, test.want, page.GetIssue().GetKind())
+					assert.Equal(t, test.complete, page.GetComplete())
+				})
 			})
-		})
+		}
 	}
 }
