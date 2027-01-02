@@ -140,7 +140,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
 	var rows []transaction
-	if json.Unmarshal(reply.Model, &rows) != nil || len(rows) > pageSize {
+	if json.Unmarshal(reply.Model, &rows) != nil || rows == nil || len(rows) > pageSize {
 		return nil, errResponse
 	}
 	out := &v1.ReadImportPageResponse{}
