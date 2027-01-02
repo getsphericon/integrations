@@ -61,8 +61,11 @@ func TestBrevoCallbacks(t *testing.T) {
 		forged := brevo(brevoHardBounce)
 		forged.Account.Access = integrations.ByCredentials(map[string]string{"user": "callback", "password": "other"})
 		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
-			forged:     unauthentic,
-			brevo(`{`): malformed,
+			forged:        unauthentic,
+			brevo(`{`):    malformed,
+			brevo(`null`): v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE,
+			brevo(``):     malformed,
+			brevo(event("delivered") + "," + event("spam")): malformed,
 		})
 	})
 }
@@ -84,9 +87,14 @@ func TestBrevoReadsEachEventByItself(t *testing.T) {
 			}
 		}
 		// A tag that is not a string does not lose the event.
-		tagged := strings.Replace(complaint, `"tags":["sphericon-origin-test"]`, `"tag":["sphericon-origin-test"]`, 1)
-		if notices := verify(brevo(tagged)).GetNotices().GetNotices(); len(notices) != 1 || !notices[0].GetEmail().GetTestSend() {
-			t.Errorf("a list tag: %v", notices)
+		for tag, test := range map[string]bool{
+			`"sphericon-origin-test"`: true, `["sphericon-origin-test"]`: true, `"[\"other\", \"sphericon-origin-test\"]"`: true,
+			`"sphericon-origin-tests"`: false, `"[\"sphericon-origin-tests\"]"`: false, `{"a":"sphericon-origin-test"}`: false, `null`: false,
+		} {
+			tagged := strings.Replace(complaint, `"tags":["sphericon-origin-test"]`, `"tag":`+tag, 1)
+			if notices := verify(brevo(tagged)).GetNotices().GetNotices(); len(notices) != 1 || notices[0].GetEmail().GetTestSend() != test {
+				t.Errorf("the tag %s: %v", tag, notices)
+			}
 		}
 		if out := verify(brevo(`[{"event":"delivered"}]`)); out.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE {
 			t.Errorf("a batch nothing can be read of: %v", out)

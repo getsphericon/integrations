@@ -1,7 +1,6 @@
 package smtp
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	_ "embed"
@@ -238,8 +237,8 @@ var feedbackProviders = map[string]struct {
 		// Unisender Go reads how to treat a message from one header, and drops the Message-ID
 		// (https://godocs.unisender.ru/smtp-api). The origin's value takes the place of the
 		// Message-ID's on a Test send, whose Message-ID nothing is matched by.
-		messageIDHeaders: []*v1.EchoHeader{{Name: unisenderGoHeader, Value: unisenderGoOptions(unisenderGoMessageID, "{message_id}")}},
-		originHeaders:    []*v1.EchoHeader{{Name: unisenderGoHeader, Value: unisenderGoOptions(unisenderGoOrigin, "{origin}")}},
+		messageIDHeaders: []*v1.EchoHeader{{Name: unisenderGoHeader, Value: unisenderGoOptions(map[string]string{unisenderGoMessageID: "{message_id}"})}},
+		originHeaders:    []*v1.EchoHeader{{Name: unisenderGoHeader, Value: unisenderGoOptions(map[string]string{unisenderGoOrigin: "{origin}"})}},
 		name:             "Unisender Go",
 		instructions:     "Send email through Unisender Go SMTP. Its webhooks report deliveries, bounces, delays, drops and complaints. Its support has to allow switching off its unsubscribe footer and tracking, once, before anything is sent.",
 		schema:           `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["apiKey"],"properties":{"apiKey":{"type":"string","title":"API key","description":"The API key the webhook is registered with: the user's or the project's. Unisender Go signs each callback with it.","writeOnly":true}}}`,
@@ -339,13 +338,16 @@ func batchFeedback(events []json.RawMessage, read func(json.RawMessage) (*v1.Del
 
 // oneOrMany splits a body that holds one event, or an array of them.
 func oneOrMany(body []byte) ([]json.RawMessage, error) {
-	body = bytes.TrimSpace(body)
-	if !bytes.HasPrefix(body, []byte("[")) {
-		body = slices.Concat([]byte("["), body, []byte("]"))
+	var event json.RawMessage
+	if err := json.Unmarshal(body, &event); err != nil {
+		return nil, err
 	}
 	var events []json.RawMessage
-	err := json.Unmarshal(body, &events)
-	return events, err
+	// A null is no list.
+	if json.Unmarshal(event, &events) != nil || events == nil {
+		return []json.RawMessage{event}, nil
+	}
+	return events, nil
 }
 
 // eventName reads which event of a batch one is, before anything else of it is read.

@@ -61,7 +61,11 @@ func textOf(value any) string {
 	case []int64:
 		return "{" + joined(value, integer) + "}"
 	case []json.RawMessage:
-		return "[" + joined(value, fitJSON) + "]"
+		objects := make([]json.RawMessage, len(value))
+		for i, object := range value {
+			objects[i] = json.RawMessage(fitJSON(object))
+		}
+		return encoded(objects)
 	}
 	return ""
 }
@@ -110,11 +114,15 @@ func fitJSON(object json.RawMessage) string {
 	if decoder.Decode(&value) != nil {
 		return string(object)
 	}
+	return encoded(fitValue(value))
+}
+
+func encoded(value any) string {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
 	// A value that was decoded can be encoded.
-	_ = encoder.Encode(fitValue(value))
+	_ = encoder.Encode(value)
 	return string(bytes.TrimSpace(out.Bytes()))
 }
 

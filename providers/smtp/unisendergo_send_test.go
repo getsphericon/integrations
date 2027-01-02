@@ -91,8 +91,8 @@ func TestUnisenderGoMessagesAlwaysAskForNoFooterAndNoTracking(t *testing.T) {
 
 // The header a caller echoes asks for the same as the one SendEmail adds.
 func TestTheEchoedUnisenderGoHeaderAsksForTheSame(t *testing.T) {
-	echoed := unisenderGoOptions(unisenderGoMessageID, "{message_id}")
-	if !strings.HasPrefix(echoed, "{"+unisenderGoSettings+",") {
+	echoed := unisenderGoOptions(map[string]string{unisenderGoMessageID: "{message_id}"})
+	if !strings.HasPrefix(echoed, strings.TrimSuffix(unisenderGoOptions(nil), "}")+",") {
 		t.Errorf("the echoed header is %s", echoed)
 	}
 }

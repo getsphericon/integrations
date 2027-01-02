@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -91,9 +92,10 @@ type site struct{ id, key string }
 func siteOf(credentials map[string]string) (site, bool) {
 	id := strings.ToLower(strings.TrimSpace(credentials[siteSetting]))
 	// A person may paste the address of the dashboard.
-	if _, rest, found := strings.Cut(id, "/dashboard/"); found {
-		id, _, _ = strings.Cut(rest, "/")
-		id, _, _ = strings.Cut(id, "?")
+	if address, err := url.Parse(id); err == nil {
+		if _, rest, found := strings.Cut(address.Path, "/dashboard/"); found {
+			id, _, _ = strings.Cut(rest, "/")
+		}
 	}
 	s := site{id: id, key: strings.TrimSpace(credentials[keySetting])}
 	return s, guid.MatchString(s.id) && s.key != ""

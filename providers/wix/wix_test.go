@@ -140,7 +140,10 @@ func TestTheSiteIsTheAccount(t *testing.T) {
 		return reply{body: noOrders}
 	}
 	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
-		for _, typed := range []string{siteID, " https://manage.wix.com/dashboard/" + strings.ToUpper(siteID) + "/home "} {
+		for _, typed := range []string{
+			siteID, " https://manage.wix.com/dashboard/" + strings.ToUpper(siteID) + "/home ",
+			"manage.wix.com/dashboard/" + siteID + "?ref=a/b", "https://manage.wix.com/dashboard/" + siteID + "#top",
+		} {
 			report := check(t, executor, map[string]string{"apiKey": "example-key", "siteId": typed})
 			if report.GetAccountId() != siteID || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
 				t.Errorf("%q: %v", typed, report)
