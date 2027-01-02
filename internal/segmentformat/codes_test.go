@@ -1,7 +1,6 @@
 package segmentformat_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -45,7 +44,7 @@ func answer(t *testing.T, body string, check func(*testing.T, *v1.EventSourceRes
 }
 
 func TestRefusalsCarryACode(t *testing.T) {
-	overLimit := "[" + strings.Repeat("{},", integrations.MaxEventSourceOperations) + "{}]"
+	overLimit := jsontest.Of(make([]struct{}, integrations.MaxEventSourceOperations+1))
 	for name, test := range map[string]struct {
 		body string
 		want *v1.EventSourceRefusal

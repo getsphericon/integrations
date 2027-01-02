@@ -100,11 +100,14 @@ func TestSameNamesWhatDiffers(t *testing.T) {
 
 // A comparison that reads each level twice never ends on such a document.
 func TestSameReadsADeepDocument(t *testing.T) {
-	deep := func(value string) string {
-		return strings.Repeat(`{"a":[`, 1000) + value + strings.Repeat(`]}`, 1000)
+	deep := func(value any) string {
+		for range 1000 {
+			value = map[string]any{"a": []any{value}}
+		}
+		return jsontest.Of(value)
 	}
-	jsontest.Same(t, []byte(deep("1")), deep("1"))
-	said := failure(t, func(tb testing.TB) { jsontest.Same(tb, []byte(deep("1")), deep("2")) })
+	jsontest.Same(t, []byte(deep(1)), deep(1))
+	said := failure(t, func(tb testing.TB) { jsontest.Same(tb, []byte(deep(1)), deep(2)) })
 	if !strings.Contains(said, "2") || len(said) > 20_000 {
 		t.Errorf("said %d bytes: %.500s", len(said), said)
 	}

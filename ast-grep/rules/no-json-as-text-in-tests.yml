@@ -1,0 +1,118 @@
+id: no-json-as-text-in-tests
+language: Go
+severity: error
+message: Build JSON with jsontest.Of, change it with jsontest.Edit and compare it with jsontest.Same, or decode it (AGENTS.md).
+files:
+  - '**/*_test.go'
+  - 'integrationstest/**/*.go'
+rule:
+  any:
+    # A document joined with +.
+    - kind: binary_expression
+      # Only the whole of a joined text is named, not each of its parts.
+      not:
+        inside:
+          kind: binary_expression
+          has:
+            field: operator
+            regex: '^\+$'
+      all:
+        - has:
+            field: operator
+            regex: '^\+$'
+        - any:
+            - has:
+                stopBy: end
+                kind: raw_string_literal
+                any:
+                  # The start of a document, or its opening bracket alone.
+                  - regex: '^`\s*[\[{]+\s*"'
+                  - regex: '^`\s*[\[{]\s*`$'
+                  # The next member or element.
+                  - regex: '^`[\s\]}]*,\s*["{]'
+                  # A key whose value is joined to it.
+                  - regex: '"[\w$.-]+"\s*:\s*[\[{]*"?`$'
+            - has:
+                stopBy: end
+                kind: interpreted_string_literal
+                # The same in the other quotes. An address in brackets is net.JoinHostPort's.
+                any:
+                  - regex: '^"\s*[\[{]+\s*\\"'
+                  - regex: '^"\s*[\[{]\s*"$'
+                  - regex: '^"[\s\]}]*,\s*(\\"|\{)'
+                  - regex: '\\"[\w$.-]+\\"\s*:'
+            # A raw value, whatever its parts.
+            - inside:
+                kind: argument_list
+                inside:
+                  kind: call_expression
+                  has:
+                    field: function
+                    regex: '^json\.RawMessage$'
+    # A document written from a format.
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: '^fmt\.(Sprintf|Fprintf|Appendf)$'
+        - has:
+            field: arguments
+            has:
+              # The format comes first, or after what it is written to. JSON among the other arguments is only shown.
+              any:
+                - nthChild: {position: 1, ofRule: {not: {kind: comment}}}
+                - nthChild: {position: 2, ofRule: {not: {kind: comment}}}
+                  inside:
+                    kind: argument_list
+                    inside:
+                      kind: call_expression
+                      has:
+                        field: function
+                        regex: '^fmt\.(Fprintf|Appendf)$'
+              all:
+                - any:
+                    - kind: raw_string_literal
+                      any:
+                        - regex: '^`(\s*[\[{]+\s*"(?s:.*)%|(?s:.*)"[\w$.-]+"\s*:\s*[\[{]*"?%)'
+                        # A list of values.
+                        - regex: '^`\s*\[(?s:.*)%(?s:.*)\]\s*`$'
+                    - kind: interpreted_string_literal
+                      any:
+                        - regex: '^"\s*[\[{]+\s*\\".*%|\\"[\w$.-]+\\"\s*:\s*[\[{]*(\\")?%'
+                        - regex: '^"\s*\[.*%.*\]\s*"$'
+    # A document changed as text: a replacement that finds nothing leaves the test with the wrong body.
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: '^(strings|bytes)\.(Replace|ReplaceAll|NewReplacer)$'
+        - has:
+            field: arguments
+            has:
+              stopBy: end
+              # A key, or a quoted value. A lone quote is what an escape replaces.
+              any:
+                - kind: raw_string_literal
+                  regex: '"[\w$.-]+"\s*:|^`"[^`]|[^`\\]"`$'
+                - kind: interpreted_string_literal
+                  regex: '\\"[\w$.-]+\\"\s*:|^"\\"[^"]|[^"\\]\\""$'
+    # A document searched as text.
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: '^((strings|bytes)\.(Contains|Count|Index|HasPrefix|HasSuffix)|(assert|require)\.(Contains|NotContains)f?)$'
+        - has:
+            field: arguments
+            has:
+              stopBy: end
+              any:
+                - kind: raw_string_literal
+                  regex: '"[\w$.-]+"\s*:'
+                - kind: interpreted_string_literal
+                  regex: '\\"[\w$.-]+\\"\s*:'
+    # JSONEq rounds large numbers.
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(assert|require)\.JSONEqf?$'

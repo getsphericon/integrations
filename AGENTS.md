@@ -19,7 +19,9 @@ test is built with `jsontest.Of`: `%q` quotes as Go does, not as JSON. A recorde
 which fails when there is nothing to change: a `strings.Replace` that finds nothing leaves the test with the wrong body.
 A document is compared with `jsontest.Same`, or decoded, and never searched as text. A query is built with `url.Values`,
 or an address is written whole. Text stays text where the bytes are the point: a body that is malformed or oversized on
-purpose, and a signed one that is tampered with.
+purpose, and a signed one that is tampered with. The ast-grep rule `no-json-as-text-in-tests` finds the joined, replaced
+and searched text (`mise run check:ast`); where the bytes are the point and it still objects, the line above says so:
+`// ast-grep-ignore: no-json-as-text-in-tests`, with the reason.
 
 A test asserts with testify: `require` where the rest of the test would panic or mean nothing without it, `assert`
 otherwise, one fact to an assertion, and never `require` in the handler of a server. An expected error is named

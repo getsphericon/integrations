@@ -223,6 +223,8 @@ func TestShowsAPropertyNamedAsAColumn(t *testing.T) {
 
 // One value that ClickHouse refuses would fail the insert, and the feed would stand still.
 func TestTakesEveryObject(t *testing.T) {
+	// Nested as deep as a value may be: written out, its brackets can be counted.
+	// ast-grep-ignore: no-json-as-text-in-tests
 	deep := strings.Repeat(`{"a":[`, 2000) + "1" + strings.Repeat(`]}`, 2000)
 	for name, c := range map[string]struct{ given, want string }{
 		"64 bits":                     {`{"a":9223372036854775807,"b":-9223372036854775808,"c":18446744073709551615}`, `{"a":9223372036854775807,"b":-9223372036854775808,"c":18446744073709551615}`},

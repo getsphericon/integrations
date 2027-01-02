@@ -87,7 +87,7 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 				return &v1.Issue{Kind: later}
 			})}, refused,
 		},
-		"byte order mark":         {status(200, "\xef\xbb\xbf"+`{"id":"1"}`), nil, done},
+		"byte order mark":         {status(200, "\xef\xbb\xbf{\"id\":\"1\"}"), nil, done},
 		"exactly the limit":       {status(200, large), []exchange.Option{exchange.Limit(int64(len(large)))}, done},
 		"over the limit":          {status(200, large), []exchange.Option{tiny}, refused},
 		"refusal over the limit":  {status(401, large), []exchange.Option{tiny}, badKey},
