@@ -1,15 +1,16 @@
 // Package jsontest builds, changes and compares the JSON documents of the tests as values, so that no test joins
-// or edits one as text.
+// or edits one as text. Edit and Same stop the test, so they are called from the test's own goroutine and not from the
+// handler of a server.
 package jsontest
 
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
+	"github.com/google/go-cmp/cmp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -23,23 +24,39 @@ func Of(value any) string {
 	return string(document)
 }
 
-// Set is document with the value at path replaced, its numbers as they were written. A step of the path is the name of
-// a field or the index of an item. A path that leads to nothing fails the test: the document would stay as it was.
-// The document is written anew, with its fields sorted and <, > and & escaped, so a signature is made after it. Like
-// Same, it stops the test, so it is called from the test's own goroutine and not from the handler of a server.
-func Set(tb testing.TB, document string, value any, path ...any) string {
+// Change is one operation of a JSON Patch (RFC 6902). Its path is a JSON Pointer: "/lines/0/price".
+type Change struct {
+	Op    string `json:"op"`
+	Path  string `json:"path"`
+	Value any    `json:"value"`
+}
+
+// Replace gives the field or the item at path, which is there, another value.
+func Replace(path string, value any) Change { return Change{Op: "replace", Path: path, Value: value} }
+
+// Add puts a field into an object, over the one that is there, or an item before the one at path: "/lines/-" is the end
+// of the list.
+func Add(path string, value any) Change { return Change{Op: "add", Path: path, Value: value} }
+
+// Remove takes out the field or the item at path, which is there.
+func Remove(path string) Change { return Change{Op: "remove", Path: path} }
+
+// Edit is document after changes, its numbers as they were written. A change that finds nothing at its path fails the
+// test: the document would stay as it was. The document is written anew, so a signature is made after it.
+func Edit(tb testing.TB, document string, changes ...Change) string {
 	tb.Helper()
-	if len(path) == 0 {
-		tb.Fatalf("no path to what changes in %.500s", document)
+	if len(changes) == 0 {
+		tb.Fatalf("no change to make")
 	}
-	root, err := jsonschema.UnmarshalJSON(strings.NewReader(document))
+	patch, err := jsonpatch.DecodePatch([]byte(Of(changes)))
 	if err != nil {
-		tb.Fatalf("not JSON: %v: %.500s", err, document)
+		tb.Fatalf("the changes are no JSON Patch: %v", err)
 	}
-	if err := set(root, value, path); err != nil {
-		tb.Fatalf("%v at %v in %.500s", err, path, document)
+	edited, err := patch.Apply([]byte(document))
+	if err != nil {
+		tb.Fatalf("%v: %.500s", err, document)
 	}
-	return Of(root)
+	return string(edited)
 }
 
 // Same fails the test unless got and want hold the same value: spaces and the order of fields do not count, and
@@ -54,34 +71,7 @@ func Same(tb testing.TB, got []byte, want string) {
 	if err != nil {
 		tb.Fatalf("the wanted document is not JSON: %v: %.500s", err, want)
 	}
-	if !reflect.DeepEqual(held, wanted) {
-		tb.Errorf("got  %.500s\nwant %.500s", Of(held), Of(wanted))
+	if diff := cmp.Diff(wanted, held); diff != "" {
+		tb.Errorf("the document differs (-want +got):\n%s", diff)
 	}
-}
-
-func set(node, value any, path []any) error {
-	var held any
-	var put func()
-	switch step := path[0].(type) {
-	case string:
-		object, _ := node.(map[string]any)
-		field, there := object[step]
-		if !there {
-			return fmt.Errorf("no %q", step)
-		}
-		held, put = field, func() { object[step] = value }
-	case int:
-		list, _ := node.([]any)
-		if step < 0 || step >= len(list) {
-			return fmt.Errorf("no item %d", step)
-		}
-		held, put = list[step], func() { list[step] = value }
-	default:
-		return fmt.Errorf("a step is a name or an index, not %T", step)
-	}
-	if len(path) == 1 {
-		put()
-		return nil
-	}
-	return set(held, value, path[1:])
 }

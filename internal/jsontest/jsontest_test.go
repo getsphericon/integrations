@@ -16,45 +16,48 @@ func TestATextIsQuotedAsJSON(t *testing.T) {
 	}
 }
 
-func TestSetChangesOneValueAndKeepsTheRest(t *testing.T) {
+func TestEditChangesWhatItNamesAndKeepsTheRest(t *testing.T) {
 	const document = `{"id":9007199254740993,"lines":[{"price":"1.50"},{"price":2.50}],"note":null}`
 	for name, test := range map[string]struct {
-		value any
-		path  []any
-		want  string
+		changes []jsontest.Change
+		want    string
 	}{
-		"a field":              {"8", []any{"id"}, `{"id":"8","lines":[{"price":"1.50"},{"price":2.50}],"note":null}`},
-		"a field that is null": {"x", []any{"note"}, `{"id":9007199254740993,"lines":[{"price":"1.50"},{"price":2.50}],"note":"x"}`},
-		"a field in a list":    {nil, []any{"lines", 1, "price"}, `{"id":9007199254740993,"lines":[{"price":"1.50"},{"price":null}],"note":null}`},
-		"an item of a list":    {7, []any{"lines", 0}, `{"id":9007199254740993,"lines":[7,{"price":2.50}],"note":null}`},
+		"a field":                  {[]jsontest.Change{jsontest.Replace("/id", "8")}, `{"id":"8","lines":[{"price":"1.50"},{"price":2.50}],"note":null}`},
+		"a field that is null":     {[]jsontest.Change{jsontest.Replace("/note", "x")}, `{"id":9007199254740993,"lines":[{"price":"1.50"},{"price":2.50}],"note":"x"}`},
+		"a field made null":        {[]jsontest.Change{jsontest.Replace("/lines/1/price", nil)}, `{"id":9007199254740993,"lines":[{"price":"1.50"},{"price":null}],"note":null}`},
+		"an item of a list":        {[]jsontest.Change{jsontest.Replace("/lines/0", 7)}, `{"id":9007199254740993,"lines":[7,{"price":2.50}],"note":null}`},
+		"a field more":             {[]jsontest.Change{jsontest.Add("/lines/0/tax", map[string]any{"rate": nil})}, `{"id":9007199254740993,"lines":[{"price":"1.50","tax":{"rate":null}},{"price":2.50}],"note":null}`},
+		"an item at the end":       {[]jsontest.Change{jsontest.Add("/lines/-", 7)}, `{"id":9007199254740993,"lines":[{"price":"1.50"},{"price":2.50},7],"note":null}`},
+		"a field and an item less": {[]jsontest.Change{jsontest.Remove("/note"), jsontest.Remove("/lines/0")}, `{"id":9007199254740993,"lines":[{"price":2.50}]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := jsontest.Set(t, document, test.value, test.path...); got != test.want {
-				t.Errorf("got %s, want %s", got, test.want)
-			}
+			jsontest.Same(t, []byte(jsontest.Edit(t, document, test.changes...)), test.want)
 		})
 	}
 }
 
 // A change that changes nothing would leave the test with the body it did not mean.
-func TestSetFailsTheTestWhenThereIsNothingToChange(t *testing.T) {
+func TestEditFailsTheTestWhenThereIsNothingToChange(t *testing.T) {
 	const document = `{"order":{"lines":[1]}}`
 	for name, test := range map[string]struct {
 		document string
-		path     []any
-		says     string
+		changes  []jsontest.Change
 	}{
-		"no such field":        {document, []any{"order", "status"}, `no "status"`},
-		"no such item":         {document, []any{"order", "lines", 1}, "no item 1"},
-		"a field of a list":    {document, []any{"order", "lines", "id"}, `no "id"`},
-		"an item of an object": {document, []any{"order", 0}, "no item 0"},
-		"no path":              {document, nil, "no path"},
-		"not JSON":             {`{"order":`, []any{"order"}, "not JSON"},
-		"two documents":        {`{"order":1} {}`, []any{"order"}, "not JSON"},
+		"no such field":          {document, []jsontest.Change{jsontest.Replace("/order/status", 1)}},
+		"no such item":           {document, []jsontest.Change{jsontest.Replace("/order/lines/1", 1)}},
+		"a field of a list":      {document, []jsontest.Change{jsontest.Replace("/order/lines/id", 1)}},
+		"no field to remove":     {document, []jsontest.Change{jsontest.Remove("/order/status")}},
+		"no item to remove":      {document, []jsontest.Change{jsontest.Remove("/order/lines/1")}},
+		"no object to add to":    {document, []jsontest.Change{jsontest.Add("/customer/email", "a@example.com")}},
+		"one change of two":      {document, []jsontest.Change{jsontest.Replace("/order", 1), jsontest.Remove("/status")}},
+		"a path without a slash": {document, []jsontest.Change{jsontest.Replace("order", 1)}},
+		"no change":              {document, nil},
+		"not JSON":               {`{"order":`, []jsontest.Change{jsontest.Replace("/order", 1)}},
+		"two documents":          {`{"order":1} {}`, []jsontest.Change{jsontest.Replace("/order", 2)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if said := failure(t, func(tb testing.TB) { jsontest.Set(tb, test.document, 1, test.path...) }); !strings.Contains(said, test.says) {
-				t.Errorf("said %q, want %q", said, test.says)
+			if said := failure(t, func(tb testing.TB) { jsontest.Edit(tb, test.document, test.changes...) }); said == "" {
+				t.Error("it passed")
 			}
 		})
 	}
@@ -81,6 +84,16 @@ func TestSameComparesValues(t *testing.T) {
 	}
 	if said := failure(t, func(tb testing.TB) { jsontest.Same(tb, nil, `{}`) }); !strings.Contains(said, "not JSON") {
 		t.Errorf("of no answer it said %q", said)
+	}
+}
+
+// The documents of a provider are long, and what differs may stand at their end.
+func TestSameNamesWhatDiffers(t *testing.T) {
+	long := strings.Repeat("a", 10_000)
+	document := func(status any) string { return jsontest.Of(map[string]any{"body": long, "status": status}) }
+	said := failure(t, func(tb testing.TB) { jsontest.Same(tb, []byte(document("3")), document(3)) })
+	if !strings.Contains(said, "status") || len(said) > 1000 {
+		t.Errorf("said %q", said)
 	}
 }
 

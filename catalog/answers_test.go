@@ -299,7 +299,7 @@ func savedAccount(t *testing.T, manifest *v1.ProviderManifest) *v1.Account {
 			Private string `json:"private_key"`
 		}
 		if json.Unmarshal([]byte(value), &key) == nil && key.Private != "" {
-			saved.Account[name] = jsontest.Set(t, value, privateKey(t), "private_key")
+			saved.Account[name] = jsontest.Edit(t, value, jsontest.Replace("/private_key", privateKey(t)))
 		}
 	}
 	account := &v1.Account{
