@@ -221,6 +221,8 @@ func TestAFailedLaterPageReturnsNoList(t *testing.T) {
 	}{
 		"server error": {refusal(503, 2), issue(later, 2)},
 		"garbled":      {reply{body: `{`}, issue(later, 0)},
+		"no list":      {reply{body: `{}`}, issue(later, 0)},
+		"a null list":  {reply{body: `{"data":null}`}, issue(later, 0)},
 		"a cursor that stands still": {
 			reply{body: `{"data":[],"paging":{"cursors":{"after":"page1"},"next":"https://elsewhere.example.com/next"}}`}, issue(later, 0),
 		},
@@ -236,6 +238,18 @@ func TestAFailedLaterPageReturnsNoList(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, g *graph) {
 				same(t, &v1.ListWhatsAppTemplatesResponse{Issue: test.want}, templates(t, executor, templatesRequest()))
 				assert.Equal(t, []string{getTemplates, getTemplates}, g.calls())
+			})
+		})
+	}
+}
+
+// An account without templates has an empty list, so an answer without one tells nothing of the account.
+func TestAnAnswerWithoutAListIsNoEmptyAccount(t *testing.T) {
+	for _, body := range []string{`{}`, `{"data":null}`} {
+		t.Run(body, func(t *testing.T) {
+			each(t, fixed(reply{body: body}), func(t *testing.T, executor integrations.Executor, g *graph) {
+				same(t, &v1.ListWhatsAppTemplatesResponse{Issue: issue(later, 0)}, templates(t, executor, templatesRequest()))
+				assert.Equal(t, []string{getTemplates}, g.calls())
 			})
 		})
 	}
