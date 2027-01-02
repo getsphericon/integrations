@@ -94,8 +94,11 @@ func explain(answer exchange.Answer) *v1.Issue {
 		issue.Kind = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 	case requestLimits:
 		issue.Kind = v1.IssueKind_ISSUE_KIND_THROTTLED
-	case unknownTicket, unknownClient:
+	case unknownTicket:
 		issue.Kind = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
+	// A client is asked for by an id that was just read, so an unknown one was deleted since.
+	case unknownClient:
+		issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	default:
 		issue.Kind = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	}

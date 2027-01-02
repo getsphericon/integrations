@@ -237,7 +237,7 @@ func TestClientsAreRead(t *testing.T) {
 	each(t, map[string]string{"clients": `[
 		{"id":2,"name":"Ada  King Lovelace","emails":"ada@example.com","phone":"79254697403","tickets":[1]},
 		{"id":3,"name":"Grace","emails":null,"phone":"442079460958"},
-		{"id":17,"name":"Nobody","emails":null,"phone":null,"tickets":[]}]`},
+		{"id":17,"name":"Nobody","emails":null,"phone":null,"tickets":[]}]`, "client": ada},
 		func(t *testing.T, executor integrations.Executor, d *desk) {
 			// Neither has an email subscription: Usedesk records no consent.
 			want := &v1.ReadImportPageResponse{Complete: true, Operations: []*v1.ImportOperation{
@@ -258,7 +258,8 @@ func TestAFullPageIsFollowedByTheNext(t *testing.T) {
 		rows = append(rows, object{"id": id, "emails": email})
 		customers = append(customers, imported(&v1.Customer{ExternalId: strconv.Itoa(id), Email: email}))
 	}
-	each(t, map[string]string{"clients": jsontest.Of(rows)}, func(t *testing.T, executor integrations.Executor, d *desk) {
+	first := jsontest.Of(list{object{"client": object{"id": 101, "company_id": 153561}}})
+	each(t, map[string]string{"clients": jsontest.Of(rows), "client": first}, func(t *testing.T, executor integrations.Executor, d *desk) {
 		page := read(t, executor, `{"p":1,"f":"1"}`)
 		assert.Nil(t, page.GetIssue())
 		assert.False(t, page.GetComplete())
@@ -269,7 +270,7 @@ func TestAFullPageIsFollowedByTheNext(t *testing.T) {
 		// The executor keeps the adapter's own error to itself.
 		require.ErrorContains(t, err, "failed")
 		assert.Equal(t, form("offset", "2"), d.forms["clients"])
-		assert.Equal(t, []string{"clients", "clients"}, d.sent)
+		assert.Equal(t, []string{"clients", "client", "clients", "client"}, d.sent)
 	})
 }
 
@@ -298,6 +299,36 @@ func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, map[string]string{"clients": test.body}, func(t *testing.T, executor integrations.Executor, _ *desk) {
 				assert.Empty(t, cmp.Diff(test.want, read(t, executor, ""), protocmp.Transform()))
+			})
+		})
+	}
+}
+
+// The list names no account, so the first client of each page is asked whose it is.
+func TestClientsOfAnotherAccountAreNotRead(t *testing.T) {
+	other := jsontest.Edit(t, ada, jsontest.Replace("/0/client/company_id", 999))
+	each(t, map[string]string{"clients": listed, "client": other}, func(t *testing.T, executor integrations.Executor, d *desk) {
+		want := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}
+		assert.Empty(t, cmp.Diff(want, read(t, executor, ""), protocmp.Transform()))
+		assert.Equal(t, []string{"clients", "client"}, d.sent)
+		assert.Equal(t, form("client_id", "2"), d.forms["client"])
+	})
+}
+
+func TestAPageWhoseAccountIsNotToldIsReadAgain(t *testing.T) {
+	for name, test := range map[string]struct {
+		code int32
+		want v1.IssueKind
+	}{
+		"too fast": {121, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		// The list read again is without the client.
+		"the client is deleted since it was listed": {119, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]string{"clients": listed, "client": refused(int(test.code))}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				issue := &v1.Issue{Kind: test.want, ErrorCode: test.code}
+				assert.Empty(t, cmp.Diff(&v1.ReadImportPageResponse{Issue: issue}, read(t, executor, ""), protocmp.Transform()))
+				assert.Empty(t, cmp.Diff(&v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, check(t, executor), protocmp.Transform()))
 			})
 		})
 	}

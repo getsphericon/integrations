@@ -280,7 +280,8 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return nil, errResponse
 	}
 	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
-	if !ok {
+	// The credentials must be of the connected site.
+	if !ok || s.publicID != req.GetAccount().GetId() {
 		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	var back transaction

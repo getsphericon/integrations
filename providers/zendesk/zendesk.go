@@ -125,6 +125,15 @@ func (a *Adapter) authorize(ctx context.Context, credentials map[string]string, 
 	return s, nil, nil
 }
 
+// bound authorizes in the connected account alone, which its subdomain names.
+func (a *Adapter) bound(ctx context.Context, account *v1.Account, scope string) (session, *v1.Issue, error) {
+	credentials := account.GetCredentials().GetValues()
+	if credentials[subdomainSetting] != account.GetId() {
+		return session{}, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
+	}
+	return a.authorize(ctx, credentials, scope)
+}
+
 // send sends one request and decodes a successful answer into output, unless it is nil.
 func (a *Adapter) send(ctx context.Context, s session, method, path string, query url.Values, input, output any) (exchange.Answer, error) {
 	request := a.service.Request(ctx).SetQueryParamsFromValues(query)

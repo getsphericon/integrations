@@ -834,3 +834,27 @@ func TestAnAnswerThatIsNoListIsNoEnd(t *testing.T) {
 		})
 	}
 }
+
+// The credentials can be replaced by those of another account than the one that was connected.
+func TestAnotherAccountIsNotReached(t *testing.T) {
+	another := &v1.Account{ProviderId: woocommerce.ID, SettingsVersion: 1, Id: "example.com/other", Access: integrations.ByCredentials(credentials)}
+	for name, issue := range map[string]func(t *testing.T, executor integrations.Executor) (*v1.Issue, error){
+		"import": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{Account: another, StreamId: "customers", SyncMode: "all"})
+			return page.GetIssue(), err
+		},
+		"subscription": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{Account: another, TopicId: "orders", Url: "https://example.com/hook", Active: true, VerificationSettings: map[string]string{"webhookSecret": "example-secret"}})
+			return reply.GetIssue(), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, s *shop) {
+				got, err := issue(t, executor)
+				require.NoError(t, err)
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, got.GetKind())
+				assert.Empty(t, s.calls)
+			})
+		})
+	}
+}

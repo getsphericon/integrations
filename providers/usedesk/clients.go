@@ -86,6 +86,23 @@ func (a *Adapter) client(ctx context.Context, credentials map[string]string, id 
 	return found[0].Client, answer, nil
 }
 
+// bound holds a listed client to the connected account: the list does not tell whose its clients are, and the
+// secret key can be replaced by one of another account.
+func (a *Adapter) bound(ctx context.Context, account *v1.Account, listed listedClient) (*v1.Issue, error) {
+	id := idOf(listed.ID)
+	if id == "" {
+		return nil, errResponse
+	}
+	found, answer, err := a.client(ctx, account.GetCredentials().GetValues(), id)
+	if err != nil || answer.Issue != nil {
+		return answer.Issue, err
+	}
+	if idOf(found.CompanyID) != account.GetId() {
+		return &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil
+	}
+	return nil, nil
+}
+
 // position is where an import goes on: the next page, and the first client of the page before it, which
 // tells a list that does not move on.
 type position struct {
@@ -108,6 +125,12 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	answer, err := a.call(ctx, req.GetAccount().GetCredentials().GetValues(), "clients", map[string]string{"offset": strconv.Itoa(at.Page)}, &rows)
 	if err != nil || answer.Issue != nil {
 		return &v1.ReadImportPageResponse{Issue: answer.Issue}, err
+	}
+	if len(rows) > 0 {
+		issue, err := a.bound(ctx, req.GetAccount(), rows[0])
+		if err != nil || issue != nil {
+			return &v1.ReadImportPageResponse{Issue: issue}, err
+		}
 	}
 	out := &v1.ReadImportPageResponse{Complete: len(rows) < pageSize}
 	for _, row := range rows {
