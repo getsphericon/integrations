@@ -315,17 +315,17 @@ func TestTheNextCallMakesUpForALostAnswer(t *testing.T) {
 func TestTheSecretInTheAddress(t *testing.T) {
 	want := webhooks.Subscription{Active: true, Token: webhooks.Token{Name: "token", Secret: "present"}}
 	d := &desk{hooks: []webhooks.Hook{
-		{ID: "without", Address: address}, {ID: "earlier", Address: address + "?token=earlier"},
+		{ID: "without", Address: address}, {ID: "earlier", Address: "https://example.com/hooks/1?token=earlier"},
 		{ID: "rewritten", Address: "https://EXAMPLE.com:443/hooks/1/?token=present"},
 		{ID: "foreign", Address: "https://example.com/hooks/10?token=present"},
-		{ID: "another", Address: address + "?shop=2&token=present"},
+		{ID: "another", Address: "https://example.com/hooks/1?shop=2&token=present"},
 	}}
 	if response := reconcile(t, d, want); response.GetIssue() != nil || strings.Join(d.log, ", ") != "delete earlier, delete without" {
 		t.Errorf("answered %v after %q", response, d.log)
 	}
 	d = &desk{}
 	reconcile(t, d, want)
-	if got := d.hooks[0].Address; got != address+"?token=present" {
+	if got := d.hooks[0].Address; got != "https://example.com/hooks/1?token=present" {
 		t.Errorf("made at %q", got)
 	}
 	// The secret is not needed to remove.

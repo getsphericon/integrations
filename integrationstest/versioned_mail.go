@@ -45,24 +45,31 @@ var versionedNames = map[uint32]struct{ key, address string }{
 	2: {key: "apiKey", address: "mailbox"},
 }
 
+// versionedSchemas are the settings schemas of each version: the account's and the sender's.
+var versionedSchemas = map[uint32]struct{ account, sender string }{
+	1: {
+		account: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["server","key"],"x-identity":["server"],"properties":{"server":{"type":"string","title":"Server"},"key":{"type":"string","title":"API key","writeOnly":true}}}`,
+		sender:  `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["from"],"x-identity":["from"],"x-sender-name":"byline","properties":{"from":{"type":"string","title":"From address"},"byline":{"type":"string","title":"From name"},"pool":{"type":"string","title":"Sending pool","x-options":{"source":"pools"}}}}`,
+	},
+	2: {
+		account: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["server","apiKey"],"x-identity":["server"],"properties":{"server":{"type":"string","title":"Server"},"apiKey":{"type":"string","title":"API key","writeOnly":true}}}`,
+		sender:  `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["mailbox"],"x-identity":["mailbox"],"x-sender-name":"byline","properties":{"mailbox":{"type":"string","title":"From address"},"byline":{"type":"string","title":"From name"},"pool":{"type":"string","title":"Sending pool","x-options":{"source":"pools"}}}}`,
+	},
+}
+
 func (p *VersionedMail) Provider() integrations.Provider {
 	return integrations.Provider{Manifest: p.Manifest(), Email: p, Options: p, Connection: p, Settings: p}
 }
 
 func (p *VersionedMail) Manifest() *v1.ProviderManifest {
-	names := versionedNames[p.written]
-	const head = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,`
+	schemas := versionedSchemas[p.written]
 	return &v1.ProviderManifest{
 		ProviderId: VersionedMailProviderID, DisplayName: "Fixture versioned mail",
 		SettingsVersion: p.written, SettingsVersionsRead: []uint32{1, 2},
-		Maturity:     v1.Maturity_MATURITY_STABLE,
-		Capabilities: []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
-		AccountSchemaJson: head + `"required":["server","` + names.key + `"],"x-identity":["server"],"properties":{` +
-			`"server":{"type":"string","title":"Server"},"` + names.key + `":{"type":"string","title":"API key","writeOnly":true}}}`,
-		UseSchemasJson: map[string]string{v1.Capability_CAPABILITY_EMAIL_SEND.String(): head +
-			`"required":["` + names.address + `"],"x-identity":["` + names.address + `"],"x-sender-name":"byline","properties":{"` +
-			names.address + `":{"type":"string","title":"From address"},"byline":{"type":"string","title":"From name"},` +
-			`"pool":{"type":"string","title":"Sending pool","x-options":{"source":"pools"}}}}`},
+		Maturity:          v1.Maturity_MATURITY_STABLE,
+		Capabilities:      []v1.Capability{v1.Capability_CAPABILITY_EMAIL_SEND},
+		AccountSchemaJson: schemas.account,
+		UseSchemasJson:    map[string]string{v1.Capability_CAPABILITY_EMAIL_SEND.String(): schemas.sender},
 	}
 }
 

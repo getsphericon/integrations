@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/getsphericon/integrations/providers/plivo"
 	"github.com/getsphericon/integrations/providers/rudderstack"
@@ -48,7 +50,7 @@ func TestExecutorAcceptsSMS(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
-		if _, err := fmt.Fprintf(w, `{"message_uuid":%q}`, acceptedID); err != nil {
+		if _, err := io.WriteString(w, jsontest.Of(map[string]string{"message_uuid": acceptedID})); err != nil {
 			t.Errorf("write response: %v", err)
 		}
 	}), func(t *testing.T, executor integrations.Executor) {
@@ -293,7 +295,7 @@ func TestRemoteDoesNotReplayWhenRPCResponseIsLost(t *testing.T) {
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
 		w.WriteHeader(http.StatusAccepted)
-		if _, err := fmt.Fprintf(w, `{"message_uuid":%q}`, acceptedID); err != nil {
+		if _, err := io.WriteString(w, jsontest.Of(map[string]string{"message_uuid": acceptedID})); err != nil {
 			t.Errorf("write response: %v", err)
 		}
 	}))

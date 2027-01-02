@@ -1,14 +1,15 @@
 package segmentformat_test
 
 import (
+	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
 	"google.golang.org/protobuf/proto"
@@ -48,15 +49,15 @@ func TestBatchExecutorContract(t *testing.T) {
 					}
 					return res
 				}
-				items := []string{
-					`{"type":"identify","messageId":"identify","userId":"u"}`, `null`,
-					`{"type":"track","messageId":"track","userId":"u","event":"Finished","properties":{"id":9007199254740993}}`,
+				items := []json.RawMessage{
+					json.RawMessage(`{"type":"identify","messageId":"identify","userId":"u"}`), json.RawMessage(`null`),
+					json.RawMessage(`{"type":"track","messageId":"track","userId":"u","event":"Finished","properties":{"id":9007199254740993}}`),
 				}
 				entry := items[0]
 				// A batch is an object's "batch" array or, as Segment posts it, the array alone.
-				for shape, wrap := range map[string]func([]string) string{
-					"batch": func(items []string) string { return `{"batch":[` + strings.Join(items, ",") + `]}` },
-					"array": func(items []string) string { return " \n[" + strings.Join(items, ",") + `]` },
+				for shape, wrap := range map[string]func([]json.RawMessage) string{
+					"batch": func(items []json.RawMessage) string { return jsontest.Of(map[string]any{"batch": items}) },
+					"array": func(items []json.RawMessage) string { return " \n" + jsontest.Of(items) },
 				} {
 					t.Run(shape, func(t *testing.T) {
 						got := normalize(wrap(items))
@@ -64,18 +65,18 @@ func TestBatchExecutorContract(t *testing.T) {
 						if !proto.Equal(want, got) {
 							t.Fatalf("normalized batch differs from expectation: %v", got)
 						}
-						atLimit := normalize(wrap(slices.Repeat([]string{entry}, 100)))
+						atLimit := normalize(wrap(slices.Repeat([]json.RawMessage{entry}, 100)))
 						if !proto.Equal(&v1.NormalizeEventSourceResponse{Results: slices.Repeat([]*v1.EventSourceResult{identify}, 100)}, atLimit) {
 							t.Fatal("100 items should all normalize")
 						}
 						for name, refused := range map[string]struct {
-							items  []string
+							items  []json.RawMessage
 							reason string
 							code   v1.EventSourceRefusalCode
 							limit  uint32
 						}{
-							"over the limit": {slices.Repeat([]string{entry}, 101), "batch exceeds the limit of 100 messages", v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE, 100},
-							"empty":          {nil, "batch must be a nonempty array of messages", v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH, 0},
+							"over the limit": {slices.Repeat([]json.RawMessage{entry}, 101), "batch exceeds the limit of 100 messages", v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_BATCH_TOO_LARGE, 100},
+							"empty":          {[]json.RawMessage{}, "batch must be a nonempty array of messages", v1.EventSourceRefusalCode_EVENT_SOURCE_REFUSAL_CODE_INVALID_BATCH, 0},
 						} {
 							got := normalize(wrap(refused.items))
 							want := &v1.NormalizeEventSourceResponse{Results: []*v1.EventSourceResult{{

@@ -3,9 +3,11 @@ package exchange_test
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -294,8 +296,9 @@ func TestAnAnswerWithNoContent(t *testing.T) {
 
 func TestADeleteCarriesItsBody(t *testing.T) {
 	address := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if body, _ := io.ReadAll(r.Body); !strings.Contains(string(body), `"id":"1"`) {
-			t.Errorf("body = %q", body)
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !maps.Equal(body, map[string]string{"id": "1"}) {
+			t.Errorf("body = %q, %v", body, err)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
