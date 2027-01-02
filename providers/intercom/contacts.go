@@ -22,7 +22,7 @@ const (
 )
 
 type contact struct {
-	ID           string
+	ID           string `exchange:"required"`
 	Role         string
 	Email        string
 	Phone        string
