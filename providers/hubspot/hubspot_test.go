@@ -2,9 +2,10 @@ package hubspot_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,369 +16,649 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/hubspot"
-	"google.golang.org/protobuf/proto"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// The calls of the adapter.
 const (
-	contactsPath = "/crm/objects/2026-09/contacts"
-	statusPath   = "/communication-preferences/2026-09/statuses/"
+	getDetails     = "GET /account-info/2026-09/details"
+	listContacts   = "GET /crm/objects/2026-09/contacts"
+	searchContacts = "POST /crm/objects/2026-09/contacts/search"
+	readContacts   = "POST /crm/objects/2026-09/contacts/batch/read"
+	getProperties  = "GET /crm/properties/2026-09/contacts"
+	getTypes       = "GET /communication-preferences/2026-09/definitions"
+	// A slash of the address is no part of the path.
+	getStatuses = "GET /communication-preferences/2026-09/statuses/ada%2Fnews+1@example.com"
 )
 
-// account is a HubSpot account that answers each path with a function of the request's body.
-type account map[string]func(req *http.Request, body map[string]any) (int, string)
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
 
-func (a account) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != "api.hubapi.com" || req.Header.Get("Authorization") != "Bearer example-key" {
-		return nil, fmt.Errorf("unexpected host or key")
-	}
-	var body map[string]any
+// reply is an answer of HubSpot, of the status 200 when it names none.
+type reply struct {
+	status int
+	body   string
+}
+
+// routes answer "METHOD /path", the path as it was written, by the query and the body of a request.
+type routes map[string]func(query url.Values, body string) reply
+
+func says(status int, body string) func(url.Values, string) reply {
+	return func(url.Values, string) reply { return reply{status, body} }
+}
+
+// with is the routes with one of them answering otherwise.
+func with(answers routes, call string, status int, body string) routes {
+	changed := maps.Clone(answers)
+	changed[call] = says(status, body)
+	return changed
+}
+
+// account is a HubSpot account that keeps what it was asked: a call, its query and its body have the same index.
+type account struct {
+	routes  routes
+	key     string
+	calls   []string
+	queries []url.Values
+	bodies  []string
+}
+
+func (a *account) RoundTrip(req *http.Request) (*http.Response, error) {
+	call, body := req.Method+" "+req.URL.EscapedPath(), ""
 	if req.Body != nil {
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-			return nil, err
+		content, _ := io.ReadAll(req.Body)
+		body = string(content)
+	}
+	expected := req.URL.Scheme == "https" && req.URL.Host == "api.hubapi.com" && req.Header.Get("Authorization") == "Bearer "+a.key
+	if !expected {
+		call = "unexpected " + req.Method + " " + req.URL.Host
+	}
+	a.calls = append(a.calls, call)
+	a.queries = append(a.queries, req.URL.Query())
+	a.bodies = append(a.bodies, body)
+	r := reply{status: http.StatusTeapot}
+	if expected {
+		r = reply{http.StatusNotFound, `{}`}
+		if route := a.routes[call]; route != nil {
+			r = route(req.URL.Query(), body)
 		}
 	}
-	status, answer := http.StatusNotFound, `{}`
-	if respond := a[req.URL.Path]; respond != nil {
-		status, answer = respond(req, body)
+	if r.status == 0 {
+		r.status = http.StatusOK
 	}
-	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
+	return &http.Response{StatusCode: r.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(r.body)), Request: req}, nil
 }
 
-func says(status int, body string) func(*http.Request, map[string]any) (int, string) {
-	return func(*http.Request, map[string]any) (int, string) { return status, body }
+// bodyOf is the body of the one request of a call.
+func (a *account) bodyOf(t *testing.T, call string) []byte {
+	t.Helper()
+	require.Equal(t, 1, count(a.calls, call), "%s in %v", call, a.calls)
+	return []byte(a.bodies[slices.Index(a.calls, call)])
 }
 
-// oneContact is an account whose only contact has the properties given as JSON.
-func oneContact(properties, history string) account {
-	return account{
-		contactsPath: says(200, `{"results":[{"id":"501"}]}`),
-		contactsPath + "/batch/read": says(200, `{"status":"COMPLETE","results":[{"id":"501","properties":`+properties+
-			`,"propertiesWithHistory":{"hs_email_optout":`+history+`}}]}`),
-		"/crm/properties/2026-09/contacts": says(200, `{"results":[
+func count(calls []string, call string) int {
+	return len(slices.DeleteFunc(slices.Clone(calls), func(one string) bool { return one != call }))
+}
+
+// each runs a test against the adapter embedded and over gRPC, with an account of its own.
+func each(t *testing.T, answers routes, run func(t *testing.T, executor integrations.Executor, hub *account)) {
+	t.Helper()
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			hub := &account{routes: answers, key: "example-key"}
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(hubspot.New(&http.Client{Transport: hub})))
+			var executor integrations.Executor = registry
+			if mode == "grpc" {
+				executor = integrationstest.Remote(t, registry)
+			}
+			run(t, executor, hub)
+		})
+	}
+}
+
+// oneContact is an account whose only contact has the properties and the history of its opt-out.
+func oneContact(properties object, optOuts ...any) routes {
+	return routes{
+		listContacts: says(200, `{"results":[{"id":"501"}]}`),
+		readContacts: says(200, jsontest.Of(object{"status": "COMPLETE", "results": list{object{
+			"id": "501", "properties": properties, "propertiesWithHistory": object{"hs_email_optout": append(list{}, optOuts...)},
+		}}})),
+		getProperties: says(200, `{"results":[
 			{"name":"email","type":"string","hubspotDefined":true},
 			{"name":"plan","type":"enumeration","hubspotDefined":false},
 			{"name":"seats","type":"number","hubspotDefined":false},
 			{"name":"vip","type":"bool"},
+			{"name":"size","type":"number"},
+			{"name":"notes","type":"string"},
+			{"name":"segment","type":"string"},
+			{"name":"paid","type":"bool"},
+			{"name":"no name of a property","type":"string"},
 			{"name":"map","type":"object_coordinates"}]}`),
-		"/communication-preferences/2026-09/definitions": says(200, `{"status":"COMPLETE","results":[
+		getTypes: says(200, `{"status":"COMPLETE","results":[
 			{"id":"11","name":"Newsletter","isActive":true},{"id":"12","name":"One to One","isActive":true},
 			{"id":"13","name":"Twice","isActive":true},{"id":"14","name":"Twice","isActive":true},{"id":"15","name":"Retired","isActive":false}]}`),
 	}
 }
 
-// each runs a test against the adapter embedded and over gRPC.
-func each(t *testing.T, hub account, run func(t *testing.T, executor integrations.Executor)) {
-	t.Helper()
-	registry := executor.NewRegistry()
-	if err := registry.Register(hubspot.New(&http.Client{Transport: hub})); err != nil {
-		t.Fatal(err)
-	}
-	for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
-		t.Run(mode, func(t *testing.T) { run(t, executor) })
-	}
-}
-
-func read(t *testing.T, executor integrations.Executor, change func(*v1.ReadImportPageRequest)) *v1.ReadImportPageResponse {
-	t.Helper()
-	req := &v1.ReadImportPageRequest{
+// contactsRequest asks for the first page of the contacts.
+func contactsRequest() *v1.ReadImportPageRequest {
+	return &v1.ReadImportPageRequest{
 		Account: &v1.Account{
 			ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Id: "42",
 			Access: integrations.ByCredentials(map[string]string{"serviceKey": "example-key"}),
 		},
 		StreamId: "contacts", SyncMode: "all",
 	}
+}
+
+func read(t *testing.T, executor integrations.Executor, change func(*v1.ReadImportPageRequest)) *v1.ReadImportPageResponse {
+	t.Helper()
+	req := contactsRequest()
 	if change != nil {
 		change(req)
 	}
 	page, err := executor.ReadImportPage(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return page
 }
 
+// oneCustomer is the only contact of a page.
+func oneCustomer(t *testing.T, page *v1.ReadImportPageResponse) *v1.Customer {
+	t.Helper()
+	require.Nil(t, page.GetIssue())
+	require.Len(t, page.GetOperations(), 1)
+	customer := page.GetOperations()[0].GetCustomer()
+	require.NotNil(t, customer)
+	return customer
+}
+
+func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		Account: &v1.Account{ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Access: integrations.ByCredentials(credentials)},
+	})
+	require.NoError(t, err)
+	return report
+}
+
+// assertRefused holds a page to an issue and nothing else.
+func assertRefused(t *testing.T, want v1.IssueKind, page *v1.ReadImportPageResponse) {
+	t.Helper()
+	assert.Equal(t, want, page.GetIssue().GetKind())
+	assert.False(t, page.GetComplete())
+	assert.Empty(t, page.GetOperations())
+}
+
 func TestAContactIsReadWithItsFields(t *testing.T) {
-	hub := oneContact(`{"email":"ada@example.com","phone":"+1 (202) 555-0144","firstname":"Ada","lastname":"Lovelace","hs_language":"en-us",
-		"lifecyclestage":"customer","hubspot_owner_id":"77","plan":"gold","seats":"12","vip":"true","map":"1,2","hs_email_optout":null}`, `[]`)
-	hub[contactsPath] = func(req *http.Request, _ map[string]any) (int, string) {
-		if req.URL.Query().Get("after") != "500" {
-			t.Errorf("the page does not start at the checkpoint: %s", req.URL.RawQuery)
-		}
-		return 200, `{"results":[{"id":"501"}],"paging":{"next":{"after":"502"}}}`
+	answers := with(oneContact(object{
+		"email": "ada@example.com", "phone": "+1 (202) 555-0144", "firstname": "Ada", "lastname": "Lovelace", "hs_language": "en-us",
+		"lifecyclestage": "customer", "hubspot_owner_id": "77", "plan": "gold", "seats": "12", "vip": "true", "map": "1,2", "hs_email_optout": nil,
+		"size": "large", "segment": "", "paid": "perhaps", "notes": strings.Repeat("a", 1025),
+	}), listContacts, 200, `{"results":[{"id":"501"}],"paging":{"next":{"after":"502"}}}`)
+	want := &v1.Customer{
+		ExternalId: "501", Email: "ada@example.com", Phone: "+12025550144", FirstName: "Ada", LastName: "Lovelace", Locale: "en-us",
+		Properties: map[string]*structpb.Value{
+			"custom.lifecyclestage": structpb.NewStringValue("customer"), "custom.hubspot_owner_id": structpb.NewStringValue("77"),
+			"custom.plan": structpb.NewStringValue("gold"), "custom.seats": structpb.NewNumberValue(12), "custom.vip": structpb.NewBoolValue(true),
+		},
 	}
-	each(t, hub, func(t *testing.T, executor integrations.Executor) {
+	each(t, answers, func(t *testing.T, executor integrations.Executor, hub *account) {
 		page := read(t, executor, func(req *v1.ReadImportPageRequest) { req.Checkpoint = []byte("500") })
-		if page.GetComplete() || string(page.GetCheckpoint()) != "502" || len(page.GetOperations()) != 1 {
-			t.Fatalf("page = %v", page)
-		}
-		customer := page.GetOperations()[0].GetCustomer()
-		if customer.GetExternalId() != "501" || customer.GetEmail() != "ada@example.com" || customer.GetPhone() != "+12025550144" ||
-			customer.GetFirstName() != "Ada" || customer.GetLastName() != "Lovelace" || customer.GetLocale() != "en-us" || customer.GetEmailSubscription() != nil {
-			t.Errorf("customer = %v", customer)
-		}
-		got := map[string]any{}
-		for name, value := range customer.GetProperties() {
-			got[name] = value.AsInterface()
-		}
-		want := map[string]any{"custom.lifecyclestage": "customer", "custom.hubspot_owner_id": "77", "custom.plan": "gold", "custom.seats": 12.0, "custom.vip": true}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("properties = %v, want %v", got, want)
-		}
+		assert.False(t, page.GetComplete())
+		assert.Equal(t, "502", string(page.GetCheckpoint()))
+		assert.Empty(t, cmp.Diff(want, oneCustomer(t, page), protocmp.Transform()))
+		assert.Equal(t, []string{listContacts, getProperties, readContacts}, hub.calls)
+		assert.Equal(t, url.Values{"limit": {"25"}, "after": {"500"}}, hub.queries[0])
+		jsontest.Same(t, hub.bodyOf(t, readContacts), jsontest.Of(object{
+			"inputs": list{object{"id": "501"}},
+			"properties": list{
+				"email", "phone", "mobilephone", "firstname", "lastname", "hs_language", "hs_email_optout", "lifecyclestage", "hubspot_owner_id",
+				"plan", "seats", "vip", "size", "notes", "segment", "paid", "map",
+			},
+			"propertiesWithHistory": list{"hs_email_optout"},
+		}))
 	})
 }
 
 // HubSpot asks to come back later, so the import must not stop for good.
 func TestALockedRecordAndAMovingAccountPass(t *testing.T) {
-	for _, status := range []int{423, 477} {
-		hub := oneContact(`{"email":"ada@example.com"}`, `[]`)
-		hub[contactsPath] = says(status, `{}`)
-		each(t, hub, func(t *testing.T, executor integrations.Executor) {
-			if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
-				t.Errorf("%d: page = %v", status, page)
-			}
+	for name, status := range map[string]int{"locked": 423, "moving": 477} {
+		t.Run(name, func(t *testing.T) {
+			answers := with(oneContact(object{"email": "ada@example.com"}), listContacts, status, `{}`)
+			each(t, answers, func(t *testing.T, executor integrations.Executor, hub *account) {
+				assertRefused(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, read(t, executor, nil))
+				assert.Equal(t, []string{listContacts}, hub.calls)
+			})
 		})
 	}
 }
 
 // A number typed by hand must not cost the account its contact.
 func TestAnInternationalPhoneIsPreferred(t *testing.T) {
-	for typed, want := range map[string]string{
-		`"phone":"(202) 555-0144"`:                            "(202) 555-0144",
-		`"phone":"555-0144","mobilephone":"+44 20 7946 0958"`: "+442079460958",
+	for name, test := range map[string]struct {
+		properties object
+		want       string
+	}{
+		"only a national one": {object{"phone": "(202) 555-0144"}, "(202) 555-0144"},
+		"a mobile one":        {object{"phone": "555-0144", "mobilephone": "+44 20 7946 0958"}, "+442079460958"},
 	} {
-		each(t, oneContact(`{"email":"ada@example.com",`+typed+`}`, `[]`), func(t *testing.T, executor integrations.Executor) {
-			page := read(t, executor, nil)
-			if len(page.GetOperations()) != 1 || page.GetOperations()[0].GetCustomer().GetPhone() != want {
-				t.Errorf("%s: page = %v", typed, page)
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, oneContact(test.properties), func(t *testing.T, executor integrations.Executor, _ *account) {
+				assert.Equal(t, test.want, oneCustomer(t, read(t, executor, nil)).GetPhone())
+			})
 		})
 	}
 }
 
 func TestEmailSubscription(t *testing.T) {
-	recorded := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	record := func(status, basis string) string {
-		return `{"status":"COMPLETE","results":[
-			{"subscriptionId":12,"status":"SUBSCRIBED","timestamp":"2026-01-01T00:00:00Z"},
-			{"subscriptionId":11,"status":"` + status + `","legalBasis":"` + basis + `","timestamp":"2026-05-01T10:00:00Z"}]}`
+	const (
+		setup    = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+		answered = "2026-05-01T10:00:00Z"
+	)
+	record := func(status, basis string) reply {
+		return reply{body: jsontest.Of(object{"status": "COMPLETE", "results": list{
+			object{"subscriptionId": 12, "status": "SUBSCRIBED", "timestamp": "2026-01-01T00:00:00Z"},
+			object{"subscriptionId": 11, "status": status, "legalBasis": basis, "timestamp": answered},
+		}})}
 	}
-	agreed := &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED, RecordedAt: timestamppb.New(recorded)}
-	refused := &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED, RecordedAt: timestamppb.New(recorded)}
-	const optedOut = `[{"value":"true","timestamp":"2026-05-01T10:00:00Z"},{"value":"false","timestamp":"2026-04-01T10:00:00Z"},{"value":"true","timestamp":"2026-03-01T10:00:00Z"}]`
+	recorded := timestamppb.New(time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC))
+	agreed := &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED, RecordedAt: recorded}
+	refused := &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_UNSUBSCRIBED, RecordedAt: recorded}
+	// The opt-out that stands is the last one.
+	optOuts := list{
+		object{"value": "true", "timestamp": "2026-04-03T10:00:00Z"},
+		object{"value": "false", "timestamp": "2026-04-04T10:00:00Z"},
+		object{"value": "true", "timestamp": "2026-03-01T10:00:00Z"},
+	}
+	optedOut := &v1.EmailSubscription{
+		State: refused.GetState(), RecordedAt: timestamppb.New(time.Date(2026, 4, 3, 10, 0, 0, 0, time.UTC)),
+	}
+	typed, asked := []string{getTypes}, []string{getTypes, getStatuses}
 	for name, test := range map[string]struct {
-		subscriptionType, optOut, history string
-		status                            int
-		body                              string
-		want                              *v1.EmailSubscription
-		issue                             v1.IssueKind
+		subscriptionType, optOut string
+		history                  list
+		statuses                 reply
+		want                     *v1.EmailSubscription
+		issue                    v1.IssueKind
+		// calls are those about the subscription.
+		calls []string
 	}{
-		"agreed":                       {subscriptionType: "Newsletter", status: 200, body: record("SUBSCRIBED", "CONSENT_WITH_NOTICE"), want: agreed},
-		"agreed without a basis":       {subscriptionType: "Newsletter", status: 200, body: record("SUBSCRIBED", ""), want: agreed},
-		"subscribed by the account":    {subscriptionType: "Newsletter", status: 200, body: record("SUBSCRIBED", "LEGITIMATE_INTEREST_CLIENT")},
-		"unsubscribed":                 {subscriptionType: "Newsletter", status: 200, body: record("UNSUBSCRIBED", ""), want: refused},
-		"never asked":                  {subscriptionType: "Newsletter", status: 200, body: record("NOT_SPECIFIED", "")},
-		"an address without a status":  {subscriptionType: "Newsletter", status: 400, body: `{}`},
-		"opted out of all email":       {subscriptionType: "Newsletter", optOut: "true", history: optedOut, status: 200, body: record("SUBSCRIBED", ""), want: refused},
-		"opted out, no type named":     {optOut: "true", history: optedOut, status: 403, body: `{}`, want: refused},
-		"no type named":                {status: 403, body: `{}`},
-		"the key may not read it":      {subscriptionType: "Newsletter", status: 403, body: `{}`, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled":                    {subscriptionType: "Newsletter", status: 429, body: `{}`, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"a type HubSpot does not have": {subscriptionType: "Unknown", issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"a type no longer active":      {subscriptionType: "Retired", issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"a name of two types":          {subscriptionType: "Twice", issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"agreed":                       {subscriptionType: "Newsletter", statuses: record("SUBSCRIBED", "CONSENT_WITH_NOTICE"), want: agreed, calls: asked},
+		"agreed outside the GDPR":      {subscriptionType: "Newsletter", statuses: record("SUBSCRIBED", "NON_GDPR"), want: agreed, calls: asked},
+		"agreed without a basis":       {subscriptionType: " Newsletter ", statuses: record("SUBSCRIBED", ""), want: agreed, calls: asked},
+		"subscribed by the account":    {subscriptionType: "Newsletter", statuses: record("SUBSCRIBED", "LEGITIMATE_INTEREST_CLIENT"), calls: asked},
+		"unsubscribed":                 {subscriptionType: "Newsletter", statuses: record("UNSUBSCRIBED", ""), want: refused, calls: asked},
+		"never asked":                  {subscriptionType: "Newsletter", statuses: record("NOT_SPECIFIED", ""), calls: asked},
+		"an address HubSpot refuses":   {subscriptionType: "Newsletter", statuses: reply{400, `{}`}, calls: asked},
+		"an address without a status":  {subscriptionType: "Newsletter", statuses: reply{404, `{}`}, calls: asked},
+		"opted out of all email":       {subscriptionType: "Newsletter", optOut: "true", history: optOuts, statuses: record("SUBSCRIBED", ""), want: optedOut, calls: typed},
+		"opted out, no type named":     {optOut: "true", history: optOuts, statuses: reply{403, `{}`}, want: optedOut},
+		"opted out at no known time":   {optOut: "true", want: &v1.EmailSubscription{State: refused.GetState()}},
+		"no type named":                {statuses: reply{403, `{}`}},
+		"the key may not read it":      {subscriptionType: "Newsletter", statuses: reply{403, `{}`}, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, calls: asked},
+		"throttled":                    {subscriptionType: "Newsletter", statuses: reply{429, `{}`}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED, calls: asked},
+		"an answer without statuses":   {subscriptionType: "Newsletter", statuses: reply{200, `{}`}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, calls: asked},
+		"a type HubSpot does not have": {subscriptionType: "Unknown", issue: setup, calls: typed},
+		"a type no longer active":      {subscriptionType: "Retired", issue: setup, calls: typed},
+		"a name of two types":          {subscriptionType: "Twice", issue: setup, calls: typed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if test.history == "" {
-				test.history = `[]`
-			}
-			hub := oneContact(`{"email":"ada+news@example.com","hs_email_optout":"`+test.optOut+`"}`, test.history)
-			hub[statusPath+"ada+news@example.com"] = says(test.status, test.body)
-			each(t, hub, func(t *testing.T, executor integrations.Executor) {
+			answers := with(oneContact(object{"email": "ada/news+1@example.com", "hs_email_optout": test.optOut}, test.history...),
+				getStatuses, test.statuses.status, test.statuses.body)
+			each(t, answers, func(t *testing.T, executor integrations.Executor, hub *account) {
 				page := read(t, executor, func(req *v1.ReadImportPageRequest) {
 					if test.subscriptionType != "" {
 						req.Parameters = map[string]string{"subscriptionType": test.subscriptionType}
 					}
 				})
-				if page.GetIssue().GetKind() != test.issue {
-					t.Fatalf("issue = %v, want %v", page.GetIssue().GetKind(), test.issue)
+				assert.Equal(t, append([]string{listContacts, getProperties, readContacts}, test.calls...), hub.calls)
+				if slices.Contains(test.calls, getStatuses) {
+					assert.Equal(t, url.Values{"channel": {"EMAIL"}}, hub.queries[len(hub.queries)-1])
 				}
 				if test.issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+					assertRefused(t, test.issue, page)
 					return
 				}
-				if got := page.GetOperations()[0].GetCustomer().GetEmailSubscription(); !proto.Equal(got, test.want) {
-					t.Errorf("subscription = %v, want %v", got, test.want)
-				}
+				assert.Empty(t, cmp.Diff(test.want, oneCustomer(t, page).GetEmailSubscription(), protocmp.Transform()))
 			})
 		})
 	}
 }
 
+func TestAContactWithoutAnAddressHasNoSubscription(t *testing.T) {
+	for name, optOut := range map[string]string{"opted out": "true", "not opted out": "false"} {
+		t.Run(name, func(t *testing.T) {
+			each(t, oneContact(object{"email": nil, "hs_email_optout": optOut}), func(t *testing.T, executor integrations.Executor, hub *account) {
+				page := read(t, executor, func(req *v1.ReadImportPageRequest) {
+					req.Parameters = map[string]string{"subscriptionType": "Newsletter"}
+				})
+				assert.Nil(t, oneCustomer(t, page).GetEmailSubscription())
+				assert.Equal(t, []string{listContacts, getProperties, readContacts, getTypes}, hub.calls)
+			})
+		})
+	}
+}
+
+// period is an hour a read of changes is asked for.
+var period = struct{ from, until time.Time }{
+	time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC),
+}
+
+func ofPeriod(req *v1.ReadImportPageRequest) {
+	req.Window = &v1.ImportReadWindow{UpdatedFrom: period.from.Format(time.RFC3339Nano), UpdatedUntil: period.until.Format(time.RFC3339Nano)}
+}
+
+// search is the request for a page of the records whose property says that they changed in the period.
+func search(property string) string {
+	bound := func(operator string, at time.Time) object {
+		return object{"propertyName": property, "operator": operator, "value": strconv.FormatInt(at.UnixMilli(), 10)}
+	}
+	return jsontest.Of(object{
+		"filterGroups": list{object{"filters": list{bound("GTE", period.from), bound("LT", period.until)}}},
+		"sorts":        list{object{"propertyName": property, "direction": "ASCENDING"}},
+		"properties":   list{property}, "limit": 25,
+	})
+}
+
+func changedAt(id int, at time.Time) object {
+	return object{"id": strconv.Itoa(id), "properties": object{"lastmodifieddate": at.UTC().Format(time.RFC3339Nano)}}
+}
+
 // changes is an account whose contacts changed at the given moments, in milliseconds. It searches as
 // HubSpot does: a filter on the moment, an order by it and a page by offset.
-func changes(t *testing.T, moments []int64) account {
-	hub := oneContact(`{}`, `[]`)
-	hub[contactsPath] = says(500, `{}`)
-	hub[contactsPath+"/search"] = func(_ *http.Request, body map[string]any) (int, string) {
-		filters := body["filterGroups"].([]any)[0].(map[string]any)["filters"].([]any)
-		bound := func(i int, operator string) int64 {
-			filter := filters[i].(map[string]any)
-			if filter["propertyName"] != "lastmodifieddate" || filter["operator"] != operator {
-				t.Errorf("filter = %v", filter)
+func changes(moments []int64) routes {
+	answers := oneContact(object{})
+	delete(answers, listContacts)
+	answers[searchContacts] = func(_ url.Values, body string) reply {
+		var asked struct {
+			FilterGroups []struct {
+				Filters []struct {
+					Operator string
+					Value    int64 `json:",string"`
+				}
 			}
-			value, _ := strconv.ParseInt(filter["value"].(string), 10, 64)
-			return value
+			Limit int
+			After int `json:",string"`
 		}
-		from, until, limit := bound(0, "GTE"), bound(1, "LT"), int(body["limit"].(float64))
-		var rows []string
+		if json.Unmarshal([]byte(body), &asked) != nil || len(asked.FilterGroups) != 1 {
+			return reply{400, `{}`}
+		}
+		bounds := map[string]int64{}
+		for _, filter := range asked.FilterGroups[0].Filters {
+			bounds[filter.Operator] = filter.Value
+		}
+		rows := list{}
 		for id, moment := range moments {
-			if moment >= from && moment < until {
-				rows = append(rows, fmt.Sprintf(`{"id":"%d","properties":{"lastmodifieddate":"%s"}}`, id, time.UnixMilli(moment).UTC().Format(time.RFC3339Nano)))
+			if moment >= bounds["GTE"] && moment < bounds["LT"] {
+				rows = append(rows, changedAt(id, time.UnixMilli(moment)))
 			}
 		}
-		offset := 0
-		if after, ok := body["after"].(string); ok {
-			offset, _ = strconv.Atoi(after)
-		}
-		end, next := min(offset+limit, len(rows)), ""
+		end := min(asked.After+asked.Limit, len(rows))
+		page := object{"results": rows[min(asked.After, end):end]}
 		if end < len(rows) {
-			next = fmt.Sprintf(`,"paging":{"next":{"after":"%d"}}`, end)
+			page["paging"] = object{"next": object{"after": strconv.Itoa(end)}}
 		}
-		return 200, `{"results":[` + strings.Join(rows[offset:end], ",") + `]` + next + `}`
+		return reply{body: jsontest.Of(page)}
 	}
-	hub[contactsPath+"/batch/read"] = func(_ *http.Request, body map[string]any) (int, string) {
-		var rows []string
-		for _, input := range body["inputs"].([]any) {
-			rows = append(rows, fmt.Sprintf(`{"id":%q,"properties":{}}`, input.(map[string]any)["id"]))
+	answers[readContacts] = func(_ url.Values, body string) reply {
+		var asked struct{ Inputs []struct{ ID string } }
+		_ = json.Unmarshal([]byte(body), &asked)
+		rows := list{}
+		for _, input := range asked.Inputs {
+			rows = append(rows, object{"id": input.ID, "properties": object{}})
 		}
-		return 207, `{"results":[` + strings.Join(rows, ",") + `]}`
+		return reply{207, jsontest.Of(object{"results": rows})}
 	}
-	return hub
+	return answers
 }
 
 func TestChangesAreReadWithoutGaps(t *testing.T) {
-	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	until := from.Add(time.Hour)
-	// One change before the period, 60 apart, 130 at one moment, 30 apart and one at its end.
-	moments := []int64{from.UnixMilli() - 1}
-	for i := range 60 {
-		moments = append(moments, from.UnixMilli()+int64(i))
-	}
-	for range 130 {
-		moments = append(moments, from.UnixMilli()+100)
-	}
-	for i := range 30 {
-		moments = append(moments, from.UnixMilli()+200+int64(i))
-	}
-	moments = append(moments, until.UnixMilli())
-	each(t, changes(t, moments), func(t *testing.T, executor integrations.Executor) {
+	each(t, nil, func(t *testing.T, executor integrations.Executor, hub *account) {
+		from, until := period.from.UnixMilli(), period.until.UnixMilli()
+		// One change before the period, 60 apart, 130 at one moment, 30 apart and one at its end.
+		moments := []int64{from - 1}
+		for i := range int64(60) {
+			moments = append(moments, from+i)
+		}
+		moments = append(moments, slices.Repeat([]int64{from + 100}, 130)...)
+		for i := range int64(30) {
+			moments = append(moments, from+200+i)
+		}
+		moments = append(moments, until)
+		want := map[string]bool{}
+		for id := 1; id <= 220; id++ {
+			want[strconv.Itoa(id)] = true
+		}
+		hub.routes = changes(moments)
 		// A contact already read changes again after each page and leaves the period. The others move up
 		// in the order, and none of them may be skipped.
-		original := slices.Clone(moments)
-		defer copy(moments, original)
 		again := 1
 		seen := map[string]bool{}
 		var checkpoint []byte
 		for range 30 {
 			page := read(t, executor, func(req *v1.ReadImportPageRequest) {
+				ofPeriod(req)
 				req.Checkpoint = checkpoint
-				req.Window = &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339Nano), UpdatedUntil: until.Format(time.RFC3339Nano)}
 			})
-			if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
-				t.Fatalf("issue = %v", page.GetIssue().GetKind())
-			}
+			require.Nil(t, page.GetIssue())
 			for _, operation := range page.GetOperations() {
 				seen[operation.GetCustomer().GetExternalId()] = true
 			}
 			if page.GetComplete() {
-				if len(seen) != 220 || seen["0"] || seen["221"] {
-					t.Errorf("read %d contacts of the 220 that changed in the period", len(seen))
-				}
+				assert.Equal(t, want, seen)
+				jsontest.Same(t, []byte(hub.bodies[0]), search("lastmodifieddate"))
 				return
 			}
-			if slices.Equal(checkpoint, page.GetCheckpoint()) {
-				t.Fatal("the read does not move on")
-			}
+			require.NotEqual(t, string(checkpoint), string(page.GetCheckpoint()), "the read does not move on")
 			checkpoint = page.GetCheckpoint()
-			moments[again] = until.UnixMilli() + int64(again)
+			moments[again] = until + int64(again)
 			again++
 		}
-		t.Fatal("the read does not end")
+		require.FailNow(t, "the read does not end")
 	})
 }
 
-func TestCheckConnection(t *testing.T) {
-	const details = "/account-info/2026-09/details"
+func TestAPageThatCannotBeGoneOnFromFails(t *testing.T) {
+	found := func(row object, after string) string {
+		return jsontest.Of(object{"results": list{row}, "paging": object{"next": object{"after": after}}})
+	}
 	for name, test := range map[string]struct {
-		details, contacts int
-		access, stream    v1.CheckState
-		issue             v1.IssueKind
+		call, body string
+		checkpoint string
 	}{
-		"available":             {200, 200, v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		"no access to contacts": {200, 403, v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0},
-		"revoked key":           {401, 401, v1.CheckState_CHECK_STATE_UNAVAILABLE, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"HubSpot is down":       {502, 502, v1.CheckState_CHECK_STATE_UNKNOWN, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"the list gives the same page":   {listContacts, found(object{"id": "501"}, "500"), "500"},
+		"the search gives the same page": {searchContacts, found(changedAt(1, period.from), "25"), jsontest.Of(object{"from": period.from.UnixMilli(), "after": "25"})},
+		"changed before the period":      {searchContacts, found(changedAt(1, period.from.Add(-time.Second)), "25"), ""},
+		"changed at its end":             {searchContacts, found(changedAt(1, period.until), "25"), ""},
+		"changed at no moment":           {searchContacts, found(object{"id": "1"}, "25"), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hub := account{details: says(test.details, `{"portalId":42}`), contactsPath: says(test.contacts, `{"results":[]}`),
-				dealsPath: says(200, `{"results":[]}`), pipelinesPath: says(200, `{"results":[]}`)}
-			each(t, hub, func(t *testing.T, executor integrations.Executor) {
-				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					Account: &v1.Account{ProviderId: hubspot.ID, SettingsVersion: hubspot.SettingsVersion, Access: integrations.ByCredentials(map[string]string{"serviceKey": "example-key"})},
-				})
-				if err != nil || report.GetAccess() != test.access || report.GetIssue().GetKind() != test.issue {
-					t.Fatalf("check returned %v, %v", report, err)
+			each(t, routes{test.call: says(200, test.body)}, func(t *testing.T, executor integrations.Executor, hub *account) {
+				req := contactsRequest()
+				req.Checkpoint = []byte(test.checkpoint)
+				if test.call == searchContacts {
+					ofPeriod(req)
 				}
-				if test.stream == 0 {
-					return
-				}
-				streams := report.GetImportStreams()
-				if report.GetAccountId() != "42" || len(streams) != 2 || streams[0].GetAvailability() != test.stream || streams[1].GetAvailability() != test.stream {
-					t.Errorf("report = %v", report)
-				}
+				_, err := executor.ReadImportPage(t.Context(), req)
+				// The executor keeps the adapter's own error to itself.
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, []string{test.call}, hub.calls)
 			})
 		})
 	}
 }
 
+func TestAContactWithoutAnIDFailsTheRead(t *testing.T) {
+	each(t, with(oneContact(object{}), listContacts, 200, `{"results":[{}]}`), func(t *testing.T, executor integrations.Executor, hub *account) {
+		_, err := executor.ReadImportPage(t.Context(), contactsRequest())
+		// The executor keeps the adapter's own error to itself.
+		require.ErrorContains(t, err, "failed")
+		assert.Equal(t, []string{listContacts, getProperties}, hub.calls)
+	})
+}
+
+func TestAReadOfChangesThatCannotBeAskedFor(t *testing.T) {
+	const moment, later = "2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z"
+	for name, test := range map[string]struct {
+		window     *v1.ImportReadWindow
+		checkpoint string
+	}{
+		"no start":             {&v1.ImportReadWindow{UpdatedUntil: later}, ""},
+		"no end":               {&v1.ImportReadWindow{UpdatedFrom: moment}, ""},
+		"an empty period":      {&v1.ImportReadWindow{UpdatedFrom: moment, UpdatedUntil: moment}, ""},
+		"another's checkpoint": {&v1.ImportReadWindow{UpdatedFrom: moment, UpdatedUntil: later}, "after"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, nil, func(t *testing.T, executor integrations.Executor, hub *account) {
+				page := read(t, executor, func(req *v1.ReadImportPageRequest) {
+					req.Window, req.Checkpoint = test.window, []byte(test.checkpoint)
+				})
+				assertRefused(t, v1.IssueKind_ISSUE_KIND_UNSUPPORTED, page)
+				assert.Empty(t, hub.calls)
+			})
+		})
+	}
+}
+
+func TestAnAccountWithoutAKeyIsNotCalled(t *testing.T) {
+	each(t, nil, func(t *testing.T, executor integrations.Executor, hub *account) {
+		report := check(t, executor, nil)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, report.GetIssue().GetKind())
+		assert.Equal(t, v1.CheckState_CHECK_STATE_UNAVAILABLE, report.GetAccess())
+		page := read(t, executor, func(req *v1.ReadImportPageRequest) { req.Account.Access = integrations.ByCredentials(nil) })
+		assertRefused(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, page)
+		assert.Empty(t, hub.calls)
+	})
+}
+
+// emptyAccount answers a check, and holds neither contacts nor deals.
+func emptyAccount() routes {
+	return routes{
+		getDetails: says(200, `{"portalId":42}`), listContacts: says(200, `{"results":[]}`),
+		listDeals: says(200, `{"results":[]}`), getPipelines: says(200, `{"results":[]}`),
+	}
+}
+
+func TestCheckConnection(t *testing.T) {
+	const (
+		available   = v1.CheckState_CHECK_STATE_AVAILABLE
+		unavailable = v1.CheckState_CHECK_STATE_UNAVAILABLE
+		unknown     = v1.CheckState_CHECK_STATE_UNKNOWN
+		denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+		down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	)
+	// stream is what the check says of a stream.
+	stream := func(id string, state v1.CheckState, issue v1.IssueKind) *v1.ResourceAccess {
+		access := &v1.ResourceAccess{Id: id, Availability: state}
+		if issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+			access.Issue = &v1.Issue{Kind: issue}
+		}
+		return access
+	}
+	refused := func(state v1.CheckState, issue v1.IssueKind) *v1.CheckConnectionResponse {
+		return &v1.CheckConnectionResponse{Access: state, Issue: &v1.Issue{Kind: issue}}
+	}
+	connected := func(streams ...*v1.ResourceAccess) *v1.CheckConnectionResponse {
+		return &v1.CheckConnectionResponse{Access: available, AccountId: "42", ImportStreams: streams}
+	}
+	for name, test := range map[string]struct {
+		call  string
+		reply reply
+		want  *v1.CheckConnectionResponse
+		calls []string
+	}{
+		"available": {getDetails, reply{200, `{"portalId":42}`},
+			connected(stream("contacts", available, 0), stream("deals", available, 0)), []string{getDetails, listContacts, listDeals, getPipelines}},
+		// A deal is about its contact.
+		"no access to contacts": {listContacts, reply{403, `{"category":"MISSING_SCOPES"}`},
+			connected(stream("contacts", unavailable, denied), stream("deals", unavailable, denied)), []string{getDetails, listContacts}},
+		// A key without the scope of deals still checks out, with the stream unavailable.
+		"no access to deals": {listDeals, reply{403, `{"category":"MISSING_SCOPES"}`},
+			connected(stream("contacts", available, 0), stream("deals", unavailable, denied)), []string{getDetails, listContacts, listDeals}},
+		"no access to pipelines": {getPipelines, reply{403, `{"category":"MISSING_SCOPES"}`},
+			connected(stream("contacts", available, 0), stream("deals", unavailable, denied)), []string{getDetails, listContacts, listDeals, getPipelines}},
+		"contacts are down": {listContacts, reply{502, ``},
+			connected(stream("contacts", unknown, down), stream("deals", unknown, down)), []string{getDetails, listContacts}},
+		"revoked key":                 {getDetails, reply{401, `{}`}, refused(unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS), []string{getDetails}},
+		"HubSpot is down":             {getDetails, reply{502, `{}`}, refused(unknown, down), []string{getDetails}},
+		"an account without a Hub ID": {getDetails, reply{200, `{}`}, refused(unknown, down), []string{getDetails}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, with(emptyAccount(), test.call, test.reply.status, test.reply.body), func(t *testing.T, executor integrations.Executor, hub *account) {
+				report := check(t, executor, map[string]string{"serviceKey": "example-key"})
+				assert.Empty(t, cmp.Diff(test.want, report, protocmp.Transform()))
+				assert.Equal(t, test.calls, hub.calls)
+			})
+		})
+	}
+}
+
+func TestAHubIDThatIsNoneFailsTheCheck(t *testing.T) {
+	each(t, with(emptyAccount(), getDetails, 200, `{"portalId":-42}`), func(t *testing.T, executor integrations.Executor, hub *account) {
+		_, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: contactsRequest().GetAccount()})
+		// The executor keeps the adapter's own error to itself.
+		require.ErrorContains(t, err, "failed")
+		assert.Equal(t, []string{getDetails}, hub.calls)
+	})
+}
+
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
-	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("Authorization") != "Bearer example-service-key" {
-			t.Errorf("the saved key was not used")
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"portalId":42}`)), Request: req}, nil
-	})}
+	hub := &account{routes: emptyAccount(), key: "example-service-key"}
 	registry := executor.NewRegistry()
-	if err := registry.Register(hubspot.New(client)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(hubspot.New(&http.Client{Transport: hub})))
 	integrationstest.SettingsVersions(t, registry, hubspot.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: hubspot.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+			assert.Equal(t, "42", report.GetAccountId())
 		})
 }
 
-type transport func(*http.Request) (*http.Response, error)
-
-func (f transport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestAPageWithoutItsList(t *testing.T) {
-	each(t, account{contactsPath: says(200, `{}`)}, func(t *testing.T, executor integrations.Executor) {
-		page := read(t, executor, nil)
-		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
-			t.Errorf("page = %v", page)
-		}
-	})
-	each(t, account{contactsPath: says(200, `{"results":[]}`)}, func(t *testing.T, executor integrations.Executor) {
-		if page := read(t, executor, nil); page.GetIssue() != nil || !page.GetComplete() {
-			t.Errorf("an empty list: %v", page)
-		}
+	for name, body := range map[string]string{"missing": `{}`, "null": `{"results":null}`} {
+		t.Run(name, func(t *testing.T) {
+			for _, call := range []string{listContacts, getProperties, readContacts, getTypes} {
+				t.Run(call, func(t *testing.T) {
+					each(t, with(oneContact(object{"email": "ada@example.com"}), call, 200, body), func(t *testing.T, executor integrations.Executor, hub *account) {
+						page := read(t, executor, func(req *v1.ReadImportPageRequest) {
+							req.Parameters = map[string]string{"subscriptionType": "Newsletter"}
+						})
+						assertRefused(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, page)
+						assert.Equal(t, call, hub.calls[len(hub.calls)-1])
+					})
+				})
+			}
+			t.Run(searchContacts, func(t *testing.T) {
+				each(t, routes{searchContacts: says(200, body)}, func(t *testing.T, executor integrations.Executor, _ *account) {
+					assertRefused(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, read(t, executor, ofPeriod))
+				})
+			})
+		})
+	}
+	t.Run("empty", func(t *testing.T) {
+		answers := routes{listContacts: says(200, `{"results":[]}`), searchContacts: says(200, `{"results":[]}`)}
+		each(t, answers, func(t *testing.T, executor integrations.Executor, _ *account) {
+			for call, change := range map[string]func(*v1.ReadImportPageRequest){listContacts: nil, searchContacts: ofPeriod} {
+				page := read(t, executor, change)
+				assert.Nil(t, page.GetIssue(), call)
+				assert.True(t, page.GetComplete(), call)
+				assert.Empty(t, page.GetOperations(), call)
+			}
+		})
 	})
 }

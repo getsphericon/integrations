@@ -14,9 +14,13 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/zendesk"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
-const address = "https://example.com/hook"
+const scopes = "webhooks:read webhooks:write"
 
 type hook struct {
 	ID            string   `json:"id"`
@@ -29,14 +33,15 @@ type hook struct {
 }
 
 // hooks answers the Webhooks API as documented, one webhook to a page, and keeps what it was asked
-// to change. Each webhook is signed with "secret-" and its id.
+// to change, with the requests that it does not take. Each webhook is signed with "secret-" and its id.
 type hooks struct {
-	t       *testing.T
 	list    []hook
 	made    int
 	changes []string
 	scopes  []string
 	refused map[string]int
+	// answers are the bodies given in place of the webhooks' own, by call.
+	answers map[string]any
 	// hangs is the call, or the scope of a token, that is never answered.
 	hangs   string
 	refusal any
@@ -45,6 +50,10 @@ type hooks struct {
 }
 
 func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !expected(req) {
+		h.changes = append(h.changes, "unexpected "+req.Method+" "+req.URL.Host)
+		return unexpected(req), nil
+	}
 	answer := func(status int, body any) (*http.Response, error) {
 		payload, err := json.Marshal(body)
 		if status == http.StatusNoContent {
@@ -72,6 +81,9 @@ func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return answer(status, map[string]string{"error": "refused"})
 	}
+	if body, given := h.answers[call]; given {
+		return answer(http.StatusOK, body)
+	}
 	switch {
 	case call == token:
 		h.scopes = append(h.scopes, input.Scope)
@@ -81,8 +93,6 @@ func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, map[string]string{"access_token": "example-token"})
 	case call == me:
 		return answer(http.StatusOK, map[string]any{"user": map[string]any{"id": 1, "role": "admin"}})
-	case req.Header.Get("Authorization") != "Bearer example-token":
-		return nil, fmt.Errorf("unexpected token")
 	case call == "GET /api/v2/webhooks":
 		from := 0
 		if after := req.URL.Query().Get("page[after]"); after != "" {
@@ -119,7 +129,7 @@ func (h *hooks) RoundTrip(req *http.Request) (*http.Response, error) {
 		h.changes = append(h.changes, "delete "+id)
 		return answer(http.StatusNoContent, nil)
 	}
-	h.t.Errorf("unexpected call %s", call)
+	h.changes = append(h.changes, "unexpected "+call)
 	return answer(http.StatusNotFound, nil)
 }
 
@@ -134,7 +144,6 @@ func against(t *testing.T, open func() *hooks, run func(t *testing.T, executor i
 	for _, mode := range []string{"embedded", "grpc"} {
 		t.Run(mode, func(t *testing.T) {
 			h := open()
-			h.t = t
 			run(t, executorOf(t, mode, &http.Client{Transport: h}), h)
 		})
 	}
@@ -151,97 +160,104 @@ func subscribeWithin(ctx context.Context, t *testing.T, executor integrations.Ex
 		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, TopicId: "tickets",
 		Url: address, Active: active,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
-func signedWith(t *testing.T, response *v1.TopicSubscriptionResponse, want string) {
-	t.Helper()
-	if response.GetIssue().GetKind() != 0 || response.GetVerificationSettings()["signingSecret"] != want {
-		t.Fatalf("response = %v", response)
-	}
+// signedWith is the answer that gives the secret of a webhook.
+func signedWith(secret string) *v1.TopicSubscriptionResponse {
+	return &v1.TopicSubscriptionResponse{VerificationSettings: map[string]string{"signingSecret": secret}}
 }
 
-func changed(t *testing.T, h *hooks, want ...string) {
-	t.Helper()
-	if !slices.Equal(h.changes, want) {
-		t.Errorf("changes = %v, want %v", h.changes, want)
-	}
+func refusedWith(kind v1.IssueKind) *v1.TopicSubscriptionResponse {
+	return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: kind}}
+}
+
+// partial is a webhook of the address that lacks an event.
+func partial() hook {
+	lacking := ticketHook("partial", address, "active")
+	lacking.Subscriptions = lacking.Subscriptions[:1]
+	return lacking
 }
 
 func TestASubscriptionKeepsOneWebhook(t *testing.T) {
 	other := ticketHook("other", "https://example.com/elsewhere", "active")
 	against(t, func() *hooks { return &hooks{list: []hook{other}} },
 		func(t *testing.T, executor integrations.Executor, h *hooks) {
-			signedWith(t, subscribe(t, executor, true), "secret-new1")
-			made := h.list[1]
-			if made.Endpoint != address || made.Status != "active" || made.HTTPMethod != http.MethodPost || made.RequestFormat != "json" ||
-				!slices.Equal(made.Subscriptions, []string{"zen:event-type:ticket.created", "zen:event-type:ticket.status_changed"}) {
-				t.Errorf("webhook = %+v", made)
+			assert.Empty(t, cmp.Diff(signedWith("secret-new1"), subscribe(t, executor, true), protocmp.Transform()))
+			made := hook{
+				ID: "new1", Name: "Sphericon", Status: "active", Endpoint: address, HTTPMethod: http.MethodPost, RequestFormat: "json",
+				Subscriptions: []string{"zen:event-type:ticket.created", "zen:event-type:ticket.status_changed"},
 			}
-			if !slices.Equal(h.scopes, []string{"webhooks:read webhooks:write"}) {
-				t.Errorf("scopes = %v", h.scopes)
-			}
-			signedWith(t, subscribe(t, executor, true), "secret-new1")
-			changed(t, h, "create new1")
+			require.Equal(t, []hook{other, made}, h.list)
+			assert.Equal(t, []string{scopes}, h.scopes)
+			assert.Empty(t, cmp.Diff(signedWith("secret-new1"), subscribe(t, executor, true), protocmp.Transform()))
+			assert.Equal(t, []string{"create new1"}, h.changes)
 
 			h.list[1].Status = "inactive"
-			signedWith(t, subscribe(t, executor, true), "secret-new1")
-			changed(t, h, "create new1", "active new1")
+			assert.Empty(t, cmp.Diff(signedWith("secret-new1"), subscribe(t, executor, true), protocmp.Transform()))
+			assert.Equal(t, []string{"create new1", "active new1"}, h.changes)
 
 			h.list = []hook{other}
-			signedWith(t, subscribe(t, executor, true), "secret-new2")
-			changed(t, h, "create new1", "active new1", "create new2")
+			assert.Empty(t, cmp.Diff(signedWith("secret-new2"), subscribe(t, executor, true), protocmp.Transform()))
+			assert.Equal(t, []string{"create new1", "active new1", "create new2"}, h.changes)
 
 			for range 2 {
-				if response := subscribe(t, executor, false); response.GetIssue().GetKind() != 0 || len(response.GetVerificationSettings()) != 0 {
-					t.Errorf("response = %v", response)
-				}
+				assert.Empty(t, cmp.Diff(&v1.TopicSubscriptionResponse{}, subscribe(t, executor, false), protocmp.Transform()))
 			}
-			changed(t, h, "create new1", "active new1", "create new2", "delete new2")
-			if len(h.list) != 1 || h.list[0].ID != "other" {
-				t.Errorf("webhooks = %+v", h.list)
-			}
+			assert.Equal(t, []string{"create new1", "active new1", "create new2", "delete new2"}, h.changes)
+			assert.Equal(t, []hook{other}, h.list)
 		})
 }
 
 // Of several webhooks of the address the active one that sends every event stays.
 func TestOtherWebhooksOfTheAddressAreRemoved(t *testing.T) {
-	partial := ticketHook("partial", address, "active")
-	partial.Subscriptions = partial.Subscriptions[:1]
-	against(t, func() *hooks {
-		return &hooks{list: []hook{partial, ticketHook("off", address, "inactive"), ticketHook("on", address, "active")}}
-	}, func(t *testing.T, executor integrations.Executor, h *hooks) {
-		signedWith(t, subscribe(t, executor, true), "secret-on")
-		changed(t, h, "delete off", "delete partial")
-	})
-	against(t, func() *hooks { return &hooks{list: []hook{partial}} },
-		func(t *testing.T, executor integrations.Executor, h *hooks) {
-			signedWith(t, subscribe(t, executor, true), "secret-new1")
-			changed(t, h, "create new1", "delete partial")
+	form := ticketHook("form", address, "active")
+	form.RequestFormat = "form_encoded"
+	get := ticketHook("get", address, "active")
+	get.HTTPMethod = http.MethodGet
+	for name, test := range map[string]struct {
+		list    []hook
+		secret  string
+		changes []string
+	}{
+		"one is right": {
+			[]hook{partial(), ticketHook("off", address, "inactive"), ticketHook("on", address, "active")}, "secret-on", []string{"delete off", "delete partial"},
+		},
+		"of no known status": {[]hook{ticketHook("lost", address, "unknown")}, "secret-new1", []string{"create new1", "delete lost"}},
+		"without an event":   {[]hook{partial()}, "secret-new1", []string{"create new1", "delete partial"}},
+		"not as JSON":        {[]hook{form}, "secret-new1", []string{"create new1", "delete form"}},
+		"not by POST":        {[]hook{get}, "secret-new1", []string{"create new1", "delete get"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			against(t, func() *hooks { return &hooks{list: slices.Clone(test.list)} },
+				func(t *testing.T, executor integrations.Executor, h *hooks) {
+					assert.Empty(t, cmp.Diff(signedWith(test.secret), subscribe(t, executor, true), protocmp.Transform()))
+					assert.Equal(t, test.changes, h.changes)
+				})
 		})
+	}
 }
 
 func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 	for name, test := range map[string]struct {
 		refused map[string]int
 		issue   v1.IssueKind
+		changes []string
 	}{
-		"a narrow client":   {map[string]int{"webhooks:read webhooks:write": 400}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"not allowed":       {map[string]int{"POST /api/v2/webhooks": 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"a refused address": {map[string]int{"POST /api/v2/webhooks": 400}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"throttled":         {map[string]int{"GET /api/v2/webhooks": 429}, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"no secret shown":   {map[string]int{"GET /api/v2/webhooks/new1/signing_secret": 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"a narrow client":   {map[string]int{scopes: 400}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, nil},
+		"not allowed":       {map[string]int{"POST /api/v2/webhooks": 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, nil},
+		"a refused address": {map[string]int{"POST /api/v2/webhooks": 400}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, nil},
+		"throttled":         {map[string]int{"GET /api/v2/webhooks": 429}, v1.IssueKind_ISSUE_KIND_THROTTLED, nil},
+		"no secret shown": {
+			map[string]int{"GET /api/v2/webhooks/new1/signing_secret": 503}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, []string{"create new1"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			against(t, func() *hooks { return &hooks{refused: test.refused} },
-				func(t *testing.T, executor integrations.Executor, _ *hooks) {
-					response := subscribe(t, executor, true)
-					if response.GetIssue().GetKind() != test.issue || len(response.GetVerificationSettings()) != 0 {
-						t.Errorf("response = %v", response)
-					}
+				func(t *testing.T, executor integrations.Executor, h *hooks) {
+					assert.Empty(t, cmp.Diff(refusedWith(test.issue), subscribe(t, executor, true), protocmp.Transform()))
+					assert.Equal(t, test.changes, h.changes)
 				})
 		})
 	}
@@ -249,8 +265,6 @@ func TestARefusedSubscriptionIsAnIssue(t *testing.T) {
 
 // A replaced webhook that cannot be removed leaves the new one in use, so its secret comes with the issue.
 func TestTheSecretComesBesideAnIssue(t *testing.T) {
-	partial := ticketHook("partial", address, "active")
-	partial.Subscriptions = partial.Subscriptions[:1]
 	const removal = "DELETE /api/v2/webhooks/partial"
 	for name, test := range map[string]struct {
 		refused map[string]int
@@ -261,14 +275,14 @@ func TestTheSecretComesBesideAnIssue(t *testing.T) {
 		"unanswered": {hangs: removal, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
-			against(t, func() *hooks { return &hooks{list: []hook{partial}, refused: test.refused, hangs: test.hangs} },
-				func(t *testing.T, executor integrations.Executor, _ *hooks) {
+			against(t, func() *hooks { return &hooks{list: []hook{partial()}, refused: test.refused, hangs: test.hangs} },
+				func(t *testing.T, executor integrations.Executor, h *hooks) {
 					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 					defer cancel()
-					response := subscribeWithin(ctx, t, executor, true)
-					if response.GetIssue().GetKind() != test.issue || response.GetVerificationSettings()["signingSecret"] != "secret-new1" {
-						t.Errorf("response = %v", response)
-					}
+					want := signedWith("secret-new1")
+					want.Issue = &v1.Issue{Kind: test.issue}
+					assert.Empty(t, cmp.Diff(want, subscribeWithin(ctx, t, executor, true), protocmp.Transform()))
+					assert.Equal(t, []string{"create new1"}, h.changes)
 				})
 		})
 	}
@@ -279,42 +293,90 @@ func TestASecretNotThereYetIsAskedForAgain(t *testing.T) {
 	const shown = "GET /api/v2/webhooks/new1/signing_secret"
 	against(t, func() *hooks { return &hooks{refused: map[string]int{shown: 404}} },
 		func(t *testing.T, executor integrations.Executor, h *hooks) {
-			response := subscribe(t, executor, true)
-			if response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || len(response.GetVerificationSettings()) != 0 {
-				t.Fatalf("response = %v", response)
-			}
+			want := refusedWith(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
+			assert.Empty(t, cmp.Diff(want, subscribe(t, executor, true), protocmp.Transform()))
 			delete(h.refused, shown)
-			signedWith(t, subscribe(t, executor, true), "secret-new1")
-			changed(t, h, "create new1")
+			assert.Empty(t, cmp.Diff(signedWith("secret-new1"), subscribe(t, executor, true), protocmp.Transform()))
+			assert.Equal(t, []string{"create new1"}, h.changes)
 		})
 }
 
+func TestAnotherRefusalOfAWebhookIsNotItsLimit(t *testing.T) {
+	refusal := object{"errors": list{object{"code": "Forbidden", "title": "Forbidden"}}}
+	against(t, func() *hooks {
+		return &hooks{refused: map[string]int{"POST /api/v2/webhooks": 403}, refusal: refusal}
+	}, func(t *testing.T, executor integrations.Executor, h *hooks) {
+		want := refusedWith(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED)
+		assert.Empty(t, cmp.Diff(want, subscribe(t, executor, true), protocmp.Transform()))
+		assert.Empty(t, h.changes)
+	})
+}
+
+func TestASecretShownEmptyIsAskedForAgain(t *testing.T) {
+	against(t, func() *hooks {
+		return &hooks{answers: map[string]any{"GET /api/v2/webhooks/new1/signing_secret": object{"signing_secret": object{"secret": ""}}}}
+	}, func(t *testing.T, executor integrations.Executor, h *hooks) {
+		want := refusedWith(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
+		assert.Empty(t, cmp.Diff(want, subscribe(t, executor, true), protocmp.Transform()))
+		assert.Equal(t, []string{"create new1"}, h.changes)
+	})
+}
+
+// A list cut short could hide a webhook of the address.
+func TestAListWithoutItsNextPageFailsTheSubscription(t *testing.T) {
+	against(t, func() *hooks {
+		return &hooks{answers: map[string]any{"GET /api/v2/webhooks": object{"webhooks": list{}, "meta": object{"has_more": true}}}}
+	}, func(t *testing.T, executor integrations.Executor, h *hooks) {
+		_, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+			Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, TopicId: "tickets",
+			Url: address, Active: true,
+		})
+		require.ErrorContains(t, err, "failed")
+		assert.Empty(t, h.changes)
+	})
+}
+
+func TestAnAnswerThatIsNoListIsAnIssue(t *testing.T) {
+	against(t, func() *hooks { return &hooks{answers: map[string]any{"GET /api/v2/webhooks": object{}}} },
+		func(t *testing.T, executor integrations.Executor, h *hooks) {
+			want := refusedWith(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)
+			assert.Empty(t, cmp.Diff(want, subscribe(t, executor, true), protocmp.Transform()))
+			assert.Empty(t, h.changes)
+		})
+}
+
+// limit is how Zendesk refuses one webhook more than the account may have.
+var limit = object{"errors": list{object{"code": "WebhookLimitExceeded", "title": "Webhook Limit Exceeded"}}}
+
 func TestTheLimitOfWebhooksIsNoRefusedPermission(t *testing.T) {
-	limit := map[string]any{"errors": []map[string]string{{"code": "WebhookLimitExceeded", "title": "Webhook Limit Exceeded"}}}
 	against(t, func() *hooks {
 		return &hooks{refused: map[string]int{"POST /api/v2/webhooks": 403}, refusal: limit}
-	}, func(t *testing.T, executor integrations.Executor, _ *hooks) {
-		if response := subscribe(t, executor, true); response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-			t.Errorf("response = %v", response)
-		}
+	}, func(t *testing.T, executor integrations.Executor, h *hooks) {
+		want := refusedWith(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)
+		assert.Empty(t, cmp.Diff(want, subscribe(t, executor, true), protocmp.Transform()))
+		assert.Empty(t, h.changes)
 	})
 }
 
 // At the limit our own webhook that lacks an event makes room for the new one.
 func TestAtTheLimitAnOutdatedWebhookMakesRoom(t *testing.T) {
-	partial := ticketHook("partial", address, "active")
-	partial.Subscriptions = partial.Subscriptions[:1]
-	limit := map[string]any{"errors": []map[string]string{{"code": "WebhookLimitExceeded"}}}
-	against(t, func() *hooks { return &hooks{list: []hook{partial}, room: 1, refusal: limit} },
+	against(t, func() *hooks { return &hooks{list: []hook{partial()}, room: 1, refusal: limit} },
 		func(t *testing.T, executor integrations.Executor, h *hooks) {
-			signedWith(t, subscribe(t, executor, true), "secret-new1")
-			changed(t, h, "delete partial", "create new1")
+			assert.Empty(t, cmp.Diff(signedWith("secret-new1"), subscribe(t, executor, true), protocmp.Transform()))
+			assert.Equal(t, []string{"delete partial", "create new1"}, h.changes)
 		})
+}
+
+// connected is the check of an account that is read, with what it says of the ticket events.
+func connected(availability v1.CheckState, issue *v1.Issue) *v1.CheckConnectionResponse {
+	return &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: "example",
+		SubscriptionTopics: []*v1.ResourceAccess{{Id: "tickets", Availability: availability, Issue: issue}},
+	}
 }
 
 // A request for the webhook scopes that fails says nothing about the access already proven.
 func TestAFailedWebhookTokenLeavesTheAccountConnected(t *testing.T) {
-	const scopes = "webhooks:read webhooks:write"
 	for name, test := range map[string]struct {
 		refused map[string]int
 		hangs   string
@@ -325,15 +387,12 @@ func TestAFailedWebhookTokenLeavesTheAccountConnected(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			against(t, func() *hooks { return &hooks{refused: test.refused, hangs: test.hangs} },
-				func(t *testing.T, executor integrations.Executor, _ *hooks) {
+				func(t *testing.T, executor integrations.Executor, h *hooks) {
 					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 					defer cancel()
-					report := checkWithin(ctx, t, executor, credentials)
-					topics := report.GetSubscriptionTopics()
-					if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(topics) != 1 ||
-						topics[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNKNOWN || topics[0].GetIssue().GetKind() != test.issue {
-						t.Errorf("report = %v", report)
-					}
+					want := connected(v1.CheckState_CHECK_STATE_UNKNOWN, &v1.Issue{Kind: test.issue})
+					assert.Empty(t, cmp.Diff(want, checkWithin(ctx, t, executor, credentials), protocmp.Transform()))
+					assert.Empty(t, h.changes)
 				})
 		})
 	}
@@ -341,34 +400,39 @@ func TestAFailedWebhookTokenLeavesTheAccountConnected(t *testing.T) {
 
 // A client limited to reading users still connects, without the ticket events.
 func TestTheCheckTellsWhetherWebhooksCanBeManaged(t *testing.T) {
-	for want, refused := range map[v1.CheckState]map[string]int{
-		v1.CheckState_CHECK_STATE_AVAILABLE:   nil,
-		v1.CheckState_CHECK_STATE_UNAVAILABLE: {"webhooks:read webhooks:write": 400},
+	for name, test := range map[string]struct {
+		refused map[string]int
+		want    *v1.CheckConnectionResponse
+	}{
+		"they can": {nil, connected(v1.CheckState_CHECK_STATE_AVAILABLE, nil)},
+		"a narrow client": {
+			map[string]int{scopes: 400}, connected(v1.CheckState_CHECK_STATE_UNAVAILABLE, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}),
+		},
 	} {
-		against(t, func() *hooks { return &hooks{refused: refused} },
-			func(t *testing.T, executor integrations.Executor, _ *hooks) {
-				report := check(t, executor, credentials)
-				topics := report.GetSubscriptionTopics()
-				if report.GetIssue().GetKind() != 0 || len(topics) != 1 || topics[0].GetId() != "tickets" || topics[0].GetAvailability() != want {
-					t.Errorf("report = %v", report)
-				}
-			})
+		t.Run(name, func(t *testing.T) {
+			against(t, func() *hooks { return &hooks{refused: test.refused} },
+				func(t *testing.T, executor integrations.Executor, h *hooks) {
+					assert.Empty(t, cmp.Diff(test.want, check(t, executor, credentials), protocmp.Transform()))
+					assert.Equal(t, []string{"users:read", scopes}, h.scopes)
+					assert.Empty(t, h.changes)
+				})
+		})
 	}
 }
 
 // Before a subscription has returned a secret, nothing is taken for Zendesk's.
-func TestWithoutASecretNoDeliveryIsAuthentic(t *testing.T) {
-	each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, _ *desk) {
-		reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-			Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion}, Method: http.MethodPost, Url: address,
-			Body: []byte(ticket("created", `{}`)),
-			Headers: []*v1.CallbackHeader{
-				{Name: "X-Zendesk-Webhook-Signature", Values: [][]byte{[]byte("forged")}},
-				{Name: "X-Zendesk-Webhook-Signature-Timestamp", Values: [][]byte{[]byte(time.Now().UTC().Format(time.RFC3339))}},
-			},
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"signingSecret": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				// Anyone can sign with an empty key.
+				req := delivery("", time.Now(), ticket("created", object{}))
+				req.Settings = settings
+				reply, err := executor.VerifyCallback(t.Context(), req)
+				require.NoError(t, err)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
 		})
-		if err != nil || reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
-			t.Fatalf("reply = %v, %v", reply, err)
-		}
-	})
+	}
 }
