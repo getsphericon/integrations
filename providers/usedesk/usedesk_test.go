@@ -316,10 +316,22 @@ func TestClientsOfAnotherAccountAreNotRead(t *testing.T) {
 }
 
 func TestAPageWhoseAccountIsNotToldIsReadAgain(t *testing.T) {
-	each(t, map[string]string{"clients": listed, "client": refused(121)}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-		want := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: 121}}
-		assert.Empty(t, cmp.Diff(want, read(t, executor, ""), protocmp.Transform()))
-	})
+	for name, test := range map[string]struct {
+		code int32
+		want v1.IssueKind
+	}{
+		"too fast": {121, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		// The list read again is without the client.
+		"the client is deleted since it was listed": {119, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]string{"clients": listed, "client": refused(int(test.code))}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				issue := &v1.Issue{Kind: test.want, ErrorCode: test.code}
+				assert.Empty(t, cmp.Diff(&v1.ReadImportPageResponse{Issue: issue}, read(t, executor, ""), protocmp.Transform()))
+				assert.Empty(t, cmp.Diff(&v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issue}, check(t, executor), protocmp.Transform()))
+			})
+		})
+	}
 }
 
 func TestAClientWithoutAnIDFailsThePage(t *testing.T) {
