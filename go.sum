@@ -58,8 +58,8 @@ github.com/emersion/go-smtp v0.26.1 h1:Wd/R05bNzdkdcWQm1CUBOYioU9McZm5nsYJ1p9kEz
 github.com/emersion/go-smtp v0.26.1/go.mod h1:ZtRRkbTyp2XTHCA+BmyTFTrj8xY4I+b4McvHxCU2gsQ=
 github.com/evanphx/json-patch/v5 v5.9.11 h1:/8HVnzMq13/3x9TPvjG08wUGqBTmZBsCWzjTM0wiaDU=
 github.com/evanphx/json-patch/v5 v5.9.11/go.mod h1:3j+LviiESTElxA4p3EMKAB9HXj3/XEtnUf6OZxqIQTM=
-github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270101231003-8533653dfb0f h1:eWKh+wiwoGnHGi/Aqv+JxdihZyOTCAaAbSZUO+jtrEw=
-github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270101231003-8533653dfb0f/go.mod h1:cQCWLAUHItjVOG+02/sgartHtP7PocZtysw8USJ5SZ8=
+github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270102143159-5d23e0407a88 h1:7Btxrk1ApVKH1DBo72W+gp/G09ptCfnSax/5O2Z8jxk=
+github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270102143159-5d23e0407a88/go.mod h1:cQCWLAUHItjVOG+02/sgartHtP7PocZtysw8USJ5SZ8=
 github.com/go-faster/city v1.0.1 h1:4WAxSZ3V2Ws4QRDrscLEDcibJY8uf41H6AhXDrNDcGw=
 github.com/go-faster/city v1.0.1/go.mod h1:jKcUJId49qdW3L1qKHH/3wPeUstCVpVSXTM6vO3VcTw=
 github.com/go-faster/errors v0.8.0 h1:9T9eJrM+72dFk7n4DfhuaDDe6cyuFCSW2oNUkN77Yqc=

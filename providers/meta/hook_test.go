@@ -288,6 +288,29 @@ func TestSetsTheAppsAddress(t *testing.T) {
 	}
 }
 
+// An answer without the app's subscriptions does not say that its address is free: registering on it could take
+// another system's address, and a release would be told as done.
+func TestUnknownSubscriptionsChangeNothing(t *testing.T) {
+	for _, body := range []string{`{}`, `{"data":null}`} {
+		state := callbacks{app: foreignURL, refuse: map[string]reply{getApp: {body: body}}}
+		t.Run("inspect "+body, func(t *testing.T) {
+			hooks(t, state, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, &v1.InspectHookResponse{Issue: issue(later, 0)}, inspect(t, executor, nil))
+				wantSent(t, g, readApp)
+			})
+		})
+		for name, action := range map[string]v1.HookAction{"register": register, "release": release} {
+			t.Run(name+" "+body, func(t *testing.T) {
+				hooks(t, state, func(t *testing.T, executor integrations.Executor, g *graph, held *callbacks) {
+					same(t, failed(later, 0), configure(t, executor, app(action, endpointURL, "")))
+					wantSent(t, g, readApp)
+					assert.Equal(t, foreignURL, held.app)
+				})
+			})
+		}
+	}
+}
+
 // A write Meta refuses leaves the caller to show the address and verify token to paste: the request
 // is refused, with Meta's code.
 func TestARefusedRegistrationIsManual(t *testing.T) {

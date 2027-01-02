@@ -15,7 +15,7 @@ require (
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.1
 	github.com/evanphx/json-patch/v5 v5.9.11
-	github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270101231003-8533653dfb0f
+	github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270102143159-5d23e0407a88
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-cmp v0.7.0
 	github.com/jackc/pgx/v5 v5.14.1
