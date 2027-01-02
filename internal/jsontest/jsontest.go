@@ -6,6 +6,7 @@ package jsontest
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -75,7 +76,17 @@ func Same(tb testing.TB, got []byte, want string) {
 	if err != nil {
 		tb.Fatalf("the wanted document is not JSON: %v: %.500s", err, want)
 	}
-	if diff := cmp.Diff(wanted, held); diff != "" {
-		tb.Errorf("the document differs (-want +got):\n%s", diff)
+	if !reflect.DeepEqual(wanted, held) {
+		tb.Errorf("the document differs (-want +got):\n%s", cmp.Diff(lines(wanted), lines(held)))
 	}
+}
+
+// lines is value with a field or an item on each line. cmp.Diff is given the lines, since on the value itself its time
+// doubles with each list inside another.
+func lines(value any) []string {
+	document, err := json.MarshalIndent(value, "", " ")
+	if err != nil {
+		panic(err)
+	}
+	return strings.Split(string(document), "\n")
 }
