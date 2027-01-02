@@ -3,3 +3,7 @@ run:
   # A second run (an editor's, another agent's) waits for the lock instead of exiting with
   # "parallel golangci-lint is running".
   allow-serial-runners: true
+linters:
+  enable:
+    # An assertion of testify that says less than it could, and a require outside the test's goroutine.
+    - testifylint

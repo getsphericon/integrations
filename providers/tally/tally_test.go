@@ -19,7 +19,10 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/tally"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -77,9 +80,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 		t.Run(mode, func(t *testing.T) {
 			s := fresh()
 			registry := executor.NewRegistry()
-			if err := registry.Register(tally.New(&http.Client{Transport: s})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(tally.New(&http.Client{Transport: s})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -94,9 +95,7 @@ func check(t *testing.T, executor integrations.Executor) *v1.CheckConnectionResp
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Access: integrations.ByCredentials(credentials)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return report
 }
 
@@ -107,10 +106,10 @@ func TestConnectionIsNamedByTheOrganization(t *testing.T) {
 		return open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[],"hasMore":false}`})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		report := check(t, executor)
-		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "atL65s" ||
-			report.GetSubscriptionTopics()[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Fatalf("report = %v", report)
-		}
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+		assert.Equal(t, "atL65s", report.GetAccountId())
+		require.NotEmpty(t, report.GetSubscriptionTopics())
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetSubscriptionTopics()[0].GetAvailability())
 	})
 }
 
@@ -121,52 +120,60 @@ func TestARefusedCheckSaysWhy(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		report := check(t, executor)
-		if report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN ||
-			report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || len(s.sent) != 1 {
-			t.Fatalf("report = %v after %v", report, s.sent)
-		}
+		assert.Equal(t, v1.CheckState_CHECK_STATE_UNKNOWN, report.GetAccess())
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, report.GetIssue().GetKind())
+		assert.Equal(t, []string{"GET /users/me"}, s.sent)
 	})
 }
 
-func question(key, label, kind, value string) string {
-	return `{"key":"` + key + `","label":"` + label + `","type":"` + kind + `","value":` + value + `}`
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
+func question(key, label, kind string, value any) object {
+	return object{"key": key, "label": label, "type": kind, "value": value}
 }
 
-const choices = `,"options":[{"id":"o1","text":"London"},{"id":"o2","text":"Sydney"}]}`
-
-func choice(key, label, kind, value string) string {
-	return strings.TrimSuffix(question(key, label, kind, value), "}") + choices
+func choice(key, label, kind string, value any) object {
+	asked := question(key, label, kind, value)
+	asked["options"] = list{object{"id": "o1", "text": "London"}, object{"id": "o2", "text": "Sydney"}}
+	return asked
 }
 
 var (
-	emailQuestion = question("question_email", "Your email", "INPUT_EMAIL", `"laura@example.com"`)
+	emailQuestion = question("question_email", "Your email", "INPUT_EMAIL", "laura@example.com")
 	// The fields follow the example event of Tally's help page.
-	everyQuestion = []string{
+	everyQuestion = []object{
 		emailQuestion,
-		question("question_text", "Name", "INPUT_TEXT", `"private-value"`),
-		question("question_long", "Tell us more", "TEXTAREA", `"private-value"`),
-		question("question_link", "Website", "INPUT_LINK", `"private-value"`),
-		question("question_hidden", "email", "HIDDEN_FIELDS", `"private-value"`),
-		question("question_calculated", "Total", "CALCULATED_FIELDS", `"private-value"`),
-		question("question_file", "File", "FILE_UPLOAD", `[{"name":"private-value"}]`),
-		question("question_pay", "Payment (email)", "PAYMENT", `"private-value"`),
-		question("question_number", "Rating", "INPUT_NUMBER", `10`),
-		question("question_rating", "Rating", "RATING", `4`),
-		question("question_date", "Date", "INPUT_DATE", `"2023-06-28"`),
-		question("question_phone", "Phone", "INPUT_PHONE_NUMBER", `"+32 491 22 33 44"`),
-		choice("question_city", "Favorite city", "MULTIPLE_CHOICE", `["o2"]`),
-		choice("question_cities", "Cities", "CHECKBOXES", `["o1","o2","private-value"]`),
-		question("question_cities_o1", "Cities (London)", "CHECKBOXES", `true`),
-		choice("question_typed", "Other city", "DROPDOWN", `["private-value"]`),
-		choice("question_skipped", "Skipped", "MULTI_SELECT", `null`),
+		question("question_text", "Name", "INPUT_TEXT", "private-value"),
+		question("question_long", "Tell us more", "TEXTAREA", "private-value"),
+		question("question_link", "Website", "INPUT_LINK", "private-value"),
+		question("question_hidden", "email", "HIDDEN_FIELDS", "private-value"),
+		question("question_calculated", "Total", "CALCULATED_FIELDS", "private-value"),
+		question("question_file", "File", "FILE_UPLOAD", list{object{"name": "private-value"}}),
+		question("question_pay", "Payment (email)", "PAYMENT", "private-value"),
+		question("question_number", "Rating", "INPUT_NUMBER", 10),
+		question("question_rating", "Rating", "RATING", 4),
+		question("question_date", "Date", "INPUT_DATE", "2023-06-28"),
+		question("question_phone", "Phone", "INPUT_PHONE_NUMBER", "+32 491 22 33 44"),
+		choice("question_city", "Favorite city", "MULTIPLE_CHOICE", list{"o2"}),
+		choice("question_cities", "Cities", "CHECKBOXES", list{"o1", "o2", "private-value"}),
+		question("question_cities_o1", "Cities (London)", "CHECKBOXES", true),
+		choice("question_typed", "Other city", "DROPDOWN", list{"private-value"}),
+		choice("question_skipped", "Skipped", "MULTI_SELECT", nil),
 	}
 )
 
-func payload(questions ...string) string {
-	return `{"eventId":"a4cb511e","eventType":"FORM_RESPONSE","createdAt":"2023-06-28T15:00:21.889Z","data":{
-		"responseId":"2wgx4n","submissionId":"2wgx4n","respondentId":"dwQKYm","formId":"VwbNEw","formName":"Contact",
-		"createdAt":"2023-06-28T15:00:21.000Z","submissionPdfUrl":"https://api.tally.so/private-value",
-		"fields":[` + strings.Join(questions, ",") + `]}}`
+func payload(questions ...object) string {
+	return jsontest.Of(object{
+		"eventId": "a4cb511e", "eventType": "FORM_RESPONSE", "createdAt": "2023-06-28T15:00:21.889Z",
+		"data": object{
+			"responseId": "2wgx4n", "submissionId": "2wgx4n", "respondentId": "dwQKYm", "formId": "VwbNEw", "formName": "Contact",
+			"createdAt": "2023-06-28T15:00:21.000Z", "submissionPdfUrl": "https://api.tally.so/private-value", "fields": questions,
+		},
+	})
 }
 
 func signed(body string) *v1.VerifyCallbackRequest {
@@ -182,86 +189,74 @@ func signed(body string) *v1.VerifyCallbackRequest {
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
 	reply, err := executor.VerifyCallback(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
-}
-
-func object(t *testing.T, raw []byte) string {
-	t.Helper()
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		t.Fatal(err)
-	}
-	normal, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(normal)
 }
 
 const (
 	messageID  = "response:VwbNEw:2wgx4n"
-	properties = `{"answers":{"Cities":["London","Sydney"],"Date":"2023-06-28","Favorite city":"Sydney","Rating":10,"Rating (2)":4},` +
-		`"formId":"VwbNEw","formTitle":"Contact","responseId":"2wgx4n"}`
+	properties = `{"answers":{"Cities":["London","Sydney"],"Date":"2023-06-28","Favorite city":"Sydney","Rating":10,"Rating (2)":4},
+		"formId":"VwbNEw","formTitle":"Contact","responseId":"2wgx4n"}`
 )
 
 func TestAResponseIsAnEventAboutItsOneEmail(t *testing.T) {
 	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := callback(t, executor, signed(payload(everyQuestion...)))
 		events := reply.GetBusinessEvents()
-		if reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(events.GetOperations()) != 2 || len(s.sent) != 0 {
-			t.Fatalf("reply = %v", reply)
-		}
+		require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, reply.GetOutcome())
+		require.Len(t, events.GetOperations(), 2)
+		assert.Empty(t, s.sent)
 		identify, track := events.GetOperations()[0], events.GetOperations()[1]
-		if events.GetDeliveryId() != messageID || identify.GetMessageId() != messageID || track.GetMessageId() != messageID ||
-			identify.GetUserId() != "" || track.GetUserId() != "" || track.GetEmail() != "laura@example.com" ||
-			track.GetOccurredAt().GetSeconds() != 1687964421 || track.GetTrack().GetAction() != "Form Submitted" ||
-			track.GetTrack().GetConsentSubmission() != nil {
-			t.Fatalf("events = %v", events)
+		assert.Equal(t, messageID, events.GetDeliveryId())
+		for _, operation := range events.GetOperations() {
+			assert.Equal(t, messageID, operation.GetMessageId())
+			assert.Empty(t, operation.GetUserId())
 		}
-		if got, want := object(t, identify.GetIdentify().GetTraitsJson()), `{"email":"laura@example.com","phone":"+32491223344"}`; got != want {
-			t.Errorf("traits = %s", got)
-		}
-		if got := object(t, track.GetTrack().GetPropertiesJson()); got != properties {
-			t.Errorf("properties = %s", got)
-		}
+		assert.Equal(t, "laura@example.com", track.GetEmail())
+		assert.Equal(t, int64(1687964421), track.GetOccurredAt().GetSeconds())
+		assert.Equal(t, "Form Submitted", track.GetTrack().GetAction())
+		assert.Nil(t, track.GetTrack().GetConsentSubmission())
+		jsontest.Same(t, identify.GetIdentify().GetTraitsJson(), `{"email":"laura@example.com","phone":"+32491223344"}`)
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(), properties)
 		// Tally signs no time: a repeated delivery is the same delivery.
-		if again := callback(t, executor, signed(payload(everyQuestion...))); again.GetBusinessEvents().GetDeliveryId() != messageID {
-			t.Fatalf("retry = %v", again)
-		}
+		again := callback(t, executor, signed(payload(everyQuestion...)))
+		assert.Equal(t, messageID, again.GetBusinessEvents().GetDeliveryId())
 	})
 }
 
 func TestAnswersPastTheBoundAreOmitted(t *testing.T) {
-	questions := []string{emailQuestion}
+	questions := []object{emailQuestion}
 	for i := range 51 {
-		questions = append(questions, question("question_"+strconv.Itoa(i), "Number "+strconv.Itoa(i), "INPUT_NUMBER", "1"))
+		questions = append(questions, question("question_"+strconv.Itoa(i), "Number "+strconv.Itoa(i), "INPUT_NUMBER", 1))
 	}
 	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		track := callback(t, executor, signed(payload(questions...))).GetBusinessEvents().GetOperations()[1].GetTrack()
-		if got := string(track.GetPropertiesJson()); !strings.Contains(got, `"answersOmitted":true`) || strings.Contains(got, `"Number 50"`) {
-			t.Fatalf("properties = %s", got)
+		var got struct {
+			AnswersOmitted bool
+			Answers        map[string]any
 		}
+		require.NoError(t, json.Unmarshal(track.GetPropertiesJson(), &got))
+		assert.True(t, got.AnswersOmitted)
+		assert.Contains(t, got.Answers, "Number 0")
+		assert.NotContains(t, got.Answers, "Number 50")
 	})
 }
 
 func TestAResponseThatNamesNoOnePersonIsIgnored(t *testing.T) {
-	friend := question("question_friend", "A friend's email", "INPUT_EMAIL", `"friend@example.com"`)
+	friend := question("question_friend", "A friend's email", "INPUT_EMAIL", "friend@example.com")
 	for name, body := range map[string]string{
-		"two email questions, one answered": payload(emailQuestion, question("question_friend", "Friend", "INPUT_EMAIL", "null")),
+		"two email questions, one answered": payload(emailQuestion, question("question_friend", "Friend", "INPUT_EMAIL", nil)),
 		"two email questions":               payload(emailQuestion, friend),
-		"an email in a hidden field only":   payload(question("question_hidden", "email", "HIDDEN_FIELDS", `"laura@example.com"`)),
-		"no answer to the email question":   payload(question("question_email", "Your email", "INPUT_EMAIL", "null")),
-		"no submission time":                strings.ReplaceAll(payload(emailQuestion), `"createdAt":"2023-06-28T15:00:21.000Z",`, ""),
+		"an email in a hidden field only":   payload(question("question_hidden", "email", "HIDDEN_FIELDS", "laura@example.com")),
+		"no answer to the email question":   payload(question("question_email", "Your email", "INPUT_EMAIL", nil)),
+		"no submission time":                jsontest.Edit(t, payload(emailQuestion), jsontest.Remove("/data/createdAt")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				events := callback(t, executor, signed(body)).GetBusinessEvents()
-				if len(events.GetOperations()) != 1 || events.GetOperations()[0].GetIgnore().GetReason() == "" || events.GetDeliveryId() == "" {
-					t.Fatalf("events = %v", events)
-				}
+				require.Len(t, events.GetOperations(), 1)
+				assert.NotEmpty(t, events.GetOperations()[0].GetIgnore().GetReason())
+				assert.NotEmpty(t, events.GetDeliveryId())
 			})
 		})
 	}
@@ -288,9 +283,9 @@ func TestACallbackIsRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := callback(t, executor, tc.request); reply.GetOutcome() != tc.outcome || reply.GetBusinessEvents() != nil {
-					t.Fatalf("reply = %v", reply)
-				}
+				reply := callback(t, executor, tc.request)
+				assert.Equal(t, tc.outcome, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})
 	}
@@ -307,18 +302,16 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms},
 		VerificationSettings: map[string]string{"webhookSecret": secret}, PreviousParameters: previous,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
-func hooks(entries ...string) string {
-	return `{"page":1,"limit":100,"hasMore":false,"webhooks":[` + strings.Join(entries, ",") + `]}`
+func hooks(entries ...object) string {
+	return jsontest.Of(object{"page": 1, "limit": 100, "hasMore": false, "webhooks": slices.Concat([]object{}, entries)})
 }
 
-func hook(id, form, to string) string {
-	return `{"id":"` + id + `","formId":"` + form + `","url":"` + to + `","signingSecret":"********"}`
+func hook(id, form, to string) object {
+	return object{"id": id, "formId": form, "url": to, "signingSecret": "********"}
 }
 
 func changes(s *service) []string {
@@ -338,16 +331,12 @@ func TestASubscriptionCreatesAWebhookWithTheSecret(t *testing.T) {
 			"GET /webhooks": hooks(hook("theirs", "aaa", "https://example.com/theirs")), "POST /webhooks": `{"id":"new"}`,
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "aaa"); reply.GetIssue().GetKind() != 0 {
-			t.Fatalf("reply = %v", reply)
-		}
-		if got := changes(s); !slices.Equal(got, []string{"POST /webhooks"}) || s.queries["GET /webhooks"].Get("formId") != "aaa" {
-			t.Fatalf("changes = %v", got)
-		}
-		want := `{"eventTypes":["FORM_RESPONSE"],"formId":"aaa","signingSecret":"` + secret + `","url":"` + address + `"}`
-		if got := strings.TrimSpace(s.bodies["POST /webhooks"]); got != want {
-			t.Errorf("body = %s", got)
-		}
+		require.Nil(t, subscribe(t, executor, true, "aaa").GetIssue())
+		require.Equal(t, []string{"POST /webhooks"}, changes(s))
+		assert.Equal(t, "aaa", s.queries["GET /webhooks"].Get("formId"))
+		jsontest.Same(t, []byte(s.bodies["POST /webhooks"]), jsontest.Of(object{
+			"eventTypes": list{"FORM_RESPONSE"}, "formId": "aaa", "signingSecret": secret, "url": address,
+		}))
 	})
 }
 
@@ -358,16 +347,11 @@ func TestARepeatedSubscriptionUpdatesTheWebhookAndKeepsOne(t *testing.T) {
 			"PATCH /webhooks/first": ``, "DELETE /webhooks/second": ``,
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, "aaa", "aaa"); reply.GetIssue().GetKind() != 0 {
-			t.Fatalf("reply = %v", reply)
-		}
-		if got := changes(s); !slices.Equal(got, []string{"PATCH /webhooks/first", "DELETE /webhooks/second"}) {
-			t.Fatalf("changes = %v", got)
-		}
-		want := `{"eventTypes":["FORM_RESPONSE"],"isEnabled":true,"signingSecret":"` + secret + `","url":"` + address + `"}`
-		if got := strings.TrimSpace(s.bodies["PATCH /webhooks/first"]); got != want {
-			t.Errorf("body = %s", got)
-		}
+		require.Nil(t, subscribe(t, executor, true, "aaa", "aaa").GetIssue())
+		require.Equal(t, []string{"PATCH /webhooks/first", "DELETE /webhooks/second"}, changes(s))
+		jsontest.Same(t, []byte(s.bodies["PATCH /webhooks/first"]), jsontest.Of(object{
+			"eventTypes": list{"FORM_RESPONSE"}, "isEnabled": true, "signingSecret": secret, "url": address,
+		}))
 	})
 }
 
@@ -380,19 +364,13 @@ func TestDroppedFormsAndAnInactiveTopicLoseTheirWebhooks(t *testing.T) {
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		// A dropped form with no webhook, as one that is gone, is success.
-		if reply := subscribe(t, executor, false, "", "bbb,ccc,gone"); reply.GetIssue().GetKind() != 0 {
-			t.Fatalf("reply = %v", reply)
-		}
+		require.Nil(t, subscribe(t, executor, false, "", "bbb,ccc,gone").GetIssue())
 		// One list serves every form.
-		if want := []string{"GET /webhooks", "DELETE /webhooks/i", "DELETE /webhooks/h"}; !slices.Equal(s.sent, want) ||
-			s.queries["GET /webhooks"].Has("formId") {
-			t.Fatalf("sent = %v", s.sent)
-		}
+		assert.Equal(t, []string{"GET /webhooks", "DELETE /webhooks/i", "DELETE /webhooks/h"}, s.sent)
+		assert.NotContains(t, s.queries["GET /webhooks"], "formId")
 		// A webhook already gone is success.
 		s.status["DELETE /webhooks/h"] = http.StatusNotFound
-		if reply := subscribe(t, executor, false, "bbb"); reply.GetIssue().GetKind() != 0 {
-			t.Fatalf("reply = %v", reply)
-		}
+		require.Nil(t, subscribe(t, executor, false, "bbb").GetIssue())
 	})
 }
 
@@ -403,24 +381,22 @@ func TestAListThatCannotBeReadIsNoRemoval(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		// The list of every form's webhooks names no form that could be gone.
-		if reply := subscribe(t, executor, false, "bbb"); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
-			t.Fatalf("reply = %v", reply)
-		}
+		reply := subscribe(t, executor, false, "bbb")
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, reply.GetIssue().GetKind())
 	})
 }
 
 func TestAListThatDoesNotAdvanceIsNoFullRemoval(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{
-			"GET /webhooks":      `{"hasMore":true,"webhooks":[` + hook("h", "bbb", address) + `]}`,
+			"GET /webhooks":      jsontest.Of(object{"hasMore": true, "webhooks": list{hook("h", "bbb", address)}}),
 			"DELETE /webhooks/h": ``,
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, false, "bbb")
-		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || s.queries["GET /webhooks"].Get("page") != "2" ||
-			!slices.Contains(s.sent, "DELETE /webhooks/h") {
-			t.Fatalf("reply = %v after %v", reply, s.sent)
-		}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, reply.GetIssue().GetKind())
+		assert.Equal(t, "2", s.queries["GET /webhooks"].Get("page"))
+		assert.Contains(t, s.sent, "DELETE /webhooks/h")
 	})
 }
 
@@ -444,9 +420,8 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 				}
 				return s
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := subscribe(t, executor, true, tc.forms); reply.GetIssue().GetKind() != tc.issue {
-					t.Fatalf("reply = %v", reply)
-				}
+				reply := subscribe(t, executor, true, tc.forms)
+				assert.Equal(t, tc.issue, reply.GetIssue().GetKind())
 			})
 		})
 	}
@@ -463,23 +438,23 @@ const questions = `[{"id":"e","type":"INPUT_EMAIL","title":"Your email"},{"id":"
 	{"id":"d","type":"DROPDOWN_OPTION","title":"Other city"},{"id":"gone","type":"INPUT_EMAIL","title":"Old","isDeleted":true},
 	{"id":"r","type":"RATING","title":"Rating"}]`
 
-func submission(id, submitted string, completed bool, responses string) string {
-	return `{"id":"` + id + `","formId":"VwbNEw","isCompleted":` + strconv.FormatBool(completed) + `,"submittedAt":"` + submitted +
-		`","responses":[` + responses + `]}`
+func submission(id, submitted string, completed bool, responses ...object) object {
+	return object{"id": id, "formId": "VwbNEw", "isCompleted": completed, "submittedAt": submitted, "responses": responses}
 }
 
-func given(question, answer string) string {
-	return `{"questionId":"` + question + `","answer":` + answer + `}`
+func given(question string, answer any) object {
+	return object{"questionId": question, "answer": answer}
 }
 
-var past = strings.Join([]string{
-	given("e", `"laura@example.com"`), given("n", `"private-value"`), given("c", `["o2"]`), given("m", `["London","Sydney"]`),
-	given("d", `["private-value"]`), given("r", `4`),
-}, ",")
+var past = []object{
+	given("e", "laura@example.com"), given("n", "private-value"), given("c", list{"o2"}), given("m", list{"London", "Sydney"}),
+	given("d", list{"private-value"}), given("r", 4),
+}
 
-func submissions(more bool, items ...string) string {
-	return `{"page":1,"limit":100,"hasMore":` + strconv.FormatBool(more) + `,"questions":` + questions +
-		`,"submissions":[` + strings.Join(items, ",") + `]}`
+func submissions(more bool, items ...object) string {
+	return jsontest.Of(object{
+		"page": 1, "limit": 100, "hasMore": more, "questions": json.RawMessage(questions), "submissions": slices.Concat([]object{}, items),
+	})
 }
 
 func read(t *testing.T, executor integrations.Executor, before string, checkpoint []byte) *v1.ReadImportPageResponse {
@@ -489,9 +464,7 @@ func read(t *testing.T, executor integrations.Executor, before string, checkpoin
 		SyncMode: "backfill", Parameters: map[string]string{"formIds": "VwbNEw,plain"}, Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: before},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return page
 }
 
@@ -500,39 +473,36 @@ func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 		return open(map[string]string{
 			"GET /forms/VwbNEw": form, "GET /forms/plain": `{"id":"plain","name":"Plain"}`, "GET /forms/plain/submissions": submissions(false),
 			"GET /forms/VwbNEw/submissions": submissions(true,
-				submission("2wgx4n", "2023-06-28T15:00:21.000Z", true, past),
-				submission("atBound", "2023-07-01T00:00:00.000Z", true, past),
-				submission("partial", "2023-06-28T15:00:21.000Z", false, past)),
+				submission("2wgx4n", "2023-06-28T15:00:21.000Z", true, past...),
+				submission("atBound", "2023-07-01T00:00:00.000Z", true, past...),
+				submission("partial", "2023-06-28T15:00:21.000Z", false, past...)),
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		const before, listing = "2023-07-01T00:00:00Z", "GET /forms/VwbNEw/submissions"
 		first := read(t, executor, before, nil)
-		if len(first.GetOperations()) != 1 || first.GetComplete() {
-			t.Fatalf("page = %v", first)
-		}
+		require.Len(t, first.GetOperations(), 1)
+		assert.False(t, first.GetComplete())
 		event := first.GetOperations()[0].GetEvent()
-		if event.GetMessageId() != messageID || event.GetEmail() != "laura@example.com" || event.GetOccurredAt().GetSeconds() != 1687964421 ||
-			event.GetTrack().GetAction() != "Form Submitted" || event.GetTrack().GetConsentSubmission() != nil {
-			t.Fatalf("event = %v", event)
-		}
-		want := `{"answers":{"Cities":["London","Sydney"],"Favorite city":"Sydney","Rating":4},` +
-			`"formId":"VwbNEw","formTitle":"Contact","responseId":"2wgx4n"}`
-		if got := object(t, event.GetTrack().GetPropertiesJson()); got != want {
-			t.Errorf("properties = %s", got)
-		}
-		if got := s.queries[listing].Encode(); got != "endDate=2023-07-01T00%3A00%3A00Z&filter=completed&limit=100&page=1" {
-			t.Errorf("query = %s", got)
-		}
+		assert.Equal(t, messageID, event.GetMessageId())
+		assert.Equal(t, "laura@example.com", event.GetEmail())
+		assert.Equal(t, int64(1687964421), event.GetOccurredAt().GetSeconds())
+		assert.Equal(t, "Form Submitted", event.GetTrack().GetAction())
+		assert.Nil(t, event.GetTrack().GetConsentSubmission())
+		jsontest.Same(t, event.GetTrack().GetPropertiesJson(), `{"answers":{"Cities":["London","Sydney"],"Favorite city":"Sydney","Rating":4},
+			"formId":"VwbNEw","formTitle":"Contact","responseId":"2wgx4n"}`)
+		assert.Equal(t, url.Values{
+			"endDate": {"2023-07-01T00:00:00Z"}, "filter": {"completed"}, "limit": {"100"}, "page": {"1"},
+		}, s.queries[listing])
 		second := read(t, executor, before, first.GetCheckpoint())
-		if s.queries[listing].Get("page") != "2" || second.GetComplete() {
-			t.Fatalf("query = %v", s.queries[listing])
-		}
+		assert.Equal(t, "2", s.queries[listing].Get("page"))
+		assert.False(t, second.GetComplete())
 		s.answers[listing] = submissions(false)
 		third := read(t, executor, before, second.GetCheckpoint())
 		last := read(t, executor, before, third.GetCheckpoint())
-		if third.GetComplete() || !last.GetComplete() || len(last.GetOperations()) != 0 || s.queries["GET /forms/plain/submissions"].Get("page") != "1" {
-			t.Fatalf("third = %v, last = %v", third, last)
-		}
+		assert.False(t, third.GetComplete())
+		assert.True(t, last.GetComplete())
+		assert.Empty(t, last.GetOperations())
+		assert.Equal(t, "1", s.queries["GET /forms/plain/submissions"].Get("page"))
 	})
 }
 
@@ -540,48 +510,46 @@ func TestABoundWithAFractionLosesNoResponseBeforeIt(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{
 			"GET /forms/VwbNEw": form, "GET /forms/VwbNEw/submissions": submissions(false,
-				submission("before", "2023-07-01T00:00:00.500Z", true, past),
-				submission("atBound", "2023-07-01T00:00:00.900Z", true, past)),
+				submission("before", "2023-07-01T00:00:00.500Z", true, past...),
+				submission("atBound", "2023-07-01T00:00:00.900Z", true, past...)),
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		page := read(t, executor, "2023-07-01T00:00:00.9Z", nil)
-		if got := s.queries["GET /forms/VwbNEw/submissions"].Get("endDate"); got != "2023-07-01T00:00:01Z" {
-			t.Errorf("endDate = %s", got)
-		}
-		if len(page.GetOperations()) != 1 || page.GetOperations()[0].GetEvent().GetMessageId() != "response:VwbNEw:before" {
-			t.Fatalf("page = %v", page)
-		}
+		assert.Equal(t, "2023-07-01T00:00:01Z", s.queries["GET /forms/VwbNEw/submissions"].Get("endDate"))
+		require.Len(t, page.GetOperations(), 1)
+		assert.Equal(t, "response:VwbNEw:before", page.GetOperations()[0].GetEvent().GetMessageId())
 	})
 }
 
 func TestAnImportWithoutABoundKeepsOneForItsPages(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{
-			"GET /forms/VwbNEw": form, "GET /forms/VwbNEw/submissions": submissions(true, submission("2wgx4n", "2023-06-28T15:00:21.000Z", true, past)),
+			"GET /forms/VwbNEw": form, "GET /forms/VwbNEw/submissions": submissions(true, submission("2wgx4n", "2023-06-28T15:00:21.000Z", true, past...)),
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		first := read(t, executor, "", nil)
 		end := s.queries["GET /forms/VwbNEw/submissions"].Get("endDate")
 		var checkpoint struct{ E string }
-		if json.Unmarshal(first.GetCheckpoint(), &checkpoint) != nil || end == "" || checkpoint.E != end {
-			t.Fatalf("end = %q, checkpoint = %s", end, first.GetCheckpoint())
-		}
+		require.NoError(t, json.Unmarshal(first.GetCheckpoint(), &checkpoint))
+		require.NotEmpty(t, end)
+		assert.Equal(t, end, checkpoint.E)
 		read(t, executor, "", []byte(`{"f":"VwbNEw","p":2,"e":"2024-01-01T00:00:00Z"}`))
-		if got := s.queries["GET /forms/VwbNEw/submissions"].Get("endDate"); got != "2024-01-01T00:00:00Z" {
-			t.Fatalf("end = %q", got)
-		}
+		assert.Equal(t, "2024-01-01T00:00:00Z", s.queries["GET /forms/VwbNEw/submissions"].Get("endDate"))
 	})
 }
 
 func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
-	two := `{"hasMore":false,"questions":[{"id":"e","type":"INPUT_EMAIL","title":"A"},{"id":"f","type":"INPUT_EMAIL","title":"B"}],
-		"submissions":[` + submission("two", "2023-06-28T15:00:21.000Z", true, given("e", `"laura@example.com"`)) + `]}`
+	two := jsontest.Of(object{
+		"hasMore":     false,
+		"questions":   list{object{"id": "e", "type": "INPUT_EMAIL", "title": "A"}, object{"id": "f", "type": "INPUT_EMAIL", "title": "B"}},
+		"submissions": list{submission("two", "2023-06-28T15:00:21.000Z", true, given("e", "laura@example.com"))},
+	})
 	each(t, func() *service {
 		return open(map[string]string{
 			"GET /forms/VwbNEw": form, "GET /forms/plain": `{"id":"plain","name":"Plain"}`, "GET /forms/plain/submissions": two,
 			"GET /forms/VwbNEw/submissions": submissions(false,
-				submission("nameless", "2023-06-28T15:00:21.000Z", true, given("r", "1")),
-				submission("undated", "", true, past)),
+				submission("nameless", "2023-06-28T15:00:21.000Z", true, given("r", 1)),
+				submission("undated", "", true, past...)),
 		})
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		first := read(t, executor, "2023-07-01T00:00:00Z", nil)
@@ -589,12 +557,9 @@ func TestAResponseNoEventCanBeMadeOfIsNamedAsSkipped(t *testing.T) {
 		for _, operation := range append(first.GetOperations(), read(t, executor, "2023-07-01T00:00:00Z", first.GetCheckpoint()).GetOperations()...) {
 			got = append(got, operation.GetSkipped().GetExternalId()+" "+operation.GetSkipped().GetReason().String())
 		}
-		want := []string{
+		assert.Equal(t, []string{
 			"nameless SKIPPED_RECORD_REASON_INVALID", "undated SKIPPED_RECORD_REASON_INVALID", "two SKIPPED_RECORD_REASON_UNREPRESENTABLE",
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("skipped = %v", got)
-		}
+		}, got)
 	})
 }
 
@@ -606,25 +571,22 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		page := read(t, executor, "", nil)
-		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
-			t.Fatalf("page = %v after %v", page, s.sent)
-		}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, page.GetIssue().GetKind())
+		assert.Empty(t, page.GetCheckpoint())
+		assert.Len(t, s.sent, 2)
 	})
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(tally.New(&http.Client{Transport: open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[],"hasMore":false}`})})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(tally.New(&http.Client{Transport: open(map[string]string{"GET /users/me": user, "GET /forms": `{"items":[],"hasMore":false}`})})))
 	integrationstest.SettingsVersions(t, registry, tally.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
 		})
 }
 
@@ -643,9 +605,9 @@ func TestAPageWithoutItsPagingIsNoEnd(t *testing.T) {
 			}, func(t *testing.T, executor integrations.Executor, _ *service) {
 				page := read(t, executor, "", nil)
 				// Another form of the import follows an empty one.
-				if page.GetIssue().GetKind() != test.want || page.GetComplete() || (len(page.GetCheckpoint()) != 0) != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
-					t.Errorf("page = %v", page)
-				}
+				assert.Equal(t, test.want, page.GetIssue().GetKind())
+				assert.False(t, page.GetComplete())
+				assert.Equal(t, test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED, len(page.GetCheckpoint()) != 0)
 			})
 		})
 	}
