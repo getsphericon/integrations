@@ -49,15 +49,15 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		if !phone.MatchString(form.Get("To")) {
 			return malformed, nil
 		}
-		code, _ := strconv.Atoi(form.Get("ErrorCode"))
-		diagnostic := ""
-		if verdict == v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED && code >= 10000 && code <= 99999 {
-			diagnostic = strconv.Itoa(code)
+		notice := &v1.DeliveryNotice{EventId: sid + "/" + status, MessageId: sid, Status: verdict, Destination: form.Get("To")}
+		if verdict == v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED {
+			code, _ := strconv.Atoi(form.Get("ErrorCode"))
+			notice.FailureKind = Failure(0, code)
+			if code >= 10000 && code <= 99999 {
+				notice.Code = strconv.Itoa(code)
+			}
 		}
-		response.Result = &v1.VerifyCallbackResponse_Sms{Sms: &v1.SMSEvents{Notices: []*v1.DeliveryNotice{{
-			EventId: sid + "/" + status, MessageId: sid, Status: verdict,
-			Destination: form.Get("To"), FailureKind: Failure(0, code), Code: diagnostic,
-		}}}}
+		response.Result = &v1.VerifyCallbackResponse_Sms{Sms: &v1.SMSEvents{Notices: []*v1.DeliveryNotice{notice}}}
 		return response, nil
 	}
 	if !form.Has("Body") {

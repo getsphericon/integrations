@@ -507,7 +507,7 @@ func TestTwilioReadsWhatADeliveryReportMeans(t *testing.T) {
 		want         *v1.DeliveryNotice
 	}{
 		"on the way":       {"sent", "", nil},
-		"delivered":        {"delivered", "", &v1.DeliveryNotice{Status: delivered, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS}},
+		"delivered":        {"delivered", "", &v1.DeliveryNotice{Status: delivered}},
 		"unreachable":      {"undelivered", "30003", &v1.DeliveryNotice{Status: undelivered, FailureKind: v1.FailureKind_FAILURE_KIND_AMBIGUOUS, Code: "30003"}},
 		"failed":           {"failed", "30005", &v1.DeliveryNotice{Status: undelivered, FailureKind: v1.FailureKind_FAILURE_KIND_DEAD_NUMBER, Code: "30005"}},
 		"a landline":       {"undelivered", "30006", &v1.DeliveryNotice{Status: undelivered, FailureKind: v1.FailureKind_FAILURE_KIND_DEAD_NUMBER, Code: "30006"}},
