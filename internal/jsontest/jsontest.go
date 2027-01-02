@@ -48,6 +48,10 @@ func Edit(tb testing.TB, document string, changes ...Change) string {
 	if len(changes) == 0 {
 		tb.Fatalf("no change to make")
 	}
+	// The library takes an empty document for one that no change concerns.
+	if !json.Valid([]byte(document)) {
+		tb.Fatalf("not JSON: %.500s", document)
+	}
 	patch, err := jsonpatch.DecodePatch([]byte(Of(changes)))
 	if err != nil {
 		tb.Fatalf("the changes are no JSON Patch: %v", err)

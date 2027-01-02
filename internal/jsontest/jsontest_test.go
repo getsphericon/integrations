@@ -53,6 +53,7 @@ func TestEditFailsTheTestWhenThereIsNothingToChange(t *testing.T) {
 		"a path without a slash": {document, []jsontest.Change{jsontest.Replace("order", 1)}},
 		"no change":              {document, nil},
 		"not JSON":               {`{"order":`, []jsontest.Change{jsontest.Replace("/order", 1)}},
+		"an empty document":      {"", []jsontest.Change{jsontest.Replace("/order", 1)}},
 		"two documents":          {`{"order":1} {}`, []jsontest.Change{jsontest.Replace("/order", 2)}},
 	} {
 		t.Run(name, func(t *testing.T) {
