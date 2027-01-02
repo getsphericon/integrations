@@ -2,6 +2,7 @@ package yandexaudience_test
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -21,7 +22,13 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/yandexaudience"
+	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
@@ -34,14 +41,35 @@ const (
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
+	unstated   = v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
 	small      = v1.AdAudienceState_AD_AUDIENCE_STATE_TOO_SMALL
 	failed     = v1.AdAudienceState_AD_AUDIENCE_STATE_FAILED
 	missing    = v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING
 
-	secret = "example-secret"
-	token  = "example-token"
+	login       = "example-login"
+	app         = "example-app"
+	secret      = "example-secret"
+	token       = "example-token"
+	segmentName = "Buyers 7KQ2"
+	redirect    = "https://console.example.com/callback"
+
+	askToken = "POST /token"
+	getOwner = "GET /info"
+	getList  = "GET /v1/management/segments"
+	upload   = "POST /v1/management/segments/upload_csv_file"
+	// firstID is the ID of the first segment made, and the calls about it.
+	firstID = "42"
+	confirm = "POST /v1/management/segment/42/confirm"
+	modify  = "POST /v1/management/segment/42/modify_data"
+	drop    = "DELETE /v1/management/segment/42"
+)
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
 )
 
 type stored struct {
@@ -51,6 +79,7 @@ type stored struct {
 	rows        [][]string
 }
 
+// refusal answers a call; a status of 0 is a lost connection.
 type refusal struct {
 	status int
 	body   string
@@ -67,6 +96,15 @@ type service struct {
 	made     int
 	forms    []url.Values
 	calls    []string
+	// before runs when a call comes in.
+	before func(call string)
+}
+
+func newService(t *testing.T) *service {
+	return &service{
+		t: t, login: login, app: app, refusals: map[string]refusal{}, segments: map[int]*stored{}, made: 41,
+		tokens: `{"token_type":"bearer","access_token":"example-token","expires_in":31536000,"refresh_token":"example-refresh"}`,
+	}
 }
 
 func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -76,29 +114,45 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 			Body: io.NopCloser(strings.NewReader(body)), Request: req,
 		}, nil
 	}
-	call := req.Method + " " + req.URL.Path
+	call, authorized := req.Method+" "+req.URL.Path, req.Header.Get("Authorization") == "OAuth "+token
+	expected := false
+	switch req.URL.Scheme + "://" + req.URL.Host {
+	case "https://oauth.yandex.ru":
+		expected = call == askToken
+	case "https://login.yandex.ru":
+		expected = call == getOwner && authorized && req.URL.Query().Get("format") == "json"
+	case "https://api-audience.yandex.ru":
+		expected = strings.HasPrefix(req.URL.Path, "/v1/management/") && authorized
+	}
+	if !expected {
+		s.calls = append(s.calls, "unexpected "+req.Method+" "+req.URL.Host)
+		assert.Fail(s.t, "an unexpected request", "%s %s", req.Method, req.URL)
+		return answer(http.StatusTeapot, "")
+	}
 	s.calls = append(s.calls, call)
+	if s.before != nil {
+		s.before(call)
+	}
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
 	if refused, ok := s.refusals[call]; ok {
 		if refused.status == 0 {
 			return nil, errors.New("unreachable")
 		}
 		return answer(refused.status, refused.body)
 	}
-	switch base := req.URL.Scheme + "://" + req.URL.Host; {
-	case base == "https://oauth.yandex.ru" && call == "POST /token":
+	switch call {
+	case askToken:
 		if err := req.ParseForm(); err != nil {
 			return nil, err
 		}
 		s.forms = append(s.forms, req.PostForm)
 		return answer(http.StatusOK, s.tokens)
-	case req.Header.Get("Authorization") != "OAuth "+token:
-		return answer(http.StatusUnauthorized, `{"errors":[{"error_type":"unauthorized"}],"code":401}`)
-	case base == "https://login.yandex.ru" && call == "GET /info":
-		return answer(http.StatusOK, fmt.Sprintf(`{"login":%q,"id":"1000034426","client_id":%q,"psuid":"1.A"}`, s.login, cmp.Or(s.app, "example-app")))
-	case base == "https://api-audience.yandex.ru":
-		return answer(s.manage(req))
+	case getOwner:
+		return answer(http.StatusOK, jsontest.Of(object{"login": s.login, "id": "1000034426", "client_id": s.app, "psuid": "1.A"}))
 	}
-	return answer(http.StatusTeapot, "")
+	return answer(s.manage(req))
 }
 
 func (s *service) manage(req *http.Request) (int, string) {
@@ -109,83 +163,100 @@ func (s *service) manage(req *http.Request) (int, string) {
 	if req.Method == http.MethodPost && path == "segments/upload_csv_file" {
 		s.made++
 		s.segments[s.made] = &stored{name: "people.csv", status: "uploaded", rows: s.file(req)}
-		return http.StatusOK, s.describe(s.made)
+		return http.StatusOK, s.answer(s.made)
 	}
-	parts := strings.Split(path, "/")
-	id, _ := strconv.Atoi(parts[1])
+	about, action, _ := strings.Cut(strings.TrimPrefix(path, "segment/"), "/")
+	id, _ := strconv.Atoi(about)
 	segment := s.segments[id]
-	if parts[0] != "segment" || segment == nil {
+	if !strings.HasPrefix(path, "segment/") || segment == nil {
 		return http.StatusNotFound, `{"errors":[{"error_type":"not_found"}],"code":404}`
 	}
-	switch {
-	case req.Method == http.MethodDelete:
+	switch query := req.URL.Query(); {
+	case req.Method == http.MethodDelete && action == "":
 		delete(s.segments, id)
 		return http.StatusOK, `{"success":true}`
-	case parts[2] == "confirm":
-		var body struct {
-			Segment struct {
-				Name        string
-				Hashed      bool
-				HashingAlg  string `json:"hashing_alg"`
-				ContentType string `json:"content_type"`
-			}
+	case req.Method == http.MethodPost && action == "confirm":
+		type confirmed struct {
+			ID          int
+			Name        string
+			Hashed      bool
+			HashingAlg  string `json:"hashing_alg"`
+			ContentType string `json:"content_type"`
 		}
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil || !body.Segment.Hashed ||
-			body.Segment.HashingAlg != "SHA256" || body.Segment.ContentType != "unified" {
-			s.t.Errorf("confirmed as %+v, %v", body, err)
+		var body struct{ Segment confirmed }
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			assert.Fail(s.t, "an unreadable body", "%v", err)
 		}
+		assert.Equal(s.t, confirmed{ID: id, Name: body.Segment.Name, Hashed: true, HashingAlg: "SHA256", ContentType: "unified"}, body.Segment)
 		segment.name, segment.status = body.Segment.Name, "is_processed"
-		return http.StatusOK, s.describe(id)
-	case parts[2] == "modify_data" && req.URL.Query().Get("modification_type") == "replace" && req.URL.Query().Get("check_size") == "false":
+		return http.StatusOK, s.answer(id)
+	case req.Method == http.MethodPost && action == "modify_data" && query.Get("modification_type") == "replace" && query.Get("check_size") == "false":
 		rows := s.file(req)
 		if slices.EqualFunc(rows, segment.rows, slices.Equal) {
 			return http.StatusBadRequest, `{"errors":[{"error_type":"no_changes"}],"code":400}`
 		}
 		segment.rows, segment.status = rows, "is_updated"
-		return http.StatusOK, s.describe(id)
+		return http.StatusOK, s.answer(id)
 	}
+	assert.Fail(s.t, "an unknown request", "%s %s", req.Method, req.URL)
 	return http.StatusBadRequest, `{"errors":[{"error_type":"invalid_parameter"}],"code":400}`
 }
 
-// file reads the one uploaded file and checks that its length was announced.
-func (s *service) file(req *http.Request) [][]string {
+// uploaded are the rows of the one file of a form, and how long its body was.
+func uploaded(req *http.Request) (rows [][]string, length int64, err error) {
 	body, err := io.ReadAll(req.Body)
-	if err != nil || int64(len(body)) != req.ContentLength {
-		s.t.Errorf("sent %d bytes and announced %d, %v", len(body), req.ContentLength, err)
+	if err != nil {
+		return nil, 0, err
 	}
 	req.Body = io.NopCloser(strings.NewReader(string(body)))
 	file, _, err := req.FormFile("file")
 	if err != nil {
-		s.t.Errorf("no file: %v", err)
-		return nil
+		return nil, int64(len(body)), err
 	}
-	rows, err := csv.NewReader(file).ReadAll()
-	if err != nil || !slices.Equal(rows[0], []string{"email_SHA256", "phone_SHA256"}) {
-		s.t.Errorf("file starts %v, %v", rows, err)
-	}
-	return rows[1:]
+	rows, err = csv.NewReader(file).ReadAll()
+	return rows, int64(len(body)), err
 }
 
-func (s *service) describe(id int) string {
-	segment := s.segments[id]
-	return fmt.Sprintf(`{"segment":{"type":%q,"id":%d,"name":%q,"status":%q,"owner":%q,"hashed":true}}`,
-		cmp.Or(segment.kind, "uploading"), id, segment.name, segment.status, cmp.Or(segment.owner, "example-login"))
+// file is the people of an upload. It checks that the length of the body was announced.
+func (s *service) file(req *http.Request) [][]string {
+	rows, length, err := uploaded(req)
+	var header []string
+	if len(rows) != 0 {
+		header, rows = rows[0], rows[1:]
+	}
+	assert.Equal(s.t, req.ContentLength, length)
+	assert.Equal(s.t, []string{"email_SHA256", "phone_SHA256"}, header)
+	assert.NoError(s.t, err)
+	return rows
 }
+
+func (s *service) describe(id int) object {
+	segment := s.segments[id]
+	return object{
+		"type": cmp.Or(segment.kind, "uploading"), "id": id, "name": segment.name, "status": segment.status,
+		"owner": cmp.Or(segment.owner, login), "hashed": true,
+	}
+}
+
+func (s *service) answer(id int) string { return jsontest.Of(object{"segment": s.describe(id)}) }
 
 func (s *service) list(query url.Values) string {
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	offset, _ := strconv.Atoi(query.Get("offset"))
-	var items []string
+	assert.Positive(s.t, limit)
+	items := []object{}
 	for i, id := range slices.Sorted(maps.Keys(s.segments)) {
 		if i >= offset && len(items) < limit {
-			items = append(items, strings.TrimSuffix(strings.TrimPrefix(s.describe(id), `{"segment":`), "}"))
+			items = append(items, s.describe(id))
 		}
 	}
-	return `{"segments":[` + strings.Join(items, ",") + `]}`
+	return jsontest.Of(object{"segments": items})
 }
 
 func (s *service) refuse(call string, status int, kind string) {
-	s.refusals[call] = refusal{status, fmt.Sprintf(`{"error":%q,"errors":[{"error_type":%q,"message":"person@example.com"}]}`, kind, kind)}
+	s.refusals[call] = refusal{status, jsontest.Of(object{
+		"error": kind, "errors": list{object{"error_type": kind, "message": "person@example.com"}},
+	})}
 }
 
 type adExecutor interface {
@@ -196,64 +267,70 @@ type adExecutor interface {
 
 func each(t *testing.T, run func(t *testing.T, executor adExecutor, yandex *service)) {
 	t.Helper()
-	for _, remote := range []bool{false, true} {
-		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
-			yandex := &service{
-				t: t, login: "example-login", refusals: map[string]refusal{}, segments: map[int]*stored{},
-				tokens: `{"token_type":"bearer","access_token":"example-token","expires_in":31536000,"refresh_token":"example-refresh"}`,
-			}
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			yandex := newService(t)
 			registry := executor.NewRegistry()
-			if err := registry.Register(yandexaudience.New(&http.Client{Transport: yandex})); err != nil {
-				t.Fatal(err)
+			require.NoError(t, registry.Register(yandexaudience.New(&http.Client{Transport: yandex})))
+			var called adExecutor = registry
+			if mode == "grpc" {
+				called = integrationstest.Remote(t, registry)
 			}
-			if remote {
-				run(t, integrationstest.Remote(t, registry).(adExecutor), yandex)
-				return
-			}
-			run(t, registry, yandex)
+			run(t, called, yandex)
 		})
 	}
 }
 
-func account() *v1.Account {
+// same asserts a whole answer.
+func same(t *testing.T, want, got proto.Message) {
+	t.Helper()
+	assert.Empty(t, gocmp.Diff(want, got, protocmp.Transform()))
+}
+
+// issueOf is an issue of a kind, nil for none.
+func issueOf(kind v1.IssueKind) *v1.Issue {
+	if kind == unspecified {
+		return nil
+	}
+	return &v1.Issue{Kind: kind}
+}
+
+func account(token string) *v1.Account {
 	return &v1.Account{
-		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Id: "example-login",
+		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Id: login,
 		Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: token}},
 	}
 }
 
-func replace(t *testing.T, executor adExecutor, id string, members integrations.AdAudienceList) *v1.ReplaceAdAudienceResponse {
+func targetOf(id string) *v1.AdAudienceTarget {
+	return &v1.AdAudienceTarget{Account: account(token), ExternalId: id, Name: segmentName}
+}
+
+func replace(t *testing.T, executor adExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	t.Helper()
-	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		Account:    account(),
-		ExternalId: id, Name: "Buyers 7KQ2",
-	}, members)
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := executor.ReplaceAdAudience(t.Context(), targetOf(id), listOf(members...))
+	require.NoError(t, err)
 	return response
+}
+
+// made makes a new segment, which gets this ID, of a list of count people.
+func made(t *testing.T, executor adExecutor, id string, count int) {
+	t.Helper()
+	same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, State: processing, MembersSent: int64(count)}, replace(t, executor, "", crowd(count)...))
 }
 
 func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
-	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		Name: "Buyers fixture", Account: account(), ExternalId: id,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Name: segmentName, Account: account(token), ExternalId: id})
+	require.NoError(t, err)
 	return response
 }
 
-func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
+func remove(t *testing.T, executor adExecutor, id string) *v1.DeleteAdAudienceResponse {
 	t.Helper()
-	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		Name: "Buyers fixture", Account: account(), ExternalId: id,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response.GetIssue().GetKind()
+	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Name: segmentName, Account: account(token), ExternalId: id})
+	require.NoError(t, err)
+	return response
 }
 
 func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
@@ -274,6 +351,15 @@ func crowd(count int) []*v1.AdAudienceMember {
 	return members
 }
 
+// rowsOf are the rows of a crowd.
+func rowsOf(count int) [][]string {
+	var rows [][]string
+	for _, member := range crowd(count) {
+		rows = append(rows, []string{hashed(member.GetEmail()), ""})
+	}
+	return rows
+}
+
 func hashed(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
@@ -289,135 +375,219 @@ func TestAListBecomesASegmentOfHashes(t *testing.T) {
 			&v1.AdAudienceMember{Email: "no address", Phone: "12"},
 			&v1.AdAudienceMember{},
 		)
-		made := replace(t, executor, "", listOf(members...))
-		if made.GetExternalId() != "1" || made.GetState() != processing || made.GetMembersSent() != 103 {
-			t.Fatalf("made %v", made)
-		}
-		segment := yandex.segments[1]
-		if segment.name != "Buyers 7KQ2" || len(segment.rows) != 103 {
-			t.Fatalf("segment %q of %d rows", segment.name, len(segment.rows))
-		}
-		want := [][]string{
-			{hashed("person@example.com"), hashed("79995551111")}, {"", hashed("15005550006")}, {hashed("person@xn--e1afmkfd.example"), ""},
-		}
-		if got := segment.rows[100:]; !slices.EqualFunc(got, want, slices.Equal) {
-			t.Errorf("rows %v, want %v", got, want)
-		}
+		same(t, &v1.ReplaceAdAudienceResponse{ExternalId: firstID, State: processing, MembersSent: 103}, replace(t, executor, "", members...))
+		require.Contains(t, yandex.segments, 42)
+		assert.Equal(t, segmentName, yandex.segments[42].name)
+		want := append(rowsOf(100),
+			[]string{hashed("person@example.com"), hashed("79995551111")}, []string{"", hashed("15005550006")}, []string{hashed("person@xn--e1afmkfd.example"), ""})
+		assert.Equal(t, want, yandex.segments[42].rows)
+		assert.Equal(t, []string{getList, upload, confirm}, yandex.calls)
 	})
 }
 
 func TestAReplacementTakesThePlaceOfTheList(t *testing.T) {
+	answer := func(state v1.AdAudienceState, count int64) *v1.ReplaceAdAudienceResponse {
+		return &v1.ReplaceAdAudienceResponse{ExternalId: firstID, State: state, MembersSent: count}
+	}
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		id := replace(t, executor, "", listOf(crowd(120)...)).GetExternalId()
-		if next := replace(t, executor, id, listOf(crowd(110)...)); next.GetExternalId() != id || next.GetState() != processing || next.GetMembersSent() != 110 {
-			t.Fatalf("replaced %v", next)
-		}
-		if rows := yandex.segments[1].rows; len(rows) != 110 {
-			t.Errorf("holds %d rows", len(rows))
-		}
+		made(t, executor, firstID, 120)
+		same(t, answer(processing, 110), replace(t, executor, firstID, crowd(110)...))
+		assert.Equal(t, rowsOf(110), yandex.segments[42].rows)
 		// The same list again is no error, and the answer says what became of the segment.
-		yandex.segments[1].status = "processed"
-		if same := replace(t, executor, id, listOf(crowd(110)...)); same.GetState() != ready || same.GetIssue().GetKind() != unspecified || same.GetExternalId() != id {
-			t.Errorf("the same list answers %v", same)
-		}
+		yandex.segments[42].status = "processed"
+		same(t, answer(ready, 110), replace(t, executor, firstID, crowd(110)...))
 		// Yandex takes a list that has grown short.
-		if short := replace(t, executor, id, listOf(crowd(40)...)); short.GetExternalId() != id || len(yandex.segments[1].rows) != 40 {
-			t.Errorf("a short list answers %v", short)
-		}
+		same(t, answer(processing, 40), replace(t, executor, firstID, crowd(40)...))
+		assert.Equal(t, rowsOf(40), yandex.segments[42].rows)
 		// A segment whose making was not answered is found by its name.
-		if again := replace(t, executor, "", listOf(crowd(130)...)); again.GetExternalId() != id || len(yandex.segments) != 1 {
-			t.Errorf("made again %v", again)
-		}
+		same(t, answer(processing, 130), replace(t, executor, "", crowd(130)...))
+		assert.Equal(t, rowsOf(130), yandex.segments[42].rows)
+		assert.Len(t, yandex.segments, 1)
 	})
 }
 
 func TestNobodyStaysInASegmentTheListIsTooShortFor(t *testing.T) {
-	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		if made := replace(t, executor, "", listOf(crowd(99)...)); made.GetState() != small || made.GetExternalId() != "" {
-			t.Errorf("99 people make %v", made)
-		}
-		if slices.ContainsFunc(yandex.calls, func(call string) bool { return strings.HasPrefix(call, "POST") }) {
-			t.Errorf("99 people were sent: %v", yandex.calls)
-		}
-		id := replace(t, executor, "", listOf(crowd(120)...)).GetExternalId()
-		modify := "POST /v1/management/segment/" + id + "/modify_data"
-		yandex.refuse(modify, http.StatusBadRequest, "invalid_uploading")
-		// A refusal of a long list says nothing of its length.
-		if long := replace(t, executor, id, listOf(crowd(100)...)); long.GetIssue().GetKind() != down || long.GetExternalId() != id || len(yandex.segments) != 1 {
-			t.Errorf("a refused list of 100 answers %v", long)
-		}
-		if short := replace(t, executor, id, listOf(crowd(40)...)); short.GetState() != small || short.GetExternalId() != "" || len(yandex.segments) != 0 {
-			t.Errorf("a refused list of 40 answers %v, %d segments stand", short, len(yandex.segments))
-		}
-		delete(yandex.refusals, modify)
-		id = replace(t, executor, "", listOf(crowd(120)...)).GetExternalId()
-		drop := "DELETE /v1/management/segment/" + id
-		yandex.refuse(drop, http.StatusBadRequest, "invalid_parameter")
-		if kept := replace(t, executor, id, listOf()); kept.GetIssue().GetKind() != setup || kept.GetExternalId() != id {
-			t.Errorf("an empty list for a segment Yandex keeps answers %v", kept)
-		}
-		delete(yandex.refusals, drop)
-		if empty := replace(t, executor, id, listOf()); empty.GetState() != small || len(yandex.segments) != 0 {
-			t.Errorf("an empty list answers %v, %d segments stand", empty, len(yandex.segments))
-		}
+	tooSmall := &v1.ReplaceAdAudienceResponse{State: small}
+	t.Run("a new one", func(t *testing.T) {
+		each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+			same(t, tooSmall, replace(t, executor, "", crowd(99)...))
+			// The people were not sent.
+			assert.Equal(t, []string{getList}, yandex.calls)
+		})
 	})
+	t.Run("a refusal of the account", func(t *testing.T) {
+		each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+			made(t, executor, firstID, 120)
+			yandex.refuse(modify, http.StatusTooManyRequests, "quota")
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: firstID, Issue: issueOf(throttled)}, replace(t, executor, firstID, crowd(40)...))
+			assert.Len(t, yandex.segments, 1)
+		})
+	})
+	t.Run("a list Yandex refuses", func(t *testing.T) {
+		each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+			made(t, executor, firstID, 120)
+			yandex.refuse(modify, http.StatusBadRequest, "invalid_uploading")
+			// A refusal of a long list says nothing of its length.
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: firstID, Issue: issueOf(down)}, replace(t, executor, firstID, crowd(100)...))
+			assert.Len(t, yandex.segments, 1)
+			same(t, tooSmall, replace(t, executor, firstID, crowd(99)...))
+			assert.Empty(t, yandex.segments)
+		})
+	})
+	for _, status := range []int{http.StatusBadRequest, http.StatusConflict} {
+		t.Run("an empty list for a segment Yandex keeps: "+strconv.Itoa(status), func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				made(t, executor, firstID, 120)
+				yandex.refuse(drop, status, "invalid_parameter")
+				same(t, &v1.ReplaceAdAudienceResponse{ExternalId: firstID, Issue: issueOf(setup)}, replace(t, executor, firstID))
+				delete(yandex.refusals, drop)
+				same(t, tooSmall, replace(t, executor, firstID))
+				assert.Empty(t, yandex.segments)
+			})
+		})
+	}
 }
 
 func TestAnUploadThatIsNotConfirmedIsDeleted(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		yandex.refuse("POST /v1/management/segment/1/confirm", http.StatusServiceUnavailable, "backend_error")
-		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue().GetKind() != down || made.GetExternalId() != "" || len(yandex.segments) != 0 {
-			t.Errorf("an unconfirmed upload answers %v, %d segments stand", made, len(yandex.segments))
-		}
+		yandex.refuse(confirm, http.StatusServiceUnavailable, "backend_error")
+		same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, replace(t, executor, "", crowd(100)...))
+		assert.Empty(t, yandex.segments)
+		assert.Equal(t, []string{getList, upload, confirm, drop}, yandex.calls)
 	})
 }
 
 func TestAnUploadThatCannotBeDeletedIsNoSuccess(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		yandex.refuse("POST /v1/management/segment/1/confirm", http.StatusTooManyRequests, "quota")
-		yandex.refuse("DELETE /v1/management/segment/1", http.StatusTooManyRequests, "quota")
-		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetIssue().GetKind() != throttled || made.GetExternalId() != "" {
-			t.Errorf("answers %v", made)
-		}
+		yandex.refuse(confirm, http.StatusTooManyRequests, "quota")
+		// Its issue is not the one of the upload.
+		yandex.refuse(drop, http.StatusForbidden, "access_denied")
+		same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(throttled)}, replace(t, executor, "", crowd(100)...))
+		assert.Equal(t, []string{getList, upload, confirm, drop}, yandex.calls)
 	})
 }
 
 func TestADeletionWhoseAnswerWasLostIsStillTooSmall(t *testing.T) {
-	each(t, func(t *testing.T, executor adExecutor, _ *service) {
-		if again := replace(t, executor, "1", listOf(crowd(40)...)); again.GetState() != small || again.GetExternalId() != "" {
-			t.Errorf("a short list for a deleted segment answers %v", again)
-		}
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+		same(t, &v1.ReplaceAdAudienceResponse{State: small}, replace(t, executor, firstID, crowd(40)...))
+		assert.Equal(t, []string{modify}, yandex.calls)
 	})
 }
 
 func TestASegmentOfSomeoneElseIsLeftAlone(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		yandex.segments[50] = &stored{name: "Buyers 7KQ2", status: "processed", kind: "lookalike"}
-		yandex.segments[51] = &stored{name: "Buyers 7KQ2", status: "processed", owner: "another-login"}
-		if empty := replace(t, executor, "", listOf()); empty.GetState() != small || len(yandex.segments) != 2 {
-			t.Errorf("an empty list answers %v, %d segments stand", empty, len(yandex.segments))
-		}
-		if made := replace(t, executor, "", listOf(crowd(100)...)); made.GetExternalId() != "1" {
-			t.Errorf("made %v", made)
+		yandex.segments[50] = &stored{name: segmentName, status: "processed", kind: "lookalike"}
+		yandex.segments[51] = &stored{name: segmentName, status: "processed", owner: "another-login"}
+		yandex.segments[52] = &stored{name: "Other", status: "processed"}
+		same(t, &v1.ReplaceAdAudienceResponse{State: small}, replace(t, executor, ""))
+		assert.Len(t, yandex.segments, 3)
+		made(t, executor, firstID, 100)
+		for id := 50; id <= 52; id++ {
+			assert.Empty(t, yandex.segments[id].rows)
 		}
 	})
 }
 
 func TestAnAnswerAboutNoSegmentIsNoSuccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		call, external string
+		segment        object
+		calls          []string
+	}{
+		"an empty upload":             {upload, "", object{}, []string{getList, upload}},
+		"an empty confirmation":       {confirm, "", object{}, []string{getList, upload, confirm, drop}},
+		"a confirmation of another":   {confirm, "", object{"segment": object{"id": 2}}, []string{getList, upload, confirm, drop}},
+		"an empty answer to a change": {modify, firstID, object{}, []string{modify}},
+		"a change of another":         {modify, firstID, object{"segment": object{"id": 2}}, []string{modify}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				yandex.refusals[tc.call] = refusal{http.StatusOK, jsontest.Of(tc.segment)}
+				_, err := executor.ReplaceAdAudience(t.Context(), targetOf(tc.external), listOf(crowd(100)...))
+				// The executor keeps the adapter's own error to itself.
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, tc.calls, yandex.calls)
+				assert.Empty(t, yandex.segments)
+			})
+		})
+	}
+}
+
+func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		target := &v1.AdAudienceTarget{
-			Account: account(), Name: "Buyers 7KQ2",
-		}
-		yandex.refusals["POST /v1/management/segment/1/confirm"] = refusal{http.StatusOK, `{}`}
-		if made, err := executor.ReplaceAdAudience(t.Context(), target, listOf(crowd(100)...)); err == nil || len(yandex.segments) != 0 {
-			t.Errorf("an empty confirmation answers %v, %d segments stand", made, len(yandex.segments))
-		}
-		target.ExternalId = "1"
-		yandex.refusals["POST /v1/management/segment/1/modify_data"] = refusal{http.StatusOK, `{}`}
-		if made, err := executor.ReplaceAdAudience(t.Context(), target, listOf(crowd(100)...)); err == nil {
-			t.Errorf("an empty answer to a change is %v", made)
-		}
+		broken := errors.New("the list broke off")
+		_, err := executor.ReplaceAdAudience(t.Context(), targetOf(firstID), func(yield func(*v1.AdAudienceMember, error) bool) {
+			for _, member := range crowd(100) {
+				if !yield(member, nil) {
+					return
+				}
+			}
+			yield(nil, broken)
+		})
+		require.ErrorIs(t, err, broken)
+		assert.Empty(t, yandex.calls)
 	})
+}
+
+// Over gRPC a caller that cancels waits for no answer, so the registry is called by itself. An error of the call is no
+// word of Yandex about the account or the segment.
+func TestACallThatIsCancelledIsAnError(t *testing.T) {
+	replacing := func(id string, count int) func(context.Context, adExecutor) error {
+		return func(ctx context.Context, executor adExecutor) error {
+			_, err := executor.ReplaceAdAudience(ctx, targetOf(id), listOf(crowd(count)...))
+			return err
+		}
+	}
+	exchanging := func(ctx context.Context, executor adExecutor) error {
+		request := exchange("s", "code=c&state=s")
+		request.Account = client(login, app, secret)
+		_, err := executor.OAuth(ctx, request)
+		return err
+	}
+	checking := func(ctx context.Context, executor adExecutor) error {
+		_, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{Account: account(token)})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		at    string
+		ask   func(context.Context, adExecutor) error
+		calls []string
+	}{
+		"a search by name":  {getList, replacing("", 100), []string{getList}},
+		"an upload":         {upload, replacing("", 100), []string{getList, upload}},
+		"a confirmation":    {confirm, replacing("", 100), []string{getList, upload, confirm, drop}},
+		"a change":          {modify, replacing(firstID, 100), []string{modify}},
+		"an emptied list":   {drop, replacing(firstID, 0), []string{drop}},
+		"an exchange":       {askToken, exchanging, []string{askToken}},
+		"the owner's login": {getOwner, exchanging, []string{askToken, getOwner}},
+		"a reading": {getList, func(ctx context.Context, executor adExecutor) error {
+			_, err := executor.ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{Name: segmentName, Account: account(token), ExternalId: firstID})
+			return err
+		}, []string{getList}},
+		"a deletion": {drop, func(ctx context.Context, executor adExecutor) error {
+			_, err := executor.DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{Name: segmentName, Account: account(token), ExternalId: firstID})
+			return err
+		}, []string{drop}},
+		"the owner of a check":   {getOwner, checking, []string{getOwner}},
+		"the audiences, a check": {getList, checking, []string{getOwner, getList}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			yandex := newService(t)
+			yandex.before = func(call string) {
+				if call == tc.at {
+					cancel()
+				}
+			}
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(yandexaudience.New(&http.Client{Transport: yandex})))
+			require.ErrorIs(t, tc.ask(ctx, registry), context.Canceled)
+			assert.Equal(t, tc.calls, yandex.calls)
+			// An upload that became no segment is deleted all the same.
+			assert.Empty(t, yandex.segments)
+		})
+	}
 }
 
 func TestTheStateOfASegment(t *testing.T) {
@@ -430,173 +600,327 @@ func TestTheStateOfASegment(t *testing.T) {
 			"uploaded": processing, "is_processed": processing, "is_updated": processing,
 			"processed": ready, "few_data": small, "processing_failed": failed,
 		} {
-			yandex.segments[1150].status = status
-			if got := read(t, executor, "1150"); got.GetState() != want {
-				t.Errorf("%s reads %v", status, got)
-			}
+			t.Run(status, func(t *testing.T) {
+				yandex.segments[1150].status = status
+				same(t, &v1.ReadAdAudienceResponse{State: want}, read(t, executor, "1150"))
+			})
 		}
-		if got := read(t, executor, "4000"); got.GetState() != missing {
-			t.Errorf("an unknown segment reads %v", got)
-		}
+		t.Run("an unknown segment", func(t *testing.T) {
+			same(t, &v1.ReadAdAudienceResponse{State: missing}, read(t, executor, "4000"))
+		})
 	})
 }
 
 func TestASegmentDeletedAtYandexIsMissing(t *testing.T) {
+	for id, calls := range map[string][]string{
+		firstID: {modify, drop},
+		// What is no ID makes no address.
+		"../accounts": nil,
+	} {
+		t.Run(id, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				same(t, &v1.ReplaceAdAudienceResponse{State: missing}, replace(t, executor, id, crowd(100)...))
+				same(t, &v1.DeleteAdAudienceResponse{}, remove(t, executor, id))
+				assert.Equal(t, calls, yandex.calls)
+				assert.Empty(t, yandex.segments)
+			})
+		})
+	}
+}
+
+func TestASegmentIsDeleted(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		for _, id := range []string{"7", "../accounts"} {
-			if got := replace(t, executor, id, listOf(crowd(100)...)); got.GetState() != missing || got.GetExternalId() != "" {
-				t.Errorf("replacing %q answers %v", id, got)
-			}
-			if issue := remove(t, executor, id); issue != unspecified {
-				t.Errorf("deleting %q answers %v", id, issue)
-			}
-		}
-		if len(yandex.segments) != 0 {
-			t.Error("made a segment in place of a deleted one")
-		}
+		made(t, executor, firstID, 100)
+		yandex.refuse(drop, http.StatusBadRequest, "invalid_parameter")
+		same(t, &v1.DeleteAdAudienceResponse{Issue: issueOf(setup)}, remove(t, executor, firstID))
+		assert.Len(t, yandex.segments, 1)
+		clear(yandex.refusals)
+		same(t, &v1.DeleteAdAudienceResponse{}, remove(t, executor, firstID))
+		assert.Empty(t, yandex.segments)
 	})
 }
 
 func TestARefusalIsNamed(t *testing.T) {
-	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		yandex.segments[1] = &stored{name: "Buyers 7KQ2", status: "processed"}
-		for status, want := range map[int]v1.IssueKind{
-			0: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied,
-			http.StatusTooManyRequests: throttled, http.StatusServiceUnavailable: down,
-		} {
-			for call, issue := range map[string]func() v1.IssueKind{
-				"GET /v1/management/segments":               func() v1.IssueKind { return read(t, executor, "1").GetIssue().GetKind() },
-				"POST /v1/management/segment/1/modify_data": func() v1.IssueKind { return replace(t, executor, "1", listOf(crowd(100)...)).GetIssue().GetKind() },
-				"DELETE /v1/management/segment/1":           func() v1.IssueKind { return remove(t, executor, "1") },
-			} {
-				yandex.refuse(call, status, "")
-				if got := issue(); got != want {
-					t.Errorf("%s answered %d is %v, want %v", call, status, got, want)
+	for name, tc := range map[string]struct {
+		status int
+		want   v1.IssueKind
+	}{
+		"no answer": {0, down}, "401": {http.StatusUnauthorized, invalid}, "403": {http.StatusForbidden, denied},
+		"429": {http.StatusTooManyRequests, throttled}, "503": {http.StatusServiceUnavailable, down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				yandex.segments[42] = &stored{name: segmentName, status: "processed"}
+				for _, call := range []string{getList, modify, drop, upload} {
+					yandex.refuse(call, tc.status, "")
 				}
-				delete(yandex.refusals, call)
-			}
-		}
-	})
+				issue := issueOf(tc.want)
+				same(t, &v1.ReadAdAudienceResponse{Issue: issue}, read(t, executor, firstID))
+				same(t, &v1.ReplaceAdAudienceResponse{ExternalId: firstID, Issue: issue}, replace(t, executor, firstID, crowd(100)...))
+				same(t, &v1.ReplaceAdAudienceResponse{Issue: issue}, replace(t, executor, "", crowd(100)...))
+				same(t, &v1.DeleteAdAudienceResponse{Issue: issue}, remove(t, executor, firstID))
+				clear(yandex.segments)
+				delete(yandex.refusals, getList)
+				same(t, &v1.ReplaceAdAudienceResponse{Issue: issue}, replace(t, executor, "", crowd(100)...))
+				assert.Equal(t, []string{getList, modify, getList, drop, getList, upload}, yandex.calls)
+			})
+		})
+	}
 }
 
-func oauth(t *testing.T, executor adExecutor, login string, request *v1.OAuthRequest) *v1.OAuthResponse {
-	t.Helper()
-	request.Account = &v1.Account{
+// client is the account as it authorizes, by the app at Yandex.
+func client(login, id, secret string) *v1.Account {
+	return &v1.Account{
 		ProviderId: yandexaudience.ID, SettingsVersion: yandexaudience.SettingsVersion, Id: login,
-		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app", ClientSecret: secret}},
+		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: id, ClientSecret: secret}},
 	}
-	response, err := executor.OAuth(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
+}
+
+func oauth(t *testing.T, executor adExecutor, account *v1.Account, request *v1.OAuthRequest) *v1.OAuthResponse {
+	t.Helper()
+	asked := proto.CloneOf(request)
+	asked.Account = account
+	response, err := executor.OAuth(t.Context(), asked)
+	require.NoError(t, err)
 	return response
+}
+
+func beginning(state, redirect, challenge string) *v1.OAuthRequest {
+	return &v1.OAuthRequest{Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{State: state, RedirectUri: redirect, CodeChallenge: challenge}}}
 }
 
 func exchange(state, query string) *v1.OAuthRequest {
 	return &v1.OAuthRequest{Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{
-		State: state, CallbackQuery: query, CodeVerifier: "example-verifier", RedirectUri: "https://console.example.com/callback",
+		State: state, CallbackQuery: query, CodeVerifier: "example-verifier", RedirectUri: redirect,
 	}}}
 }
 
+func refreshing() *v1.OAuthRequest {
+	return &v1.OAuthRequest{Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "kept"}}}
+}
+
 func TestAnAuthorizationStartsAtYandex(t *testing.T) {
-	each(t, func(t *testing.T, executor adExecutor, _ *service) {
-		response := oauth(t, executor, "example-login", &v1.OAuthRequest{Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{
-			State: "example-state", RedirectUri: "https://console.example.com/callback", CodeChallenge: "example-challenge",
-		}}})
-		want := "https://oauth.yandex.ru/authorize?" + url.Values{
-			"response_type": {"code"}, "client_id": {"example-app"}, "redirect_uri": {"https://console.example.com/callback"}, "state": {"example-state"},
-			"login_hint": {"example-login"}, "code_challenge": {"example-challenge"}, "code_challenge_method": {"S256"},
-		}.Encode()
-		if got := response.GetAuthorizationUrl(); got != want {
-			t.Errorf("starts at %s, want %s", got, want)
-		}
+	query := url.Values{
+		"response_type": {"code"}, "client_id": {app}, "redirect_uri": {redirect}, "state": {"example-state"}, "login_hint": {login},
+	}
+	challenged := maps.Clone(query)
+	challenged["code_challenge"], challenged["code_challenge_method"] = []string{"example-challenge"}, []string{"S256"}
+	for name, tc := range map[string]struct {
+		app     string
+		request *v1.OAuthRequest
+		want    url.Values
+	}{
+		"with a challenge":    {app, beginning("example-state", redirect, "example-challenge"), challenged},
+		"without a challenge": {app, beginning("example-state", redirect, ""), query},
+		"no app":              {"", beginning("example-state", redirect, "example-challenge"), nil},
+		"no state":            {app, beginning("", redirect, "example-challenge"), nil},
+		"no address to come back to": {
+			app, beginning("example-state", "", "example-challenge"), nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				want := &v1.OAuthResponse{Issue: issueOf(setup)}
+				if tc.want != nil {
+					want = &v1.OAuthResponse{AuthorizationUrl: "https://oauth.yandex.ru/authorize?" + tc.want.Encode()}
+				}
+				same(t, want, oauth(t, executor, client(login, tc.app, secret), tc.request))
+				assert.Empty(t, yandex.calls)
+			})
+		})
+	}
+}
+
+// Yandex signs no callback, so there is no secret to check one by: it is never said to be verified.
+func TestAnUnsignedCallbackIsNotVerified(t *testing.T) {
+	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
 		verify := &v1.OAuthRequest{Operation: &v1.OAuthRequest_VerifyCallback{VerifyCallback: &v1.OAuthVerifyCallback{State: "s", CallbackQuery: "state=s&code=c"}}}
-		if response := oauth(t, executor, "example-login", verify); response.GetIssue().GetKind() != unsupported || response.GetCallbackVerified() {
-			t.Errorf("an unsigned callback verifies as %v", response)
-		}
+		same(t, &v1.OAuthResponse{Issue: issueOf(unsupported)}, oauth(t, executor, client(login, app, secret), verify))
+		assert.Empty(t, yandex.calls)
 	})
 }
 
 func TestACodeBringsTokensOfTheNamedAccountOnly(t *testing.T) {
 	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		for query, want := range map[string]v1.IssueKind{
-			"code=c&state=s": unspecified, "code=c&state=other": invalid, "state=s": invalid, "code=c&code=d&state=s": invalid, "error=access_denied&state=s": invalid,
-		} {
-			response := oauth(t, executor, "example-login", exchange("s", query))
-			if response.GetIssue().GetKind() != want || (response.GetTokens() != nil) != (want == unspecified) {
-				t.Errorf("%s answers %v", query, response)
-			}
-		}
-		if len(yandex.forms) != 1 || yandex.forms[0].Get("code") != "c" || yandex.forms[0].Get("code_verifier") != "example-verifier" ||
-			yandex.forms[0].Get("client_secret") != secret || yandex.forms[0].Get("grant_type") != "authorization_code" {
-			t.Errorf("asked for tokens with %v", yandex.forms)
-		}
-		if response := oauth(t, executor, "another-login", exchange("s", "code=c&state=s")); response.GetIssue().GetKind() != invalid || response.GetTokens() != nil {
-			t.Errorf("another account's code answers %v", response)
-		}
-		yandex.app = "another-app"
-		if response := oauth(t, executor, "example-login", exchange("s", "code=c&state=s")); response.GetIssue().GetKind() != invalid || response.GetTokens() != nil {
-			t.Errorf("another app's token answers %v", response)
-		}
-		yandex.refuse("GET /info", http.StatusServiceUnavailable, "")
-		if response := oauth(t, executor, "example-login", exchange("s", "code=c&state=s")); response.GetIssue().GetKind() != down || response.GetTokens() != nil {
-			t.Errorf("a token of nobody known answers %v", response)
-		}
+		const year = 365 * 24 * 3600
+		want := &v1.OAuthResponse{Tokens: &v1.OAuthTokens{
+			AccessToken: token, RefreshToken: "example-refresh", ExpiresInSeconds: 90 * 24 * 3600, RefreshExpiresInSeconds: year,
+		}}
+		same(t, want, oauth(t, executor, client(login, app, secret), exchange("s", "code=c&state=s")))
+		assert.Equal(t, []url.Values{{
+			"grant_type": {"authorization_code"}, "code": {"c"}, "code_verifier": {"example-verifier"}, "client_id": {app}, "client_secret": {secret},
+		}}, yandex.forms)
+		assert.Equal(t, []string{askToken, getOwner}, yandex.calls)
+		// An authorization that began without a challenge has no verifier.
+		unproven := exchange("s", "code=c&state=s")
+		unproven.GetExchange().CodeVerifier = ""
+		same(t, want, oauth(t, executor, client(login, app, secret), unproven))
+		require.Len(t, yandex.forms, 2)
+		assert.Equal(t, url.Values{"grant_type": {"authorization_code"}, "code": {"c"}, "client_id": {app}, "client_secret": {secret}}, yandex.forms[1])
 	})
+	for name, tc := range map[string]struct {
+		account *v1.Account
+		change  func(yandex *service)
+		want    v1.IssueKind
+	}{
+		"another account's code": {client("another-login", app, secret), func(*service) {}, invalid},
+		"another app's token":    {client(login, app, secret), func(yandex *service) { yandex.app = "another-app" }, invalid},
+		"a token of nobody known": {
+			client(login, app, secret), func(yandex *service) { yandex.refuse(getOwner, http.StatusServiceUnavailable, "") }, down,
+		},
+		"a token of no login": {client(login, app, secret), func(yandex *service) { yandex.login = "" }, down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				tc.change(yandex)
+				same(t, &v1.OAuthResponse{Issue: issueOf(tc.want)}, oauth(t, executor, tc.account, exchange("s", "code=c&state=s")))
+				assert.Equal(t, []string{askToken, getOwner}, yandex.calls)
+			})
+		})
+	}
+}
+
+func TestACallbackThatIsNotOfTheAuthorizationBringsNoToken(t *testing.T) {
+	for name, tc := range map[string]struct{ state, query string }{
+		"another state":  {"s", "code=c&state=other"},
+		"no state":       {"s", "code=c"},
+		"no code":        {"s", "state=s"},
+		"an empty code":  {"s", "code=&state=s"},
+		"two codes":      {"s", "code=c&code=d&state=s"},
+		"access refused": {"s", "error=access_denied&state=s"},
+		"malformed":      {"s", "code=c&state=s&more=%zz"},
+		// Anyone can send back an empty state.
+		"an authorization without a state": {"", "code=c&state="},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				same(t, &v1.OAuthResponse{Issue: issueOf(invalid)}, oauth(t, executor, client(login, app, secret), exchange(tc.state, tc.query)))
+				assert.Empty(t, yandex.calls)
+			})
+		})
+	}
+}
+
+func TestAnAppWithoutItsKeysAsksForNoToken(t *testing.T) {
+	for name, account := range map[string]*v1.Account{"no client ID": client(login, "", secret), "no secret": client(login, app, "")} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				for _, request := range []*v1.OAuthRequest{exchange("s", "code=c&state=s"), refreshing()} {
+					same(t, &v1.OAuthResponse{Issue: issueOf(setup)}, oauth(t, executor, account, request))
+				}
+				assert.Empty(t, yandex.calls)
+			})
+		})
+	}
 }
 
 func TestATokenIsRefreshedLongBeforeItEnds(t *testing.T) {
-	each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-		refresh := func() *v1.OAuthResponse {
-			return oauth(t, executor, "example-login", &v1.OAuthRequest{Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "kept"}}})
-		}
-		const day = 24 * 3600
-		for lifetime, want := range map[int64][2]int64{
-			365 * day: {90 * day, 365 * day}, 10 * day: {5 * day, 10 * day}, 124234123534: {90 * day, 5 * 365 * day},
-		} {
-			yandex.tokens = fmt.Sprintf(`{"access_token":"example-token","refresh_token":"next","expires_in":%d}`, lifetime)
-			tokens := refresh().GetTokens()
-			if got := [2]int64{tokens.GetExpiresInSeconds(), tokens.GetRefreshExpiresInSeconds()}; got != want || tokens.GetRefreshToken() != "next" {
-				t.Errorf("a token of %d seconds is told as %v, want %v", lifetime, got, want)
-			}
-		}
-		for kind, want := range map[string]v1.IssueKind{"invalid_grant": invalid, "invalid_client": setup, "unauthorized_client": setup, "other": rejected} {
-			yandex.refuse("POST /token", http.StatusBadRequest, kind)
-			if got := refresh().GetIssue().GetKind(); got != want {
-				t.Errorf("%s is %v, want %v", kind, got, want)
-			}
-		}
-	})
+	const day = 24 * 3600
+	for name, tc := range map[string]struct {
+		lifetime, want, refresh int64
+	}{
+		"a year":             {365 * day, 90 * day, 365 * day},
+		"ten days":           {10 * day, 5 * day, 10 * day},
+		"a second":           {1, 1, 1},
+		"thousands of years": {124234123534, 90 * day, 5 * 365 * day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				yandex.tokens = jsontest.Of(object{"access_token": token, "refresh_token": "next", "expires_in": tc.lifetime, "scope": "audience:read audience:write"})
+				want := &v1.OAuthResponse{Tokens: &v1.OAuthTokens{
+					AccessToken: token, RefreshToken: "next", ExpiresInSeconds: tc.want, RefreshExpiresInSeconds: tc.refresh,
+					GrantedScopes: []string{"audience:read", "audience:write"},
+				}}
+				same(t, want, oauth(t, executor, client(login, app, secret), refreshing()))
+				assert.Equal(t, []url.Values{{"grant_type": {"refresh_token"}, "refresh_token": {"kept"}, "client_id": {app}, "client_secret": {secret}}}, yandex.forms)
+				assert.Equal(t, []string{askToken}, yandex.calls)
+			})
+		})
+	}
+}
+
+func TestARefusedRefreshIsNamed(t *testing.T) {
+	for kind, want := range map[string]v1.IssueKind{
+		"invalid_grant": invalid, "bad_verification_code": invalid,
+		"invalid_client": setup, "unauthorized_client": setup, "invalid_scope": setup, "other": rejected,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				// The OAuth server names the error alone.
+				yandex.refusals[askToken] = refusal{http.StatusBadRequest, jsontest.Of(object{"error": kind, "error_description": "person@example.com"})}
+				same(t, &v1.OAuthResponse{Issue: issueOf(want)}, oauth(t, executor, client(login, app, secret), refreshing()))
+			})
+		})
+	}
+}
+
+func TestAMalformedTokenAnswerIsNoToken(t *testing.T) {
+	for name, body := range map[string]string{
+		"no access token":     `{"refresh_token":"next","expires_in":86400}`,
+		"no refresh token":    `{"access_token":"example-token","expires_in":86400}`,
+		"no lifetime":         `{"access_token":"example-token","refresh_token":"next"}`,
+		"a negative lifetime": `{"access_token":"example-token","refresh_token":"next","expires_in":-1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
+				yandex.tokens = body
+				request := refreshing()
+				request.Account = client(login, app, secret)
+				_, err := executor.OAuth(t.Context(), request)
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, []string{askToken}, yandex.calls)
+			})
+		})
+	}
 }
 
 func TestACheckNamesTheAccount(t *testing.T) {
+	const available, refused = v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE
 	registry := executor.NewRegistry()
-	yandex := &service{t: t, login: "example-login", refusals: map[string]refusal{}, segments: map[int]*stored{}}
-	if err := registry.Register(yandexaudience.New(&http.Client{Transport: yandex})); err != nil {
-		t.Fatal(err)
-	}
+	yandex := newService(t)
+	require.NoError(t, registry.Register(yandexaudience.New(&http.Client{Transport: yandex})))
 	integrationstest.SettingsVersions(t, registry, yandexaudience.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-		check := func(login string) *v1.CheckConnectionResponse {
-			named := account()
-			named.SettingsVersion, named.Id = version, login
-			response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: named})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return response
+		saved := example.Account["login"]
+		for name, tc := range map[string]struct {
+			login, token, refuse string
+			status               int
+			want                 *v1.CheckConnectionResponse
+			calls                []string
+		}{
+			"a working account": {saved, token, "", 0, &v1.CheckConnectionResponse{Access: available, AccountId: saved}, []string{getOwner, getList}},
+			"the token of another login": {
+				"another", token, "", 0, &v1.CheckConnectionResponse{Access: refused, Issue: issueOf(invalid)}, []string{getOwner},
+			},
+			"no right to the audiences": {
+				saved, token, getList, http.StatusForbidden, &v1.CheckConnectionResponse{Access: refused, Issue: issueOf(denied)}, []string{getOwner, getList},
+			},
+			"an ended token": {
+				saved, token, getOwner, http.StatusUnauthorized, &v1.CheckConnectionResponse{Access: refused, Issue: issueOf(invalid)}, []string{getOwner},
+			},
+			"an owner nobody tells": {
+				saved, token, getOwner, http.StatusServiceUnavailable,
+				&v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issueOf(down)}, []string{getOwner},
+			},
+			"throttled": {
+				saved, token, getList, http.StatusTooManyRequests,
+				&v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: issueOf(throttled)}, []string{getOwner, getList},
+			},
+			"no token": {saved, "", "", 0, &v1.CheckConnectionResponse{Access: refused, Issue: issueOf(invalid)}, nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				clear(yandex.refusals)
+				yandex.calls = nil
+				if tc.refuse != "" {
+					yandex.refuse(tc.refuse, tc.status, "access_denied")
+				}
+				asked := account(tc.token)
+				asked.SettingsVersion, asked.Id = version, tc.login
+				response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: asked})
+				require.NoError(t, err)
+				same(t, tc.want, response)
+				assert.Equal(t, tc.calls, yandex.calls)
+			})
 		}
-		login := example.Account["login"]
-		if got := check(login); got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || got.GetAccountId() != login {
-			t.Errorf("a working account answers %v", got)
-		}
-		if got := check("another"); got.GetIssue().GetKind() != invalid || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
-			t.Errorf("the token of another login answers %v", got)
-		}
-		yandex.refuse("GET /v1/management/segments", http.StatusForbidden, "access_denied")
-		if got := check(login); got.GetIssue().GetKind() != denied || got.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
-			t.Errorf("a token with no right to the audiences answers %v", got)
-		}
-		clear(yandex.refusals)
 	})
 }
 
@@ -606,18 +930,21 @@ func TestAnAnswerWithoutTheSegmentsSaysNothingOfOne(t *testing.T) {
 		want  v1.IssueKind
 		state v1.AdAudienceState
 	}{
-		"missing": {`{}`, down, v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED},
+		"missing": {`{}`, down, unstated},
+		"null":    {`{"segments":null}`, down, unstated},
 		"empty":   {`{"segments":[]}`, unspecified, missing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, executor adExecutor, yandex *service) {
-				yandex.refusals["GET /v1/management/segments"] = refusal{http.StatusOK, test.body}
-				if got := read(t, executor, "1"); got.GetIssue().GetKind() != test.want || got.GetState() != test.state {
-					t.Errorf("read = %v", got)
-				}
-				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account()})
-				if err != nil || report.GetIssue().GetKind() != test.want {
-					t.Errorf("check = %v, %v", report, err)
+				yandex.refusals[getList] = refusal{http.StatusOK, test.body}
+				same(t, &v1.ReadAdAudienceResponse{State: test.state, Issue: issueOf(test.want)}, read(t, executor, firstID))
+				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account(token)})
+				require.NoError(t, err)
+				assert.Equal(t, test.want, report.GetIssue().GetKind())
+				if test.want != unspecified {
+					// No segment is made beside one that may stand.
+					same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(test.want)}, replace(t, executor, "", crowd(100)...))
+					assert.Empty(t, yandex.segments)
 				}
 			})
 		})

@@ -21,10 +21,16 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/vkads"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
+	unstated   = v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
 	small      = v1.AdAudienceState_AD_AUDIENCE_STATE_TOO_SMALL
@@ -32,8 +38,10 @@ const (
 	missing    = v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING
 
 	audienceName = "Buyers fixture"
-	segments     = "/api/v2/remarketing/segments"
-	lists        = "/api/v3/remarketing/users_lists"
+	// listName is the name of a list the adapter made for the audience.
+	listName = audienceName + " #sync-1766739999"
+	segments = "/api/v2/remarketing/segments"
+	lists    = "/api/v3/remarketing/users_lists"
 )
 
 type storedList struct {
@@ -63,6 +71,7 @@ type remarketing struct {
 	// call out and loses the answer.
 	refusals map[string]answer
 	lost     map[string]bool
+	calls    []string
 	// before runs when a call comes in.
 	before func(call string)
 }
@@ -75,10 +84,13 @@ type answer struct {
 var numbers = regexp.MustCompile("/[0-9]+")
 
 func (r *remarketing) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" || req.URL.Host != "ads.vk.ru" || req.Header.Get("Authorization") != "Bearer example-token" {
-		r.t.Errorf("a request to %s with %q", req.URL, req.Header.Get("Authorization"))
+	if req.URL.Scheme != "https" || req.URL.Host != "ads.vk.ru" || req.Header.Get("Authorization") != "Bearer "+token || !strings.HasSuffix(req.URL.Path, ".json") {
+		r.calls = append(r.calls, "unexpected "+req.Method+" "+req.URL.Host)
+		assert.Fail(r.t, "an unexpected request", "%s %s", req.Method, req.URL)
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	call := req.Method + " " + numbers.ReplaceAllString(strings.TrimSuffix(req.URL.Path, ".json"), "/N")
+	r.calls = append(r.calls, call)
 	if r.before != nil {
 		r.before(call)
 	}
@@ -104,14 +116,14 @@ func (r *remarketing) answer(req *http.Request) answer {
 		id, _ := strconv.Atoi(number[1:])
 		ids = append(ids, id)
 	}
-	page := func(items []map[string]any) answer {
+	page := func(items []object) answer {
 		limit, _ := strconv.Atoi(req.URL.Query().Get("limit"))
 		offset, _ := strconv.Atoi(req.URL.Query().Get("offset"))
-		return reply(http.StatusOK, map[string]any{"count": len(items), "items": items[min(offset, len(items)):min(offset+limit, len(items))]})
+		return reply(http.StatusOK, object{"count": len(items), "items": items[min(offset, len(items)):min(offset+limit, len(items))]})
 	}
 	switch call := req.Method + " " + numbers.ReplaceAllString(path, "/N"); call {
 	case "GET " + lists:
-		items := []map[string]any{}
+		items := []object{}
 		for _, id := range slices.Sorted(maps.Keys(r.lists)) {
 			if !r.lists[id].unlisted {
 				items = append(items, r.describe(id))
@@ -142,10 +154,10 @@ func (r *remarketing) answer(req *http.Request) answer {
 		delete(r.lists, ids[0])
 		return answer{status: http.StatusNoContent}
 	case "GET " + segments:
-		items := []map[string]any{}
+		items := []object{}
 		for id, segment := range r.segments {
 			if segment.name == req.URL.Query().Get("_name") {
-				items = append(items, map[string]any{"id": id, "name": segment.name})
+				items = append(items, object{"id": id, "name": segment.name})
 			}
 		}
 		return page(items)
@@ -156,13 +168,15 @@ func (r *remarketing) answer(req *http.Request) answer {
 			Relations []relation
 		}
 		r.decode(req, &body)
-		if body.Condition != 1 {
-			r.t.Errorf("an audience of %d sources at once", body.Condition)
-		}
+		assert.Equal(r.t, 1, body.Condition)
 		id := r.next()
 		r.segments[id] = &storedSegment{name: body.Name, sources: map[int]int{}}
 		r.add(id, body.Relations)
-		return reply(http.StatusOK, map[string]any{"id": id, "name": body.Name})
+		return reply(http.StatusOK, object{"id": id, "name": body.Name})
+	}
+	if len(ids) == 0 {
+		assert.Fail(r.t, "an unknown request", "%s %s", req.Method, req.URL.Path)
+		return answer{status: http.StatusTeapot}
 	}
 	segment := r.segments[ids[0]]
 	if segment == nil {
@@ -176,26 +190,24 @@ func (r *remarketing) answer(req *http.Request) answer {
 		delete(r.segments, ids[0])
 		return answer{status: http.StatusNoContent}
 	case "GET " + segments + "/N/relations":
-		if fields := req.URL.Query().Get("fields"); fields != "id,object_type,params" {
-			r.t.Errorf("asks for the fields %q", fields)
-		}
-		items := []map[string]any{}
+		assert.Equal(r.t, "id,object_type,params", req.URL.Query().Get("fields"))
+		items := []object{}
 		for _, id := range slices.Sorted(maps.Keys(segment.sources)) {
-			item := map[string]any{"id": id, "object_type": "remarketing_counter", "params": map[string]any{"goal_id": "buy", "type": "positive"}}
+			item := object{"id": id, "object_type": "remarketing_counter", "params": object{"goal_id": "buy", "type": "positive"}}
 			if list := segment.sources[id]; list != 0 {
-				item["object_type"], item["params"] = "remarketing_users_list", map[string]any{"source_id": list, "type": "positive"}
+				item["object_type"], item["params"] = "remarketing_users_list", object{"source_id": list, "type": "positive"}
 			}
 			items = append(items, item)
 		}
 		if r.unpaged {
-			return reply(http.StatusOK, map[string]any{"items": items})
+			return reply(http.StatusOK, object{"items": items})
 		}
 		return page(items)
 	case "POST " + segments + "/N/relations":
 		var body struct{ Items []relation }
 		r.decode(req, &body)
 		r.add(ids[0], body.Items)
-		return reply(http.StatusOK, map[string]any{"items": []any{}})
+		return reply(http.StatusOK, object{"items": list{}})
 	case "DELETE " + segments + "/N/relations/N":
 		if len(segment.sources) == 1 {
 			return answer{status: http.StatusBadRequest}
@@ -203,7 +215,7 @@ func (r *remarketing) answer(req *http.Request) answer {
 		delete(segment.sources, ids[1])
 		return answer{status: http.StatusNoContent}
 	}
-	r.t.Errorf("an unknown request: %s %s", req.Method, req.URL.Path)
+	assert.Fail(r.t, "an unknown request", "%s %s", req.Method, req.URL.Path)
 	return answer{status: http.StatusTeapot}
 }
 
@@ -217,45 +229,49 @@ type relation struct {
 
 func (r *remarketing) add(segment int, relations []relation) {
 	for _, relation := range relations {
-		if relation.Type != "remarketing_users_list" || relation.Params.Type != "positive" || r.lists[relation.Params.Source] == nil {
-			r.t.Errorf("a source %+v", relation)
-		}
+		assert.Equal(r.t, "remarketing_users_list", relation.Type)
+		assert.Equal(r.t, "positive", relation.Params.Type)
+		assert.Contains(r.t, r.lists, relation.Params.Source)
 		r.segments[segment].sources[r.next()] = relation.Params.Source
 	}
 }
 
-func (r *remarketing) describe(id int) map[string]any {
+func (r *remarketing) describe(id int) object {
 	list := r.lists[id]
-	return map[string]any{"id": id, "name": list.name, "status": list.status, "type": list.kind, "matched_ids_count": list.matched, "error": nil}
+	return object{"id": id, "name": list.name, "status": list.status, "type": list.kind, "matched_ids_count": list.matched, "error": nil}
 }
 
 func (r *remarketing) decode(req *http.Request, body any) {
-	if req.Header.Get("Content-Type") != "application/json" || json.NewDecoder(req.Body).Decode(body) != nil {
-		r.t.Errorf("a body that cannot be read: %s", req.Header.Get("Content-Type"))
-	}
+	assert.Equal(r.t, "application/json", req.Header.Get("Content-Type"))
+	assert.NoError(r.t, json.NewDecoder(req.Body).Decode(body))
 }
 
-func (r *remarketing) received(req *http.Request) *storedList {
-	length := req.ContentLength
+// uploaded are the rows of the one file of a form, and how long its body was.
+func uploaded(req *http.Request) (rows [][]string, length int64, err error) {
 	body, err := io.ReadAll(req.Body)
-	if err != nil || int64(len(body)) != length {
-		r.t.Errorf("sent %d bytes and announced %d, %v", len(body), length, err)
+	if err != nil {
+		return nil, 0, err
 	}
 	req.Body = io.NopCloser(strings.NewReader(string(body)))
 	file, _, err := req.FormFile("file")
 	if err != nil {
-		r.t.Fatal(err)
+		return nil, int64(len(body)), err
 	}
-	rows, err := csv.NewReader(file).ReadAll()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return &storedList{name: req.FormValue("name"), kind: req.FormValue("type"), status: "receiving", rows: rows, matched: len(rows) - 1}
+	rows, err = csv.NewReader(file).ReadAll()
+	return rows, int64(len(body)), err
+}
+
+// received is the list of an upload. It checks that the length of the body was announced.
+func (r *remarketing) received(req *http.Request) *storedList {
+	rows, length, err := uploaded(req)
+	made := &storedList{name: req.FormValue("name"), kind: req.FormValue("type"), status: "receiving", rows: rows, matched: len(rows) - 1}
+	assert.Equal(r.t, req.ContentLength, length)
+	assert.NoError(r.t, err)
+	return made
 }
 
 func reply(status int, value any) answer {
-	body, _ := json.Marshal(value)
-	return answer{status: status, body: string(body)}
+	return answer{status: status, body: jsontest.Of(value)}
 }
 
 // process makes every list ready.
@@ -265,28 +281,39 @@ func (r *remarketing) process() {
 	}
 }
 
-// held are the lists the audience is made of.
-func (r *remarketing) held(id string) []int {
-	number, _ := strconv.Atoi(id)
-	if r.segments[number] == nil {
-		return nil
-	}
-	return slices.Sorted(maps.Values(r.segments[number].sources))
+// segment is the audience of an ID, which stands.
+func (r *remarketing) segment(t *testing.T, id string) *storedSegment {
+	t.Helper()
+	number, err := strconv.Atoi(id)
+	require.NoError(t, err)
+	require.Contains(t, r.segments, number)
+	return r.segments[number]
+}
+
+// held are the lists the audience is made of, the oldest first. There are count of them.
+func (r *remarketing) held(t *testing.T, id string, count int) []int {
+	t.Helper()
+	held := slices.Sorted(maps.Values(r.segment(t, id).sources))
+	require.Len(t, held, count)
+	return held
+}
+
+// standing are the lists that stand.
+func (r *remarketing) standing() []int { return slices.Sorted(maps.Keys(r.lists)) }
+
+func newRemarketing(t *testing.T) *remarketing {
+	return &remarketing{t: t, made: 41, lists: map[int]*storedList{}, segments: map[int]*storedSegment{}, refusals: map[string]answer{}, lost: map[string]bool{}}
 }
 
 func eachAudience(t *testing.T, run func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing)) {
 	t.Helper()
-	for _, remote := range []bool{false, true} {
-		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
-			vk := &remarketing{
-				t: t, lists: map[int]*storedList{}, segments: map[int]*storedSegment{}, refusals: map[string]answer{}, lost: map[string]bool{},
-			}
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			vk := newRemarketing(t)
 			registry := executor.NewRegistry()
-			if err := registry.Register(vkads.New(&http.Client{Transport: vk})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(vkads.New(&http.Client{Transport: vk})))
 			var executor integrations.AdAudienceExecutor = registry
-			if remote {
+			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
 			}
 			run(t, executor, vk)
@@ -302,55 +329,62 @@ func crowd(count int) []*v1.AdAudienceMember {
 	return members
 }
 
-func replace(t *testing.T, executor integrations.AdAudienceExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
-	t.Helper()
-	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		Account:    account("example-token"),
-		ExternalId: id, Name: audienceName,
-	}, func(yield func(*v1.AdAudienceMember, error) bool) {
+func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
+	return func(yield func(*v1.AdAudienceMember, error) bool) {
 		for _, member := range members {
 			if !yield(member, nil) {
 				return
 			}
 		}
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+}
+
+func replace(t *testing.T, executor integrations.AdAudienceExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
+	t.Helper()
+	target := &v1.AdAudienceTarget{Account: account(token), ExternalId: id, Name: audienceName}
+	response, err := executor.ReplaceAdAudience(t.Context(), target, listOf(members...))
+	require.NoError(t, err)
 	return response
 }
 
 func made(t *testing.T, executor integrations.AdAudienceExecutor, count int) string {
 	t.Helper()
 	response := replace(t, executor, "", crowd(count)...)
-	if response.GetState() != processing || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" {
-		t.Fatalf("made %v", response)
-	}
+	require.NotEmpty(t, response.GetExternalId())
+	replaced(t, response.GetExternalId(), count, response)
 	return response.GetExternalId()
 }
 
 func read(t *testing.T, executor integrations.AdAudienceExecutor, id string) *v1.ReadAdAudienceResponse {
 	t.Helper()
-	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		Account:    account("example-token"),
-		ExternalId: id, Name: audienceName,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: account(token), ExternalId: id, Name: audienceName})
+	require.NoError(t, err)
 	return response
 }
 
 func remove(t *testing.T, executor integrations.AdAudienceExecutor, id string) v1.IssueKind {
 	t.Helper()
-	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		Account:    account("example-token"),
-		ExternalId: id, Name: audienceName,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: account(token), ExternalId: id, Name: audienceName})
+	require.NoError(t, err)
 	return response.GetIssue().GetKind()
+}
+
+// replaced asserts that a list of count people took the place of the one before in the audience.
+func replaced(t *testing.T, id string, count int, got *v1.ReplaceAdAudienceResponse) {
+	t.Helper()
+	answered(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, State: processing, MembersSent: int64(count)}, got)
+}
+
+// answered asserts the whole answer to a replacement.
+func answered(t *testing.T, want, got *v1.ReplaceAdAudienceResponse) {
+	t.Helper()
+	assert.Empty(t, cmp.Diff(want, got, protocmp.Transform()))
+}
+
+// reads asserts what a reading of the audience says, and what it finds wrong beside.
+func reads(t *testing.T, executor integrations.AdAudienceExecutor, id string, state v1.AdAudienceState, kind v1.IssueKind) {
+	t.Helper()
+	assert.Empty(t, cmp.Diff(&v1.ReadAdAudienceResponse{State: state, Issue: issueOf(kind)}, read(t, executor, id), protocmp.Transform()))
 }
 
 func hashed(value string) string {
@@ -364,36 +398,26 @@ func TestAListBecomesAnAudienceOfHashes(t *testing.T) {
 			&v1.AdAudienceMember{Email: " Ann@Example.com ", Phone: "+14155550100"}, &v1.AdAudienceMember{Phone: "+14155550101"},
 			&v1.AdAudienceMember{Email: "no address", Phone: "12"})
 		response := replace(t, executor, "", members...)
-		if response.GetMembersSent() != 102 || response.GetState() != processing {
-			t.Fatalf("made %v", response)
+		id := response.GetExternalId()
+		replaced(t, id, 102, response)
+		stored := vk.lists[vk.held(t, id, 1)[0]]
+		assert.Equal(t, "human", stored.kind)
+		assert.Regexp(t, "^"+audienceName+" #sync-[0-9]{10}$", stored.name)
+		assert.Equal(t, audienceName, vk.segment(t, id).name)
+		want := [][]string{{"email", "phone"}}
+		for i := range 100 {
+			want = append(want, []string{hashed(fmt.Sprintf("person-%d@example.com", i)), ""})
 		}
-		held := vk.held(response.GetExternalId())
-		if len(held) != 1 {
-			t.Fatalf("the audience holds the lists %v", held)
-		}
-		list := vk.lists[held[0]]
-		if list.kind != "human" || !strings.HasPrefix(list.name, audienceName+" #sync-") {
-			t.Errorf("a list %q of the type %q", list.name, list.kind)
-		}
-		want := [][]string{{"email", "phone"}, {hashed("person-0@example.com"), ""}}
-		if !slices.EqualFunc(list.rows[:2], want, slices.Equal) {
-			t.Errorf("starts with %v", list.rows[:2])
-		}
-		want = [][]string{{hashed("ann@example.com"), hashed("14155550100")}, {"", hashed("14155550101")}}
-		if !slices.EqualFunc(list.rows[101:], want, slices.Equal) {
-			t.Errorf("ends with %v", list.rows[101:])
-		}
-		if state := read(t, executor, response.GetExternalId()).GetState(); state != processing {
-			t.Errorf("reads %v before VK Ads has processed it", state)
-		}
+		want = append(want, []string{hashed("ann@example.com"), hashed("14155550100")}, []string{"", hashed("14155550101")})
+		assert.Equal(t, want, stored.rows)
+
+		// VK Ads has not processed it yet.
+		reads(t, executor, id, processing, unspecified)
 		vk.process()
-		if state := read(t, executor, response.GetExternalId()).GetState(); state != ready {
-			t.Errorf("reads %v", state)
-		}
-		list.matched = 0
-		if state := read(t, executor, response.GetExternalId()).GetState(); state != small {
-			t.Errorf("reads %v when nobody was recognized", state)
-		}
+		reads(t, executor, id, ready, unspecified)
+		// Nobody was recognized.
+		stored.matched = 0
+		reads(t, executor, id, small, unspecified)
 	})
 }
 
@@ -401,193 +425,202 @@ func TestTheListBeforeStaysUntilTheNewOneIsProcessed(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 120)
 		vk.process()
-		first := vk.held(id)[0]
+		first := vk.held(t, id, 1)[0]
 
 		// The owner's own: a list, and sources of the same audience.
 		vk.lists[900] = &storedList{name: audienceName, status: "ready"}
 		for i, suffix := range []string{" #mine", " #2", " #1766739999", " #sync-2"} {
 			vk.lists[910+i] = &storedList{name: audienceName + suffix, status: "ready"}
 		}
-		number, _ := strconv.Atoi(id)
-		vk.segments[number].sources[902], vk.segments[number].sources[903] = 900, 0
+		vk.lists[914] = &storedList{name: "1766739999", status: "ready"}
+		segment := vk.segment(t, id)
+		segment.sources[902], segment.sources[903] = 900, 0
 
-		if next := replace(t, executor, id, crowd(110)...); next.GetExternalId() != id || next.GetState() != processing {
-			t.Fatalf("replaced %v", next)
-		}
-		if state := read(t, executor, id).GetState(); state != processing || !slices.Contains(vk.held(id), first) {
-			t.Errorf("reads %v and holds %v while the new list is processed", state, vk.held(id))
-		}
+		replaced(t, id, 110, replace(t, executor, id, crowd(110)...))
+		reads(t, executor, id, processing, unspecified)
+		assert.Contains(t, vk.held(t, id, 4), first)
 		// A third list supersedes the second, which was never ready.
-		replace(t, executor, id, crowd(105)...)
+		replaced(t, id, 105, replace(t, executor, id, crowd(105)...))
 		third := vk.made - 1
-		read(t, executor, id)
-		if held := vk.held(id); !slices.Equal(held, []int{0, first, third, 900}) {
-			t.Errorf("holds %v", held)
-		}
+		reads(t, executor, id, processing, unspecified)
+		assert.Equal(t, []int{0, first, third, 900}, vk.held(t, id, 4))
 		vk.process()
-		if state := read(t, executor, id).GetState(); state != ready {
-			t.Errorf("reads %v", state)
-		}
-		if held := vk.held(id); !slices.Equal(held, []int{0, third, 900}) || len(vk.lists[third].rows) != 106 {
-			t.Errorf("holds %v", held)
-		}
-		if standing := slices.Sorted(maps.Keys(vk.lists)); !slices.Equal(standing, []int{third, 900, 910, 911, 912, 913}) {
-			t.Errorf("the lists %v stand", standing)
-		}
+		reads(t, executor, id, ready, unspecified)
+		assert.Equal(t, []int{0, third, 900}, vk.held(t, id, 3))
+		assert.Equal(t, []int{third, 900, 910, 911, 912, 913, 914}, vk.standing())
+		assert.Len(t, vk.lists[third].rows, 106)
+	})
+}
+
+// A list that no audience took, made after the one before, does not put it out of the audience.
+func TestAListLeftBehindIsNotTheOneBefore(t *testing.T) {
+	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+		id := made(t, executor, 120)
+		first := vk.held(t, id, 1)[0]
+		vk.lists[vk.next()] = &storedList{name: listName}
+		vk.process()
+		replaced(t, id, 110, replace(t, executor, id, crowd(110)...))
+		reads(t, executor, id, processing, unspecified)
+		held := vk.held(t, id, 2)
+		assert.Equal(t, first, held[0])
+		assert.Equal(t, held, vk.standing())
 	})
 }
 
 func TestNobodyStaysInAnAudienceTheListIsTooShortFor(t *testing.T) {
+	tooSmall := &v1.ReplaceAdAudienceResponse{State: small}
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
-		if short := replace(t, executor, "", crowd(99)...); short.GetState() != small || short.GetExternalId() != "" || vk.made != 0 {
-			t.Errorf("made %v of 99 people", short)
-		}
+		answered(t, tooSmall, replace(t, executor, "", crowd(99)...))
+		// There is no audience to delete, and the people were not sent.
+		assert.Equal(t, []string{"GET " + segments, "GET " + lists}, vk.calls)
+
 		id := made(t, executor, 100)
-		number, _ := strconv.Atoi(id)
-		vk.segments[number].used = true
-		if kept := replace(t, executor, id, crowd(10)...); kept.GetIssue().GetKind() != setup || kept.GetExternalId() != id {
-			t.Errorf("an audience in use answers %v", kept)
-		}
-		vk.segments[number].used = false
-		if short := replace(t, executor, id, crowd(10)...); short.GetState() != small || short.GetExternalId() != "" {
-			t.Errorf("answers %v", short)
-		}
-		if len(vk.segments) != 0 || len(vk.lists) != 0 {
-			t.Errorf("%d audiences and %d lists stand", len(vk.segments), len(vk.lists))
-		}
+		vk.segment(t, id).used = true
+		answered(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(setup)}, replace(t, executor, id, crowd(10)...))
+		vk.segment(t, id).used = false
+		answered(t, tooSmall, replace(t, executor, id, crowd(10)...))
+		assert.Empty(t, vk.segments)
+		assert.Empty(t, vk.lists)
 
 		// VK Ads may ask for more people than its help says.
 		id = made(t, executor, 150)
 		vk.refusals["POST "+lists] = answer{http.StatusBadRequest, `{"error":{"fields":{"file":[{"code":"not_enough_ids"}]}}}`}
-		if short := replace(t, executor, id, crowd(150)...); short.GetState() != small || len(vk.segments) != 0 || len(vk.lists) != 0 {
-			t.Errorf("answers %v, %d audiences and %d lists stand", short, len(vk.segments), len(vk.lists))
-		}
+		answered(t, tooSmall, replace(t, executor, id, crowd(150)...))
+		assert.Empty(t, vk.segments)
+		assert.Empty(t, vk.lists)
 		vk.refusals["POST "+lists] = answer{http.StatusBadRequest, `{"error":{"fields":{"file":[{"code":"invalid_csv_header"}]}}}`}
-		if refused := replace(t, executor, "", crowd(150)...); refused.GetIssue().GetKind() != rejected {
-			t.Errorf("a refused file answers %v", refused)
-		}
+		answered(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(rejected)}, replace(t, executor, "", crowd(150)...))
 	})
 }
 
 func TestAListNoAudienceTookIsDeleted(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		vk.refusals["POST "+segments] = answer{status: http.StatusTooManyRequests}
-		if refused := replace(t, executor, "", crowd(100)...); refused.GetIssue().GetKind() != throttled || len(vk.lists) != 0 {
-			t.Errorf("answers %v, %d lists stand", refused, len(vk.lists))
-		}
+		answered(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(throttled)}, replace(t, executor, "", crowd(100)...))
+		assert.Contains(t, vk.calls, "POST "+lists)
+		assert.Empty(t, vk.lists)
 		delete(vk.refusals, "POST "+segments)
 		id := made(t, executor, 100)
 		vk.process()
 
 		attach, discard := "POST "+segments+"/N/relations", "DELETE "+lists+"/N"
+		refused := &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(down)}
 		vk.refusals[attach], vk.refusals[discard] = answer{status: http.StatusInternalServerError}, answer{}
-		if refused := replace(t, executor, id, crowd(100)...); refused.GetIssue().GetKind() != down || refused.GetExternalId() != id || len(vk.lists) != 2 {
-			t.Errorf("answers %v, %d lists stand", refused, len(vk.lists))
-		}
+		answered(t, refused, replace(t, executor, id, crowd(100)...))
+		assert.Len(t, vk.lists, 2)
 		// VK does not say what it answers for a list still in processing, so the caller comes back.
 		vk.refusals[attach] = answer{status: http.StatusBadRequest}
 		delete(vk.refusals, discard)
-		if refused := replace(t, executor, id, crowd(100)...); refused.GetIssue().GetKind() != down || len(vk.lists) != 2 {
-			t.Errorf("a refused list answers %v, %d lists stand", refused, len(vk.lists))
-		}
+		answered(t, refused, replace(t, executor, id, crowd(100)...))
+		assert.Len(t, vk.lists, 2)
 		// The list left behind goes once another has taken its place.
 		clear(vk.refusals)
 		vk.process()
-		if state := read(t, executor, id).GetState(); state != failed {
-			t.Errorf("reads %v while the newest list is in no audience", state)
-		}
-		replace(t, executor, id, crowd(100)...)
+		// The newest list is in no audience.
+		reads(t, executor, id, failed, unspecified)
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
 		vk.process()
-		if state := read(t, executor, id).GetState(); state != ready || len(vk.lists) != 1 {
-			t.Errorf("reads %v, %d lists stand", state, len(vk.lists))
-		}
+		reads(t, executor, id, ready, unspecified)
+		assert.Equal(t, vk.held(t, id, 1), vk.standing())
 	})
 }
 
 func TestAMakingWhoseAnswerWasLostIsTakenUp(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		vk.lost["POST "+segments] = true
-		if lost := replace(t, executor, "", crowd(100)...); lost.GetIssue().GetKind() != down {
-			t.Fatalf("answers %v", lost)
-		}
+		answered(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, replace(t, executor, "", crowd(100)...))
+		assert.Len(t, vk.segments, 1)
 		clear(vk.lost)
 		id := made(t, executor, 130)
-		if len(vk.segments) != 1 {
-			t.Errorf("%d audiences stand", len(vk.segments))
-		}
+		assert.Len(t, vk.segments, 1)
 		vk.process()
-		if state := read(t, executor, id).GetState(); state != ready || len(vk.lists) != 1 {
-			t.Errorf("reads %v, %d lists stand", state, len(vk.lists))
-		}
+		reads(t, executor, id, ready, unspecified)
+		assert.Equal(t, vk.held(t, id, 1), vk.standing())
 	})
 }
 
 func TestAnAudienceDeletedAtVKTakesItsListsAlong(t *testing.T) {
-	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
-		for name, call := range map[string]func(id string) v1.AdAudienceState{
-			"a reading":     func(id string) v1.AdAudienceState { return read(t, executor, id).GetState() },
-			"a replacement": func(id string) v1.AdAudienceState { return replace(t, executor, id, crowd(100)...).GetState() },
-		} {
+	t.Run("a reading", func(t *testing.T) {
+		eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 			id := made(t, executor, 100)
 			clear(vk.segments)
-			if state := call(id); state != missing || len(vk.lists) != 0 {
-				t.Errorf("%s answers %v, %d lists stand", name, state, len(vk.lists))
-			}
-		}
-		if state := read(t, executor, "not-an-id").GetState(); state != missing {
-			t.Errorf("an ID of nothing reads %v", state)
-		}
-		id := made(t, executor, 100)
-		number, _ := strconv.Atoi(id)
-		vk.segments[number].sources = map[int]int{500: 0}
-		if state := read(t, executor, id).GetState(); state != failed {
-			t.Errorf("an audience whose list was taken out reads %v", state)
-		}
+			reads(t, executor, id, missing, unspecified)
+			assert.Empty(t, vk.lists)
+		})
+	})
+	t.Run("a replacement", func(t *testing.T) {
+		eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+			id := made(t, executor, 100)
+			clear(vk.segments)
+			before := vk.made
+			answered(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, State: missing}, replace(t, executor, id, crowd(100)...))
+			assert.Empty(t, vk.lists)
+			assert.Equal(t, before, vk.made)
+		})
+	})
+	for _, id := range []string{"not-an-id", "-1", "0", "99999999999999999999"} {
+		t.Run("an ID of nothing: "+id, func(t *testing.T) {
+			eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+				reads(t, executor, id, missing, unspecified)
+				// No audience is asked for.
+				assert.Equal(t, []string{"GET " + lists}, vk.calls)
+			})
+		})
+	}
+	t.Run("its list was taken out", func(t *testing.T) {
+		eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+			id := made(t, executor, 100)
+			vk.segment(t, id).sources = map[int]int{500: 0}
+			reads(t, executor, id, failed, unspecified)
+		})
 	})
 }
 
 func TestADeletionLeavesNoList(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
-		number, _ := strconv.Atoi(id)
-		vk.segments[number].used = true
-		if issue := remove(t, executor, id); issue != setup || len(vk.lists) != 1 {
-			t.Errorf("an audience in use answers %v", issue)
-		}
-		vk.segments[number].used = false
+		vk.segment(t, id).used = true
+		assert.Equal(t, setup, remove(t, executor, id))
+		assert.Len(t, vk.lists, 1)
+		vk.segment(t, id).used = false
 		vk.process()
-		replace(t, executor, id, crowd(100)...)
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
 		// A look-alike audience is built from the first list.
-		first := vk.held(id)[0]
+		first := vk.held(t, id, 2)[0]
 		vk.lists[first].lookalike = true
-		if issue := remove(t, executor, id); issue != setup || len(vk.segments) != 0 || len(vk.lists) != 1 {
-			t.Errorf("answers %v, %d audiences and %d lists stand", issue, len(vk.segments), len(vk.lists))
-		}
+		assert.Equal(t, setup, remove(t, executor, id))
+		assert.Empty(t, vk.segments)
+		assert.Equal(t, []int{first}, vk.standing())
 		vk.lists[first].lookalike = false
-		if issue := remove(t, executor, id); issue != unspecified || len(vk.lists) != 0 {
-			t.Errorf("answers %v, %d lists stand", issue, len(vk.lists))
-		}
-		if issue := remove(t, executor, id); issue != unspecified {
-			t.Errorf("a second deletion answers %v", issue)
-		}
+		assert.Equal(t, unspecified, remove(t, executor, id))
+		assert.Empty(t, vk.lists)
+		// A second deletion finds nothing to delete.
+		assert.Equal(t, unspecified, remove(t, executor, id))
+	})
+}
+
+func TestAListThatVKDeletesIsNotDeletedAgain(t *testing.T) {
+	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+		id := made(t, executor, 100)
+		vk.lists[vk.held(t, id, 1)[0]].status = "deleting"
+		vk.calls = nil
+		assert.Equal(t, unspecified, remove(t, executor, id))
+		assert.Equal(t, []string{"DELETE " + segments + "/N", "GET " + lists}, vk.calls)
 	})
 }
 
 func TestAListThatALookalikeHoldsIsNamed(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
-		first := vk.held(id)[0]
-		replace(t, executor, id, crowd(100)...)
+		first := vk.held(t, id, 1)[0]
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
 		vk.process()
 		vk.lists[first].lookalike = true
-		if reading := read(t, executor, id); reading.GetIssue().GetKind() != setup || reading.GetState() != ready || slices.Contains(vk.held(id), first) {
-			t.Errorf("reads %v and holds %v", reading, vk.held(id))
-		}
+		reads(t, executor, id, ready, setup)
+		assert.NotContains(t, vk.held(t, id, 1), first)
 		// It does not hide that the next list is still processed.
-		replace(t, executor, id, crowd(100)...)
-		if reading := read(t, executor, id); reading.GetIssue().GetKind() != setup || reading.GetState() != processing {
-			t.Errorf("reads %v while the next list is processed", reading)
-		}
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
+		reads(t, executor, id, processing, setup)
 	})
 }
 
@@ -595,11 +628,10 @@ func TestAListThatIsNotListedYetIsTheNewest(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
 		vk.process()
-		replace(t, executor, id, crowd(100)...)
-		vk.lists[vk.held(id)[1]].unlisted = true
-		if state := read(t, executor, id).GetState(); state != processing || len(vk.held(id)) != 2 {
-			t.Errorf("reads %v and holds %v", state, vk.held(id))
-		}
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
+		vk.lists[vk.held(t, id, 2)[1]].unlisted = true
+		reads(t, executor, id, processing, unspecified)
+		vk.held(t, id, 2)
 	})
 }
 
@@ -609,66 +641,93 @@ func TestEveryPageOfListsIsRead(t *testing.T) {
 			vk.lists[-id-1] = &storedList{name: "Another", status: "ready"}
 		}
 		id := made(t, executor, 100)
-		if issue := remove(t, executor, id); issue != unspecified || len(vk.lists) != 120 {
-			t.Errorf("answers %v, %d lists stand", issue, len(vk.lists))
+		assert.Len(t, vk.lists, 121)
+		assert.Equal(t, unspecified, remove(t, executor, id))
+		assert.Len(t, vk.lists, 120)
+		for _, stored := range vk.lists {
+			assert.Equal(t, "Another", stored.name)
 		}
 	})
 }
 
 func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		want   v1.IssueKind
+	}{
+		"no answer": {0, down}, "401": {http.StatusUnauthorized, invalid}, "403": {http.StatusForbidden, denied},
+		"429": {http.StatusTooManyRequests, throttled}, "500": {http.StatusInternalServerError, down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+				id := made(t, executor, 100)
+				vk.refusals = map[string]answer{"POST " + lists: {status: tc.status}}
+				answered(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(tc.want)}, replace(t, executor, id, crowd(100)...))
+				vk.refusals = map[string]answer{"GET " + segments + "/N/relations": {status: tc.status}}
+				reads(t, executor, id, unstated, tc.want)
+				vk.refusals = map[string]answer{"GET " + lists: {status: tc.status}}
+				reads(t, executor, id, unstated, tc.want)
+				vk.refusals = map[string]answer{"DELETE " + segments + "/N": {status: tc.status}}
+				assert.Equal(t, tc.want, remove(t, executor, id))
+			})
+		})
+	}
+}
+
+func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
-		id := made(t, executor, 100)
-		for status, want := range map[int]v1.IssueKind{
-			0: down, http.StatusUnauthorized: invalid, http.StatusForbidden: denied, http.StatusTooManyRequests: throttled, http.StatusInternalServerError: down,
-		} {
-			vk.refusals = map[string]answer{"POST " + lists: {status: status}}
-			if got := replace(t, executor, id, crowd(100)...); got.GetIssue().GetKind() != want || got.GetExternalId() != id {
-				t.Errorf("%d: a replacement answers %v", status, got)
-			}
-			vk.refusals = map[string]answer{"GET " + segments + "/N/relations": {status: status}}
-			if got := read(t, executor, id).GetIssue().GetKind(); got != want {
-				t.Errorf("%d: a reading answers %v", status, got)
-			}
-			vk.refusals = map[string]answer{"DELETE " + segments + "/N": {status: status}}
-			if got := remove(t, executor, id); got != want {
-				t.Errorf("%d: a deletion answers %v", status, got)
-			}
-		}
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			Account: account("example-token"), ExternalId: id, Name: audienceName,
-		}); err == nil {
-			t.Error("a call past its deadline has an answer")
-		}
+		_, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{Account: account(token), ExternalId: "1", Name: audienceName})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, vk.calls)
 	})
+}
+
+// A page of records that lacks its list would read as the end of them.
+func TestAnAnswerWithoutItsListIsNoEnd(t *testing.T) {
+	for name, body := range map[string]string{"missing": `{}`, "null": `{"items":null}`} {
+		t.Run(name, func(t *testing.T) {
+			eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+				id := made(t, executor, 100)
+				vk.process()
+				for _, call := range []string{"GET " + lists, "GET " + segments + "/N/relations"} {
+					vk.refusals = map[string]answer{call: {http.StatusOK, body}}
+					reads(t, executor, id, unstated, down)
+				}
+				before := vk.made
+				vk.refusals = map[string]answer{"GET " + segments: {http.StatusOK, body}}
+				answered(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, replace(t, executor, "", crowd(100)...))
+				assert.Equal(t, before, vk.made)
+				assert.Equal(t, vk.held(t, id, 1), vk.standing())
+			})
+		})
+	}
 }
 
 func TestTheListBeforeIsNoSuccessWhenTheNewestIsGone(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
 		vk.process()
-		replace(t, executor, id, crowd(100)...)
-		newest := vk.held(id)[1]
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
+		newest := vk.held(t, id, 2)[1]
 		for _, status := range []string{"pending_delete", "deleting", "deleted", "deleted_to_notify"} {
-			vk.lists[newest].status = status
-			if reading := read(t, executor, id); reading.GetState() != failed || len(vk.held(id)) != 2 {
-				t.Errorf("reads %v once VK Ads says %q", reading, status)
-			}
+			t.Run(status, func(t *testing.T) {
+				vk.lists[newest].status = status
+				reads(t, executor, id, failed, unspecified)
+				vk.held(t, id, 2)
+			})
 		}
 		vk.lists[newest].status = "ready"
-		number, _ := strconv.Atoi(id)
-		maps.DeleteFunc(vk.segments[number].sources, func(_, list int) bool { return list == newest })
+		// The owner takes the list out.
+		maps.DeleteFunc(vk.segment(t, id).sources, func(_, list int) bool { return list == newest })
 		for range 2 {
-			if reading := read(t, executor, id); reading.GetState() != failed {
-				t.Errorf("reads %v once the owner took the list out", reading)
-			}
+			reads(t, executor, id, failed, unspecified)
 		}
-		replace(t, executor, id, crowd(100)...)
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
 		vk.process()
-		if reading := read(t, executor, id); reading.GetState() != ready || len(vk.lists) != 1 {
-			t.Errorf("reads %v, %d lists stand", reading, len(vk.lists))
-		}
+		reads(t, executor, id, ready, unspecified)
+		assert.Equal(t, vk.held(t, id, 1), vk.standing())
 	})
 }
 
@@ -676,13 +735,14 @@ func TestAListIsReadyWhenVKSaysSo(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
 		vk.process()
-		replace(t, executor, id, crowd(100)...)
-		newest := vk.held(id)[1]
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
+		newest := vk.held(t, id, 2)[1]
 		for _, status := range []string{"receiving", "received", "mapping", "mapped", "writing"} {
-			vk.lists[newest].status = status
-			if state := read(t, executor, id).GetState(); state != processing || len(vk.held(id)) != 2 {
-				t.Errorf("%q reads %v and leaves the lists %v", status, state, vk.held(id))
-			}
+			t.Run(status, func(t *testing.T) {
+				vk.lists[newest].status = status
+				reads(t, executor, id, processing, unspecified)
+				vk.held(t, id, 2)
+			})
 		}
 	})
 }
@@ -690,19 +750,16 @@ func TestAListIsReadyWhenVKSaysSo(t *testing.T) {
 func TestADeletedAudienceWhoseListsStayIsMadeAgain(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
-		first := vk.held(id)[0]
+		first := vk.held(t, id, 1)[0]
 		vk.lists[first].lookalike = true
-		for name, id := range map[string]string{"an audience": id, "no audience": ""} {
-			if short := replace(t, executor, id, crowd(10)...); short.GetState() != small || short.GetIssue().GetKind() != setup || short.GetExternalId() != "" {
-				t.Errorf("a short list for %s answers %v", name, short)
-			}
+		for _, external := range []string{id, ""} {
+			answered(t, &v1.ReplaceAdAudienceResponse{State: small, Issue: issueOf(setup)}, replace(t, executor, external, crowd(10)...))
 		}
 		id = made(t, executor, 100)
 		vk.lists[first].lookalike = false
 		vk.process()
-		if reading := read(t, executor, id); reading.GetState() != ready || reading.GetIssue().GetKind() != unspecified || len(vk.lists) != 1 {
-			t.Errorf("reads %v, %d lists stand", reading, len(vk.lists))
-		}
+		reads(t, executor, id, ready, unspecified)
+		assert.Equal(t, vk.held(t, id, 1), vk.standing())
 	})
 }
 
@@ -710,108 +767,239 @@ func TestAnAudienceOfTheOwnersIsLeftAlone(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		vk.lists[900] = &storedList{name: "Mine", status: "ready"}
 		vk.segments[901] = &storedSegment{name: audienceName, sources: map[int]int{902: 900}}
-		if short := replace(t, executor, "", crowd(10)...); short.GetState() != small || vk.segments[901] == nil {
-			t.Errorf("a short list answers %v", short)
-		}
-		if id := made(t, executor, 100); id == "901" || len(vk.segments) != 2 {
-			t.Errorf("made %s", id)
-		}
+		answered(t, &v1.ReplaceAdAudienceResponse{State: small}, replace(t, executor, "", crowd(10)...))
+		assert.Contains(t, vk.segments, 901)
+		assert.NotEqual(t, "901", made(t, executor, 100))
+		assert.Len(t, vk.segments, 2)
+		assert.Equal(t, map[int]int{902: 900}, vk.segments[901].sources)
+	})
+}
+
+func TestAnAudienceThatOnlyLooksLikeTheAdaptersIsNotTakenUp(t *testing.T) {
+	for name, tc := range map[string]struct{ found, source string }{
+		"another name":             {audienceName + " 2", "remarketing_users_list"},
+		"a source of another kind": {audienceName, "remarketing_pricelist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+				vk.lists[900] = &storedList{name: listName, status: "ready"}
+				vk.segments[901] = &storedSegment{name: tc.found, sources: map[int]int{902: 900}}
+				vk.refusals["GET "+segments] = reply(http.StatusOK, object{"items": list{object{"id": 901, "name": tc.found}}})
+				vk.refusals["GET "+segments+"/N/relations"] = reply(http.StatusOK, object{"items": list{
+					object{"id": 902, "object_type": tc.source, "params": object{"source_id": 900, "type": "positive"}},
+				}})
+				assert.NotEqual(t, "901", made(t, executor, 100))
+				assert.Equal(t, map[int]int{902: 900}, vk.segments[901].sources)
+			})
+		})
+	}
+}
+
+func TestASourceThatNamesNoListIsAnError(t *testing.T) {
+	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+		id := made(t, executor, 100)
+		vk.refusals["GET "+segments+"/N/relations"] = answer{http.StatusOK, `{"items":[{"id":1,"object_type":"remarketing_users_list","params":{}}]}`}
+		vk.calls = nil
+		_, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: account(token), ExternalId: id, Name: audienceName})
+		require.ErrorContains(t, err, "failed")
+		assert.Equal(t, []string{"GET " + segments + "/N/relations", "GET " + lists}, vk.calls)
 	})
 }
 
 func TestTheOwnersSourcesAreReadToTheEnd(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
-		first := vk.held(id)[0]
-		number, _ := strconv.Atoi(id)
+		first := vk.held(t, id, 1)[0]
 		vk.lists[900] = &storedList{name: "Mine", status: "ready"}
-		vk.segments[number].sources[-1] = 900
+		sources := vk.segment(t, id).sources
+		sources[-1] = 900
 		for source := range 48 {
-			vk.segments[number].sources[-source-2] = 0
+			sources[-source-2] = 0
 		}
 		vk.process()
 		// Of the 51 sources those of the adapter come last.
-		replace(t, executor, id, crowd(100)...)
+		replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
 		vk.process()
 		vk.refusals["GET "+lists+"/N"] = answer{status: http.StatusForbidden}
-		if reading := read(t, executor, id); reading.GetState() != ready || slices.Contains(vk.held(id), first) || len(vk.held(id)) != 50 {
-			t.Errorf("reads %v and holds %v", reading, vk.held(id))
-		}
+		reads(t, executor, id, ready, unspecified)
+		assert.NotContains(t, vk.held(t, id, 50), first)
+		// Now the 50 sources come without pages.
 		vk.unpaged = true
-		if reading := read(t, executor, id); reading.GetState() != ready {
-			t.Errorf("reads %v of 50 sources that come without pages", reading)
-		}
+		reads(t, executor, id, ready, unspecified)
 	})
 }
 
 func TestWhatIsGoneMeanwhileIsNoFailure(t *testing.T) {
-	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
-		gone := made(t, executor, 100)
-		replace(t, executor, gone, crowd(100)...)
-		vk.process()
-		vk.refusals["DELETE "+segments+"/N/relations/N"] = answer{status: http.StatusNotFound}
-		vk.refusals["DELETE "+lists+"/N"] = answer{status: http.StatusNotFound}
-		if reading := read(t, executor, gone); reading.GetState() != ready || reading.GetIssue().GetKind() != unspecified {
-			t.Errorf("reads %v when another call was faster", reading)
-		}
-		clear(vk.refusals)
-		remove(t, executor, gone)
-		// The owner made the audience ask for two sources.
-		id := made(t, executor, 100)
-		replace(t, executor, id, crowd(100)...)
-		vk.process()
-		vk.refusals["DELETE "+segments+"/N/relations/N"] = answer{status: http.StatusBadRequest}
-		if reading := read(t, executor, id); reading.GetState() != processing || reading.GetIssue().GetKind() != setup || len(vk.lists) != 2 {
-			t.Errorf("a source that cannot be taken out reads %v", reading)
-		}
+	takeOut := "DELETE " + segments + "/N/relations/N"
+	t.Run("another call was faster", func(t *testing.T) {
+		eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+			id := made(t, executor, 100)
+			replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
+			vk.process()
+			vk.refusals[takeOut] = answer{status: http.StatusNotFound}
+			vk.refusals["DELETE "+lists+"/N"] = answer{status: http.StatusNotFound}
+			vk.calls = nil
+			reads(t, executor, id, ready, unspecified)
+			assert.Contains(t, vk.calls, takeOut)
+			assert.Contains(t, vk.calls, "DELETE "+lists+"/N")
+		})
+	})
+	t.Run("the owner made the audience ask for two sources", func(t *testing.T) {
+		eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+			id := made(t, executor, 100)
+			replaced(t, id, 100, replace(t, executor, id, crowd(100)...))
+			vk.process()
+			vk.refusals[takeOut] = answer{status: http.StatusBadRequest}
+			reads(t, executor, id, processing, setup)
+			assert.Len(t, vk.lists, 2)
+		})
 	})
 }
 
 func TestAListWithBadLinesIsTaken(t *testing.T) {
-	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
-		vk.lists[900] = &storedList{name: audienceName + " #sync-1766739999", status: "receiving"}
-		for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
-			vk.refusals["POST "+lists] = answer{status, `{"error":[{"line_number":2,"error_code":"duplicated_user_id"}],"id":900}`}
-			if taken := replace(t, executor, "", crowd(100)...); taken.GetIssue().GetKind() != unspecified || !slices.Equal(vk.held(taken.GetExternalId()), []int{900}) {
-				t.Errorf("%d answers %v", status, taken)
-			}
-			clear(vk.segments)
-		}
-		vk.refusals["POST "+lists] = answer{http.StatusOK, `{"error":[]}`}
-		if taken := replace(t, executor, "", crowd(100)...); taken.GetIssue().GetKind() != down || taken.GetExternalId() != "" {
-			t.Errorf("an upload that names no list answers %v", taken)
-		}
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+				vk.lists[900] = &storedList{name: listName, status: "receiving"}
+				vk.refusals["POST "+lists] = reply(status, object{"error": list{object{"line_number": 2, "error_code": "duplicated_user_id"}}, "id": 900})
+				assert.Equal(t, []int{900}, vk.held(t, made(t, executor, 100), 1))
+			})
+		})
+	}
+}
+
+func TestAnUploadThatNamesNoListIsNoList(t *testing.T) {
+	t.Run("only bad lines", func(t *testing.T) {
+		eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+			vk.refusals["POST "+lists] = answer{http.StatusOK, `{"error":[]}`}
+			answered(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, replace(t, executor, "", crowd(100)...))
+			assert.Empty(t, vk.segments)
+		})
 	})
+	for name, call := range map[string]string{"no list": "POST " + lists, "no audience": "POST " + segments} {
+		t.Run(name, func(t *testing.T) {
+			target := &v1.AdAudienceTarget{Account: account(token), Name: audienceName}
+			t.Run("adapter", func(t *testing.T) {
+				vk := newRemarketing(t)
+				vk.refusals[call] = answer{http.StatusOK, `{}`}
+				_, err := vkads.New(&http.Client{Transport: vk}).AdAudiences.ReplaceAdAudience(t.Context(), target, listOf(crowd(100)...))
+				require.EqualError(t, err, "invalid VK Ads response")
+			})
+			eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+				vk.refusals[call] = answer{http.StatusOK, `{}`}
+				_, err := executor.ReplaceAdAudience(t.Context(), target, listOf(crowd(100)...))
+				require.ErrorContains(t, err, "failed")
+				assert.Contains(t, vk.calls, call)
+				assert.Empty(t, vk.segments)
+				assert.Empty(t, vk.lists)
+			})
+		})
+	}
 }
 
 func TestAnAudienceWithoutAMatchCountIsReady(t *testing.T) {
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
-		vk.refusals["GET "+lists] = answer{http.StatusOK, fmt.Sprintf(`{"items":[{"id":%d,"name":"%s #sync-1766739999","status":"ready"}]}`, vk.held(id)[0], audienceName)}
-		if reading := read(t, executor, id); reading.GetState() != ready {
-			t.Errorf("reads %v", reading)
-		}
+		vk.refusals["GET "+lists] = reply(http.StatusOK, object{"items": list{object{"id": vk.held(t, id, 1)[0], "name": listName, "status": "ready"}}})
+		reads(t, executor, id, ready, unspecified)
 	})
 }
 
-func TestAListIsDeletedPastTheDeadlineOfItsRequest(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	vk := &remarketing{t: t, lists: map[int]*storedList{}, segments: map[int]*storedSegment{}}
-	vk.before = func(call string) {
-		if call == "POST "+segments {
-			cancel()
-		}
-	}
-	_, err := vkads.New(&http.Client{Transport: vk}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: account("example-token"), Name: audienceName},
-		func(yield func(*v1.AdAudienceMember, error) bool) {
+func TestAListThatBreaksOffChangesNothing(t *testing.T) {
+	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
+		broken := errors.New("the list broke off")
+		target := &v1.AdAudienceTarget{Account: account(token), Name: audienceName}
+		_, err := executor.ReplaceAdAudience(t.Context(), target, func(yield func(*v1.AdAudienceMember, error) bool) {
 			for _, member := range crowd(100) {
 				if !yield(member, nil) {
 					return
 				}
 			}
+			yield(nil, broken)
 		})
-	if !errors.Is(err, context.Canceled) || vk.made != 1 || len(vk.lists) != 0 {
-		t.Errorf("%v, %d lists stand of %d made", err, len(vk.lists), vk.made)
+		require.ErrorIs(t, err, broken)
+		assert.Empty(t, vk.calls)
+	})
+}
+
+// Over gRPC a caller that cancels waits for no answer, so the registry is called by itself. An error of the call is no
+// word of VK Ads about the audience.
+func TestACallThatIsCancelledIsAnError(t *testing.T) {
+	const searched, sources = "GET " + segments, "GET " + segments + "/N/relations"
+	replacing := func(id string) func(context.Context, *executor.Registry) error {
+		return func(ctx context.Context, registry *executor.Registry) error {
+			_, err := registry.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: account(token), ExternalId: id, Name: audienceName}, listOf(crowd(100)...))
+			return err
+		}
+	}
+	reading := func(ctx context.Context, registry *executor.Registry) error {
+		_, err := registry.ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{Account: account(token), ExternalId: "901", Name: audienceName})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		at    string
+		ask   func(context.Context, *executor.Registry) error
+		calls []string
+	}{
+		"a search by name":      {searched, replacing(""), []string{searched}},
+		"the lists of a search": {"GET " + lists, replacing(""), []string{searched, "GET " + lists}},
+		"its sources":           {sources, replacing(""), []string{searched, "GET " + lists, sources}},
+		"a source to replace":   {sources, replacing("901"), []string{sources}},
+		"an upload":             {"POST " + lists, replacing("901"), []string{sources, "POST " + lists}},
+		// A list that no audience took is deleted past the end of its request.
+		"a making":       {"POST " + segments, replacing(""), []string{searched, "GET " + lists, sources, "POST " + lists, "POST " + segments, "DELETE " + lists + "/N"}},
+		"an attachment":  {"POST " + segments + "/N/relations", replacing("901"), []string{sources, "POST " + lists, "POST " + segments + "/N/relations", "DELETE " + lists + "/N"}},
+		"a reading":      {sources, reading, []string{sources}},
+		"the lists read": {"GET " + lists, reading, []string{sources, "GET " + lists}},
+		"a list read":    {"GET " + lists + "/N", reading, []string{sources, "GET " + lists, "GET " + lists + "/N"}},
+		"a deletion": {"DELETE " + segments + "/N", func(ctx context.Context, registry *executor.Registry) error {
+			_, err := registry.DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{Account: account(token), ExternalId: "901", Name: audienceName})
+			return err
+		}, []string{"DELETE " + segments + "/N"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			vk := newRemarketing(t)
+			vk.lists[900] = &storedList{name: "Mine", status: "ready"}
+			vk.segments[901] = &storedSegment{name: audienceName, sources: map[int]int{902: 900}}
+			vk.before = func(call string) {
+				if call == tc.at {
+					cancel()
+				}
+			}
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(vkads.New(&http.Client{Transport: vk})))
+			require.ErrorIs(t, tc.ask(ctx, registry), context.Canceled)
+			assert.Equal(t, tc.calls, vk.calls)
+			assert.Equal(t, []int{900}, vk.standing())
+		})
+	}
+}
+
+// What a call changed before it was cancelled is answered: a deleted audience does not stand.
+func TestACancelledCallStillSaysWhatItChanged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		at, id string
+	}{"its lists were not read": {"GET " + lists, "901"}, "its list was not deleted": {"DELETE " + lists + "/N", "901"}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			vk := newRemarketing(t)
+			vk.lists[900] = &storedList{name: listName, status: "ready"}
+			vk.segments[901] = &storedSegment{name: audienceName, sources: map[int]int{902: 900}}
+			vk.before = func(call string) {
+				if call == tc.at {
+					cancel()
+				}
+			}
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(vkads.New(&http.Client{Transport: vk})))
+			response, err := registry.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: account(token), ExternalId: tc.id, Name: audienceName}, listOf(crowd(10)...))
+			require.NoError(t, err)
+			answered(t, &v1.ReplaceAdAudienceResponse{State: small, Issue: issueOf(down)}, response)
+			assert.Empty(t, vk.segments)
+		})
 	}
 }
 
@@ -819,13 +1007,10 @@ func TestAnAudienceDeletedBeforeALostAnswerIsNotTakenForOneThatStands(t *testing
 	eachAudience(t, func(t *testing.T, executor integrations.AdAudienceExecutor, vk *remarketing) {
 		id := made(t, executor, 100)
 		vk.refusals["GET "+lists] = answer{}
-		short := replace(t, executor, id, crowd(10)...)
-		if short.GetState() != small || short.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || short.GetExternalId() != "" || len(vk.segments) != 0 {
-			t.Errorf("answers %v", short)
-		}
+		answered(t, &v1.ReplaceAdAudienceResponse{State: small, Issue: issueOf(down)}, replace(t, executor, id, crowd(10)...))
+		assert.Empty(t, vk.segments)
 		clear(vk.refusals)
-		if again := replace(t, executor, "", crowd(10)...); again.GetState() != small || again.GetIssue().GetKind() != unspecified || len(vk.lists) != 0 {
-			t.Errorf("answers %v, %d lists stand", again, len(vk.lists))
-		}
+		answered(t, &v1.ReplaceAdAudienceResponse{State: small}, replace(t, executor, "", crowd(10)...))
+		assert.Empty(t, vk.lists)
 	})
 }

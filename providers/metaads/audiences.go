@@ -28,16 +28,15 @@ const (
 	batchRepeats   = 2
 	discardTimeout = 15 * time.Second
 
+	// maxListPeople keeps a replacement to 100 requests, so that it ends within the time of a call: a session
+	// cut by the deadline leaves part of the list, and the next one would be cut the same way.
+	maxListPeople = 1_000_000
+
 	replaceInProgress = 414
 )
 
-var (
-	// maxListPeople keeps a replacement to 100 requests, so that it ends within the time of a call: a session
-	// cut by the deadline leaves part of the list, and the next one would be cut the same way.
-	maxListPeople int64 = 1_000_000
-	// repeatPause is waited before a batch is sent again, and twice as long before the second time.
-	repeatPause = time.Second
-)
+// repeatPause is waited before a batch is sent again, and twice as long before the second time.
+var repeatPause = time.Second
 
 func sha256Of(value []byte) string {
 	sum := sha256.Sum256(value)

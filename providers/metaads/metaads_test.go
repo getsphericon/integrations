@@ -20,17 +20,23 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/metaads"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
-	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
 	unsupported = v1.IssueKind_ISSUE_KIND_UNSUPPORTED
 	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	throttled   = v1.IssueKind_ISSUE_KIND_THROTTLED
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
@@ -51,6 +57,12 @@ const (
 	workingBody = `{"account_id":"1000000000000001","account_status":1,"tos_accepted":{"custom_audience_tos":1},"id":"act_1000000000000001"}`
 )
 
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
 type stored struct {
 	name      string
 	subtype   string
@@ -65,18 +77,25 @@ type stored struct {
 	lookalike bool
 }
 
+// answer is what Meta answers, with the code of its error when it has one.
 type answer struct {
 	status int
 	body   string
+	code   int32
 }
 
 // graph is an error of Meta's, whose text repeats what it should not.
-func graph(status, code, subcode int) answer {
-	body, _ := json.Marshal(map[string]any{"error": map[string]any{
+func graph(status int, code int32, subcode int) answer {
+	return answer{status: status, code: code, body: jsontest.Of(object{"error": object{
 		"message": "Bad request " + token + " ann@example.com", "code": code, "error_subcode": subcode,
-	}})
-	return answer{status, string(body)}
+	}})}
 }
+
+// said is a successful answer of this text.
+func said(body string) answer { return answer{status: http.StatusOK, body: body} }
+
+// issue is the one that names the refusal, and says nothing of its text.
+func (a answer) issue(kind v1.IssueKind) *v1.Issue { return &v1.Issue{Kind: kind, ErrorCode: a.code} }
 
 // meta is the part of the Graph API that keeps custom audiences.
 type meta struct {
@@ -95,6 +114,8 @@ type meta struct {
 	stall func(call string) bool
 	// upload answers a request of a batch instead of Meta, or carries it out and loses the answer.
 	upload func(batch int) (refused *answer, lose bool)
+	// cursor is where the page after the nth of a listing without an end starts.
+	cursor func(page int) string
 	calls  []string
 	// batches are the sizes of the requests of the last session, and sessions their IDs.
 	batches  []int
@@ -108,13 +129,12 @@ func newMeta(t *testing.T) *meta {
 var numbers = regexp.MustCompile("[0-9]+")
 
 func (m *meta) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" || req.URL.Host != "graph.facebook.com" || req.Header.Get("Authorization") != "Bearer "+token ||
-		strings.Contains(req.URL.String(), token) {
-		m.t.Errorf("a request to %s with %q", req.URL, req.Header.Get("Authorization"))
-	}
 	path, versioned := strings.CutPrefix(req.URL.Path, "/v27.0")
-	if !versioned {
-		m.t.Errorf("a request to %s", req.URL.Path)
+	if req.URL.Scheme != "https" || req.URL.Host != "graph.facebook.com" || !versioned ||
+		req.Header.Get("Authorization") != "Bearer "+token || strings.Contains(req.URL.String(), token) {
+		m.calls = append(m.calls, "unexpected "+req.Method+" "+req.URL.Host)
+		assert.Fail(m.t, "an unexpected request", "%s %s with the headers %v", req.Method, req.URL, req.Header)
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	call := req.Method + " " + numbers.ReplaceAllString(path, "N")
 	m.calls = append(m.calls, call)
@@ -163,30 +183,23 @@ func batchOf(req *http.Request) int {
 	return session.Batch
 }
 
-func ok(value any) answer {
-	body, _ := json.Marshal(value)
-	return answer{http.StatusOK, string(body)}
-}
-
 func (m *meta) answer(req *http.Request, path string) answer {
 	account := "/act_" + accountID
 	switch {
 	case req.Method == http.MethodGet && path == account:
-		if fields := req.URL.Query().Get("fields"); fields != "account_id,account_status,tos_accepted" {
-			m.t.Errorf("asks for the fields %q", fields)
-		}
-		return answer{http.StatusOK, m.account}
+		assert.Equal(m.t, url.Values{"fields": {"account_id,account_status,tos_accepted"}}, req.URL.Query())
+		return said(m.account)
 	case req.Method == http.MethodGet && path == account+"/customaudiences":
 		return m.page(req.URL.Query())
 	}
 	if err := req.ParseForm(); err != nil {
-		m.t.Error(err)
+		assert.Fail(m.t, "a form that cannot be read", err)
+		return answer{status: http.StatusTeapot}
 	}
 	if req.Method == http.MethodPost && path == account+"/customaudiences" {
-		if req.PostForm.Get("subtype") != "CUSTOM" || req.PostForm.Get("customer_file_source") != "USER_PROVIDED_ONLY" {
-			m.t.Errorf("makes an audience of %v", req.PostForm)
-		}
-		return ok(map[string]any{"id": m.add(req.PostForm.Get("name"))})
+		name := req.PostForm.Get("name")
+		assert.Equal(m.t, url.Values{"name": {name}, "subtype": {"CUSTOM"}, "customer_file_source": {"USER_PROVIDED_ONLY"}}, req.PostForm)
+		return said(jsontest.Of(object{"id": m.add(name)}))
 	}
 	id, rest, _ := strings.Cut(path[1:], "/")
 	held := m.audiences[id]
@@ -195,20 +208,20 @@ func (m *meta) answer(req *http.Request, path string) answer {
 	}
 	switch {
 	case req.Method == http.MethodGet && rest == "":
-		return ok(map[string]any{
-			"id": id, "operation_status": map[string]any{"code": held.operation, "description": "text"},
-			"delivery_status": map[string]any{"code": held.delivery},
-		})
+		assert.Equal(m.t, url.Values{"fields": {"operation_status,delivery_status"}}, req.URL.Query())
+		return said(jsontest.Of(object{
+			"id": id, "operation_status": object{"code": held.operation, "description": "text"}, "delivery_status": object{"code": held.delivery},
+		}))
 	case req.Method == http.MethodDelete && rest == "":
 		if held.lookalike {
 			return graph(http.StatusBadRequest, 2656, 0)
 		}
 		delete(m.audiences, id)
-		return ok(map[string]any{"success": true})
+		return said(`{"success":true}`)
 	case req.Method == http.MethodPost && rest == "usersreplace":
 		return m.receive(id, held, req.PostForm)
 	}
-	m.t.Errorf("an unknown request: %s %s", req.Method, path)
+	assert.Fail(m.t, "an unknown request", "%s %s", req.Method, path)
 	return answer{status: http.StatusTeapot}
 }
 
@@ -220,24 +233,32 @@ func (m *meta) add(name string) string {
 	return id
 }
 
-// page answers the audiences of the account, at most two hundred at a time whatever is asked for.
+// page answers the audiences of the account, as many at a time as are asked for.
 func (m *meta) page(query url.Values) answer {
-	if query.Get("fields") != "id,name,subtype" {
-		m.t.Errorf("asks for the fields %q", query.Get("fields"))
+	assert.Equal(m.t, "id,name,subtype", query.Get("fields"))
+	if m.cursor != nil {
+		page := m.count(listCall)
+		if page > 200 {
+			// The adapter asks without end.
+			return answer{}
+		}
+		return said(jsontest.Of(object{"data": list{}, "paging": object{"cursors": object{"after": m.cursor(page)}, "next": "more"}}))
 	}
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	ids := slices.Sorted(maps.Keys(m.audiences))
 	from, _ := strconv.Atoi(query.Get("after"))
+	from = min(from, len(ids))
 	to := min(from+limit, len(ids))
-	data := []map[string]any{}
+	data := list{}
 	for _, id := range ids[from:to] {
-		data = append(data, map[string]any{"id": id, "name": m.audiences[id].name, "subtype": m.audiences[id].subtype})
+		data = append(data, object{"id": id, "name": m.audiences[id].name, "subtype": m.audiences[id].subtype})
 	}
-	paging := map[string]any{"cursors": map[string]any{"after": strconv.Itoa(to)}}
+	paging := object{"cursors": object{"after": strconv.Itoa(to)}}
 	if to < len(ids) {
-		paging["next"] = "https://graph.facebook.com/next?access_token=" + token
+		next := url.URL{Scheme: "https", Host: "graph.facebook.com", Path: "/next", RawQuery: url.Values{"access_token": {token}}.Encode()}
+		paging["next"] = next.String()
 	}
-	return ok(map[string]any{"data": data, "paging": paging})
+	return said(jsontest.Of(object{"data": data, "paging": paging}))
 }
 
 func (m *meta) receive(id string, held *stored, form url.Values) answer {
@@ -251,16 +272,17 @@ func (m *meta) receive(id string, held *stored, form url.Values) answer {
 		Schema []string
 		Data   [][]string
 	}
-	if json.Unmarshal([]byte(form.Get("session")), &session) != nil || json.Unmarshal([]byte(form.Get("payload")), &payload) != nil {
-		m.t.Fatalf("cannot read %.200s", form.Encode())
+	if !assert.NoError(m.t, json.Unmarshal([]byte(form.Get("session")), &session)) ||
+		!assert.NoError(m.t, json.Unmarshal([]byte(form.Get("payload")), &payload)) || !assert.NotNil(m.t, session.Last) {
+		return answer{status: http.StatusTeapot}
 	}
-	if !slices.Equal(payload.Schema, []string{"EMAIL", "PHONE"}) || session.ID <= 0 || session.Last == nil ||
-		len(payload.Data) == 0 || len(payload.Data) > 10_000 {
-		m.t.Errorf("a batch of %d rows of %v in the session %+v", len(payload.Data), payload.Schema, session)
-	}
+	assert.Equal(m.t, []string{"EMAIL", "PHONE"}, payload.Schema)
+	assert.Positive(m.t, session.ID)
+	assert.NotEmpty(m.t, payload.Data)
+	assert.LessOrEqual(m.t, len(payload.Data), 10_000)
 	// A batch that is sent again is taken once.
 	if session.ID == held.finished || (session.ID == held.session && session.Batch == held.batch) {
-		return ok(map[string]any{"audience_id": id})
+		return said(jsontest.Of(object{"audience_id": id}))
 	}
 	switch {
 	case session.Batch == 1:
@@ -272,18 +294,17 @@ func (m *meta) receive(id string, held *stored, form url.Values) answer {
 	case session.ID != held.session:
 		return graph(http.StatusBadRequest, 2650, 1870147)
 	}
-	if held.batch++; session.Batch != held.batch {
-		m.t.Errorf("batch %d after %d", session.Batch, held.batch-1)
-	}
+	held.batch++
+	assert.Equal(m.t, held.batch, session.Batch)
 	m.batches = append(m.batches, len(payload.Data))
 	held.arrived = append(held.arrived, payload.Data...)
 	if *session.Last {
-		if session.Total != len(held.arrived) {
-			m.t.Errorf("announced %d rows and sent %d", session.Total, len(held.arrived))
-		}
+		assert.Len(m.t, held.arrived, session.Total)
 		m.commit(held)
 	}
-	return ok(map[string]any{"audience_id": id, "session_id": strconv.FormatInt(session.ID, 10), "num_received": len(held.arrived), "num_invalid_entries": 0})
+	return said(jsontest.Of(object{
+		"audience_id": id, "session_id": strconv.FormatInt(session.ID, 10), "num_received": len(held.arrived), "num_invalid_entries": 0,
+	}))
 }
 
 // commit is the end of a session, by its last batch or by Meta's timeout.
@@ -294,9 +315,7 @@ func (m *meta) commit(held *stored) {
 // only is the one audience that stands.
 func (m *meta) only() *stored {
 	m.t.Helper()
-	if len(m.audiences) != 1 {
-		m.t.Fatalf("%d audiences stand", len(m.audiences))
-	}
+	require.Len(m.t, m.audiences, 1)
 	for _, held := range m.audiences {
 		return held
 	}
@@ -312,11 +331,6 @@ func (m *meta) count(call string) (count int) {
 	return count
 }
 
-type adExecutor interface {
-	integrations.AdAudienceExecutor
-	integrations.ConnectionChecker
-}
-
 func TestMain(m *testing.M) {
 	restore := metaads.Hurry(time.Millisecond, time.Minute)
 	code := m.Run()
@@ -324,165 +338,245 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func eachMeta(t *testing.T, run func(t *testing.T, executor adExecutor, m *meta)) {
+// ads is an executor over a stand-in, with the settings of its account and the account the caller has saved.
+type ads struct {
+	t        *testing.T
+	executor integrations.Executor
+	meta     *meta
+	settings map[string]string
+	saved    string
+}
+
+func registryOf(t *testing.T, m *meta) *executor.Registry {
 	t.Helper()
-	for _, remote := range []bool{false, true} {
-		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
-			m := newMeta(t)
-			registry := executor.NewRegistry()
-			if err := registry.Register(metaads.New(&http.Client{Transport: m})); err != nil {
-				t.Fatal(err)
+	registry := executor.NewRegistry()
+	require.NoError(t, registry.Register(metaads.New(&http.Client{Transport: m})))
+	return registry
+}
+
+// embedded is for a test that the end of a gRPC call keeps from running over one.
+func embedded(t *testing.T) *ads {
+	t.Helper()
+	m := newMeta(t)
+	return &ads{t: t, executor: registryOf(t, m), meta: m, settings: credentials(), saved: accountID}
+}
+
+// each runs a test against the adapter embedded and over gRPC, with an account of its own.
+func each(t *testing.T, run func(t *testing.T, a *ads)) {
+	t.Helper()
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			a := embedded(t)
+			if mode == "grpc" {
+				a.executor = integrationstest.Remote(t, registryOf(t, a.meta))
 			}
-			var called adExecutor = registry
-			if remote {
-				called = integrationstest.Remote(t, registry).(adExecutor)
-			}
-			run(t, called, m)
+			run(t, a)
 		})
 	}
+}
+
+// eachOf runs every case as each does.
+func eachOf(t *testing.T, cases map[string]func(t *testing.T, a *ads)) {
+	t.Helper()
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) { each(t, run) })
+	}
+}
+
+// same fails the test unless got is want in every field, so that got says nothing else either.
+func same(t *testing.T, want, got proto.Message) {
+	t.Helper()
+	assert.Empty(t, cmp.Diff(want, got, protocmp.Transform()))
 }
 
 func credentials() map[string]string {
 	return map[string]string{"adAccountId": "act_" + accountID, "accessToken": token}
 }
 
-func check(t *testing.T, executor adExecutor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
-	t.Helper()
-	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: saved, Access: integrations.ByCredentials(settings)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+func (a *ads) account(saved string) *v1.Account {
+	return &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: saved, Access: integrations.ByCredentials(a.settings)}
+}
+
+func (a *ads) check(saved string) *v1.CheckConnectionResponse {
+	a.t.Helper()
+	response, err := a.executor.CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{Account: a.account(saved)})
+	require.NoError(a.t, err)
 	return response
 }
 
 func TestTheCheckReadsTheAdAccount(t *testing.T) {
-	const available, unknown, refused = v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckState_CHECK_STATE_UNAVAILABLE
-	account := func(status int, terms string) string {
-		return `{"account_id":"` + accountID + `","account_status":` + strconv.Itoa(status) + terms + `}`
-	}
-	const accepted = `,"tos_accepted":{"custom_audience_tos":1}`
+	const available, unknown, unavailable = v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckState_CHECK_STATE_UNAVAILABLE
+	edited := func(changes ...jsontest.Change) answer { return said(jsontest.Edit(t, workingBody, changes...)) }
+	const terms = "/tos_accepted"
 	for name, tc := range map[string]struct {
-		account string
-		refusal *answer
-		saved   string
-		access  v1.CheckState
-		issue   v1.IssueKind
+		answer answer
+		access v1.CheckState
+		issue  v1.IssueKind
 	}{
-		"a new connection":         {workingBody, nil, "", available, unspecified},
-		"the saved account":        {workingBody, nil, accountID, available, unspecified},
-		"another account":          {workingBody, nil, "2", refused, invalid},
-		"a grace period":           {account(9, accepted), nil, "", available, unspecified},
-		"another account's answer": {`{"account_id":"2","account_status":1` + accepted + `}`, nil, "", unknown, down},
-		"an app secret required":   {"", new(graph(400, 100, 0)), "", refused, setup},
-		"a disabled account":       {account(2, accepted), nil, "", refused, setup},
-		"a closed account":         {account(101, accepted), nil, "", refused, setup},
-		"no terms":                 {account(1, ""), nil, "", refused, setup},
-		"terms not accepted":       {account(1, `,"tos_accepted":{"custom_audience_tos":0}`), nil, "", refused, setup},
-		"other terms":              {account(1, `,"tos_accepted":{"web_custom_audience_tos":1}`), nil, "", refused, setup},
-		"an empty list of them":    {account(1, `,"tos_accepted":[]`), nil, "", refused, setup},
-		"a bad token":              {"", new(graph(400, 190, 463)), "", refused, invalid},
-		"no permission":            {"", new(graph(403, 200, 0)), "", refused, denied},
-		"not its account":          {"", new(graph(400, 100, 33)), "", refused, denied},
-		"throttled":                {"", new(graph(400, 80004, 2446079)), "", unknown, throttled},
-		"no answer":                {"", &answer{}, "", unknown, down},
-		"no account":               {`{}`, nil, "", unknown, down},
-		"not JSON":                 {`<html>`, nil, "", unknown, down},
+		"an account":               {said(workingBody), available, 0},
+		"a grace period":           {edited(jsontest.Replace("/account_status", 9)), available, 0},
+		"another account's answer": {edited(jsontest.Replace("/account_id", "2")), unknown, down},
+		"no status":                {edited(jsontest.Remove("/account_status")), unknown, down},
+		"no account":               {said(`{}`), unknown, down},
+		"not JSON":                 {said(`<html>`), unknown, down},
+		"a disabled account":       {edited(jsontest.Replace("/account_status", 2)), unavailable, setup},
+		"a closed account":         {edited(jsontest.Replace("/account_status", 101)), unavailable, setup},
+		"no terms":                 {edited(jsontest.Remove(terms)), unavailable, setup},
+		"terms not accepted":       {edited(jsontest.Replace(terms, object{"custom_audience_tos": 0})), unavailable, setup},
+		"other terms":              {edited(jsontest.Replace(terms, object{"web_custom_audience_tos": 1})), unavailable, setup},
+		"an empty list of them":    {edited(jsontest.Replace(terms, list{})), unavailable, setup},
+		"an app secret required":   {graph(400, 100, 0), unavailable, setup},
+		"a bad token":              {graph(400, 190, 463), unavailable, invalid},
+		"no permission":            {graph(403, 200, 0), unavailable, denied},
+		"not its account":          {graph(400, 100, 33), unavailable, denied},
+		"throttled":                {graph(400, 80004, 2446079), unknown, throttled},
+		"refused for no reason":    {answer{status: 404}, unknown, rejected},
+		"no answer":                {answer{}, unknown, down},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-				m.account = tc.account
-				if tc.refusal != nil {
-					m.refusals[checkCall] = *tc.refusal
+			each(t, func(t *testing.T, a *ads) {
+				if tc.answer.status == http.StatusOK {
+					a.meta.account = tc.answer.body
+				} else {
+					a.meta.refusals[checkCall] = tc.answer
 				}
-				response := check(t, executor, credentials(), tc.saved)
-				if response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {
-					t.Fatalf("answer = %v", response)
+				want := &v1.CheckConnectionResponse{Access: tc.access, AccountId: accountID}
+				if tc.issue != 0 {
+					want = &v1.CheckConnectionResponse{Access: tc.access, Issue: tc.answer.issue(tc.issue)}
 				}
-				if tc.access == available && response.GetAccountId() != accountID {
-					t.Fatalf("account = %v", response)
+				for _, saved := range []string{"", accountID} {
+					same(t, want, a.check(saved))
 				}
+				assert.Equal(t, []string{checkCall, checkCall}, a.meta.calls)
 			})
 		})
 	}
 }
 
+// reachesNothing wants every operation to refuse the settings without a request, a check of the account checked too.
+func (a *ads) reachesNothing(checked string) {
+	a.t.Helper()
+	refusal := &v1.Issue{Kind: invalid}
+	same(a.t, &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: refusal}, a.check(checked))
+	same(a.t, &v1.ReplaceAdAudienceResponse{ExternalId: "7", Issue: refusal}, a.replace("7", crowd(1)...))
+	same(a.t, &v1.ReadAdAudienceResponse{Issue: refusal}, a.read("7"))
+	same(a.t, &v1.DeleteAdAudienceResponse{Issue: refusal}, a.remove("7"))
+	assert.Empty(a.t, a.meta.calls)
+}
+
 func TestSettingsThatNameNoAccountAskNothing(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		for _, settings := range []map[string]string{
-			nil, {"adAccountId": accountID}, {"accessToken": token},
-			{"adAccountId": "act_1/../me", "accessToken": token}, {"adAccountId": "me", "accessToken": token},
-		} {
-			if response := check(t, executor, settings, ""); response.GetIssue().GetKind() != invalid {
-				t.Errorf("%v answers %v", settings, response)
-			}
-		}
-		if len(m.calls) != 0 {
-			t.Errorf("asked %v", m.calls)
-		}
+	for name, settings := range map[string]map[string]string{
+		"none":              nil,
+		"no token":          {"adAccountId": accountID},
+		"no account":        {"accessToken": token},
+		"an ID with a path": {"adAccountId": "act_1/../me", "accessToken": token},
+		"an ID of a user":   {"adAccountId": "me", "accessToken": token},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *ads) {
+				a.settings = settings
+				// Only a check may name no saved account. Beside one, an ID that is none is that of another.
+				a.reachesNothing("")
+			})
+		})
+	}
+}
+
+func TestSettingsOfAnotherAccountThanTheSavedOneAskNothing(t *testing.T) {
+	each(t, func(t *testing.T, a *ads) {
+		a.saved = "2"
+		a.reachesNothing(a.saved)
 	})
 }
 
 func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
-	registry := executor.NewRegistry()
-	m := newMeta(t)
-	if err := registry.Register(metaads.New(&http.Client{Transport: m})); err != nil {
-		t.Fatal(err)
-	}
-	integrationstest.SettingsVersions(t, registry, metaads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+	integrationstest.SettingsVersions(t, registryOf(t, newMeta(t)), metaads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 		})
-		if err != nil || response.GetAccountId() != accountID {
-			t.Errorf("answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: accountID}, response)
 	})
 }
 
-func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
+// The executor keeps the error of an adapter to itself, so the adapter is asked here.
+func TestTheErrorOfAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	m := newMeta(t)
-	m.refusals[createCall] = answer{200, `{"id":"` + token + `"}`}
-	adapter := metaads.New(&http.Client{Transport: m})
-	_, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...))
-	if err == nil || strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "example.com") {
-		t.Fatalf("error = %v", err)
+	m.refusals[createCall] = said(jsontest.Of(object{"id": token}))
+	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
+		Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName,
+	}, listOf(crowd(1)...))
+	require.EqualError(t, err, "invalid Meta response")
+}
+
+func TestAnAnswerThatIsNotJSONMayPass(t *testing.T) {
+	each(t, func(t *testing.T, a *ads) {
+		id := a.meta.add(audienceName)
+		a.meta.refusals = map[string]answer{uploadCall: said(`<html>`), deleteCall: said(`<html>`)}
+		refusal := &v1.Issue{Kind: down}
+		same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: refusal}, a.replace(id, crowd(1)...))
+		same(t, &v1.DeleteAdAudienceResponse{Issue: refusal}, a.remove(id))
+	})
+}
+
+func TestAnAnswerWithoutWhatWasAskedIsNone(t *testing.T) {
+	// The audience 2001 stands under another name.
+	filling := func(a *ads) error {
+		_, err := a.executor.ReplaceAdAudience(a.t.Context(), a.target("2001"), listOf(crowd(1)...))
+		return err
 	}
-	id := m.add(audienceName)
-	// An answer that is not JSON may pass, and one that says nothing of what was asked is not one of Meta's.
-	m.refusals[uploadCall], m.refusals[deleteCall] = answer{200, `<html>`}, answer{200, `<html>`}
-	if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...)); err != nil || response.GetIssue().GetKind() != down {
-		t.Errorf("answers %v, %v", response, err)
+	making := func(a *ads) error {
+		_, err := a.executor.ReplaceAdAudience(a.t.Context(), a.target(""), listOf(crowd(1)...))
+		return err
 	}
-	if response, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err != nil || response.GetIssue().GetKind() != down {
-		t.Errorf("answers %v, %v", response, err)
+	deleting := func(a *ads) error {
+		_, err := a.executor.DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{Account: a.account(a.saved), ExternalId: "2001", Name: audienceName})
+		return err
 	}
-	m.refusals[uploadCall], m.refusals[deleteCall] = answer{200, `{}`}, answer{200, `{}`}
-	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName}, list(crowd(1)...)); err == nil {
-		t.Error("an upload of no audience is a success")
-	}
-	if _, err := adapter.AdAudiences.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}); err == nil {
-		t.Error("an unconfirmed deletion is one")
-	}
-	m.refusals[listCall] = answer{200, `{}`}
-	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...)); err == nil {
-		t.Error("a page of no list is read")
-	}
-	m.refusals[listCall] = answer{200, `{"data":[],"paging":{"next":"more"}}`}
-	if _, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...)); err == nil {
-		t.Error("a next page without a cursor is read")
+	stranger := object{"id": token, "name": audienceName, "subtype": "CUSTOM"}
+	for name, tc := range map[string]struct {
+		call, body string
+		run        func(a *ads) error
+		calls      []string
+	}{
+		"an upload of no audience":     {uploadCall, `{}`, filling, []string{readCall, uploadCall}},
+		"a deletion that says nothing": {deleteCall, `{}`, deleting, []string{deleteCall}},
+		"a deletion that is denied":    {deleteCall, `{"success":false}`, deleting, []string{deleteCall}},
+		"a making of no ID":            {createCall, `{}`, making, []string{listCall, createCall}},
+		"a page of no list":            {listCall, `{}`, making, []string{listCall}},
+		"a page whose list is null":    {listCall, `{"data":null}`, making, []string{listCall}},
+		"a next page without a cursor": {listCall, `{"data":[],"paging":{"next":"more"}}`, making, []string{listCall}},
+		"an audience of no usable ID":  {listCall, jsontest.Of(object{"data": list{stranger}}), making, []string{listCall}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *ads) {
+				require.Equal(t, "2001", a.meta.add("Another"))
+				a.meta.refusals[tc.call] = said(tc.body)
+				require.ErrorContains(t, tc.run(a), "failed")
+				assert.Equal(t, tc.calls, a.meta.calls)
+			})
+		})
 	}
 }
 
 func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		id := m.add(audienceName)
-		ended, cancel := context.WithCancel(t.Context())
-		cancel()
-		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName,
-		}); err == nil {
-			t.Error("has an answer")
-		}
+	eachOf(t, map[string]func(t *testing.T, a *ads){
+		"before it is made": func(t *testing.T, a *ads) {
+			ended, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := a.executor.ReadAdAudience(ended, a.readRequest("7"))
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Empty(t, a.meta.calls)
+		},
+		"while Meta is asked": func(t *testing.T, a *ads) {
+			ctx, cancel := context.WithCancel(t.Context())
+			a.meta.stall = func(string) bool {
+				cancel()
+				return true
+			}
+			_, err := a.executor.ReadAdAudience(ctx, a.readRequest("7"))
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{readCall}, a.meta.calls)
+		},
 	})
 }
