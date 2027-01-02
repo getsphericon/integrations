@@ -9,6 +9,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestSHA256BodyEncodings(t *testing.T) {
@@ -37,6 +38,18 @@ func TestSHA256BodyEncodings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNoSecretVerifiesNothing(t *testing.T) {
+	// The signature of the body made with an empty key.
+	body := []byte("hello")
+	mac := hmac.New(sha256.New, nil)
+	mac.Write(body)
+	scheme := webhookhmac.Scheme{SignatureHeader: "X-Signature", Encoding: webhookhmac.Base64}
+	assert.False(t, scheme.Verify(&v1.VerifyCallbackRequest{
+		Body:    body,
+		Headers: []*v1.CallbackHeader{{Name: "X-Signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}}},
+	}, "", time.Time{}))
 }
 
 func TestTimestampedSignature(t *testing.T) {
