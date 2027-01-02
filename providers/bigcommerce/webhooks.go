@@ -84,7 +84,8 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return &v1.ResolveNotificationResponse{Issue: issue}, err
 	}
 	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
-	if !ok {
+	// The credentials must be of the connected store.
+	if !ok || s.hash != req.GetAccount().GetId() {
 		return failed(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}, nil)
 	}
 	notFound := &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
@@ -157,7 +158,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
-	if !ok {
+	// The credentials must be of the connected store.
+	if !ok || s.hash != req.GetAccount().GetId() {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	secret := req.GetVerificationSettings()[webhookSecret]

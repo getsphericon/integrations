@@ -516,3 +516,27 @@ func TestAPageWithoutItsList(t *testing.T) {
 		})
 	}
 }
+
+// The credentials can be replaced by those of another account than the one that was connected.
+func TestAnotherAccountIsNotReached(t *testing.T) {
+	another := &v1.Account{ProviderId: chargebee.ID, SettingsVersion: chargebee.SettingsVersion, Id: "other-test", Access: integrations.ByCredentials(credentials)}
+	for name, issue := range map[string]func(t *testing.T, executor integrations.Executor) (*v1.Issue, error){
+		"import": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{Account: another, StreamId: "customers", SyncMode: "all"})
+			return page.GetIssue(), err
+		},
+		"notification": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{Account: another, Reference: deliver(t, executor, basic(username, password), event("subscription_changed", subscription("active", nil))).GetBusinessEvents().GetNotificationReferences()[0]})
+			return reply.GetIssue(), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, working, func(t *testing.T, executor integrations.Executor, s *site) {
+				got, err := issue(t, executor)
+				require.NoError(t, err)
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, got.GetKind())
+				assert.Empty(t, s.sent)
+			})
+		})
+	}
+}

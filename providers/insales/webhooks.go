@@ -66,6 +66,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if issue != nil {
 		return &v1.ResolveNotificationResponse{Issue: issue}, nil
 	}
+	// The credentials must be of the connected store.
+	if s.host != req.GetAccount().GetId() {
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
+	}
 	var row orderRecord
 	status, issue, err := a.call(ctx, s, http.MethodGet, "/admin/orders/"+reference.GetId()+".json", nil, nil, &row)
 	if err == nil && status == http.StatusNotFound {

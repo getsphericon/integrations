@@ -22,7 +22,8 @@ const (
 
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := storeOf(req.GetAccount().GetCredentials().GetValues())
-	if !ok {
+	// The credentials must be of the connected store.
+	if !ok || s.address != req.GetAccount().GetId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	switch req.GetStreamId() {

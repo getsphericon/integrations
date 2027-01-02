@@ -62,7 +62,8 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})
 	}
 	s, ok := siteOf(req.GetAccount().GetCredentials().GetValues())
-	if !ok {
+	// The credentials must be of the connected site.
+	if !ok || s.publicID != req.GetAccount().GetId() {
 		return answered(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS})
 	}
 	present := make([]notification, len(notificationTypes))

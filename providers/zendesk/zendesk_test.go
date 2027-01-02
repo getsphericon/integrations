@@ -575,3 +575,31 @@ func TestAPageWithoutTheEndOfTheStreamIsNoEnd(t *testing.T) {
 		})
 	}
 }
+
+// The credentials can be replaced by those of another account than the one that was connected.
+func TestAnotherAccountIsNotReached(t *testing.T) {
+	another := &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "other", Access: integrations.ByCredentials(credentials)}
+	for name, issue := range map[string]func(t *testing.T, executor integrations.Executor) (*v1.Issue, error){
+		"import": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{Account: another, StreamId: "users", SyncMode: "all"})
+			return page.GetIssue(), err
+		},
+		"subscription": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{Account: another, TopicId: "tickets", Url: "https://example.com/hook", Active: true})
+			return reply.GetIssue(), err
+		},
+		"notification": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{Account: another, Reference: deliver(t, executor, secret, time.Now(), status("OPEN", "SOLVED")).GetBusinessEvents().GetNotificationReferences()[0]})
+			return reply.GetIssue(), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, d *desk) {
+				got, err := issue(t, executor)
+				require.NoError(t, err)
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, got.GetKind())
+				assert.Empty(t, d.sent)
+			})
+		})
+	}
+}

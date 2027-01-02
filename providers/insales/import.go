@@ -119,6 +119,10 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, nil
 	}
+	// The credentials must be of the connected store.
+	if s.host != req.GetAccount().GetId() {
+		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
+	}
 	unsupported := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
 	from, until, named, ok := period(req.GetWindow())
 	if !ok {

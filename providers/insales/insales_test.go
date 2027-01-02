@@ -541,3 +541,31 @@ func TestAPageWithoutItsListIsNotTheEnd(t *testing.T) {
 		})
 	}
 }
+
+// The credentials can be replaced by those of another account than the one that was connected.
+func TestAnotherAccountIsNotReached(t *testing.T) {
+	another := &v1.Account{ProviderId: insales.ID, SettingsVersion: 1, Id: "other.myinsales.ru", Access: integrations.ByCredentials(credentials)}
+	for name, issue := range map[string]func(t *testing.T, executor integrations.Executor) (*v1.Issue, error){
+		"import": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{Account: another, StreamId: "customers", SyncMode: "all"})
+			return page.GetIssue(), err
+		},
+		"subscription": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{Account: another, TopicId: "orders", Url: hook, Active: true, VerificationSettings: verification})
+			return reply.GetIssue(), err
+		},
+		"notification": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{Account: another, Reference: &v1.NotificationReference{Kind: "order", Id: "100", DeliveryId: "order:x"}})
+			return reply.GetIssue(), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, s *api) {
+				got, err := issue(t, executor)
+				require.NoError(t, err)
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, got.GetKind())
+				assert.Empty(t, s.calls)
+			})
+		})
+	}
+}

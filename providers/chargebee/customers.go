@@ -68,7 +68,8 @@ func updated(window *v1.ImportReadWindow) (url.Values, bool) {
 // marketing consent.
 func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequest) (*v1.ReadImportPageResponse, error) {
 	s, ok := accountOf(req.GetAccount().GetCredentials().GetValues())
-	if !ok {
+	// The credentials must be of the connected site.
+	if !ok || s.site != req.GetAccount().GetId() {
 		return &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS}}, nil
 	}
 	filter, ok := updated(req.GetWindow())

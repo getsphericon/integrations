@@ -62,7 +62,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		}
 		query.Set("start_time", strconv.FormatInt(from.Unix(), 10))
 	}
-	s, issue, err := a.authorize(ctx, req.GetAccount().GetCredentials().GetValues(), readScope)
+	s, issue, err := a.bound(ctx, req.GetAccount(), readScope)
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
