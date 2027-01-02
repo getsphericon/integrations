@@ -17,7 +17,8 @@ A provider's tests run each call embedded and through `integrationstest.Remote`.
 A test handles JSON as values, with `internal/jsontest`, and joins none as text. A document that holds a value of the
 test is built with `jsontest.Of`: `%q` quotes as Go does, not as JSON. A recorded sample is changed with `jsontest.Set`,
 which fails when there is nothing to change: a `strings.Replace` that finds nothing leaves the test with the wrong body.
-A document is compared with `jsontest.Same`, or decoded. Text stays text where the bytes are the point: a body that is
+A document is compared with `jsontest.Same`, or decoded, and never searched as text. A query is built with `url.Values`,
+or an address is written whole. Text stays text where the bytes are the point: a body that is
 malformed or oversized on purpose, and a signed one that is tampered with.
 
 Run Go builds, vet, lint and tests through `heavy --`, on the packages the change touches

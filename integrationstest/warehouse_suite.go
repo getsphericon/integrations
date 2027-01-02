@@ -1,6 +1,7 @@
 package integrationstest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -253,9 +255,11 @@ func sameWarehouseValue(kind v1.WarehouseType, got, want any) bool {
 	}
 }
 
+// sameJSON compares numbers by their digits.
 func sameJSON(got, want json.RawMessage) bool {
-	var a, b any
-	return json.Unmarshal(got, &a) == nil && json.Unmarshal(want, &b) == nil && reflect.DeepEqual(a, b)
+	a, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
+	b, wrong := jsonschema.UnmarshalJSON(bytes.NewReader(want))
+	return err == nil && wrong == nil && reflect.DeepEqual(a, b)
 }
 
 func each[Item any](items []Item) iter.Seq2[Item, error] {

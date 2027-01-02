@@ -298,7 +298,7 @@ func savedAccount(t *testing.T, manifest *v1.ProviderManifest) *v1.Account {
 		var key struct {
 			Private string `json:"private_key"`
 		}
-		if json.Unmarshal([]byte(value), &key) == nil && key.Private == "example-private-key" {
+		if json.Unmarshal([]byte(value), &key) == nil && key.Private != "" {
 			saved.Account[name] = jsontest.Set(t, value, privateKey(t), "private_key")
 		}
 	}

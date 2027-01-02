@@ -17,6 +17,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/getsphericon/integrations/internal/jsontest"
 )
 
 func serve(t *testing.T, handler http.HandlerFunc) string {
@@ -134,7 +135,7 @@ func TestACompressedAnswerIsLimitedByItsRealSize(t *testing.T) {
 		}
 		w.Header().Set("Content-Encoding", "gzip")
 		zipped := gzip.NewWriter(w)
-		_, _ = io.WriteString(zipped, `{"id":"`+strings.Repeat("1", 10_000)+`"}`)
+		_, _ = io.WriteString(zipped, jsontest.Of(map[string]string{"id": strings.Repeat("1", 10_000)}))
 		_ = zipped.Close()
 	})
 	var output struct{ ID string }
@@ -149,7 +150,8 @@ func TestACompressedAnswerIsLimitedByItsRealSize(t *testing.T) {
 func TestTheServicesOwnReasonComesFirst(t *testing.T) {
 	setup := v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
 	explain := exchange.Explain(func(answer exchange.Answer) *v1.Issue {
-		if strings.Contains(string(answer.Body), "moved") {
+		var refusal struct{ Why string }
+		if json.Unmarshal(answer.Body, &refusal) == nil && refusal.Why == "moved" {
 			return &v1.Issue{Kind: setup, ErrorCode: 7}
 		}
 		return nil

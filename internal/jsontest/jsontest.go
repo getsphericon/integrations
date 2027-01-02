@@ -3,13 +3,14 @@
 package jsontest
 
 import (
+	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // Of is value as a JSON document. A part that is JSON already is a json.RawMessage. It panics on a value that JSON
@@ -24,12 +25,14 @@ func Of(value any) string {
 
 // Set is document with the value at path replaced, its numbers as they were written. A step of the path is the name of
 // a field or the index of an item. A path that leads to nothing fails the test: the document would stay as it was.
+// The document is written anew, with its fields sorted and <, > and & escaped, so a signature is made after it. Like
+// Same, it stops the test, so it is called from the test's own goroutine and not from the handler of a server.
 func Set(tb testing.TB, document string, value any, path ...any) string {
 	tb.Helper()
 	if len(path) == 0 {
 		tb.Fatalf("no path to what changes in %.500s", document)
 	}
-	root, err := read(document)
+	root, err := jsonschema.UnmarshalJSON(strings.NewReader(document))
 	if err != nil {
 		tb.Fatalf("not JSON: %v: %.500s", err, document)
 	}
@@ -43,30 +46,17 @@ func Set(tb testing.TB, document string, value any, path ...any) string {
 // numbers are compared by their digits.
 func Same(tb testing.TB, got []byte, want string) {
 	tb.Helper()
-	held, err := read(string(got))
+	held, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
 	if err != nil {
 		tb.Fatalf("not JSON: %v: %.500s", err, got)
 	}
-	wanted, err := read(want)
+	wanted, err := jsonschema.UnmarshalJSON(strings.NewReader(want))
 	if err != nil {
 		tb.Fatalf("the wanted document is not JSON: %v: %.500s", err, want)
 	}
 	if !reflect.DeepEqual(held, wanted) {
 		tb.Errorf("got  %.500s\nwant %.500s", Of(held), Of(wanted))
 	}
-}
-
-func read(document string) (any, error) {
-	decoder := json.NewDecoder(strings.NewReader(document))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("more follows the document")
-	}
-	return value, nil
 }
 
 func set(node, value any, path []any) error {
