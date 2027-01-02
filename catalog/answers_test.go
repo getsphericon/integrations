@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/catalog"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -293,10 +294,12 @@ func savedAccount(t *testing.T, manifest *v1.ProviderManifest) *v1.Account {
 	t.Helper()
 	var saved integrationstest.SettingsExample
 	readExample(t, "settings", fmt.Sprintf("%s/v%d.json", manifest.GetProviderId(), manifest.GetSettingsVersion()), &saved)
-	const noKey = `"private_key":"example-private-key"`
 	for name, value := range saved.Account {
-		if strings.Contains(value, noKey) {
-			saved.Account[name] = strings.Replace(value, noKey, `"private_key":`+privateKey(t), 1)
+		var key struct {
+			Private string `json:"private_key"`
+		}
+		if json.Unmarshal([]byte(value), &key) == nil && key.Private != "" {
+			saved.Account[name] = jsontest.Edit(t, value, jsontest.Replace("/private_key", privateKey(t)))
 		}
 	}
 	account := &v1.Account{
@@ -312,7 +315,7 @@ func savedAccount(t *testing.T, manifest *v1.ProviderManifest) *v1.Account {
 	return account
 }
 
-// privateKey is a new RSA key as a JSON string.
+// privateKey is a new RSA key as PEM.
 func privateKey(t *testing.T) string {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -323,11 +326,7 @@ func privateKey(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quoted, err := json.Marshal(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(quoted)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
 func savedImport(t *testing.T, id string) importExample {

@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/metaleads"
 )
 
@@ -434,12 +435,12 @@ func TestALeadIsAboutThePersonWhoAnswered(t *testing.T) {
 				t.Errorf("operation = %v", item)
 			}
 		}
-		same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"ada@example.com","firstName":"Ada","lastName":"King Lovelace","phone":"+442079460958"}`)
+		jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"ada@example.com","firstName":"Ada","lastName":"King Lovelace","phone":"+442079460958"}`)
 		track := items[1].GetTrack()
 		if track.GetAction() != "Lead Form Submitted" {
 			t.Errorf("action = %q", track.GetAction())
 		}
-		same(t, track.GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","adId":"5005","adName":"Cakes",
+		jsontest.Same(t, track.GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","adId":"5005","adName":"Cakes",
 			"campaignId":"6006","campaignName":"Spring","platform":"ig","organic":false,"answers":{"cake":"Lemon, Plum"}}`)
 		submission := track.GetConsentSubmission()
 		if submission.GetFormId() != "3003" || submission.GetFormName() != "Spring form" || len(submission.GetAnswers()) != 2 {
@@ -453,14 +454,6 @@ func TestALeadIsAboutThePersonWhoAnswered(t *testing.T) {
 			t.Errorf("terms = %v", terms)
 		}
 	})
-}
-
-func same(t *testing.T, got []byte, want string) {
-	t.Helper()
-	var a, b any
-	if json.Unmarshal(got, &a) != nil || json.Unmarshal([]byte(want), &b) != nil || fmt.Sprint(a) != fmt.Sprint(b) {
-		t.Errorf("got %s, want %s", got, want)
-	}
 }
 
 func TestAWorkEmailNamesThePersonWhenThereIsNoOther(t *testing.T) {
@@ -533,7 +526,7 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 			if err != nil || len(items) != 2 {
 				t.Fatalf("reply = %v, %v", reply, err)
 			}
-			same(t, items[1].GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","answers":{"cake":"Lemon, Plum"}}`)
+			jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","answers":{"cake":"Lemon, Plum"}}`)
 		}},
 		"of a form not loaded for now": {refusals: map[string]string{getForm: "100"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)},
 		"of a form withheld":           {refusals: map[string]string{getForm: "10"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED)},

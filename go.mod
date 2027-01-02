@@ -14,8 +14,10 @@ require (
 	github.com/bojanz/currency v1.5.1
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.1
+	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/getsphericon/sphericon/libs/whatsapp v0.0.0-20270101231003-8533653dfb0f
 	github.com/golang-jwt/jwt/v5 v5.4.0
+	github.com/google/go-cmp v0.7.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/maypok86/otter/v2 v2.4.0
 	github.com/mymmrac/telego v1.14.0

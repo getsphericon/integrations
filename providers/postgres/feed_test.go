@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/warehouse"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"google.golang.org/protobuf/proto"
@@ -555,9 +555,7 @@ func TestTakesEveryValue(t *testing.T) {
 					db.Rows("events")[0]["properties"].(json.RawMessage), db.Rows("contacts")[0]["custom_fields"].(json.RawMessage),
 					db.Rows("orders")[0]["lines"].([]json.RawMessage)[0],
 				} {
-					if !same(t, got, c.want) {
-						t.Errorf("%.200s is held as %.200s, want %.200s", c.given, got, c.want)
-					}
+					jsontest.Same(t, got, c.want)
 				}
 			})
 		})
@@ -576,20 +574,6 @@ func TestTakesEveryValue(t *testing.T) {
 				"0001-01-01|a\uFFFDb|0001-01-01 00:00:00", "9999-12-31||9999-12-31 23:59:59.999999")
 		})
 	})
-}
-
-// same compares numbers by their digits.
-func same(t testing.TB, got json.RawMessage, want string) bool {
-	t.Helper()
-	read := func(text string) (value any) {
-		decoder := json.NewDecoder(strings.NewReader(text))
-		decoder.UseNumber()
-		if err := decoder.Decode(&value); err != nil {
-			t.Fatal(err)
-		}
-		return value
-	}
-	return reflect.DeepEqual(read(string(got)), read(want))
 }
 
 // Each value either reads as its type or as nothing. None fails the query, which a cast alone would.

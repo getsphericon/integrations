@@ -8,6 +8,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
 	"google.golang.org/protobuf/proto"
@@ -119,7 +120,7 @@ func TestIgnoredCallsCarryACode(t *testing.T) {
 		"poll":  {Code: v1.EventSourceIgnoreCode_EVENT_SOURCE_IGNORE_CODE_OTHER_CALL, Reason: "the call type is not recorded"},
 	} {
 		t.Run(call, func(t *testing.T) {
-			answer(t, `{"type":"`+call+`","userId":"u"}`, func(t *testing.T, got *v1.EventSourceResult) {
+			answer(t, jsontest.Of(map[string]string{"type": call, "userId": "u"}), func(t *testing.T, got *v1.EventSourceResult) {
 				if !proto.Equal(want, got.GetIgnore()) {
 					t.Fatalf("expected the ignored call %v, got %v", want, got)
 				}

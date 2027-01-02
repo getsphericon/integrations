@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"github.com/getsphericon/integrations/catalog"
 	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
@@ -55,7 +57,7 @@ func TestDaemonServesCatalogAndSendsSMS(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		if _, err := fmt.Fprintf(w, `{"sid":%q}`, messageID); err != nil {
+		if _, err := io.WriteString(w, jsontest.Of(map[string]string{"sid": messageID})); err != nil {
 			t.Errorf("write response: %v", err)
 		}
 	}))

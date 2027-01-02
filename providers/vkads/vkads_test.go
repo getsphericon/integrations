@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/vkads"
 )
 
@@ -269,26 +270,13 @@ func TestALeadSaysWhoLeftItAndWhatTheyAnswered(t *testing.T) {
 				t.Errorf("event = %v", event)
 			}
 		}
-		same(t, who.GetIdentify().GetTraitsJson(), `{"email":"anna@example.com","phone":"+14155550100","firstName":"Anna"}`)
+		jsontest.Same(t, who.GetIdentify().GetTraitsJson(), `{"email":"anna@example.com","phone":"+14155550100","firstName":"Anna"}`)
 		if what.GetTrack().GetAction() != "Lead Form Submitted" || what.GetTrack().GetConsentSubmission() != nil {
 			t.Errorf("track = %v", what.GetTrack())
 		}
-		same(t, what.GetTrack().GetPropertiesJson(), `{"leadId":"2523","formId":"6617841","formName":"Spring form","campaignId":"11","adGroupId":"22","adId":"33",
+		jsontest.Same(t, what.GetTrack().GetPropertiesJson(), `{"leadId":"2523","formId":"6617841","formName":"Spring form","campaignId":"11","adGroupId":"22","adId":"33",
 			"vkConversionId":"vkcid_example","birthDate":"1990-05-17","city":"Example City","answers":{"Which size?":"Small, Large","Which size? (2)":"Any","Anything else?":"Call after six"}}`)
 	})
-}
-
-func same(t *testing.T, got []byte, want string) {
-	t.Helper()
-	var a, b any
-	if json.Unmarshal(got, &a) != nil || json.Unmarshal([]byte(want), &b) != nil {
-		t.Fatalf("not JSON: %s", got)
-	}
-	left, _ := json.Marshal(a)
-	right, _ := json.Marshal(b)
-	if string(left) != string(right) {
-		t.Errorf("got  %s\nwant %s", left, right)
-	}
 }
 
 func TestALeadIsNamedByWhatCanBeRead(t *testing.T) {
