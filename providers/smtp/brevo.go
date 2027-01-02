@@ -1,7 +1,6 @@
 package smtp
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,7 +33,7 @@ type brevoEvent struct {
 	Reason    string      `json:"reason"`
 	Time      json.Number `json:"ts_event"`
 	SentTime  json.Number `json:"ts"`
-	// Brevo names the tag of X-Mailin-Tag in "tag", as a string, and in "tags".
+	// Brevo names the tag of X-Mailin-Tag in "tag", see hasTag, and in "tags".
 	Tag  json.RawMessage `json:"tag"`
 	Tags []string        `json:"tags"`
 }
@@ -80,12 +79,26 @@ func (e *brevoEvent) eventID() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// hasTag reads a "tag", which is a tag, a list of them, or a string with the JSON of such a list
+// (https://developers.brevo.com/docs/transactional-webhooks).
+func hasTag(raw json.RawMessage, tag string) bool {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		if text == tag {
+			return true
+		}
+		raw = json.RawMessage(text)
+	}
+	var list []string
+	return json.Unmarshal(raw, &list) == nil && slices.Contains(list, tag)
+}
+
 func (e *brevoEvent) notice(status v1.DeliveryStatus) *v1.DeliveryNotice {
 	test := originTag + "test"
 	details := &v1.EmailDeliveryDetails{
 		Reason:     e.Reason,
 		HardBounce: e.Event == "hard_bounce",
-		TestSend:   slices.Contains(e.Tags, test) || bytes.Contains(e.Tag, []byte(test)),
+		TestSend:   slices.Contains(e.Tags, test) || hasTag(e.Tag, test),
 	}
 	return &v1.DeliveryNotice{
 		EventId: e.eventID(), Destination: e.Email, Status: status, Email: details,

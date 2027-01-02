@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -81,13 +82,13 @@ func (*Adapter) Manifest() *v1.ProviderManifest {
 type account struct{ host, base string }
 
 func accountOf(credentials map[string]string) (account, bool) {
-	address := strings.TrimSpace(credentials[webhookSetting])
-	// The host is read without regard to case, the code of the webhook is not.
-	if scheme, rest, found := strings.Cut(address, "://"); found {
-		host, path, _ := strings.Cut(rest, "/")
-		address = strings.ToLower(scheme+"://"+host) + "/" + path
+	address, err := url.Parse(strings.TrimSpace(credentials[webhookSetting]))
+	if err != nil {
+		return account{}, false
 	}
-	parts := webhookAddress.FindStringSubmatch(address)
+	// The host is read without regard to case, the code of the webhook is not.
+	address.Host = strings.ToLower(address.Host)
+	parts := webhookAddress.FindStringSubmatch(address.String())
 	if parts == nil {
 		return account{}, false
 	}

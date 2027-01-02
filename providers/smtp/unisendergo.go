@@ -23,13 +23,19 @@ const (
 	unisenderGoOrigin    = "sphericon_origin"
 )
 
-// unisenderGoSettings is what every message asks of Unisender Go: no unsubscribe block, no
-// tracking, and the MIME To kept as written (https://godocs.unisender.ru/smtp-api).
-const unisenderGoSettings = `"skip_unsubscribe":1,"track_links":0,"track_read":0,"strict":true`
-
-// unisenderGoOptions is the value of the header with the metadata pair its events give back.
-func unisenderGoOptions(key, value string) string {
-	return `{` + unisenderGoSettings + `,"global_metadata":{"` + key + `":"` + value + `"}}`
+// unisenderGoOptions is the value of the header: what every message asks of Unisender Go, which is no
+// unsubscribe block, no tracking and the MIME To kept as written, with the metadata its events give back
+// (https://godocs.unisender.ru/smtp-api).
+func unisenderGoOptions(metadata map[string]string) string {
+	// Strings and numbers can always be encoded.
+	value, _ := json.Marshal(struct {
+		SkipUnsubscribe int               `json:"skip_unsubscribe"`
+		TrackLinks      int               `json:"track_links"`
+		TrackRead       int               `json:"track_read"`
+		Strict          bool              `json:"strict"`
+		Metadata        map[string]string `json:"global_metadata,omitempty"`
+	}{SkipUnsubscribe: 1, Strict: true, Metadata: metadata})
+	return string(value)
 }
 
 var unisenderGoPresent = regexp.MustCompile(`(?im)^` + unisenderGoHeader + `[ \t]*:`)
@@ -41,7 +47,7 @@ func withUnisenderGoSettings(mime []byte) []byte {
 	if unisenderGoPresent.Match(head) {
 		return mime
 	}
-	return slices.Concat([]byte(unisenderGoHeader+": {"+unisenderGoSettings+"}\r\n"), mime)
+	return slices.Concat([]byte(unisenderGoHeader+": "+unisenderGoOptions(nil)+"\r\n"), mime)
 }
 
 type unisenderGoEvent struct {

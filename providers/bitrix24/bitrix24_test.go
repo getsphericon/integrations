@@ -147,6 +147,15 @@ func TestTheCheckSaysWhetherWonDealsCanBeTold(t *testing.T) {
 	}
 }
 
+func TestTheHostOfAWebhookIsReadInAnyCase(t *testing.T) {
+	each(t, nil, func(t *testing.T, executor integrations.Executor, p *portal) {
+		check(t, executor, map[string]string{"webhookUrl": " HTTPS://Example.Bitrix24.com/rest/1/" + code + " "})
+		if len(p.sent) == 0 {
+			t.Error("the webhook is not called")
+		}
+	})
+}
+
 func TestOnlyACloudWebhookIsCalled(t *testing.T) {
 	for _, address := range []string{
 		"", "http://example.bitrix24.com/rest/1/" + code + "/", "https://example.com/rest/1/" + code + "/",

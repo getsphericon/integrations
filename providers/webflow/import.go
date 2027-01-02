@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -97,8 +98,9 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		// The documentation makes the list optional and the pagination required.
 		Pagination *struct{ Total int } `exchange:"required"`
 	}
+	query := url.Values{"limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(at.Offset)}}
 	status, issue, err := a.site(ctx, token, req.GetAccount().GetId(), http.MethodGet,
-		"/forms/"+current.ID+"/submissions?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(at.Offset), nil, &page)
+		"/forms/"+current.ID+"/submissions?"+query.Encode(), nil, &page)
 	// The form was just listed: a 404 is its own, deleted meanwhile.
 	if status != http.StatusNotFound && (err != nil || issue != nil) {
 		return &v1.ReadImportPageResponse{Issue: issue}, err

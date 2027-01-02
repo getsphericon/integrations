@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -70,8 +71,8 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 		return failed(status, issue)
 	}
 	var page []submission
-	status, issue, err = a.call(ctx, acc, http.MethodGet, "/form/"+at.Form+"/submissions?limit="+strconv.Itoa(pageSize)+
-		"&offset="+strconv.Itoa(at.Offset)+"&orderby=created_at", nil, &page)
+	query := url.Values{"limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(at.Offset)}, "orderby": {"created_at"}}
+	status, issue, err = a.call(ctx, acc, http.MethodGet, "/form/"+at.Form+"/submissions?"+query.Encode(), nil, &page)
 	if err != nil {
 		return nil, err
 	}

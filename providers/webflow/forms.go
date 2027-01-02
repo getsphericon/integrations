@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,8 +65,8 @@ func (a *Adapter) forms(ctx context.Context, token, site string) ([]form, *v1.Is
 	var all []form
 	for range maxFormPages {
 		var list formsPage
-		_, issue, err := a.site(ctx, token, site, http.MethodGet,
-			"/forms?limit="+strconv.Itoa(pageSize)+"&offset="+strconv.Itoa(len(all)), nil, &list)
+		query := url.Values{"limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(len(all))}}
+		_, issue, err := a.site(ctx, token, site, http.MethodGet, "/forms?"+query.Encode(), nil, &list)
 		if err != nil || issue != nil {
 			return nil, issue, err
 		}

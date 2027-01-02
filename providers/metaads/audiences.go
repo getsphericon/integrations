@@ -5,13 +5,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"math"
 	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/getsphericon/integrations"
@@ -288,6 +288,20 @@ func (a *account) create(ctx context.Context, name string) (string, error) {
 	return made.ID, nil
 }
 
+// uploadSession tells Meta which batch of which session a request is.
+type uploadSession struct {
+	ID    int64 `json:"session_id"`
+	Batch int   `json:"batch_seq"`
+	Last  bool  `json:"last_batch_flag"`
+	Total int64 `json:"estimated_num_total"`
+}
+
+// uploadPayload has the hashes of a person in each row, in the order of Schema.
+type uploadPayload struct {
+	Schema [2]string   `json:"schema"`
+	Data   [][2]string `json:"data"`
+}
+
 // upload replaces the people of an audience in one session of requests. Meta ends a session that gets no last
 // request after 90 minutes, and the audience then holds what had arrived.
 func (a *account) upload(ctx context.Context, id string, people *peoplefile.File) error {
@@ -295,33 +309,29 @@ func (a *account) upload(ctx context.Context, id string, people *peoplefile.File
 	if err != nil {
 		return errResponse
 	}
-	session := strconv.FormatInt(drawn.Int64()+1, 10)
-	total := people.People()
-
-	var data strings.Builder
-	rows, sent, batch := int64(0), int64(0), 0
+	session := uploadSession{ID: drawn.Int64() + 1, Total: people.People()}
+	payload := uploadPayload{Schema: [2]string{"EMAIL", "PHONE"}}
+	sent := int64(0)
 	for email, phone := range people.Rows() {
-		if rows > 0 {
-			data.WriteByte(',')
-		}
-		// A hash is hexadecimal, so it needs no escaping.
-		data.WriteString(`["` + email + `","` + phone + `"]`)
-		rows++
-		if rows < batchSize && sent+rows < total {
+		payload.Data = append(payload.Data, [2]string{email, phone})
+		sent++
+		if len(payload.Data) < batchSize && sent < session.Total {
 			continue
 		}
-		sent += rows
-		batch++
-		params := url.Values{
-			"session": {`{"session_id":` + session + `,"batch_seq":` + strconv.Itoa(batch) + `,"last_batch_flag":` +
-				strconv.FormatBool(sent == total) + `,"estimated_num_total":` + strconv.FormatInt(total, 10) + `}`},
-			"payload": {`{"schema":["EMAIL","PHONE"],"data":[` + data.String() + `]}`},
+		session.Batch++
+		session.Last = sent == session.Total
+		about, err := json.Marshal(session)
+		if err != nil {
+			return errResponse
 		}
-		if err := a.send(ctx, id, params); err != nil {
+		rows, err := json.Marshal(payload)
+		if err != nil {
+			return errResponse
+		}
+		if err := a.send(ctx, id, url.Values{"session": {string(about)}, "payload": {string(rows)}}); err != nil {
 			return err
 		}
-		rows = 0
-		data.Reset()
+		payload.Data = payload.Data[:0]
 	}
 	return nil
 }
