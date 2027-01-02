@@ -1,11 +1,14 @@
 package eventbrite_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +18,10 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/eventbrite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -26,11 +32,23 @@ const (
 	organizations = `{"organizations":[{"id":"100"}],"pagination":{"has_more_items":false}}`
 	noHooks       = `{"webhooks":[],"pagination":{"has_more_items":false}}`
 	noAttendees   = `{"attendees":[],"pagination":{"has_more_items":false}}`
-	event         = `"event":{"id":"900","organization_id":"100","name":{"text":"Meetup"},"start":{"utc":"2026-12-28T15:00:00Z"},"end":{"utc":"2026-12-28T17:00:00Z"}}`
-	buyer         = `"email":"Jordan@example.com","first_name":"Jordan","last_name":"Rivera","status":"placed"`
 )
 
 var credentials = map[string]string{"privateToken": token}
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
+var (
+	event = object{
+		"id": "900", "organization_id": account, "name": object{"text": "Meetup"},
+		"start": object{"utc": "2026-12-28T15:00:00Z"}, "end": object{"utc": "2026-12-28T17:00:00Z"},
+	}
+	buyer = object{"email": "Jordan@example.com", "first_name": "Jordan", "last_name": "Rivera", "status": "placed"}
+)
 
 type reply struct {
 	status int
@@ -42,7 +60,7 @@ type service struct {
 	mutex   sync.Mutex
 	replies map[string][]reply
 	sent    []string
-	queries map[string][]string
+	queries map[string][]url.Values
 	bodies  []string
 }
 
@@ -52,7 +70,7 @@ func newService() *service {
 		"GET /organizations/100/webhooks/":  {{200, noHooks}},
 		"GET /organizations/100/attendees/": {{200, noAttendees}},
 		"POST /organizations/100/webhooks/": {{200, `{}`}},
-	}, queries: map[string][]string{}}
+	}, queries: map[string][]url.Values{}}
 }
 
 func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -63,7 +81,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer s.mutex.Unlock()
 	call := req.Method + " " + strings.TrimPrefix(req.URL.Path, "/v3")
 	s.sent = append(s.sent, call)
-	s.queries[call] = append(s.queries[call], req.URL.RawQuery)
+	s.queries[call] = append(s.queries[call], req.URL.Query())
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
 		s.bodies = append(s.bodies, string(body))
@@ -82,66 +100,93 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: got.status, Header: header, Body: io.NopCloser(strings.NewReader(got.body)), Request: req}, nil
 }
 
-func (s *service) executors(t *testing.T) map[string]integrations.Executor {
+// each runs a test against the adapter embedded and over gRPC, with a service of its own.
+func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor integrations.Executor, s *service)) {
 	t.Helper()
-	registry := executor.NewRegistry()
-	if err := registry.Register(eventbrite.New(&http.Client{Transport: s})); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"embedded", "remote"} {
+		t.Run(mode, func(t *testing.T) {
+			s := fresh()
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(eventbrite.New(&http.Client{Transport: s})))
+			var executor integrations.Executor = registry
+			if mode == "remote" {
+				executor = integrationstest.Remote(t, registry)
+			}
+			run(t, executor, s)
+		})
 	}
-	return map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)}
 }
 
-// attendee is the ticket of testdata with each pair of old and new text replaced.
-func attendee(t *testing.T, replacements ...string) string {
+// attendee is the ticket of testdata after changes.
+func attendee(t *testing.T, changes ...jsontest.Change) string {
 	t.Helper()
 	body, err := os.ReadFile("testdata/attendee.json")
-	if err != nil {
-		t.Fatal(err)
+	require.NoError(t, err)
+	if len(changes) == 0 {
+		return string(body)
 	}
-	return strings.NewReplacer(replacements...).Replace(string(body))
+	return jsontest.Edit(t, string(body), changes...)
+}
+
+// ordered is a ticket with its order.
+func ordered(t *testing.T, ticket string) string {
+	t.Helper()
+	return jsontest.Edit(t, ticket, jsontest.Add("/order", buyer))
 }
 
 // expanded is a ticket with its order and event.
-func expanded(t *testing.T, replacements ...string) string {
+func expanded(t *testing.T, changes ...jsontest.Change) string {
 	t.Helper()
-	return strings.Replace(attendee(t, replacements...), "{", `{"order":{`+buyer+`},`+event+`,`, 1)
+	return jsontest.Edit(t, ordered(t, attendee(t, changes...)), jsontest.Add("/event", event))
+}
+
+func raw(tickets []string) []json.RawMessage {
+	all := make([]json.RawMessage, len(tickets))
+	for i, ticket := range tickets {
+		all[i] = json.RawMessage(ticket)
+	}
+	return all
 }
 
 func order(tickets ...string) string {
-	return `{"id":"700","created":"2026-12-20T10:00:00Z",` + buyer + `,` + event + `,"attendees":[` + strings.Join(tickets, ",") + `]}`
+	placed := maps.Clone(buyer)
+	placed["id"], placed["created"], placed["event"], placed["attendees"] = "700", "2026-12-20T10:00:00Z", event, raw(tickets)
+	return jsontest.Of(placed)
 }
 
 // guest is a second ticket with the buyer's address, under the guest's name.
-func guest(t *testing.T, replacements ...string) string {
+func guest(t *testing.T, changes ...jsontest.Change) string {
 	t.Helper()
-	return attendee(t, append([]string{`"501"`, `"502"`, `"first_name": "Jordan"`, `"first_name": "Guest"`}, replacements...)...)
+	return attendee(t, append([]jsontest.Change{jsontest.Replace("/id", "502"), jsontest.Replace("/profile/first_name", "Guest")}, changes...)...)
 }
 
-func delivery(action, object, with string) *v1.VerifyCallbackRequest {
+func delivery(action, path, with string) *v1.VerifyCallbackRequest {
 	return &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address + "?token=" + with,
+		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1}, Method: http.MethodPost,
+		Url:      address + "?" + url.Values{"token": {with}}.Encode(),
 		Settings: map[string]string{"webhookToken": secret},
-		Body:     []byte(`{"api_url":"https://www.eventbriteapi.com/v3/` + object + `","config":{"action":"` + action + `"}}`),
+		Body:     []byte(jsontest.Of(object{"api_url": "https://www.eventbriteapi.com/v3/" + path, "config": object{"action": action}})),
 	}
 }
 
 func verify(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
 	response, err := executor.VerifyCallback(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
-func reference(t *testing.T, executor integrations.Executor, action, object string) *v1.NotificationReference {
+// referred is the one record a delivery names.
+func referred(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.NotificationReference {
 	t.Helper()
-	response := verify(t, executor, delivery(action, object, secret))
-	references := response.GetBusinessEvents().GetNotificationReferences()
-	if len(references) != 1 {
-		t.Fatalf("response %v", response)
-	}
+	references := verify(t, executor, req).GetBusinessEvents().GetNotificationReferences()
+	require.Len(t, references, 1)
 	return references[0]
+}
+
+func reference(t *testing.T, executor integrations.Executor, action, path string) *v1.NotificationReference {
+	t.Helper()
+	return referred(t, executor, delivery(action, path, secret))
 }
 
 func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationReference, bound string) *v1.ResolveNotificationResponse {
@@ -149,9 +194,7 @@ func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationR
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: bound, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
@@ -166,164 +209,174 @@ func tracked(response *v1.ResolveNotificationResponse) []string {
 	return got
 }
 
-func TestCallbacks(t *testing.T) {
-	body, err := os.ReadFile("testdata/order_placed.json")
-	if err != nil {
-		t.Fatal(err)
+func TestCallbackOutcomes(t *testing.T) {
+	for name, one := range map[string]struct {
+		req  *v1.VerifyCallbackRequest
+		want v1.CallbackOutcome
+	}{
+		"wrong token":   {delivery("order.placed", "orders/700/", "another"), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no token":      {delivery("order.placed", "orders/700/", ""), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"test":          {delivery("test", "orders/700/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"a path":        {delivery("order.placed", "../../orders/700/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"wrong object":  {delivery("order.placed", "events/900/attendees/501/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"a query":       {delivery("order.placed", "orders/700/?a=b", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"barcode named": {delivery("barcode.checked_in", "events/900/attendees/501/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, newService, func(t *testing.T, executor integrations.Executor, _ *service) {
+				assert.Equal(t, one.want, verify(t, executor, one.req).GetOutcome())
+			})
+		})
 	}
-	for kind, executor := range newService().executors(t) {
+}
+
+func TestCallbackReferences(t *testing.T) {
+	body, err := os.ReadFile("testdata/order_placed.json")
+	require.NoError(t, err)
+	each(t, newService, func(t *testing.T, executor integrations.Executor, _ *service) {
 		sent := delivery("", "", secret)
 		sent.Body = body
-		first := verify(t, executor, sent).GetBusinessEvents().GetNotificationReferences()
-		again := verify(t, executor, sent).GetBusinessEvents().GetNotificationReferences()
-		if len(first) != 1 || first[0].GetId() != "700" || first[0].GetDeliveryId() != again[0].GetDeliveryId() {
-			t.Errorf("%s: %v", kind, first)
-		}
-		for name, one := range map[string]struct {
-			req  *v1.VerifyCallbackRequest
-			want v1.CallbackOutcome
-		}{
-			"wrong token":   {delivery("order.placed", "orders/700/", "another"), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"no token":      {delivery("order.placed", "orders/700/", ""), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"test":          {delivery("test", "orders/700/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-			"a path":        {delivery("order.placed", "../../orders/700/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"wrong object":  {delivery("order.placed", "events/900/attendees/501/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"a query":       {delivery("order.placed", "orders/700/?a=b", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"barcode named": {delivery("barcode.checked_in", "events/900/attendees/501/", secret), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
-		} {
-			if got := verify(t, executor, one.req).GetOutcome(); got != one.want {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-		}
+		first := referred(t, executor, sent)
+		assert.Equal(t, "700", first.GetId())
+		assert.Equal(t, first.GetDeliveryId(), referred(t, executor, sent).GetDeliveryId())
+
 		placed := reference(t, executor, "order.placed", "orders/700/")
 		updated := reference(t, executor, "order.updated", "orders/700/")
-		if updated.GetKind() != "order.placed" || updated.GetDeliveryId() == placed.GetDeliveryId() ||
-			updated.GetDeliveryId() == reference(t, executor, "order.updated", "orders/700/").GetDeliveryId() {
-			t.Errorf("%s: %v %v", kind, placed, updated)
-		}
+		assert.Equal(t, "order.placed", updated.GetKind())
+		assert.NotEqual(t, placed.GetDeliveryId(), updated.GetDeliveryId())
+		assert.NotEqual(t, updated.GetDeliveryId(), reference(t, executor, "order.updated", "orders/700/").GetDeliveryId())
+
 		one := reference(t, executor, "attendee.updated", "events/900/attendees/501/")
-		two := reference(t, executor, "attendee.updated", "events/900/attendees/501/")
-		if one.GetId() != "900/501" || one.GetDeliveryId() == two.GetDeliveryId() {
-			t.Errorf("%s: %v %v", kind, one, two)
-		}
-	}
+		assert.Equal(t, "900/501", one.GetId())
+		assert.NotEqual(t, one.GetDeliveryId(), reference(t, executor, "attendee.updated", "events/900/attendees/501/").GetDeliveryId())
+	})
 }
 
 func TestResolve(t *testing.T) {
 	const jordan = " jordan@example.com"
-	canceled := []string{`"cancelled": false`, `"cancelled": true`}
-	other := []string{"jordan@example.com", "sam@example.com", `"501"`, `"503"`}
+	canceled := jsontest.Replace("/cancelled", true)
+	status := func(value string) jsontest.Change { return jsontest.Replace("/status", value) }
+	barcode := func(value string) jsontest.Change { return jsontest.Replace("/barcodes/0/status", value) }
+	email := func(value string) jsontest.Change { return jsontest.Replace("/profile/email", value) }
 	for name, one := range map[string]struct {
-		action, object string
-		order, ticket  string
-		want           []string
+		action, path  string
+		order, ticket string
+		want          []string
 	}{
-		"guests under the buyer's address are one person": {action: "order.placed", object: "orders/700/",
-			order: order(guest(t), attendee(t), attendee(t, other...)),
+		"guests under the buyer's address are one person": {action: "order.placed", path: "orders/700/",
+			order: order(guest(t), attendee(t), attendee(t, email("sam@example.com"), jsontest.Replace("/id", "503"))),
 			want:  []string{"Ticket Purchased" + jordan, "Ticket Purchased sam@example.com"}},
-		"a guest without an address is the buyer": {action: "order.placed", object: "orders/700/",
-			order: order(attendee(t, "jordan@example.com", "Info Requested")), want: []string{"Ticket Purchased" + jordan}},
-		"refunded in part": {action: "attendee.updated", object: "events/900/attendees/501/",
-			ticket: expanded(t, `"refunded": false`, `"refunded": true`), want: []string{"Ticket Purchased" + jordan}},
-		"refunded barcode": {action: "order.refunded", object: "orders/700/",
-			order: order(attendee(t, `"unused"`, `"refunded"`)), want: []string{"Ticket Canceled" + jordan}},
-		"not attending, no flag": {action: "order.refunded", object: "orders/700/",
-			order: order(attendee(t, `"Attending"`, `"Not Attending"`)), want: []string{"Ticket Canceled" + jordan}},
-		"deleted ticket": {action: "attendee.updated", object: "events/900/attendees/501/",
-			ticket: expanded(t, `"Attending"`, `"Deleted"`), order: order(attendee(t, `"Attending"`, `"Deleted"`)),
+		"a guest without an address is the buyer": {action: "order.placed", path: "orders/700/",
+			order: order(attendee(t, email("Info Requested"))), want: []string{"Ticket Purchased" + jordan}},
+		"refunded in part": {action: "attendee.updated", path: "events/900/attendees/501/",
+			ticket: expanded(t, jsontest.Replace("/refunded", true)), want: []string{"Ticket Purchased" + jordan}},
+		"refunded barcode": {action: "order.refunded", path: "orders/700/",
+			order: order(attendee(t, barcode("refunded"))), want: []string{"Ticket Canceled" + jordan}},
+		"not attending, no flag": {action: "order.refunded", path: "orders/700/",
+			order: order(attendee(t, status("Not Attending"))), want: []string{"Ticket Canceled" + jordan}},
+		"deleted ticket": {action: "attendee.updated", path: "events/900/attendees/501/",
+			ticket: expanded(t, status("Deleted")), order: order(attendee(t, status("Deleted"))),
 			want: []string{"Ticket Canceled" + jordan}},
-		"updated order": {action: "order.updated", object: "orders/700/", order: order(attendee(t)),
+		"updated order": {action: "order.updated", path: "orders/700/", order: order(attendee(t)),
 			want: []string{"Ticket Purchased" + jordan}},
-		"unpaid": {action: "order.placed", object: "orders/700/", order: order(attendee(t, `"Attending"`, `"Unpaid"`))},
-		"one of two tickets refunded": {action: "order.refunded", object: "orders/700/",
-			order: order(attendee(t), guest(t, canceled...))},
-		"all refunded": {action: "order.refunded", object: "orders/700/",
-			order: order(attendee(t, canceled...), guest(t, canceled...)), want: []string{"Ticket Canceled" + jordan}},
-		"ticket canceled": {action: "attendee.updated", object: "events/900/attendees/501/",
-			ticket: expanded(t, canceled...), order: order(attendee(t, canceled...)), want: []string{"Ticket Canceled" + jordan}},
-		"ticket canceled, another held": {action: "attendee.updated", object: "events/900/attendees/501/",
-			ticket: expanded(t, canceled...), order: order(attendee(t, canceled...), guest(t))},
-		"checked in": {action: "attendee.checked_in", object: "events/900/attendees/501/",
-			ticket: expanded(t, `"checked_in": false`, `"checked_in": true`, `"unused"`, `"used"`), want: []string{"Event Attended" + jordan}},
-		"checked out": {action: "attendee.checked_in", object: "events/900/attendees/501/", ticket: expanded(t)},
-		"another organization": {action: "attendee.updated", object: "events/900/attendees/501/",
-			ticket: strings.Replace(expanded(t), `"organization_id":"100"`, `"organization_id":"200"`, 1)},
+		"unpaid": {action: "order.placed", path: "orders/700/", order: order(attendee(t, status("Unpaid")))},
+		"one of two tickets refunded": {action: "order.refunded", path: "orders/700/",
+			order: order(attendee(t), guest(t, canceled))},
+		"all refunded": {action: "order.refunded", path: "orders/700/",
+			order: order(attendee(t, canceled), guest(t, canceled)), want: []string{"Ticket Canceled" + jordan}},
+		"ticket canceled": {action: "attendee.updated", path: "events/900/attendees/501/",
+			ticket: expanded(t, canceled), order: order(attendee(t, canceled)), want: []string{"Ticket Canceled" + jordan}},
+		"ticket canceled, another held": {action: "attendee.updated", path: "events/900/attendees/501/",
+			ticket: expanded(t, canceled), order: order(attendee(t, canceled), guest(t))},
+		"checked in": {action: "attendee.checked_in", path: "events/900/attendees/501/",
+			ticket: expanded(t, jsontest.Replace("/checked_in", true), barcode("used")), want: []string{"Event Attended" + jordan}},
+		"checked out": {action: "attendee.checked_in", path: "events/900/attendees/501/", ticket: expanded(t)},
+		"another organization": {action: "attendee.updated", path: "events/900/attendees/501/",
+			ticket: jsontest.Edit(t, expanded(t), jsontest.Replace("/event/organization_id", "200"))},
 	} {
-		s := newService()
-		s.replies["GET /orders/700/"] = []reply{{200, one.order}}
-		s.replies["GET /events/900/attendees/501/"] = []reply{{200, one.ticket}}
-		for kind, executor := range s.executors(t) {
-			got := resolve(t, executor, reference(t, executor, one.action, one.object), account)
-			if !slices.Equal(tracked(got), one.want) || (one.want == nil && got.GetOperations().GetItems()[0].GetIgnore() == nil) {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-		}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := newService()
+				s.replies["GET /orders/700/"] = []reply{{200, one.order}}
+				s.replies["GET /events/900/attendees/501/"] = []reply{{200, one.ticket}}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				got := resolve(t, executor, reference(t, executor, one.action, one.path), account)
+				assert.Equal(t, one.want, tracked(got))
+				if one.want == nil {
+					items := got.GetOperations().GetItems()
+					require.Len(t, items, 1)
+					assert.NotEmpty(t, items[0].GetIgnore().GetReason())
+				}
+			})
+		})
 	}
 }
 
 func TestResolvedEvent(t *testing.T) {
-	s := newService()
-	s.replies["GET /orders/700/"] = []reply{{200, order(guest(t), attendee(t))}}
-	for kind, executor := range s.executors(t) {
+	each(t, func() *service {
+		s := newService()
+		s.replies["GET /orders/700/"] = []reply{{200, order(guest(t), attendee(t))}}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		items := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), account).GetOperations().GetItems()
-		if len(items) != 2 {
-			t.Fatalf("%s: %v", kind, items)
-		}
-		track := items[1]
-		if !strings.HasPrefix(track.GetMessageId(), "eventbrite-700-") || !strings.HasSuffix(track.GetMessageId(), "-purchased") ||
-			strings.Contains(track.GetMessageId(), "@") || track.GetUserId() != "" ||
-			track.GetOccurredAt().AsTime().Format(time.RFC3339) != "2026-12-20T10:00:00Z" {
-			t.Errorf("%s: %v", kind, track)
-		}
-		const properties = `{"attendeeId":"501","endTime":"2026-12-28T17:00:00Z","eventId":"900","eventName":"Meetup","orderId":"700","startTime":"2026-12-28T15:00:00Z","ticketClassName":"General"}`
-		if got := string(track.GetTrack().GetPropertiesJson()); got != properties {
-			t.Errorf("%s: %s", kind, got)
-		}
-		if got := string(items[0].GetIdentify().GetTraitsJson()); got != `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}` {
-			t.Errorf("%s: %s", kind, got)
-		}
-	}
+		require.Len(t, items, 2)
+		identify, track := items[0], items[1]
+		// The id holds a digest in place of the address.
+		assert.Regexp(t, `^eventbrite-700-[0-9a-f]{32}-purchased$`, track.GetMessageId())
+		assert.Empty(t, track.GetUserId())
+		assert.Equal(t, "2026-12-20T10:00:00Z", track.GetOccurredAt().AsTime().Format(time.RFC3339))
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(), `{"attendeeId":"501","endTime":"2026-12-28T17:00:00Z","eventId":"900",
+			"eventName":"Meetup","orderId":"700","startTime":"2026-12-28T15:00:00Z","ticketClassName":"General"}`)
+		jsontest.Same(t, identify.GetIdentify().GetTraitsJson(), `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}`)
+	})
 }
 
 func TestLargeOrder(t *testing.T) {
-	for addresses, want := range map[int][2]int{50: {100, 50}, 80: {80, 80}, 130: {100, 100}} {
-		var tickets []string
-		for i := range addresses {
-			tickets = append(tickets, attendee(t, "jordan@example.com", fmt.Sprintf("guest%d@example.com", i), `"501"`, fmt.Sprintf(`"%d"`, 1000+i)))
-		}
-		s := newService()
-		s.replies["GET /orders/700/"] = []reply{{200, order(tickets...)}}
-		for kind, executor := range s.executors(t) {
-			got := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), account)
-			if items := got.GetOperations().GetItems(); len(items) != want[0] || len(tracked(got)) != want[1] {
-				t.Errorf("%s %d addresses: %d operations, %d events", kind, addresses, len(items), len(tracked(got)))
+	for addresses, want := range map[int]struct{ operations, events int }{50: {100, 50}, 80: {80, 80}, 130: {100, 100}} {
+		t.Run(strconv.Itoa(addresses)+" addresses", func(t *testing.T) {
+			var tickets []string
+			for i := range addresses {
+				tickets = append(tickets, attendee(t,
+					jsontest.Replace("/profile/email", fmt.Sprintf("guest%d@example.com", i)), jsontest.Replace("/id", strconv.Itoa(1000+i))))
 			}
-		}
+			each(t, func() *service {
+				s := newService()
+				s.replies["GET /orders/700/"] = []reply{{200, order(tickets...)}}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				got := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), account)
+				assert.Len(t, got.GetOperations().GetItems(), want.operations)
+				assert.Len(t, tracked(got), want.events)
+			})
+		})
 	}
 }
 
 func TestImportRefusedContinuation(t *testing.T) {
 	page := reply{200, `{"attendees":[],"pagination":{"has_more_items":true,"continuation":"NEXT"}}`}
 	refused := reply{400, `{"error":"BAD_CONTINUATION_TOKEN"}`}
-	for _, kind := range []string{"embedded", "remote"} {
+	each(t, func() *service {
 		s := newService()
 		s.replies["GET /organizations/100/attendees/"] = []reply{page, refused, page, refused}
-		executor := s.executors(t)[kind]
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		var checkpoint []byte
-		for i := range 3 {
-			got, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil))
-			if err != nil || got.GetIssue().GetKind() != 0 || got.GetComplete() {
-				t.Fatalf("%s page %d: %v %v", kind, i, got, err)
-			}
+		for range 3 {
+			got := read(t, executor, importRequest("attendees", "all", checkpoint, nil))
+			require.Nil(t, got.GetIssue())
+			require.False(t, got.GetComplete())
 			checkpoint = got.GetCheckpoint()
 		}
-		if queries := s.queries["GET /organizations/100/attendees/"]; strings.Contains(queries[2], "continuation") {
-			t.Errorf("%s: did not start again: %v", kind, queries)
+		// The executor keeps the adapter's own error to itself. The fourth read is the one refused again.
+		_, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil))
+		require.ErrorContains(t, err, "failed")
+		var continuations []string
+		for _, query := range s.queries["GET /organizations/100/attendees/"] {
+			continuations = append(continuations, query.Get("continuation"))
 		}
-		if got, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil)); err == nil {
-			t.Errorf("%s: refused twice: %v", kind, got)
-		}
-	}
+		assert.Equal(t, []string{"", "NEXT", "", "NEXT"}, continuations)
+	})
 }
 
 func TestResolveRefusals(t *testing.T) {
@@ -333,24 +386,24 @@ func TestResolveRefusals(t *testing.T) {
 		ignored v1.NotificationIgnoreReason
 		issue   v1.IssueKind
 	}{
-		"deleted":         {answer: reply{404, `{}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"bad request":     {answer: reply{400, `{"error":"INVALID_ARGUMENT"}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"bad token":       {answer: reply{400, `{"error":"INVALID_AUTH"}`}, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"deleted": {answer: reply{404, `{}`}, bound: account, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"bad request": {answer: reply{400, `{"error":"INVALID_ARGUMENT"}`}, bound: account,
+			ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"bad token":       {answer: reply{400, `{"error":"INVALID_AUTH"}`}, bound: account, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 		"another account": {bound: "200", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"throttled":       {answer: reply{429, ``}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"throttled":       {answer: reply{429, ``}, bound: account, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
-		s := newService()
-		s.replies["GET /orders/700/"] = []reply{one.answer}
-		bound := one.bound
-		if bound == "" {
-			bound = account
-		}
-		for kind, executor := range s.executors(t) {
-			got := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), bound)
-			if got.GetIssue().GetKind() != one.issue || got.GetIgnored() != one.ignored {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-		}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := newService()
+				s.replies["GET /orders/700/"] = []reply{one.answer}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				got := resolve(t, executor, reference(t, executor, "order.placed", "orders/700/"), one.bound)
+				assert.Equal(t, one.issue, got.GetIssue().GetKind())
+				assert.Equal(t, one.ignored, got.GetIgnored())
+			})
+		})
 	}
 }
 
@@ -364,64 +417,65 @@ func importRequest(stream, mode string, checkpoint []byte, window *v1.ImportRead
 func read(t *testing.T, executor integrations.Executor, req *v1.ReadImportPageRequest) *v1.ReadImportPageResponse {
 	t.Helper()
 	response, err := executor.ReadImportPage(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
-func TestImport(t *testing.T) {
-	withOrder := func(ticket string) string { return strings.Replace(ticket, "{", `{"order":{`+buyer+`},`, 1) }
-	first := `{"attendees":[` + strings.Join([]string{
-		withOrder(guest(t)), withOrder(attendee(t)), attendee(t, "jordan@example.com", "Info Requested", `"501"`, `"504"`),
-		attendee(t, `"cancelled": false`, `"cancelled": true`),
-		attendee(t, "2026-12-21T10:00:00Z", "2026-12-22T00:00:00Z", "jordan@example.com", "late@example.com"),
-	}, ",") + `],"pagination":{"has_more_items":true,"continuation":"NEXT"}}`
-	for _, kind := range []string{"embedded", "remote"} {
+func attendees(pagination object, tickets ...string) string {
+	return jsontest.Of(object{"attendees": raw(tickets), "pagination": pagination})
+}
+
+func TestImportOfPeople(t *testing.T) {
+	first := attendees(object{"has_more_items": true, "continuation": "NEXT"},
+		ordered(t, guest(t)), ordered(t, attendee(t)),
+		attendee(t, jsontest.Replace("/profile/email", "Info Requested"), jsontest.Replace("/id", "504")),
+		attendee(t, jsontest.Replace("/cancelled", true)),
+		attendee(t, jsontest.Replace("/changed", "2026-12-22T00:00:00Z"), jsontest.Replace("/profile/email", "late@example.com")))
+	each(t, func() *service {
 		s := newService()
 		s.replies["GET /organizations/100/attendees/"] = []reply{{200, first}, {200, noAttendees}}
-		executor := s.executors(t)[kind]
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		window := &v1.ImportReadWindow{UpdatedFrom: "2026-12-21T10:00:00Z", UpdatedUntil: "2026-12-22T00:00:00Z"}
 		page := read(t, executor, importRequest("attendees", "all", nil, window))
-		operations := page.GetOperations()
-		if page.GetComplete() || len(operations) != 2 {
-			t.Fatalf("%s: %v", kind, page)
-		}
-		if got := operations[0].GetCustomer(); got.GetEmail() != "jordan@example.com" || got.GetFirstName() != "Jordan" ||
-			got.GetExternalId() == "" || got.GetEmailSubscription() != nil {
-			t.Errorf("%s: %v", kind, got)
-		}
-		if operations[1].GetSkipped().GetExternalId() != "504" {
-			t.Errorf("%s: %v", kind, operations[1])
-		}
-		if last := read(t, executor, importRequest("attendees", "all", page.GetCheckpoint(), window)); !last.GetComplete() {
-			t.Errorf("%s: %v", kind, last)
-		}
-		queries := s.queries["GET /organizations/100/attendees/"]
-		if !strings.Contains(queries[0], "changed_since=2026-12-21T10%3A00%3A00Z") || !strings.Contains(queries[1], "continuation=NEXT") {
-			t.Errorf("%s: %v", kind, queries)
-		}
+		assert.False(t, page.GetComplete())
+		require.Len(t, page.GetOperations(), 2)
+		customer := page.GetOperations()[0].GetCustomer()
+		assert.Equal(t, "jordan@example.com", customer.GetEmail())
+		assert.Equal(t, "Jordan", customer.GetFirstName())
+		assert.NotEmpty(t, customer.GetExternalId())
+		assert.Nil(t, customer.GetEmailSubscription())
+		assert.Equal(t, "504", page.GetOperations()[1].GetSkipped().GetExternalId())
+		assert.True(t, read(t, executor, importRequest("attendees", "all", page.GetCheckpoint(), window)).GetComplete())
+		assert.Equal(t, []url.Values{
+			{"changed_since": {"2026-12-21T10:00:00Z"}, "expand": {"order"}},
+			{"changed_since": {"2026-12-21T10:00:00Z"}, "expand": {"order"}, "continuation": {"NEXT"}},
+		}, s.queries["GET /organizations/100/attendees/"])
+		other := importRequest("attendees", "all", nil, nil)
+		other.Account.Id = "200"
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, read(t, executor, other).GetIssue().GetKind())
+	})
+}
 
-		used := withOrder(attendee(t, `"unused"`, `"used"`))
-		s.replies["GET /organizations/100/attendees/"] = []reply{{200, `{"attendees":[` + used + "," + withOrder(guest(t)) + `],"pagination":{}}`}}
+func TestImportOfTickets(t *testing.T) {
+	used := ordered(t, attendee(t, jsontest.Replace("/barcodes/0/status", "used")))
+	each(t, func() *service {
+		s := newService()
+		s.replies["GET /organizations/100/attendees/"] = []reply{{200, attendees(object{}, used, ordered(t, guest(t)))}}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		history := read(t, executor, importRequest("tickets", "backfill", nil, &v1.ImportReadWindow{OccurredBefore: "2026-12-25T00:00:00Z"}))
 		var actions []string
 		for _, operation := range history.GetOperations() {
 			actions = append(actions, operation.GetEvent().GetTrack().GetAction())
 		}
-		if !history.GetComplete() || !slices.Equal(actions, []string{"Ticket Purchased", "Event Attended"}) {
-			t.Errorf("%s: %v", kind, history)
-		}
-		bounded := importRequest("tickets", "backfill", nil, &v1.ImportReadWindow{OccurredBefore: "2026-12-20T10:00:00Z"})
-		if none := read(t, executor, bounded); len(none.GetOperations()) != 0 {
-			t.Errorf("%s: the end is not exclusive: %v", kind, none)
-		}
-		other := importRequest("attendees", "all", nil, nil)
-		other.Account.Id = "200"
-		if got := read(t, executor, other); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-			t.Errorf("%s: %v", kind, got)
-		}
-	}
+		assert.True(t, history.GetComplete())
+		assert.Equal(t, []string{"Ticket Purchased", "Event Attended"}, actions)
+		// The end is exclusive.
+		bounded := read(t, executor, importRequest("tickets", "backfill", nil, &v1.ImportReadWindow{OccurredBefore: "2026-12-20T10:00:00Z"}))
+		assert.Nil(t, bounded.GetIssue())
+		assert.Empty(t, bounded.GetOperations())
+	})
 }
 
 func check(t *testing.T, executor integrations.Executor, values map[string]string, bound string) *v1.CheckConnectionResponse {
@@ -429,115 +483,117 @@ func check(t *testing.T, executor integrations.Executor, values map[string]strin
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: bound, Access: integrations.ByCredentials(values)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
 func TestOrganizations(t *testing.T) {
-	s := newService()
-	two := []reply{
-		{200, `{"organizations":[{"id":"100"}],"pagination":{"has_more_items":true,"continuation":"NEXT"}}`},
-		{200, `{"organizations":[{"id":"200"}],"pagination":{"has_more_items":false}}`},
-	}
-	for kind, executor := range s.executors(t) {
-		for name, one := range map[string]struct {
-			entered, bound, account string
-			issue                   v1.IssueKind
-		}{
-			"several":       {issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-			"entered":       {entered: "200", account: "200"},
-			"bound":         {bound: "200", account: "200"},
-			"not a member":  {entered: "300", issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-			"lost the bond": {bound: "300", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		} {
-			s.replies["GET /users/me/organizations/"] = slices.Clone(two)
-			s.replies["GET /organizations/200/webhooks/"] = []reply{{200, noHooks}}
-			got := check(t, executor, map[string]string{"privateToken": token, "organizationId": one.entered}, one.bound)
-			if got.GetIssue().GetKind() != one.issue || got.GetAccountId() != one.account {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-		}
+	for name, one := range map[string]struct {
+		entered, bound, account string
+		issue                   v1.IssueKind
+	}{
+		"several":       {issue: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"entered":       {entered: "200", account: "200"},
+		"bound":         {bound: "200", account: "200"},
+		"not a member":  {entered: "300", issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"lost the bond": {bound: "300", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := newService()
+				s.replies["GET /users/me/organizations/"] = []reply{
+					{200, `{"organizations":[{"id":"100"}],"pagination":{"has_more_items":true,"continuation":"NEXT"}}`},
+					{200, `{"organizations":[{"id":"200"}],"pagination":{"has_more_items":false}}`},
+				}
+				s.replies["GET /organizations/200/webhooks/"] = []reply{{200, noHooks}}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				got := check(t, executor, map[string]string{"privateToken": token, "organizationId": one.entered}, one.bound)
+				assert.Equal(t, one.issue, got.GetIssue().GetKind())
+				assert.Equal(t, one.account, got.GetAccountId())
+			})
+		})
 	}
 }
 
 func TestARefusedRequest(t *testing.T) {
-	s := newService()
-	s.replies["GET /users/me/organizations/"] = []reply{{404, `<p>jordan@example.com ` + token}}
-	for kind, executor := range s.executors(t) {
+	each(t, func() *service {
+		s := newService()
+		s.replies["GET /users/me/organizations/"] = []reply{{404, `<p>jordan@example.com ` + token}}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		got := check(t, executor, credentials, "")
-		if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED ||
-			got.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN || strings.Contains(got.String(), token) {
-			t.Errorf("%s: %v", kind, got)
-		}
-		if got := read(t, executor, importRequest("attendees", "all", nil, nil)); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
-			t.Errorf("%s: import %v", kind, got)
-		}
-	}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, got.GetIssue().GetKind())
+		assert.Equal(t, v1.CheckState_CHECK_STATE_UNKNOWN, got.GetAccess())
+		assert.NotContains(t, got.String(), token)
+		assert.NotContains(t, got.String(), "jordan@example.com")
+		page := read(t, executor, importRequest("attendees", "all", nil, nil))
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, page.GetIssue().GetKind())
+	})
 }
 
 func TestSubscription(t *testing.T) {
-	const actions = `["order.placed","order.refunded","order.updated","attendee.updated","barcode.checked_in"]`
-	for _, kind := range []string{"embedded", "remote"} {
-		s := newService()
-		executor := s.executors(t)[kind]
-		set := func(active bool, url string, settings map[string]string) *v1.TopicSubscriptionResponse {
+	// A check-in is listed under the name of the barcode.
+	actions := list{"order.placed", "order.refunded", "order.updated", "attendee.updated", "barcode.checked_in"}
+	hook := func(id, endpoint string, actions list) object {
+		return object{"id": id, "endpoint_url": endpoint, "actions": actions}
+	}
+	hooks := jsontest.Of(object{"pagination": object{}, "webhooks": list{
+		hook("1", address+"?token="+secret, actions),
+		hook("2", address+"?token=old", actions),
+		hook("3", "https://other.example.com/?token=x", list{}),
+	}})
+	each(t, newService, func(t *testing.T, executor integrations.Executor, s *service) {
+		set := func(active bool, to string, settings map[string]string) *v1.TopicSubscriptionResponse {
 			response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-				Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "tickets", Url: url,
+				Account: &v1.Account{ProviderId: eventbrite.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "tickets", Url: to,
 				Active: active, VerificationSettings: settings,
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			return response
 		}
 		made := set(true, address+"?a=b", map[string]string{"webhookToken": secret})
-		if made.GetIssue().GetKind() != 0 || len(made.GetVerificationSettings()) != 0 || !strings.Contains(s.bodies[0], `?a=b\u0026token=`+secret) {
-			t.Errorf("%s: %v %v", kind, made, s.bodies)
-		}
-		hooks := `{"webhooks":[{"id":"1","endpoint_url":"` + address + `?token=` + secret + `","actions":` + actions + `},` +
-			`{"id":"2","endpoint_url":"` + address + `?token=old","actions":` + actions + `},` +
-			`{"id":"3","endpoint_url":"https://other.example.com/?token=x","actions":[]}],"pagination":{}}`
+		assert.Nil(t, made.GetIssue())
+		assert.Empty(t, made.GetVerificationSettings())
+		require.Len(t, s.bodies, 1)
+		jsontest.Same(t, []byte(s.bodies[0]), jsontest.Of(object{
+			"endpoint_url": address + "?a=b&token=" + secret,
+			"actions":      "order.placed,order.refunded,order.updated,attendee.updated,attendee.checked_in",
+		}))
+
 		s.replies["GET /organizations/100/webhooks/"] = []reply{{200, hooks}}
 		s.replies["DELETE /webhooks/2/"] = []reply{{200, `{"success":true}`}}
 		s.sent = nil
 		again := set(true, address, map[string]string{"webhookToken": secret})
-		if len(again.GetVerificationSettings()) != 0 ||
-			!slices.Equal(s.sent, []string{"GET /users/me/organizations/", "GET /organizations/100/webhooks/", "DELETE /webhooks/2/"}) {
-			t.Errorf("%s: %v %v", kind, again, s.sent)
-		}
+		assert.Nil(t, again.GetIssue())
+		assert.Empty(t, again.GetVerificationSettings())
+		assert.Equal(t, []string{"GET /users/me/organizations/", "GET /organizations/100/webhooks/", "DELETE /webhooks/2/"}, s.sent)
+
 		s.sent = nil
-		if got := set(false, address, nil); got.GetIssue().GetKind() != 0 || !slices.Contains(s.sent, "DELETE /webhooks/1/") ||
-			slices.Contains(s.sent, "DELETE /webhooks/3/") || slices.Contains(s.sent, "POST /organizations/100/webhooks/") {
-			t.Errorf("%s: %v %v", kind, got, s.sent)
-		}
-	}
+		assert.Nil(t, set(false, address, nil).GetIssue())
+		assert.Equal(t, []string{
+			"GET /users/me/organizations/", "GET /organizations/100/webhooks/", "DELETE /webhooks/2/", "DELETE /webhooks/1/",
+		}, s.sent)
+	})
 }
 
 func TestSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(eventbrite.New(&http.Client{Transport: newService()})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(eventbrite.New(&http.Client{Transport: newService()})))
 	integrationstest.SettingsVersions(t, registry, eventbrite.ID, func(t *testing.T, executor integrations.Executor, _ uint32, example integrationstest.SettingsExample) {
-		if got := check(t, executor, example.Account, ""); got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Errorf("response %v", got)
-		}
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, check(t, executor, example.Account, "").GetAccess())
 	})
 }
 
 func TestImportOfAPageWithoutItsList(t *testing.T) {
-	s := newService()
-	for kind, executor := range s.executors(t) {
+	each(t, newService, func(t *testing.T, executor integrations.Executor, s *service) {
 		s.replies["GET /organizations/100/attendees/"] = []reply{{200, `{"pagination":{"has_more_items":false}}`}}
 		missing := read(t, executor, importRequest("attendees", "all", nil, nil))
-		if missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
-			t.Errorf("%s: a missing list: %v", kind, missing)
-		}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, missing.GetIssue().GetKind())
+		assert.False(t, missing.GetComplete())
 		s.replies["GET /organizations/100/attendees/"] = []reply{{200, noAttendees}}
-		if got := read(t, executor, importRequest("attendees", "all", nil, nil)); got.GetIssue() != nil || !got.GetComplete() {
-			t.Errorf("%s: an empty list: %v", kind, got)
-		}
-	}
+		empty := read(t, executor, importRequest("attendees", "all", nil, nil))
+		assert.Nil(t, empty.GetIssue())
+		assert.True(t, empty.GetComplete())
+	})
 }

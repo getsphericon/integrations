@@ -17,6 +17,7 @@ import (
 
 // Of is value as a JSON document. A part that is JSON already is a json.RawMessage. It panics on a value that JSON
 // cannot hold, so that a table of cases and the handler of a server can call it.
+// A nil slice is null: a list that may be empty starts as []any{}.
 func Of(value any) string {
 	document, err := json.Marshal(value)
 	if err != nil {

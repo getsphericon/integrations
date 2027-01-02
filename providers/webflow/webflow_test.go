@@ -4,11 +4,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +19,10 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/webflow"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -39,7 +41,7 @@ type service struct {
 	refusal string
 	mutex   sync.Mutex
 	sent    []string
-	queries []string
+	queries map[string]url.Values
 	bodies  map[string]string
 }
 
@@ -51,7 +53,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer s.mutex.Unlock()
 	call := req.Method + " " + strings.TrimPrefix(req.URL.Path, "/v2")
 	s.sent = append(s.sent, call)
-	s.queries = append(s.queries, req.URL.RawQuery)
+	s.queries[call] = req.URL.Query()
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
 		s.bodies[call] = string(body)
@@ -61,7 +63,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 		status, answer = http.StatusOK, known
 	}
 	if set := s.status[call]; set != 0 {
-		status, answer = set, `{"code":"`+s.refusal+`","message":"private-value"}`
+		status, answer = set, jsontest.Of(object{"code": s.refusal, "message": "private-value"})
 	}
 	header := http.Header{"Content-Type": {"application/json"}}
 	if status == http.StatusFound {
@@ -71,7 +73,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func open(answers map[string]string) *service {
-	return &service{answers: answers, status: map[string]int{}, bodies: map[string]string{}}
+	return &service{answers: answers, status: map[string]int{}, bodies: map[string]string{}, queries: map[string]url.Values{}}
 }
 
 // each runs a test against the adapter embedded and over gRPC, with a service of its own.
@@ -81,9 +83,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 		t.Run(mode, func(t *testing.T) {
 			s := fresh()
 			registry := executor.NewRegistry()
-			if err := registry.Register(webflow.New(&http.Client{Transport: s})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(webflow.New(&http.Client{Transport: s})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -93,13 +93,20 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 	}
 }
 
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
 const (
 	sitesCall = "GET /sites"
 	formsCall = "GET /sites/" + site + "/forms"
 	hooksCall = "GET /sites/" + site + "/webhooks"
 	makeCall  = "POST /sites/" + site + "/webhooks"
-	sites     = `{"sites":[{"id":"` + site + `"}]}`
 )
+
+var sites = jsontest.Of(object{"sites": list{object{"id": site}}})
 
 // forms has the fields of one form as an object and of another as a list, as Webflow's pages show
 // both.
@@ -113,16 +120,19 @@ const forms = `{"forms":[
 	{"id":"75429eadebe8a9f3a30f62d0","displayName":"Second","fields":[{"a":{"displayName":"email","type":"Email"}}]}
 ],"pagination":{"limit":100,"offset":0,"total":2}}`
 
-const data = `{"email":"laura@example.com","First Name":"private-value","Friend":"private-value","Phone Number":15550000000,
-	"Seats":"3","Member number":"1234567","Door code":"4321","PIN":true,"my diagnosis is private":"true","Updates":"true","Pin":"9999"}`
+var data = object{
+	"email": "laura@example.com", "First Name": "private-value", "Friend": "private-value", "Phone Number": 15550000000,
+	"Seats": "3", "Member number": "1234567", "Door code": "4321", "PIN": true, "my diagnosis is private": "true", "Updates": "true", "Pin": "9999",
+}
 
-const properties = `{"answers":{"Seats":3,"Updates":true},"formId":"4e038d2c-6a1e-4953-7be9-a59a2b453177",` +
-	`"formTitle":"Contact Us","responseId":"6321ca84df3949bfc6752327"}`
+const properties = `{"answers":{"Seats":3,"Updates":true},"formId":"4e038d2c-6a1e-4953-7be9-a59a2b453177",
+	"formTitle":"Contact Us","responseId":"6321ca84df3949bfc6752327"}`
 
-func payload(data string) string {
-	return `{"triggerType":"form_submission","payload":{"name":"Contact Us","siteId":"` + site + `","data":` + data + `,
-		"submittedAt":"2022-09-14T12:35:16.117Z","id":"6321ca84df3949bfc6752327","formId":"65429eadebe8a9f3a30f62d0",
-		"formElementId":"4e038d2c-6a1e-4953-7be9-a59a2b453177"}}`
+func payload(data object) string {
+	return jsontest.Of(object{"triggerType": "form_submission", "payload": object{
+		"name": "Contact Us", "siteId": site, "data": data, "submittedAt": "2022-09-14T12:35:16.117Z",
+		"id": "6321ca84df3949bfc6752327", "formId": "65429eadebe8a9f3a30f62d0", "formElementId": "4e038d2c-6a1e-4953-7be9-a59a2b453177",
+	}})
 }
 
 func signedAt(body string, at time.Time) *v1.VerifyCallbackRequest {
@@ -144,9 +154,7 @@ func signed(body string) *v1.VerifyCallbackRequest { return signedAt(body, time.
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
 	reply, err := executor.VerifyCallback(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
@@ -155,9 +163,7 @@ func resolve(t *testing.T, executor integrations.Executor, account string, ref *
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
@@ -165,81 +171,61 @@ func reference(t *testing.T, executor integrations.Executor, body string) *v1.No
 	t.Helper()
 	reply := callback(t, executor, signed(body))
 	refs := reply.GetBusinessEvents().GetNotificationReferences()
-	if reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(refs) != 1 {
-		t.Fatalf("reply = %v", reply)
-	}
+	require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, reply.GetOutcome())
+	require.Len(t, refs, 1)
 	return refs[0]
-}
-
-func object(t *testing.T, raw []byte) string {
-	t.Helper()
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		t.Fatal(err)
-	}
-	normal, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(normal)
 }
 
 func TestASubmissionIsAnEventAboutItsOneEmail(t *testing.T) {
 	each(t, func() *service { return open(map[string]string{formsCall: forms}) }, func(t *testing.T, executor integrations.Executor, s *service) {
 		ref := reference(t, executor, payload(data))
-		if len(s.sent) != 0 || ref.GetDeliveryId() != "submission:6321ca84df3949bfc6752327" || ref.GetPerson().GetEmail() != "laura@example.com" ||
-			strings.Contains(string(ref.GetFacts()), "private-value") {
-			t.Fatalf("ref = %v after %v", ref, s.sent)
-		}
-		for _, private := range []string{"15550000000", "1234567", "4321", "9999"} {
-			if strings.Contains(string(ref.GetFacts()), private) {
-				t.Errorf("facts = %s", ref.GetFacts())
-			}
-		}
+		assert.Empty(t, s.sent)
+		assert.Equal(t, "submission:6321ca84df3949bfc6752327", ref.GetDeliveryId())
+		assert.Equal(t, "laura@example.com", ref.GetPerson().GetEmail())
+		// The caller keeps the facts, so they hold no free text, no long number and no secret.
+		jsontest.Same(t, ref.GetFacts(), jsontest.Of(object{
+			"s": site, "f": "65429eadebe8a9f3a30f62d0", "l": "4e038d2c-6a1e-4953-7be9-a59a2b453177", "a": 1663158916,
+			"e": "laura@example.com", "n": list{"email"}, "v": object{"Seats": "3", "Updates": "true", "my diagnosis is private": "true"},
+		}))
 		items := resolve(t, executor, site, ref).GetOperations().GetItems()
-		if len(items) != 2 {
-			t.Fatalf("items = %v", items)
-		}
+		require.Len(t, items, 2)
 		identify, track := items[0], items[1]
-		if identify.GetMessageId() != ref.GetDeliveryId() || track.GetMessageId() != ref.GetDeliveryId() || track.GetUserId() != "" ||
-			track.GetEmail() != "laura@example.com" || track.GetOccurredAt().GetSeconds() != 1663158916 ||
-			track.GetTrack().GetAction() != "Form Submitted" || track.GetTrack().GetConsentSubmission() != nil {
-			t.Fatalf("items = %v", items)
+		for _, item := range items {
+			assert.Equal(t, ref.GetDeliveryId(), item.GetMessageId())
+			assert.Empty(t, item.GetUserId())
 		}
-		if got := object(t, identify.GetIdentify().GetTraitsJson()); got != `{"email":"laura@example.com"}` {
-			t.Errorf("traits = %s", got)
-		}
-		if got := object(t, track.GetTrack().GetPropertiesJson()); got != properties {
-			t.Errorf("properties = %s", got)
-		}
-		if again := reference(t, executor, payload(data)); again.GetDeliveryId() != ref.GetDeliveryId() {
-			t.Fatalf("retry = %v", again)
-		}
+		assert.Equal(t, "laura@example.com", track.GetEmail())
+		assert.Equal(t, int64(1663158916), track.GetOccurredAt().GetSeconds())
+		assert.Equal(t, "Form Submitted", track.GetTrack().GetAction())
+		assert.Nil(t, track.GetTrack().GetConsentSubmission())
+		jsontest.Same(t, identify.GetIdentify().GetTraitsJson(), `{"email":"laura@example.com"}`)
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(), properties)
+		again := reference(t, executor, payload(data))
+		assert.Equal(t, ref.GetDeliveryId(), again.GetDeliveryId())
 	})
 }
 
 func TestAnAddressInAFieldThatAsksForNoneNamesNobody(t *testing.T) {
 	each(t, func() *service { return open(map[string]string{formsCall: forms}) }, func(t *testing.T, executor integrations.Executor, _ *service) {
-		ref := reference(t, executor, payload(`{"Friend":"friend@example.com"}`))
+		ref := reference(t, executor, payload(object{"Friend": "friend@example.com"}))
 		items := resolve(t, executor, site, ref).GetOperations().GetItems()
-		if len(items) != 1 || items[0].GetIgnore().GetReason() == "" {
-			t.Fatalf("items = %v", items)
-		}
+		require.Len(t, items, 1)
+		assert.NotEmpty(t, items[0].GetIgnore().GetReason())
 	})
 }
 
 func TestASubmissionThatNamesNoOnePersonIsIgnored(t *testing.T) {
 	for name, body := range map[string]string{
-		"two addresses":      payload(`{"email":"laura@example.com","Friend":"friend@example.com"}`),
-		"no address":         payload(`{"email":"","Note":"write to laura@example.com"}`),
-		"no submission time": strings.ReplaceAll(payload(data), `"submittedAt":"2022-09-14T12:35:16.117Z",`, ""),
+		"two addresses":      payload(object{"email": "laura@example.com", "Friend": "friend@example.com"}),
+		"no address":         payload(object{"email": "", "Note": "write to laura@example.com"}),
+		"no submission time": jsontest.Edit(t, payload(data), jsontest.Remove("/payload/submittedAt")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				events := callback(t, executor, signed(body)).GetBusinessEvents()
-				if len(events.GetOperations()) != 1 || events.GetOperations()[0].GetIgnore().GetReason() == "" || events.GetDeliveryId() == "" {
-					t.Fatalf("events = %v", events)
-				}
+				require.Len(t, events.GetOperations(), 1)
+				assert.NotEmpty(t, events.GetOperations()[0].GetIgnore().GetReason())
+				assert.NotEmpty(t, events.GetDeliveryId())
 			})
 		})
 	}
@@ -267,9 +253,9 @@ func TestACallbackIsRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := callback(t, executor, tc.request); reply.GetOutcome() != tc.outcome || reply.GetBusinessEvents() != nil {
-					t.Fatalf("reply = %v", reply)
-				}
+				reply := callback(t, executor, tc.request)
+				assert.Equal(t, tc.outcome, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})
 	}
@@ -278,26 +264,22 @@ func TestACallbackIsRefused(t *testing.T) {
 func TestAResolveThatCannotReadTheFormSaysWhy(t *testing.T) {
 	each(t, func() *service { return open(map[string]string{formsCall: forms}) }, func(t *testing.T, executor integrations.Executor, s *service) {
 		ref := reference(t, executor, payload(data))
-		if reply := resolve(t, executor, "another", ref); reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
-			t.Fatalf("another site: %v", reply)
-		}
+		reply := resolve(t, executor, "another", ref)
+		assert.Equal(t, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED, reply.GetIgnored())
 		// The site's list is not found by a token of another site.
 		s.status[formsCall] = http.StatusNotFound
-		if reply := resolve(t, executor, site, ref); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-			t.Fatalf("not found: %v", reply)
-		}
+		reply = resolve(t, executor, site, ref)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, reply.GetIssue().GetKind())
 		for status, code := range map[int]string{http.StatusForbidden: "", http.StatusUnauthorized: "missing_scopes"} {
 			s.status[formsCall], s.refusal = status, code
-			if reply := resolve(t, executor, site, ref); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-				t.Fatalf("without the scope: %v", reply)
-			}
+			reply = resolve(t, executor, site, ref)
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, reply.GetIssue().GetKind(), "status %d", status)
 		}
 		s.refusal = ""
 		s.status[formsCall] = 0
 		s.answers[formsCall] = `{"forms":[],"pagination":{"total":0}}`
-		if reply := resolve(t, executor, site, ref); reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
-			t.Fatalf("no form: %v", reply)
-		}
+		reply = resolve(t, executor, site, ref)
+		assert.Equal(t, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, reply.GetIgnored())
 	})
 }
 
@@ -306,9 +288,7 @@ func check(t *testing.T, executor integrations.Executor, account string) *v1.Che
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return report
 }
 
@@ -317,43 +297,41 @@ func TestConnectionIsNamedByTheSite(t *testing.T) {
 		return open(map[string]string{sitesCall: sites, formsCall: forms})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		report := check(t, executor, "")
-		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != site ||
-			report.GetSubscriptionTopics()[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Fatalf("report = %v", report)
-		}
-		s.answers[sitesCall] = `{"sites":[{"id":"other"},{"id":"` + site + `"}]}`
-		if report := check(t, executor, site); report.GetAccountId() != site {
-			t.Fatalf("report = %v", report)
-		}
-		if report := check(t, executor, ""); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-			t.Fatalf("report = %v", report)
-		}
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+		assert.Equal(t, site, report.GetAccountId())
+		require.Len(t, report.GetSubscriptionTopics(), 1)
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetSubscriptionTopics()[0].GetAvailability())
+		s.answers[sitesCall] = jsontest.Of(object{"sites": list{object{"id": "other"}, object{"id": site}}})
+		assert.Equal(t, site, check(t, executor, site).GetAccountId())
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, check(t, executor, "").GetIssue().GetKind())
 		s.answers[sitesCall] = sites
 		s.status[formsCall], s.refusal = http.StatusForbidden, "missing_scopes"
-		if topic := check(t, executor, "").GetSubscriptionTopics()[0]; topic.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-			t.Fatalf("topic = %v", topic)
-		}
+		topics := check(t, executor, "").GetSubscriptionTopics()
+		require.Len(t, topics, 1)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, topics[0].GetIssue().GetKind())
 	})
 }
 
 func TestARefusedCheckSaysWhy(t *testing.T) {
-	for _, tc := range []struct {
+	for name, tc := range map[string]struct {
 		status int
 		code   string
 		issue  v1.IssueKind
 	}{
-		{http.StatusUnauthorized, "not_authorized", v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{http.StatusUnauthorized, "missing_scopes", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{http.StatusNotFound, "", v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"a wrong token":     {http.StatusUnauthorized, "not_authorized", v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"without the scope": {http.StatusUnauthorized, "missing_scopes", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"not found":         {http.StatusNotFound, "", v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
 	} {
-		each(t, func() *service {
-			s := open(nil)
-			s.status[sitesCall], s.refusal = tc.status, tc.code
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			if report := check(t, executor, ""); report.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
-				t.Fatalf("%d: report = %v after %v", tc.status, report, s.sent)
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := open(nil)
+				s.status[sitesCall], s.refusal = tc.status, tc.code
+				return s
+			}, func(t *testing.T, executor integrations.Executor, s *service) {
+				report := check(t, executor, "")
+				assert.Equal(t, tc.issue, report.GetIssue().GetKind())
+				assert.Equal(t, []string{sitesCall}, s.sent)
+			})
 		})
 	}
 }
@@ -364,16 +342,16 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, settin
 		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: site, Access: integrations.ByCredentials(credentials)}, TopicId: "submissions",
 		Url: address, Active: active, VerificationSettings: settings,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
-func hooks(entries ...string) string { return `{"webhooks":[` + strings.Join(entries, ",") + `]}` }
+func hooks(entries ...object) string {
+	return jsontest.Of(object{"webhooks": append([]object{}, entries...)})
+}
 
-func hook(id, to string) string {
-	return `{"id":"` + id + `","triggerType":"form_submission","url":"` + to + `"}`
+func hook(id, to string) object {
+	return object{"id": id, "triggerType": "form_submission", "url": to}
 }
 
 func changes(s *service) []string {
@@ -390,64 +368,60 @@ func TestASubscriptionMakesOneWebhookAndKeepsItsSecret(t *testing.T) {
 	each(t, func() *service {
 		return open(map[string]string{
 			hooksCall:               hooks(hook("old", address), hook("theirs", "https://example.com/theirs")),
-			makeCall:                `{"id":"new","secretKey":"` + secret + `"}`,
+			makeCall:                jsontest.Of(object{"id": "new", "secretKey": secret}),
 			"DELETE /webhooks/old":  ``,
 			"DELETE /webhooks/new":  ``,
 			"DELETE /webhooks/copy": ``,
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, nil)
-		if reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["webhookSecret"] != secret || reply.GetVerificationSettings()["webhookId"] != "new" {
-			t.Fatalf("reply = %v", reply)
-		}
-		if got := changes(s); !slices.Equal(got, []string{makeCall, "DELETE /webhooks/old"}) {
-			t.Fatalf("changes = %v", got)
-		}
-		if got, want := strings.TrimSpace(s.bodies[makeCall]), `{"triggerType":"form_submission","url":"`+address+`"}`; got != want {
-			t.Errorf("body = %s", got)
-		}
+		require.Nil(t, reply.GetIssue())
+		saved := map[string]string{"webhookSecret": secret, "webhookId": "new"}
+		require.Equal(t, saved, reply.GetVerificationSettings())
+		assert.Equal(t, []string{makeCall, "DELETE /webhooks/old"}, changes(s))
+		jsontest.Same(t, []byte(s.bodies[makeCall]), jsontest.Of(object{"triggerType": "form_submission", "url": address}))
 		s.sent, s.answers[hooksCall] = nil, hooks(hook("new", address), hook("copy", address))
 		again := subscribe(t, executor, true, reply.GetVerificationSettings())
-		if again.GetVerificationSettings()["webhookSecret"] != secret || !slices.Equal(changes(s), []string{"DELETE /webhooks/copy"}) {
-			t.Fatalf("again = %v after %v", again, s.sent)
-		}
+		require.Nil(t, again.GetIssue())
+		require.Equal(t, saved, again.GetVerificationSettings())
+		assert.Equal(t, []string{"DELETE /webhooks/copy"}, changes(s))
 		s.sent = nil
-		if reply := subscribe(t, executor, false, again.GetVerificationSettings()); reply.GetIssue().GetKind() != 0 ||
-			!slices.Equal(changes(s), []string{"DELETE /webhooks/copy", "DELETE /webhooks/new"}) {
-			t.Fatalf("off = %v after %v", reply, s.sent)
-		}
+		off := subscribe(t, executor, false, again.GetVerificationSettings())
+		assert.Nil(t, off.GetIssue())
+		assert.Equal(t, []string{"DELETE /webhooks/copy", "DELETE /webhooks/new"}, changes(s))
 	})
 }
 
 // An address is the subscription's own, so a webhook of another trigger to it is removed too.
 func TestAWebhookOfAnotherTriggerAtTheAddressIsRemoved(t *testing.T) {
 	each(t, func() *service {
+		other := hook("other", address)
+		other["triggerType"] = "page_created"
 		return open(map[string]string{
-			hooksCall:                hooks(strings.Replace(hook("other", address), "form_submission", "page_created", 1)),
-			makeCall:                 `{"id":"new","secretKey":"` + secret + `"}`,
+			hooksCall:                hooks(other),
+			makeCall:                 jsontest.Of(object{"id": "new", "secretKey": secret}),
 			"DELETE /webhooks/other": ``,
 		})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		if reply := subscribe(t, executor, true, nil); reply.GetIssue().GetKind() != 0 ||
-			!slices.Equal(changes(s), []string{makeCall, "DELETE /webhooks/other"}) {
-			t.Fatalf("reply = %v after %v", reply, s.sent)
-		}
+		assert.Nil(t, subscribe(t, executor, true, nil).GetIssue())
+		assert.Equal(t, []string{makeCall, "DELETE /webhooks/other"}, changes(s))
 	})
 }
 
 func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
-		call   string
-		status int
-		issue  v1.IssueKind
+		call    string
+		status  int
+		issue   v1.IssueKind
+		changes []string
 	}{
-		"another site":   {hooksCall, http.StatusNotFound, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a wrong token":  {hooksCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"not allowed":    {makeCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"forbidden":      {makeCall, http.StatusForbidden, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"not published":  {makeCall, http.StatusConflict, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"throttled":      {makeCall, http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"no secret made": {"", 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
+		"another site":   {hooksCall, http.StatusNotFound, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, nil},
+		"a wrong token":  {hooksCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, nil},
+		"not allowed":    {makeCall, http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{makeCall}},
+		"forbidden":      {makeCall, http.StatusForbidden, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{makeCall}},
+		"not published":  {makeCall, http.StatusConflict, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, []string{makeCall}},
+		"throttled":      {makeCall, http.StatusTooManyRequests, v1.IssueKind_ISSUE_KIND_THROTTLED, []string{makeCall}},
+		"no secret made": {"", 0, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{makeCall, "DELETE /webhooks/new"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service {
@@ -456,21 +430,21 @@ func TestASubscriptionThatCannotBeMadeSaysWhy(t *testing.T) {
 					s.status[tc.call] = tc.status
 				}
 				return s
-			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				if reply := subscribe(t, executor, true, nil); reply.GetIssue().GetKind() != tc.issue {
-					t.Fatalf("reply = %v", reply)
-				}
+			}, func(t *testing.T, executor integrations.Executor, s *service) {
+				reply := subscribe(t, executor, true, nil)
+				assert.Equal(t, tc.issue, reply.GetIssue().GetKind())
+				assert.Equal(t, tc.changes, changes(s))
 			})
 		})
 	}
 }
 
-func submission(id, submitted, data string) string {
-	return `{"id":"` + id + `","dateSubmitted":"` + submitted + `","formResponse":` + data + `}`
+func submission(id, submitted string, data object) object {
+	return object{"id": id, "dateSubmitted": submitted, "formResponse": data}
 }
 
-func submissions(items ...string) string {
-	return `{"formSubmissions":[` + strings.Join(items, ",") + `],"pagination":{"total":` + strconv.Itoa(len(items)) + `}}`
+func submissions(items ...object) string {
+	return jsontest.Of(object{"formSubmissions": append([]object{}, items...), "pagination": object{"total": len(items)}})
 }
 
 const (
@@ -485,18 +459,16 @@ func read(t *testing.T, executor integrations.Executor, checkpoint []byte) *v1.R
 		SyncMode: "backfill", Checkpoint: checkpoint,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2023-01-01T00:00:00Z"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return page
 }
 
 func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
-	full := []string{
+	full := []object{
 		submission("6321ca84df3949bfc6752327", "2022-09-14T12:35:16.117Z", data),
 		submission("atBound", "2023-01-01T00:00:00Z", data),
-		submission("two", "2022-09-14T12:35:16Z", `{"email":"laura@example.com","Friend":"friend@example.com"}`),
-		submission("friend", "2022-09-14T12:35:16Z", `{"Friend":"friend@example.com"}`),
+		submission("two", "2022-09-14T12:35:16Z", object{"email": "laura@example.com", "Friend": "friend@example.com"}),
+		submission("friend", "2022-09-14T12:35:16Z", object{"Friend": "friend@example.com"}),
 	}
 	for i := len(full); i < 100; i++ {
 		full = append(full, submission("later"+strconv.Itoa(i), "2024-01-01T00:00:00Z", data))
@@ -505,41 +477,44 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 		return open(map[string]string{formsCall: forms, firstCall: submissions(full...), secondCall: submissions()})
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		first := read(t, executor, nil)
-		if len(first.GetOperations()) != 3 || first.GetComplete() || s.queries[len(s.queries)-1] != "limit=100&offset=0" {
-			t.Fatalf("page = %v", first)
-		}
+		require.Len(t, first.GetOperations(), 3)
+		assert.False(t, first.GetComplete())
+		assert.Equal(t, []string{formsCall, firstCall}, s.sent)
+		assert.Equal(t, url.Values{"limit": {"100"}, "offset": {"0"}}, s.queries[firstCall])
 		event := first.GetOperations()[0].GetEvent()
-		if event.GetMessageId() != "submission:6321ca84df3949bfc6752327" || event.GetEmail() != "laura@example.com" ||
-			event.GetOccurredAt().GetSeconds() != 1663158916 || event.GetTrack().GetConsentSubmission() != nil {
-			t.Fatalf("event = %v", event)
-		}
-		if got := object(t, event.GetTrack().GetPropertiesJson()); got != properties {
-			t.Errorf("properties = %s", got)
-		}
-		if two, friend := first.GetOperations()[1].GetSkipped(), first.GetOperations()[2].GetSkipped(); two.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE ||
-			friend.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID {
-			t.Fatalf("skipped = %v, %v", two, friend)
-		}
+		assert.Equal(t, "submission:6321ca84df3949bfc6752327", event.GetMessageId())
+		assert.Equal(t, "laura@example.com", event.GetEmail())
+		assert.Equal(t, int64(1663158916), event.GetOccurredAt().GetSeconds())
+		assert.Nil(t, event.GetTrack().GetConsentSubmission())
+		jsontest.Same(t, event.GetTrack().GetPropertiesJson(), properties)
+		two, friend := first.GetOperations()[1].GetSkipped(), first.GetOperations()[2].GetSkipped()
+		assert.Equal(t, "two", two.GetExternalId())
+		assert.Equal(t, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE, two.GetReason())
+		assert.Equal(t, "friend", friend.GetExternalId())
+		assert.Equal(t, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID, friend.GetReason())
+		const firstForm, secondForm = "GET /forms/65429eadebe8a9f3a30f62d0", "GET /forms/75429eadebe8a9f3a30f62d0"
 		s.answers[firstCall] = submissions()
-		s.answers["GET /forms/65429eadebe8a9f3a30f62d0"] = `{"id":"65429eadebe8a9f3a30f62d0","siteId":"` + site + `","displayName":"Contact Us","fields":{"a":{"displayName":"email","type":"Email"}}}`
-		s.answers["GET /forms/75429eadebe8a9f3a30f62d0"] = `{"id":"75429eadebe8a9f3a30f62d0","siteId":"` + site + `","fields":{}}`
+		s.answers[firstForm] = jsontest.Of(object{
+			"id": "65429eadebe8a9f3a30f62d0", "siteId": site, "displayName": "Contact Us",
+			"fields": object{"a": object{"displayName": "email", "type": "Email"}},
+		})
+		s.answers[secondForm] = jsontest.Of(object{"id": "75429eadebe8a9f3a30f62d0", "siteId": site, "fields": object{}})
 		s.sent = nil
 		second := read(t, executor, first.GetCheckpoint())
-		if s.queries[len(s.queries)-1] != "limit=100&offset=100" || second.GetComplete() {
-			t.Fatalf("query = %v", s.queries)
-		}
+		assert.False(t, second.GetComplete())
 		// The list of forms is not read again.
-		if slices.Contains(s.sent, formsCall) {
-			t.Fatalf("sent = %v", s.sent)
-		}
+		assert.Equal(t, []string{firstForm, firstCall}, s.sent)
+		assert.Equal(t, url.Values{"limit": {"100"}, "offset": {"100"}}, s.queries[firstCall])
+		s.sent = nil
 		last := read(t, executor, second.GetCheckpoint())
-		if !last.GetComplete() || s.sent[len(s.sent)-1] != secondCall {
-			t.Fatalf("last = %v after %v", last, s.sent)
-		}
+		assert.True(t, last.GetComplete())
+		assert.Equal(t, []string{secondForm, secondCall}, s.sent)
 		// A form deleted since gives way to the next.
-		if page := read(t, executor, []byte(`{"f":"70000000","o":100}`)); !page.GetComplete() || s.queries[len(s.queries)-1] != "limit=100&offset=0" {
-			t.Fatalf("page = %v after %v", page, s.queries)
-		}
+		s.sent = nil
+		page := read(t, executor, []byte(`{"f":"70000000","o":100}`))
+		assert.True(t, page.GetComplete())
+		assert.Equal(t, []string{"GET /forms/70000000", formsCall, secondCall}, s.sent)
+		assert.Equal(t, url.Values{"limit": {"100"}, "offset": {"0"}}, s.queries[secondCall])
 	})
 }
 
@@ -550,9 +525,9 @@ func TestARefusedImportSaysWhy(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		page := read(t, executor, nil)
-		if page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || len(page.GetCheckpoint()) != 0 || len(s.sent) != 2 {
-			t.Fatalf("page = %v after %v", page, s.sent)
-		}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, page.GetIssue().GetKind())
+		assert.Empty(t, page.GetCheckpoint())
+		assert.Equal(t, []string{formsCall, firstCall}, s.sent)
 	})
 }
 
@@ -567,11 +542,11 @@ func (m *many) RoundTrip(req *http.Request) (*http.Response, error) {
 	case strings.HasSuffix(req.URL.Path, "/forms"):
 		m.lists.Add(1)
 		offset, _ := strconv.Atoi(req.URL.Query().Get("offset"))
-		var all []string
+		all := []object{}
 		for i := offset; i < min(offset+100, m.total); i++ {
-			all = append(all, fmt.Sprintf(`{"id":"f%05d","fields":{}}`, i))
+			all = append(all, object{"id": fmt.Sprintf("f%05d", i), "fields": object{}})
 		}
-		body = fmt.Sprintf(`{"forms":[%s],"pagination":{"total":%d}}`, strings.Join(all, ","), m.total)
+		body = jsontest.Of(object{"forms": all, "pagination": object{"total": m.total}})
 	case strings.HasPrefix(req.URL.Path, "/v2/forms/"):
 		body = `{"id":"f00000","fields":{}}`
 	}
@@ -588,46 +563,40 @@ func TestEveryFormOfALargeSiteIsRead(t *testing.T) {
 	pages := 0
 	for {
 		page, err := adapter.ImportStreams.ReadImportPage(t.Context(), request)
-		if err != nil || page.GetIssue().GetKind() != 0 || len(page.GetCheckpoint()) > 8192 {
-			t.Fatalf("page %d = %v, %v", pages, page, err)
-		}
+		require.NoError(t, err, "page %d", pages)
+		require.Nil(t, page.GetIssue(), "page %d", pages)
+		require.LessOrEqual(t, len(page.GetCheckpoint()), 8192, "page %d", pages)
 		pages++
 		if page.GetComplete() {
 			break
 		}
 		request.Checkpoint = page.GetCheckpoint()
 	}
+	assert.Equal(t, 1205, pages)
 	// The list of 13 pages is read once for every 101 forms.
-	if pages != 1205 || service.lists.Load() != 12*13 {
-		t.Fatalf("%d pages, %d list calls", pages, service.lists.Load())
-	}
+	assert.Equal(t, int32(12*13), service.lists.Load())
 }
 
 func TestAListOfFormsPastTheBoundIsAnErrorAndNoEnd(t *testing.T) {
 	adapter := webflow.New(&http.Client{Transport: &many{total: 10001}})
-	page, err := adapter.ImportStreams.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	_, err := adapter.ImportStreams.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
 		Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: webflow.SettingsVersion, Id: site, Access: integrations.ByCredentials(credentials)}, StreamId: "submissions",
 		SyncMode: "backfill",
 	})
-	if err == nil {
-		t.Fatalf("page = %v", page)
-	}
+	assert.ErrorContains(t, err, "invalid Webflow response")
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
 	s := open(map[string]string{sitesCall: sites, formsCall: forms})
-	if err := registry.Register(webflow.New(&http.Client{Transport: s})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(webflow.New(&http.Client{Transport: s})))
 	integrationstest.SettingsVersions(t, registry, webflow.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: webflow.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
 		})
 }
 
@@ -646,9 +615,9 @@ func TestAPageWithoutItsPaginationIsNoEnd(t *testing.T) {
 				func(t *testing.T, executor integrations.Executor, _ *service) {
 					page := read(t, executor, nil)
 					// Another form of the import follows an empty one.
-					if page.GetIssue().GetKind() != test.want || page.GetComplete() || (len(page.GetCheckpoint()) != 0) != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
-						t.Errorf("page = %v", page)
-					}
+					assert.Equal(t, test.want, page.GetIssue().GetKind())
+					assert.False(t, page.GetComplete())
+					assert.Equal(t, test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED, len(page.GetCheckpoint()) != 0)
 				})
 		})
 	}
@@ -657,8 +626,8 @@ func TestAPageWithoutItsPaginationIsNoEnd(t *testing.T) {
 func TestAListOfFormsWithoutItsListIsNoEnd(t *testing.T) {
 	each(t, func() *service { return open(map[string]string{formsCall: `{"pagination":{"total":0}}`}) },
 		func(t *testing.T, executor integrations.Executor, _ *service) {
-			if page := read(t, executor, nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || page.GetComplete() {
-				t.Errorf("page = %v", page)
-			}
+			page := read(t, executor, nil)
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, page.GetIssue().GetKind())
+			assert.False(t, page.GetComplete())
 		})
 }

@@ -21,6 +21,12 @@ A document is compared with `jsontest.Same`, or decoded, and never searched as t
 or an address is written whole. Text stays text where the bytes are the point: a body that is malformed or oversized on
 purpose, and a signed one that is tampered with.
 
+A test asserts with testify: `require` where the rest of the test would panic or mean nothing without it, `assert`
+otherwise, one fact to an assertion, and never `require` in the handler of a server. An expected error is named
+(`ErrorIs`, `ErrorContains`). Two kinds of value are not testify's: a Protobuf message is compared with `cmp.Diff` and
+`protocmp.Transform()`, since `assert.Equal` tells equal messages apart, and JSON with `jsontest.Same`, since `JSONEq`
+rounds large numbers. `providers/tally` shows both rules in use.
+
 Run Go builds, vet, lint and tests through `heavy --`, on the packages the change touches
 (`heavy -- go test ./providers/<name>/...`); CI runs them on the whole module.
 Run live tests only upon explicit request. Follow the
