@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -307,7 +306,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 }
 
 func hooks(entries ...object) string {
-	return jsontest.Of(object{"page": 1, "limit": 100, "hasMore": false, "webhooks": slices.Concat([]object{}, entries)})
+	return jsontest.Of(object{"page": 1, "limit": 100, "hasMore": false, "webhooks": append([]object{}, entries...)})
 }
 
 func hook(id, form, to string) object {
@@ -453,7 +452,7 @@ var past = []object{
 
 func submissions(more bool, items ...object) string {
 	return jsontest.Of(object{
-		"page": 1, "limit": 100, "hasMore": more, "questions": json.RawMessage(questions), "submissions": slices.Concat([]object{}, items),
+		"page": 1, "limit": 100, "hasMore": more, "questions": json.RawMessage(questions), "submissions": append([]object{}, items...),
 	})
 }
 

@@ -4,10 +4,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -20,7 +21,10 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/calendly"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -29,14 +33,37 @@ const (
 	token    = "example-token"
 	userURI  = "https://api.calendly.com/users/USER1"
 	orgURI   = "https://api.calendly.com/organizations/ORG1"
-	me       = `{"resource":{"uri":"` + userURI + `","current_organization":"` + orgURI + `"}}`
-	admin    = `{"collection":[{"role":"admin","organization":"` + orgURI + `"}]}`
-	member   = `{"collection":[{"role":"user","organization":"` + orgURI + `"}]}`
 	empty    = `{"collection":[],"pagination":{"count":0,"next_page":null}}`
 	listHook = "GET /webhook_subscriptions"
 )
 
-var credentials = map[string]string{"accessToken": token}
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
+var (
+	credentials = map[string]string{"accessToken": token}
+	held        = map[string]string{"signingKey": key}
+	me          = jsontest.Of(object{"resource": object{"uri": userURI, "current_organization": orgURI}})
+	admin       = jsontest.Of(object{"collection": list{object{"role": "admin", "organization": orgURI}}})
+	member      = jsontest.Of(object{"collection": list{object{"role": "user", "organization": orgURI}}})
+)
+
+// merged is an object with the fields of every part, the later over the earlier.
+func merged(parts ...object) object {
+	whole := object{}
+	for _, part := range parts {
+		maps.Copy(whole, part)
+	}
+	return whole
+}
+
+// listed is a page of a list, next the address of the one after it or nil.
+func listed(next any, items ...object) string {
+	return jsontest.Of(object{"collection": append([]object{}, items...), "pagination": object{"next_page": next}})
+}
 
 type reply struct {
 	status int
@@ -48,7 +75,7 @@ type service struct {
 	mutex   sync.Mutex
 	replies map[string][]reply
 	sent    []string
-	queries map[string][]string
+	queries map[string][]url.Values
 	bodies  map[string]string
 }
 
@@ -71,9 +98,9 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	call := req.Method + " " + req.URL.Path
 	s.sent = append(s.sent, call)
 	if s.queries == nil {
-		s.queries, s.bodies = map[string][]string{}, map[string]string{}
+		s.queries, s.bodies = map[string][]url.Values{}, map[string]string{}
 	}
-	s.queries[call] = append(s.queries[call], req.URL.RawQuery)
+	s.queries[call] = append(s.queries[call], req.URL.Query())
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
 		s.bodies[call] = string(body)
@@ -92,27 +119,31 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: got.status, Header: header, Body: io.NopCloser(strings.NewReader(got.body)), Request: req}, nil
 }
 
+// changes are the calls that were no reading.
+func (s *service) changes() []string {
+	return slices.DeleteFunc(slices.Clone(s.sent), func(call string) bool { return strings.HasPrefix(call, "GET ") })
+}
+
 func (s *service) executors(t *testing.T) map[string]integrations.Executor {
 	t.Helper()
 	registry := executor.NewRegistry()
-	if err := registry.Register(calendly.New(&http.Client{Transport: s})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(calendly.New(&http.Client{Transport: s})))
 	return map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)}
 }
 
-func delivery(t *testing.T, name, signedWith string, at time.Time) *v1.VerifyCallbackRequest {
+func fixture(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile("testdata/" + name + ".json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	return string(body)
+}
+
+func signed(body, with string, at time.Time) *v1.VerifyCallbackRequest {
 	stamp := strconv.FormatInt(at.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(signedWith))
-	_, _ = mac.Write([]byte(stamp + "."))
-	_, _ = mac.Write(body)
+	mac := hmac.New(sha256.New, []byte(with))
+	_, _ = mac.Write([]byte(stamp + "." + body))
 	return &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: body,
+		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signingKey": key},
 		Headers: []*v1.CallbackHeader{{Name: "Calendly-Webhook-Signature", Values: [][]byte{
 			[]byte("t=" + stamp + ",v1=" + hex.EncodeToString(mac.Sum(nil))),
@@ -123,113 +154,115 @@ func delivery(t *testing.T, name, signedWith string, at time.Time) *v1.VerifyCal
 func verify(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
 	response, err := executor.VerifyCallback(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
 func TestDeliveries(t *testing.T) {
-	const times = `"endTime":"2026-12-28T15:30:00Z","eventTypeId":"TYPE1","eventTypeName":"Intro call","startTime":"2026-12-28T15:00:00Z"}`
-	for name, want := range map[string]struct{ action, id, at, properties string }{
-		"booked":      {"Meeting Booked", "calendly-INV1-booked", "2026-12-20T10:00:00Z", "{" + times},
-		"rescheduled": {"Meeting Rescheduled", "calendly-INV2-rescheduled", "2026-12-20T10:00:00Z", "{" + times},
-		"canceled":    {"Meeting Canceled", "calendly-INV1-canceled", "2026-12-21T09:00:00Z", `{"canceledBy":"invitee",` + times},
-		"no_show":     {"Meeting No-Show", "calendly-INV1-noshow-NS1", "2026-12-28T16:00:00Z", "{" + times},
+	meeting := object{
+		"startTime": "2026-12-28T15:00:00Z", "endTime": "2026-12-28T15:30:00Z", "eventTypeId": "TYPE1", "eventTypeName": "Intro call",
+	}
+	for name, want := range map[string]struct {
+		action, id, at string
+		properties     object
+	}{
+		"booked":      {"Meeting Booked", "calendly-INV1-booked", "2026-12-20T10:00:00Z", meeting},
+		"rescheduled": {"Meeting Rescheduled", "calendly-INV2-rescheduled", "2026-12-20T10:00:00Z", meeting},
+		"canceled":    {"Meeting Canceled", "calendly-INV1-canceled", "2026-12-21T09:00:00Z", merged(meeting, object{"canceledBy": "invitee"})},
+		"no_show":     {"Meeting No-Show", "calendly-INV1-noshow-NS1", "2026-12-28T16:00:00Z", meeting},
 	} {
 		for kind, executor := range newService(admin).executors(t) {
 			t.Run(kind+"/"+name, func(t *testing.T) {
-				response := verify(t, executor, delivery(t, name, key, time.Now()))
+				body := fixture(t, name)
+				response := verify(t, executor, signed(body, key, time.Now()))
 				events := response.GetBusinessEvents()
 				operations := events.GetOperations()
-				if response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(operations) != 2 || events.GetDeliveryId() != want.id {
-					t.Fatalf("response %v", response)
-				}
-				if traits := string(operations[0].GetIdentify().GetTraitsJson()); traits != `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}` {
-					t.Errorf("traits %s", traits)
-				}
+				require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+				require.Len(t, operations, 2)
+				assert.Equal(t, want.id, events.GetDeliveryId())
+				jsontest.Same(t, operations[0].GetIdentify().GetTraitsJson(), `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}`)
 				track := operations[1]
-				if track.GetTrack().GetAction() != want.action || track.GetMessageId() != want.id || track.GetUserId() != "" ||
-					track.GetOccurredAt().AsTime().Format(time.RFC3339) != want.at || string(track.GetTrack().GetPropertiesJson()) != want.properties {
-					t.Errorf("track %v %s", track, track.GetTrack().GetPropertiesJson())
-				}
+				assert.Equal(t, want.action, track.GetTrack().GetAction())
+				assert.Equal(t, want.id, track.GetMessageId())
+				assert.Empty(t, track.GetUserId())
+				assert.Equal(t, want.at, track.GetOccurredAt().AsTime().Format(time.RFC3339))
+				jsontest.Same(t, track.GetTrack().GetPropertiesJson(), jsontest.Of(want.properties))
 				// A retry signed later gives the same ids.
-				again := verify(t, executor, delivery(t, name, key, time.Now().Add(-time.Minute)))
-				if again.GetBusinessEvents().GetDeliveryId() != want.id {
-					t.Errorf("retry %v", again)
-				}
+				again := verify(t, executor, signed(body, key, time.Now().Add(-time.Minute)))
+				assert.Equal(t, want.id, again.GetBusinessEvents().GetDeliveryId())
 			})
 		}
 	}
 }
 
-func TestRefusedAndIgnoredDeliveries(t *testing.T) {
+func TestRefusedDeliveries(t *testing.T) {
+	body, now := fixture(t, "booked"), time.Now()
+	keyless := signed(body, key, now)
+	keyless.Settings = nil
 	for kind, executor := range newService(admin).executors(t) {
-		t.Run(kind, func(t *testing.T) {
-			now := time.Now()
-			for name, req := range map[string]*v1.VerifyCallbackRequest{
-				"forged": delivery(t, "booked", "another-signing-key", now),
-				"stale":  delivery(t, "booked", key, now.Add(-time.Hour)),
-				"future": delivery(t, "booked", key, now.Add(time.Hour)),
-				"no key": func() *v1.VerifyCallbackRequest {
-					req := delivery(t, "booked", key, now)
-					req.Settings = nil
-					return req
-				}(),
-			} {
-				if got := verify(t, executor, req).GetOutcome(); got != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
-					t.Errorf("%s: %v", name, got)
-				}
-			}
-			moved := verify(t, executor, delivery(t, "canceled_for_reschedule", key, now)).GetBusinessEvents()
-			if len(moved.GetOperations()) != 1 || moved.GetOperations()[0].GetIgnore().GetReason() == "" {
-				t.Errorf("rescheduled cancellation: %v", moved)
-			}
-			resign := func(body string) *v1.VerifyCallbackRequest {
-				req := delivery(t, "booked", key, now)
-				req.Body = []byte(body)
-				stamp := strconv.FormatInt(now.Unix(), 10)
-				mac := hmac.New(sha256.New, []byte(key))
-				_, _ = mac.Write([]byte(stamp + "." + body))
-				req.Headers[0].Values = [][]byte{[]byte("t=" + stamp + ",v1=" + hex.EncodeToString(mac.Sum(nil)))}
-				return req
-			}
-			if got := verify(t, executor, resign(`{"event":"invitee_no_show.deleted","payload":{}}`)).GetOutcome(); got != v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED {
-				t.Errorf("unhandled event: %v", got)
-			}
-			if got := verify(t, executor, resign(`not JSON`)).GetOutcome(); got != v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED {
-				t.Errorf("not JSON: %v", got)
-			}
-			body := string(delivery(t, "booked", key, now).Body)
-			anonymous := verify(t, executor, resign(strings.Replace(body, "jordan@example.com", "", 1))).GetBusinessEvents()
-			if len(anonymous.GetOperations()) != 1 || anonymous.GetOperations()[0].GetIgnore() == nil {
-				t.Errorf("no email: %v", anonymous)
-			}
-		})
+		for name, want := range map[string]struct {
+			request *v1.VerifyCallbackRequest
+			outcome v1.CallbackOutcome
+		}{
+			"forged":        {signed(body, "another-signing-key", now), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+			"stale":         {signed(body, key, now.Add(-time.Hour)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+			"future":        {signed(body, key, now.Add(time.Hour)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+			"no key":        {keyless, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+			"another event": {signed(`{"event":"invitee_no_show.deleted","payload":{}}`, key, now), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+			"not JSON":      {signed(`not JSON`, key, now), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				assert.Equal(t, want.outcome, verify(t, executor, want.request).GetOutcome())
+			})
+		}
 	}
 }
 
-func check(t *testing.T, executor integrations.Executor, held map[string]string) *v1.CheckConnectionResponse {
-	t.Helper()
-	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Access: integrations.ByCredentials(held)}})
-	if err != nil {
-		t.Fatal(err)
+func TestIgnoredDeliveries(t *testing.T) {
+	for name, body := range map[string]string{
+		"canceled for a rescheduling": fixture(t, "canceled_for_reschedule"),
+		"no email":                    jsontest.Edit(t, fixture(t, "booked"), jsontest.Replace("/payload/email", "")),
+	} {
+		for kind, executor := range newService(admin).executors(t) {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				operations := verify(t, executor, signed(body, key, time.Now())).GetBusinessEvents().GetOperations()
+				require.Len(t, operations, 1)
+				assert.NotEmpty(t, operations[0].GetIgnore().GetReason())
+			})
+		}
 	}
+}
+
+// check names no account when it is a new one.
+func check(t *testing.T, executor integrations.Executor, account string, held map[string]string) *v1.CheckConnectionResponse {
+	t.Helper()
+	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(held)},
+	})
+	require.NoError(t, err)
 	return response
 }
 
 func TestCheckConnection(t *testing.T) {
-	for role, account := range map[string]string{admin: "ORG1", member: "USER1"} {
-		s := newService(role)
-		for kind, executor := range s.executors(t) {
-			got := check(t, executor, credentials)
-			if got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || got.GetAccountId() != account ||
-				got.GetSubscriptionTopics()[0].GetIssue().GetKind() != 0 || got.GetImportStreams()[0].GetIssue().GetKind() != 0 {
-				t.Errorf("%s %s: %v", kind, account, got)
-			}
-		}
-		if query := s.queries["GET /scheduled_events"][0]; strings.HasPrefix(query, "count=1&organization=") != (account == "ORG1") {
-			t.Errorf("query %s", query)
+	for _, want := range []struct {
+		role, account string
+		query         url.Values
+	}{
+		{admin, "ORG1", url.Values{"count": {"1"}, "organization": {orgURI}}},
+		{member, "USER1", url.Values{"count": {"1"}, "user": {userURI}}},
+	} {
+		for _, kind := range []string{"embedded", "remote"} {
+			t.Run(kind+"/"+want.account, func(t *testing.T) {
+				s := newService(want.role)
+				got := check(t, s.executors(t)[kind], "", credentials)
+				assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, got.GetAccess())
+				assert.Equal(t, want.account, got.GetAccountId())
+				require.Len(t, got.GetSubscriptionTopics(), 1)
+				assert.Nil(t, got.GetSubscriptionTopics()[0].GetIssue())
+				require.Len(t, got.GetImportStreams(), 1)
+				assert.Nil(t, got.GetImportStreams()[0].GetIssue())
+				assert.Equal(t, []url.Values{want.query}, s.queries["GET /scheduled_events"])
+			})
 		}
 	}
 }
@@ -243,20 +276,17 @@ func TestRefusals(t *testing.T) {
 		"plan":      {reply{403, `{"message":"Please upgrade to a paid Calendly account."}`}, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
 		"not found": {reply{404, `{}`}, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, v1.CheckState_CHECK_STATE_UNKNOWN},
 	} {
-		s := newService(admin)
-		s.replies["GET /users/me"] = []reply{want.answer}
-		for kind, executor := range s.executors(t) {
-			got := check(t, executor, credentials)
-			if got.GetIssue().GetKind() != want.issue || got.GetAccess() != want.access {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-			page, err := executor.ReadImportPage(t.Context(), importRequest(nil, ""))
-			if err != nil || page.GetIssue().GetKind() != want.issue {
-				t.Errorf("%s %s import: %v %v", kind, name, page, err)
-			}
-		}
-		if slices.ContainsFunc(s.sent, func(call string) bool { return call != "GET /users/me" }) {
-			t.Errorf("%s: sent %v", name, s.sent)
+		for _, kind := range []string{"embedded", "remote"} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				s := newService(admin)
+				s.replies["GET /users/me"] = []reply{want.answer}
+				executor := s.executors(t)[kind]
+				got := check(t, executor, "", credentials)
+				assert.Equal(t, want.issue, got.GetIssue().GetKind())
+				assert.Equal(t, want.access, got.GetAccess())
+				assert.Equal(t, want.issue, read(t, executor, "ORG1", nil, "").GetIssue().GetKind())
+				assert.Equal(t, []string{"GET /users/me", "GET /users/me"}, s.sent)
+			})
 		}
 	}
 }
@@ -267,72 +297,72 @@ func subscribe(t *testing.T, executor integrations.Executor, account string, act
 		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "meetings", Url: address, Active: active,
 		VerificationSettings: held,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
-func hooks(list ...string) string {
-	return `{"collection":[` + strings.Join(list, ",") + `],"pagination":{"next_page":null}}`
+func hook(id, to, state string) object {
+	return object{
+		"uri": "https://api.calendly.com/webhook_subscriptions/" + id, "callback_url": to, "state": state,
+		"events": list{"invitee.created", "invitee.canceled", "invitee_no_show.created"},
+	}
 }
 
-func hook(id, url, state string) string {
-	return fmt.Sprintf(`{"uri":"https://api.calendly.com/webhook_subscriptions/%s","callback_url":%q,"state":%q,"events":["invitee.created","invitee.canceled","invitee_no_show.created"]}`, id, url, state)
+// created is the request that makes the webhook of the organization, or of the member with the fields of extra.
+func created(extra object) string {
+	return jsontest.Of(merged(object{
+		"url": address, "signing_key": key, "scope": "organization", "organization": orgURI,
+		"events": list{"invitee.created", "invitee.canceled", "invitee_no_show.created"},
+	}, extra))
 }
+
+var ofMember = object{"scope": "user", "user": userURI}
 
 func TestSubscription(t *testing.T) {
 	for _, kind := range []string{"embedded", "remote"} {
-		t.Run(kind, func(t *testing.T) {
-			run := func(role, listed string, active bool, held map[string]string) (*service, *v1.TopicSubscriptionResponse) {
-				s := newService(role)
-				s.replies[listHook] = []reply{{200, listed}}
-				s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
-				account := "ORG1"
-				if role == member {
-					account = "USER1"
-				}
-				return s, subscribe(t, s.executors(t)[kind], account, active, held)
+		// The webhooks of the scope are listed once, or the organization's and then the member's.
+		run := func(t *testing.T, role, account string, active bool, hooks ...string) (*service, *v1.TopicSubscriptionResponse) {
+			t.Helper()
+			s := newService(role)
+			s.replies[listHook] = nil
+			for _, page := range hooks {
+				s.replies[listHook] = append(s.replies[listHook], reply{200, page})
 			}
-			changes := func(s *service) []string {
-				return slices.DeleteFunc(slices.Clone(s.sent), func(call string) bool { return strings.HasPrefix(call, "GET ") })
-			}
-
-			held := map[string]string{"signingKey": key}
-			s, got := run(admin, empty, true, held)
-			var body map[string]any
-			if err := json.Unmarshal([]byte(s.bodies["POST /webhook_subscriptions"]), &body); err != nil {
-				t.Fatal(err)
-			}
-			if got.GetIssue().GetKind() != 0 || len(got.GetVerificationSettings()) != 0 || body["signing_key"] != key || body["scope"] != "organization" ||
-				body["organization"] != orgURI || body["url"] != address || body["user"] != nil {
-				t.Errorf("created: %v %v", got, body)
-			}
-
-			s, _ = run(member, empty, true, held)
-			if !strings.Contains(s.bodies["POST /webhook_subscriptions"], `"scope":"user"`) || !strings.Contains(s.queries[listHook][0], "user=") {
-				t.Errorf("member: %v %v", s.bodies, s.queries)
-			}
-
-			s, got = run(admin, hooks(hook("HOOK1", address, "active")), true, held)
-			if len(changes(s)) != 0 || len(got.GetVerificationSettings()) != 0 {
-				t.Errorf("kept: %v %v", got, s.sent)
-			}
-
-			// A webhook Calendly disabled is replaced.
-			s, _ = run(admin, hooks(hook("HOOK1", address, "disabled")), true, held)
-			if want := []string{"DELETE /webhook_subscriptions/HOOK1", "POST /webhook_subscriptions"}; !slices.Equal(changes(s), want) {
-				t.Errorf("disabled: %v", changes(s))
-			}
-
-			// The organization's list holds the webhook, the member's none.
-			s = newService(admin)
-			s.replies[listHook] = []reply{{200, hooks(hook("HOOK1", address, "active"), hook("HOOK2", "https://other.example.com/", "active"))}, {200, empty}}
 			s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
-			got = subscribe(t, s.executors(t)[kind], "ORG1", false, held)
-			if want := []string{"DELETE /webhook_subscriptions/HOOK1"}; !slices.Equal(changes(s), want) || got.GetIssue().GetKind() != 0 {
-				t.Errorf("removed: %v %v", got, changes(s))
-			}
+			return s, subscribe(t, s.executors(t)[kind], account, active, held)
+		}
+		t.Run(kind+"/created", func(t *testing.T) {
+			s, got := run(t, admin, "ORG1", true, empty)
+			assert.Nil(t, got.GetIssue())
+			assert.Empty(t, got.GetVerificationSettings())
+			jsontest.Same(t, []byte(s.bodies["POST /webhook_subscriptions"]), created(nil))
+		})
+		t.Run(kind+"/member", func(t *testing.T) {
+			s, got := run(t, member, "USER1", true, empty)
+			assert.Nil(t, got.GetIssue())
+			jsontest.Same(t, []byte(s.bodies["POST /webhook_subscriptions"]), created(ofMember))
+			assert.Equal(t, []url.Values{
+				{"count": {"100"}, "organization": {orgURI}, "scope": {"user"}, "user": {userURI}},
+			}, s.queries[listHook])
+		})
+		t.Run(kind+"/kept", func(t *testing.T) {
+			s, got := run(t, admin, "ORG1", true, listed(nil, hook("HOOK1", address, "active")))
+			assert.Nil(t, got.GetIssue())
+			assert.Empty(t, got.GetVerificationSettings())
+			assert.Empty(t, s.changes())
+		})
+		// A webhook Calendly disabled is replaced.
+		t.Run(kind+"/disabled", func(t *testing.T) {
+			s, got := run(t, admin, "ORG1", true, listed(nil, hook("HOOK1", address, "disabled")))
+			assert.Nil(t, got.GetIssue())
+			assert.Equal(t, []string{"DELETE /webhook_subscriptions/HOOK1", "POST /webhook_subscriptions"}, s.changes())
+		})
+		// The organization's list holds the webhook, the member's none.
+		t.Run(kind+"/removed", func(t *testing.T) {
+			s, got := run(t, admin, "ORG1", false,
+				listed(nil, hook("HOOK1", address, "active"), hook("HOOK2", "https://other.example.com/", "active")), empty)
+			assert.Nil(t, got.GetIssue())
+			assert.Equal(t, []string{"DELETE /webhook_subscriptions/HOOK1"}, s.changes())
 		})
 	}
 }
@@ -351,136 +381,141 @@ func TestSubscriptionRefusals(t *testing.T) {
 		s := newService(admin)
 		s.replies["POST /webhook_subscriptions"] = []reply{want.answer}
 		for kind, executor := range s.executors(t) {
-			got := subscribe(t, executor, "ORG1", true, map[string]string{"signingKey": key})
-			if got.GetIssue().GetKind() != want.issue || len(got.GetVerificationSettings()) != 0 {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				got := subscribe(t, executor, "ORG1", true, held)
+				assert.Equal(t, want.issue, got.GetIssue().GetKind())
+				assert.Empty(t, got.GetVerificationSettings())
+			})
 		}
 	}
 }
 
-func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
-	return &v1.ReadImportPageRequest{
-		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: "ORG1", Access: integrations.ByCredentials(credentials)}, StreamId: "meetings", SyncMode: "backfill",
+func read(t *testing.T, executor integrations.Executor, account string, checkpoint []byte, before string) *v1.ReadImportPageResponse {
+	t.Helper()
+	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+		Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, StreamId: "meetings", SyncMode: "backfill",
 		Checkpoint: checkpoint, Window: &v1.ImportReadWindow{OccurredBefore: before},
-	}
+	})
+	require.NoError(t, err)
+	return page
 }
 
-func person(id, extra string) string {
-	return `{"uri":"https://api.calendly.com/scheduled_events/EVENT1/invitees/` + id + `","email":"jordan@example.com","name":"Jordan","created_at":"2026-12-20T10:00:00Z"` + extra + `}`
+// person is an invitee of the import's list, with the fields of extra.
+func person(id string, extra object) object {
+	return merged(object{
+		"uri": "https://api.calendly.com/scheduled_events/EVENT1/invitees/" + id, "email": "jordan@example.com", "name": "Jordan",
+		"created_at": "2026-12-20T10:00:00Z",
+	}, extra)
 }
 
 func TestImport(t *testing.T) {
-	const event = `{"uri":"https://api.calendly.com/scheduled_events/EVENT%d","name":"Intro call","event_type":"https://api.calendly.com/event_types/TYPE1","start_time":"2026-12-28T15:00:00Z","end_time":"2026-12-28T15:30:00Z"}`
-	cancellation := `,"cancellation":{"canceler_type":"host","reason":"private","created_at":"2026-12-21T09:00:00Z"}`
+	event := func(id string) object {
+		return object{
+			"uri": "https://api.calendly.com/scheduled_events/" + id, "name": "Intro call", "event_type": "https://api.calendly.com/event_types/TYPE1",
+			"start_time": "2026-12-28T15:00:00Z", "end_time": "2026-12-28T15:30:00Z",
+		}
+	}
+	canceled := object{"cancellation": object{"canceler_type": "host", "reason": "private", "created_at": "2026-12-21T09:00:00Z"}}
 	for _, kind := range []string{"embedded", "remote"} {
-		s := newService(admin)
-		s.replies["GET /scheduled_events"] = []reply{
-			{200, `{"collection":[` + fmt.Sprintf(event, 1) + `],"pagination":{"next_page":"https://api.calendly.com/scheduled_events?page_token=NEXT"}}`},
-			{200, `{"collection":[` + fmt.Sprintf(event, 2) + `],"pagination":{"next_page":null}}`},
-		}
-		s.replies["GET /scheduled_events/EVENT1/invitees"] = []reply{{200, `{"collection":[` + strings.Join([]string{
-			person("A", ""),
-			person("B", `,"rescheduled":true`+cancellation),
-			person("C", cancellation),
-			person("D", `,"old_invitee":"https://api.calendly.com/scheduled_events/EVENT0/invitees/B","no_show":{"uri":"https://api.calendly.com/invitee_no_shows/NS1","created_at":"2026-12-28T16:00:00Z"}`),
-			`{"uri":"https://api.calendly.com/scheduled_events/EVENT1/invitees/E","created_at":"2026-12-20T10:00:00Z"}`,
-		}, ",") + `],"pagination":{"next_page":null}}`}}
-		s.replies["GET /scheduled_events/EVENT2/invitees"] = []reply{{200, `{"collection":[` + person("F", "") + `],"pagination":{"next_page":null}}`}}
-		reader := s.executors(t)[kind]
-		var ids []string
-		var checkpoint []byte
-		for pages := 0; ; pages++ {
-			page, err := reader.ReadImportPage(t.Context(), importRequest(checkpoint, "2026-12-27T00:00:00Z"))
-			if err != nil || page.GetIssue().GetKind() != 0 || pages > 2 {
-				t.Fatalf("%s: %v %v", kind, page, err)
+		t.Run(kind, func(t *testing.T) {
+			s := newService(admin)
+			s.replies["GET /scheduled_events"] = []reply{
+				{200, listed("https://api.calendly.com/scheduled_events?page_token=NEXT", event("EVENT1"))},
+				{200, listed(nil, event("EVENT2"))},
 			}
-			for _, operation := range page.GetOperations() {
-				if skipped := operation.GetSkipped(); skipped != nil {
-					ids = append(ids, "skipped "+skipped.GetExternalId())
-					continue
+			s.replies["GET /scheduled_events/EVENT1/invitees"] = []reply{{200, listed(nil,
+				person("A", nil),
+				person("B", merged(canceled, object{"rescheduled": true})),
+				person("C", canceled),
+				person("D", object{
+					"old_invitee": "https://api.calendly.com/scheduled_events/EVENT0/invitees/B",
+					"no_show":     object{"uri": "https://api.calendly.com/invitee_no_shows/NS1", "created_at": "2026-12-28T16:00:00Z"},
+				}),
+				object{"uri": "https://api.calendly.com/scheduled_events/EVENT1/invitees/E", "created_at": "2026-12-20T10:00:00Z"},
+			)}}
+			s.replies["GET /scheduled_events/EVENT2/invitees"] = []reply{{200, listed(nil, person("F", nil))}}
+			executor := s.executors(t)[kind]
+			var ids []string
+			var checkpoint []byte
+			for pages := 1; ; pages++ {
+				require.LessOrEqual(t, pages, 3, "the import does not end")
+				page := read(t, executor, "ORG1", checkpoint, "2026-12-27T00:00:00Z")
+				require.Nil(t, page.GetIssue())
+				for _, operation := range page.GetOperations() {
+					if skipped := operation.GetSkipped(); skipped != nil {
+						ids = append(ids, "skipped "+skipped.GetExternalId())
+						continue
+					}
+					ids = append(ids, operation.GetEvent().GetMessageId())
 				}
-				ids = append(ids, operation.GetEvent().GetMessageId())
+				if page.GetComplete() {
+					break
+				}
+				checkpoint = page.GetCheckpoint()
 			}
-			if page.GetComplete() {
-				break
-			}
-			checkpoint = page.GetCheckpoint()
-		}
-		// The no-show happened after the bound.
-		want := []string{
-			"calendly-A-booked", "calendly-B-booked", "calendly-C-booked", "calendly-C-canceled", "calendly-D-rescheduled",
-			"skipped E", "calendly-F-booked",
-		}
-		if !slices.Equal(ids, want) {
-			t.Errorf("%s: %v", kind, ids)
-		}
-		if query := s.queries["GET /scheduled_events"][1]; !strings.Contains(query, "page_token=NEXT") {
-			t.Errorf("query %s", query)
-		}
+			// The no-show happened after the bound.
+			assert.Equal(t, []string{
+				"calendly-A-booked", "calendly-B-booked", "calendly-C-booked", "calendly-C-canceled", "calendly-D-rescheduled",
+				"skipped E", "calendly-F-booked",
+			}, ids)
+			assert.Equal(t, []url.Values{
+				{"count": {"10"}, "organization": {orgURI}, "sort": {"start_time:asc"}},
+				{"count": {"10"}, "organization": {orgURI}, "sort": {"start_time:asc"}, "page_token": {"NEXT"}},
+			}, s.queries["GET /scheduled_events"])
+		})
 	}
 }
 
 // A group meeting with more invitees than one answer holds goes on from the invitee page it stopped at.
 func TestImportLargeMeeting(t *testing.T) {
-	people := func(prefix, next string) reply {
-		var list []string
+	people := func(prefix string, next any) reply {
+		var all []object
 		for i := range 100 {
-			list = append(list, person(prefix+strconv.Itoa(i), `,"cancellation":{"canceler_type":"host","created_at":"2026-12-21T09:00:00Z"}`))
+			all = append(all, person(prefix+strconv.Itoa(i), object{
+				"cancellation": object{"canceler_type": "host", "created_at": "2026-12-21T09:00:00Z"},
+			}))
 		}
-		return reply{200, `{"collection":[` + strings.Join(list, ",") + `],"pagination":{"next_page":` + next + `}}`}
+		return reply{200, listed(next, all...)}
 	}
 	s := newService(admin)
-	s.replies["GET /scheduled_events"] = []reply{{200, `{"collection":[{"uri":"https://api.calendly.com/scheduled_events/EVENT1"}],"pagination":{"next_page":null}}`}}
+	s.replies["GET /scheduled_events"] = []reply{{200, listed(nil, object{"uri": "https://api.calendly.com/scheduled_events/EVENT1"})}}
 	s.replies["GET /scheduled_events/EVENT1/invitees"] = []reply{
-		people("A", `"https://api.calendly.com/x?page_token=MORE"`), people("B", "null"),
+		people("A", "https://api.calendly.com/x?page_token=MORE"), people("B", nil),
 	}
-	reader := s.executors(t)["remote"]
-	first, err := reader.ReadImportPage(t.Context(), importRequest(nil, ""))
-	if err != nil || first.GetComplete() || len(first.GetOperations()) != 200 {
-		t.Fatalf("first: %d %v", len(first.GetOperations()), err)
-	}
-	second, err := reader.ReadImportPage(t.Context(), importRequest(first.GetCheckpoint(), ""))
-	if err != nil || !second.GetComplete() || len(second.GetOperations()) != 200 ||
-		!strings.Contains(s.queries["GET /scheduled_events/EVENT1/invitees"][1], "page_token=MORE") {
-		t.Fatalf("second: %v %v", second.GetCheckpoint(), err)
-	}
+	executor := s.executors(t)["remote"]
+	first := read(t, executor, "ORG1", nil, "")
+	assert.False(t, first.GetComplete())
+	require.Len(t, first.GetOperations(), 200)
+	second := read(t, executor, "ORG1", first.GetCheckpoint(), "")
+	assert.True(t, second.GetComplete())
+	assert.Len(t, second.GetOperations(), 200)
+	assert.Equal(t, []url.Values{
+		{"count": {"100"}}, {"count": {"100"}, "page_token": {"MORE"}},
+	}, s.queries["GET /scheduled_events/EVENT1/invitees"])
 }
 
 func TestSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(calendly.New(&http.Client{Transport: newService(admin)})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(calendly.New(&http.Client{Transport: newService(admin)})))
 	integrationstest.SettingsVersions(t, registry, calendly.ID, func(t *testing.T, executor integrations.Executor, _ uint32, example integrationstest.SettingsExample) {
-		if got := check(t, executor, example.Account); got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Errorf("response %v", got)
-		}
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, check(t, executor, "", example.Account).GetAccess())
 	})
 }
 
 // A token of another account neither imports nor answers for the webhooks.
 func TestAnotherAccount(t *testing.T) {
-	for _, role := range []string{admin, member} {
+	for name, role := range map[string]string{"admin": admin, "member": member} {
 		for _, kind := range []string{"embedded", "remote"} {
-			s := newService(role)
-			executor := s.executors(t)[kind]
-			req := importRequest(nil, "")
-			req.Account.Id = "OTHER"
-			page, err := executor.ReadImportPage(t.Context(), req)
-			if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-				t.Errorf("%s import: %v %v", kind, page, err)
-			}
-			for _, active := range []bool{true, false} {
-				if got := subscribe(t, executor, "OTHER", active, map[string]string{"signingKey": key}); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-					t.Errorf("%s active %v: %v", kind, active, got)
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				s := newService(role)
+				executor := s.executors(t)[kind]
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, read(t, executor, "OTHER", nil, "").GetIssue().GetKind())
+				for _, active := range []bool{true, false} {
+					got := subscribe(t, executor, "OTHER", active, held)
+					assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, got.GetIssue().GetKind(), "active %v", active)
 				}
-			}
-			if slices.ContainsFunc(s.sent, func(call string) bool {
-				return call != "GET /users/me" && call != "GET /organization_memberships"
-			}) {
-				t.Errorf("%s: sent %v", kind, s.sent)
-			}
+				assert.Equal(t, slices.Repeat([]string{"GET /users/me", "GET /organization_memberships"}, 3), s.sent)
+			})
 		}
 	}
 }
@@ -488,93 +523,71 @@ func TestAnotherAccount(t *testing.T) {
 // An account keeps the scope it was bound with when the member's role changes.
 func TestRoleChange(t *testing.T) {
 	refusal := reply{403, `{"message":"You do not have permission"}`}
+	ours := listed(nil, hook("HOOK1", address, "active"))
 	for _, kind := range []string{"embedded", "remote"} {
-		t.Run(kind, func(t *testing.T) {
-			bound := func(s *service, account string) (*v1.CheckConnectionResponse, *v1.ReadImportPageResponse) {
-				executor := s.executors(t)[kind]
-				checked, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					Account: &v1.Account{ProviderId: calendly.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)},
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				req := importRequest(nil, "")
-				req.Account.Id = account
-				page, err := executor.ReadImportPage(t.Context(), req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return checked, page
-			}
-
-			// Promoted: the member's account stays the member's.
+		// Promoted: the member's account stays the member's.
+		t.Run(kind+"/promoted", func(t *testing.T) {
 			s := newService(admin)
-			checked, page := bound(s, "USER1")
-			if checked.GetAccountId() != "USER1" || page.GetIssue().GetKind() != 0 {
-				t.Errorf("promoted: %v %v", checked, page)
-			}
-			for _, query := range s.queries["GET /scheduled_events"] {
-				if strings.Contains(query, "organization=") {
-					t.Errorf("promoted read the organization: %s", query)
-				}
-			}
-			s = newService(admin)
-			subscribe(t, s.executors(t)[kind], "USER1", true, map[string]string{"signingKey": key})
-			if !strings.Contains(s.bodies["POST /webhook_subscriptions"], `"scope":"user"`) {
-				t.Errorf("promoted: %s", s.bodies["POST /webhook_subscriptions"])
-			}
-			// A webhook of either scope is removed.
-			for name, listed := range map[string][]reply{
-				"made as a member": {{200, empty}, {200, hooks(hook("HOOK1", address, "active"))}},
-				"made as an admin": {{200, hooks(hook("HOOK1", address, "active"))}, {200, empty}},
-			} {
-				s = newService(admin)
-				s.replies[listHook] = listed
-				s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
-				if got := subscribe(t, s.executors(t)[kind], "USER1", false, nil); got.GetIssue().GetKind() != 0 ||
-					!slices.Contains(s.sent, "DELETE /webhook_subscriptions/HOOK1") {
-					t.Errorf("%s: %v %v", name, got, s.sent)
-				}
-			}
-
-			// Demoted: the organization's account is refused.
-			s = newService(member)
-			checked, page = bound(s, "ORG1")
-			if checked.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-				t.Errorf("demoted: %v %v", checked, page)
-			}
-			s = newService(member)
-			if got := subscribe(t, s.executors(t)[kind], "ORG1", true, map[string]string{"signingKey": key}); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED ||
-				slices.Contains(s.sent, "POST /webhook_subscriptions") {
-				t.Errorf("demoted: %v %v", got, s.sent)
-			}
-			// The organization's webhook cannot be listed, so its removal does not answer success.
-			s = newService(member)
-			s.replies[listHook] = []reply{refusal, {200, empty}}
-			if got := subscribe(t, s.executors(t)[kind], "ORG1", false, nil); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-				t.Errorf("demoted removal: %v", got)
-			}
-			// A member's removal does not need the organization's.
-			s = newService(member)
-			s.replies[listHook] = []reply{refusal, {200, empty}}
-			if got := subscribe(t, s.executors(t)[kind], "USER1", false, nil); got.GetIssue().GetKind() != 0 {
-				t.Errorf("member removal: %v", got)
-			}
+			executor := s.executors(t)[kind]
+			assert.Equal(t, "USER1", check(t, executor, "USER1", credentials).GetAccountId())
+			assert.Nil(t, read(t, executor, "USER1", nil, "").GetIssue())
+			assert.Equal(t, []url.Values{
+				{"count": {"1"}, "user": {userURI}}, {"count": {"10"}, "sort": {"start_time:asc"}, "user": {userURI}},
+			}, s.queries["GET /scheduled_events"])
 		})
+		t.Run(kind+"/promoted subscribes", func(t *testing.T) {
+			s := newService(admin)
+			assert.Nil(t, subscribe(t, s.executors(t)[kind], "USER1", true, held).GetIssue())
+			jsontest.Same(t, []byte(s.bodies["POST /webhook_subscriptions"]), created(ofMember))
+		})
+		// A webhook of either scope is removed.
+		for name, hooks := range map[string][]reply{
+			"made as a member": {{200, empty}, {200, ours}},
+			"made as an admin": {{200, ours}, {200, empty}},
+		} {
+			t.Run(kind+"/promoted removes one "+name, func(t *testing.T) {
+				s := newService(admin)
+				s.replies[listHook] = hooks
+				s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
+				assert.Nil(t, subscribe(t, s.executors(t)[kind], "USER1", false, nil).GetIssue())
+				assert.Equal(t, []string{"DELETE /webhook_subscriptions/HOOK1"}, s.changes())
+			})
+		}
+		// Demoted: the organization's account is refused.
+		t.Run(kind+"/demoted", func(t *testing.T) {
+			s := newService(member)
+			executor := s.executors(t)[kind]
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, check(t, executor, "ORG1", credentials).GetIssue().GetKind())
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, read(t, executor, "ORG1", nil, "").GetIssue().GetKind())
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, subscribe(t, executor, "ORG1", true, held).GetIssue().GetKind())
+			assert.Empty(t, s.changes())
+		})
+		// The organization's webhook cannot be listed, so its removal does not answer success, and a member's removal
+		// does not need the organization's.
+		for account, want := range map[string]v1.IssueKind{
+			"ORG1": v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, "USER1": v1.IssueKind_ISSUE_KIND_UNSPECIFIED,
+		} {
+			t.Run(kind+"/demoted removal from "+account, func(t *testing.T) {
+				s := newService(member)
+				s.replies[listHook] = []reply{refusal, {200, empty}}
+				assert.Equal(t, want, subscribe(t, s.executors(t)[kind], account, false, nil).GetIssue().GetKind())
+			})
+		}
 	}
 }
 
 func TestImportOfAPageWithoutItsList(t *testing.T) {
 	s := newService(admin)
 	for kind, executor := range s.executors(t) {
-		s.replies["GET /scheduled_events"] = []reply{{200, `{"pagination":{"next_page":null}}`}}
-		missing, err := executor.ReadImportPage(t.Context(), importRequest(nil, ""))
-		if err != nil || missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
-			t.Errorf("%s: a missing list: %v %v", kind, missing, err)
-		}
-		s.replies["GET /scheduled_events"] = []reply{{200, empty}}
-		if got, err := executor.ReadImportPage(t.Context(), importRequest(nil, "")); err != nil || got.GetIssue() != nil || !got.GetComplete() {
-			t.Errorf("%s: an empty list: %v %v", kind, got, err)
-		}
+		t.Run(kind, func(t *testing.T) {
+			s.replies["GET /scheduled_events"] = []reply{{200, `{"pagination":{"next_page":null}}`}}
+			missing := read(t, executor, "ORG1", nil, "")
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, missing.GetIssue().GetKind())
+			assert.False(t, missing.GetComplete())
+			s.replies["GET /scheduled_events"] = []reply{{200, empty}}
+			none := read(t, executor, "ORG1", nil, "")
+			assert.Nil(t, none.GetIssue())
+			assert.True(t, none.GetComplete())
+		})
 	}
 }

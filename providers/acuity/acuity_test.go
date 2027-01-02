@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +19,10 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/acuity"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -30,6 +33,12 @@ const (
 )
 
 var credentials = map[string]string{"userId": account, "apiKey": key}
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
 
 type reply struct {
 	status int
@@ -43,7 +52,7 @@ type service struct {
 	mutex   sync.Mutex
 	replies map[string][]reply
 	sent    []string
-	queries map[string][]string
+	queries map[string][]url.Values
 	bodies  []string
 }
 
@@ -55,17 +64,18 @@ func newService(t *testing.T) *service {
 		"GET /appointments":       {{200, `[]`}},
 		"GET /appointments/54321": {{200, fixture(t)}},
 		"POST /webhooks":          {{200, `{}`}},
-	}, queries: map[string][]string{}}
+	}, queries: map[string][]url.Values{}}
 }
 
-// fixture is the appointment of testdata with each pair of old and new text replaced.
-func fixture(t *testing.T, replacements ...string) string {
+// fixture is the appointment of testdata after changes.
+func fixture(t *testing.T, changes ...jsontest.Change) string {
 	t.Helper()
 	body, err := os.ReadFile("testdata/appointment.json")
-	if err != nil {
-		t.Fatal(err)
+	require.NoError(t, err)
+	if len(changes) == 0 {
+		return string(body)
 	}
-	return strings.NewReplacer(replacements...).Replace(string(body))
+	return jsontest.Edit(t, string(body), changes...)
 }
 
 func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -77,7 +87,7 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer s.mutex.Unlock()
 	call := req.Method + " " + strings.TrimPrefix(req.URL.Path, "/api/v1")
 	s.sent = append(s.sent, call)
-	s.queries[call] = append(s.queries[call], req.URL.RawQuery)
+	s.queries[call] = append(s.queries[call], req.URL.Query())
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
 		s.bodies = append(s.bodies, string(body))
@@ -101,20 +111,30 @@ func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: got.status, Header: header, Body: io.NopCloser(strings.NewReader(got.body)), Request: req}, nil
 }
 
-func (s *service) executors(t *testing.T) map[string]integrations.Executor {
+// each runs a test against the adapter embedded and over gRPC, with a service of its own.
+func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor integrations.Executor, s *service)) {
 	t.Helper()
-	registry := executor.NewRegistry()
-	if err := registry.Register(acuity.New(&http.Client{Transport: s})); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"embedded", "remote"} {
+		t.Run(mode, func(t *testing.T) {
+			s := fresh()
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(acuity.New(&http.Client{Transport: s})))
+			var executor integrations.Executor = registry
+			if mode == "remote" {
+				executor = integrationstest.Remote(t, registry)
+			}
+			run(t, executor, s)
+		})
 	}
-	return map[string]integrations.Executor{"embedded": registry, "remote": integrationstest.Remote(t, registry)}
 }
 
-func signed(body, with string) *v1.VerifyCallbackRequest {
+// signed is the delivery of a form, signed with a key.
+func signed(form url.Values, with string) *v1.VerifyCallbackRequest {
+	body := []byte(form.Encode())
 	mac := hmac.New(sha256.New, []byte(with))
-	_, _ = mac.Write([]byte(body))
+	_, _ = mac.Write(body)
 	return &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: body,
 		Settings: map[string]string{"signingKey": key},
 		Headers:  []*v1.CallbackHeader{{Name: "X-Acuity-Signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}}},
 	}
@@ -123,19 +143,18 @@ func signed(body, with string) *v1.VerifyCallbackRequest {
 func verify(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
 	response, err := executor.VerifyCallback(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
 func reference(t *testing.T, executor integrations.Executor, action string) *v1.NotificationReference {
 	t.Helper()
-	response := verify(t, executor, signed("action="+action+"&id=54321&calendarID=3&appointmentTypeID=7", key))
+	response := verify(t, executor, signed(url.Values{
+		"action": {action}, "id": {"54321"}, "calendarID": {"3"}, "appointmentTypeID": {"7"},
+	}, key))
+	require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
 	references := response.GetBusinessEvents().GetNotificationReferences()
-	if response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(references) != 1 {
-		t.Fatalf("response %v", response)
-	}
+	require.Len(t, references, 1)
 	return references[0]
 }
 
@@ -144,82 +163,91 @@ func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationR
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Id: bound, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
-func TestCallbacks(t *testing.T) {
-	for kind, executor := range newService(t).executors(t) {
-		for name, one := range map[string]struct {
-			req  *v1.VerifyCallbackRequest
-			want v1.CallbackOutcome
-		}{
-			"another key":    {signed("action=scheduled&id=54321", "another"), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"no id":          {signed("action=scheduled", key), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"id with a path": {signed("action=scheduled&id=1%2F..", key), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"catch-all":      {signed("action=changed&id=54321", key), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-			"order":          {signed("action=order.completed&id=54321", key), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-		} {
-			if got := verify(t, executor, one.req).GetOutcome(); got != one.want {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-		}
-		first := reference(t, executor, "scheduled")
-		if again := reference(t, executor, "appointment.scheduled"); first.GetDeliveryId() != again.GetDeliveryId() ||
-			first.GetDeliveryId() != "acuity-54321-scheduled" || first.GetKind() != "scheduled" || first.GetPerson() != nil {
-			t.Errorf("%s: %v %v", kind, first, again)
-		}
-		// A second rescheduling, and a cancellation marked a no-show afterwards, are resolved again.
-		for _, action := range []string{"rescheduled", "canceled"} {
-			if one, two := reference(t, executor, action), reference(t, executor, action); one.GetDeliveryId() == two.GetDeliveryId() {
-				t.Errorf("%s: two %s deliveries share a delivery id", kind, action)
-			}
-		}
+func TestCallbackOutcomes(t *testing.T) {
+	for name, one := range map[string]struct {
+		req  *v1.VerifyCallbackRequest
+		want v1.CallbackOutcome
+	}{
+		"another key":    {signed(url.Values{"action": {"scheduled"}, "id": {"54321"}}, "another"), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no id":          {signed(url.Values{"action": {"scheduled"}}, key), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"id with a path": {signed(url.Values{"action": {"scheduled"}, "id": {"1/.."}}, key), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"catch-all":      {signed(url.Values{"action": {"changed"}, "id": {"54321"}}, key), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"order":          {signed(url.Values{"action": {"order.completed"}, "id": {"54321"}}, key), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return newService(t) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				assert.Equal(t, one.want, verify(t, executor, one.req).GetOutcome())
+			})
+		})
 	}
 }
 
+func TestCallbackReferences(t *testing.T) {
+	each(t, func() *service { return newService(t) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		first := reference(t, executor, "scheduled")
+		assert.Equal(t, "acuity-54321-scheduled", first.GetDeliveryId())
+		assert.Equal(t, "scheduled", first.GetKind())
+		assert.Nil(t, first.GetPerson())
+		assert.Equal(t, first.GetDeliveryId(), reference(t, executor, "appointment.scheduled").GetDeliveryId())
+		// A second rescheduling, and a cancellation marked a no-show afterwards, are resolved again.
+		for _, action := range []string{"rescheduled", "canceled"} {
+			one, two := reference(t, executor, action), reference(t, executor, action)
+			assert.NotEqual(t, one.GetDeliveryId(), two.GetDeliveryId(), action)
+		}
+	})
+}
+
 func TestResolve(t *testing.T) {
-	const times = `"endTime":"2026-12-28T15:30:00Z","eventTypeId":"7","eventTypeName":"Intro call","startTime":"2026-12-28T15:00:00Z"}`
 	for name, one := range map[string]struct {
-		sent, action, id, at string
-		replacements         []string
+		sent, action, id string
+		// at is when it happened, empty for the moment the webhook arrived.
+		at string
+		// day is that of the appointment.
+		day     string
+		changes []jsontest.Change
 	}{
-		"booked": {sent: "scheduled", action: "Meeting Booked", id: "acuity-54321-booked", at: "2026-12-20T10:00:00Z"},
+		"booked": {sent: "scheduled", action: "Meeting Booked", id: "acuity-54321-booked", at: "2026-12-20T10:00:00Z", day: "2026-12-28"},
 		"booked, only the documented day": {sent: "scheduled", action: "Meeting Booked", id: "acuity-54321-booked",
-			at: "2026-12-20T00:00:00Z", replacements: []string{"datetimeCreated", "unknown"}},
-		"moved to another calendar": {sent: "rescheduled", action: "Meeting Rescheduled",
-			id: "acuity-54321-rescheduled-1798470000-4", replacements: []string{`"calendarID": 3`, `"calendarID": 4`}},
-		"rescheduled": {sent: "rescheduled", action: "Meeting Rescheduled", id: "acuity-54321-rescheduled-1798470000-3"},
-		"canceled":    {sent: "canceled", action: "Meeting Canceled", id: "acuity-54321-canceled"},
-		"no-show": {sent: "canceled", action: "Meeting No-Show", id: "acuity-54321-noshow", at: "2026-12-21T15:00:00Z",
-			replacements: []string{"2026-12-28T10:00:00-0500", "2026-12-21T10:00:00-0500", `"canceled": false`, `"canceled": true, "noShow": true`}},
+			at: "2026-12-20T00:00:00Z", day: "2026-12-28", changes: []jsontest.Change{jsontest.Remove("/datetimeCreated")}},
+		"moved to another calendar": {sent: "rescheduled", action: "Meeting Rescheduled", id: "acuity-54321-rescheduled-1798470000-4",
+			day: "2026-12-28", changes: []jsontest.Change{jsontest.Replace("/calendarID", 4)}},
+		"rescheduled": {sent: "rescheduled", action: "Meeting Rescheduled", id: "acuity-54321-rescheduled-1798470000-3", day: "2026-12-28"},
+		"canceled":    {sent: "canceled", action: "Meeting Canceled", id: "acuity-54321-canceled", day: "2026-12-28"},
+		"no-show": {sent: "canceled", action: "Meeting No-Show", id: "acuity-54321-noshow", at: "2026-12-21T15:00:00Z", day: "2026-12-21",
+			changes: []jsontest.Change{
+				jsontest.Replace("/datetime", "2026-12-21T10:00:00-0500"), jsontest.Replace("/canceled", true), jsontest.Add("/noShow", true),
+			}},
 	} {
-		s := newService(t)
-		s.replies["GET /appointments/54321"] = []reply{{200, fixture(t, one.replacements...)}}
-		for kind, executor := range s.executors(t) {
-			t.Run(kind+"/"+name, func(t *testing.T) {
-				ref := reference(t, executor, one.sent)
-				items := resolve(t, executor, ref, account).GetOperations().GetItems()
-				if len(items) != 2 || items[0].GetIdentify() == nil || items[1].GetTrack().GetAction() != one.action ||
-					items[1].GetMessageId() != one.id || items[1].GetEmail() != "jordan@example.com" || items[1].GetUserId() != "" {
-					t.Fatalf("%v", items)
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := newService(t)
+				s.replies["GET /appointments/54321"] = []reply{{200, fixture(t, one.changes...)}}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, s *service) {
+				items := resolve(t, executor, reference(t, executor, one.sent), account).GetOperations().GetItems()
+				require.Len(t, items, 2)
+				identify, track := items[0], items[1]
+				jsontest.Same(t, identify.GetIdentify().GetTraitsJson(), `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}`)
+				assert.Equal(t, one.action, track.GetTrack().GetAction())
+				assert.Equal(t, one.id, track.GetMessageId())
+				assert.Equal(t, "jordan@example.com", track.GetEmail())
+				assert.Empty(t, track.GetUserId())
+				if at := track.GetOccurredAt().AsTime(); one.at != "" {
+					assert.Equal(t, one.at, at.Format(time.RFC3339))
+				} else {
+					assert.WithinDuration(t, time.Now(), at, time.Minute)
 				}
-				if one.at != "" && items[1].GetOccurredAt().AsTime().Format(time.RFC3339) != one.at {
-					t.Errorf("at %v", items[1].GetOccurredAt().AsTime())
-				}
-				if one.id == "acuity-54321-booked" && one.replacements == nil && string(items[1].GetTrack().GetPropertiesJson()) != "{"+times {
-					t.Errorf("properties %s", items[1].GetTrack().GetPropertiesJson())
-				}
-				if got := string(items[0].GetIdentify().GetTraitsJson()); got != `{"email":"jordan@example.com","firstName":"Jordan","lastName":"Rivera"}` {
-					t.Errorf("traits %s", got)
-				}
+				jsontest.Same(t, track.GetTrack().GetPropertiesJson(), jsontest.Of(object{
+					"eventTypeId": "7", "eventTypeName": "Intro call", "startTime": one.day + "T15:00:00Z", "endTime": one.day + "T15:30:00Z",
+				}))
+				// The intake forms are not asked for.
+				assert.Equal(t, []url.Values{{"excludeForms": {"true"}}}, s.queries["GET /appointments/54321"])
 			})
-		}
-		if !strings.Contains(s.queries["GET /appointments/54321"][0], "excludeForms=true") {
-			t.Error("intake forms were asked for")
-		}
+		})
 	}
 }
 
@@ -231,26 +259,30 @@ func TestResolveLeavesOut(t *testing.T) {
 		issue   v1.IssueKind
 		reason  bool
 	}{
-		"deleted":         {answer: reply{404, `{}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"bad request":     {answer: reply{400, `{}`}, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
-		"no email":        {answer: reply{200, `{"id":54321}`}, reason: true},
+		"deleted":         {answer: reply{404, `{}`}, bound: account, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"bad request":     {answer: reply{400, `{}`}, bound: account, ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"no email":        {answer: reply{200, `{"id":54321}`}, bound: account, reason: true},
 		"another account": {bound: "7", issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"throttled":       {answer: reply{429, ``}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"throttled":       {answer: reply{429, ``}, bound: account, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
 	} {
-		s := newService(t)
-		s.replies["GET /appointments/54321"] = []reply{one.answer}
-		bound := one.bound
-		if bound == "" {
-			bound = account
-		}
-		for kind, executor := range s.executors(t) {
-			got := resolve(t, executor, reference(t, executor, "scheduled"), bound)
-			items := got.GetOperations().GetItems()
-			if got.GetIssue().GetKind() != one.issue || got.GetIgnored() != one.ignored ||
-				(one.reason && (len(items) != 1 || items[0].GetIgnore() == nil)) {
-				t.Errorf("%s %s: %v", kind, name, got)
-			}
-		}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := newService(t)
+				s.replies["GET /appointments/54321"] = []reply{one.answer}
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				got := resolve(t, executor, reference(t, executor, "scheduled"), one.bound)
+				assert.Equal(t, one.issue, got.GetIssue().GetKind())
+				assert.Equal(t, one.ignored, got.GetIgnored())
+				items := got.GetOperations().GetItems()
+				if !one.reason {
+					assert.Empty(t, items)
+					return
+				}
+				require.Len(t, items, 1)
+				assert.NotEmpty(t, items[0].GetIgnore().GetReason())
+			})
+		})
 	}
 }
 
@@ -265,9 +297,7 @@ func importRequest(checkpoint []byte, before string) *v1.ReadImportPageRequest {
 func read(t *testing.T, executor integrations.Executor, req *v1.ReadImportPageRequest) *v1.ReadImportPageResponse {
 	t.Helper()
 	response, err := executor.ReadImportPage(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
@@ -282,7 +312,7 @@ type booking struct {
 func (s *service) holds(all []booking) {
 	s.answer = func(req *http.Request) (string, bool) {
 		query := req.URL.Query()
-		var rows []string
+		rows := list{}
 		switch {
 		case strings.HasSuffix(req.URL.Path, "/calendars"), strings.HasSuffix(req.URL.Path, "/appointment-types"):
 			seen := map[int]bool{}
@@ -293,7 +323,7 @@ func (s *service) holds(all []booking) {
 				}
 				if !seen[id] {
 					seen[id] = true
-					rows = append(rows, fmt.Sprintf(`{"id":%d}`, id))
+					rows = append(rows, object{"id": id})
 				}
 			}
 		case strings.HasSuffix(req.URL.Path, "/appointments"):
@@ -305,17 +335,27 @@ func (s *service) holds(all []booking) {
 					len(rows) == min(limit, 100) {
 					continue
 				}
-				rows = append(rows, fmt.Sprintf(`{"id":%d,"email":"jordan@example.com","datetime":"%sT10:00:00-0500",`+
-					`"datetimeCreated":"2026-11-20T10:00:00-0500"}`, one.id, one.day))
+				rows = append(rows, object{
+					"id": one.id, "email": "jordan@example.com", "datetime": one.day + "T10:00:00-0500", "datetimeCreated": "2026-11-20T10:00:00-0500",
+				})
 			}
 		default:
 			return "", false
 		}
-		return "[" + strings.Join(rows, ",") + "]", true
+		return jsontest.Of(rows), true
 	}
 }
 
-// everything imports to the end and gives the appointments that were booked.
+// bookedIDs are the message ids of the bookings.
+func bookedIDs(all []booking) map[string]bool {
+	ids := map[string]bool{}
+	for _, one := range all {
+		ids[fmt.Sprintf("acuity-%d-booked", one.id)] = true
+	}
+	return ids
+}
+
+// everything imports to the end and gives the message ids of what was imported.
 func everything(t *testing.T, executor integrations.Executor) (map[string]bool, error) {
 	t.Helper()
 	booked := map[string]bool{}
@@ -325,9 +365,9 @@ func everything(t *testing.T, executor integrations.Executor) (map[string]bool, 
 		if err != nil {
 			return booked, err
 		}
-		if page.GetIssue().GetKind() != 0 || len(page.GetOperations()) > 500 || len(page.GetCheckpoint()) > 8192 {
-			t.Fatalf("page %v, %d operations, checkpoint of %d", page.GetIssue().GetKind(), len(page.GetOperations()), len(page.GetCheckpoint()))
-		}
+		require.Nil(t, page.GetIssue())
+		assert.LessOrEqual(t, len(page.GetOperations()), 500)
+		assert.LessOrEqual(t, len(page.GetCheckpoint()), 8192)
 		for _, operation := range page.GetOperations() {
 			booked[operation.GetEvent().GetMessageId()] = true
 		}
@@ -336,7 +376,7 @@ func everything(t *testing.T, executor integrations.Executor) (map[string]bool, 
 		}
 		checkpoint = page.GetCheckpoint()
 	}
-	t.Fatal("the import does not end")
+	require.FailNow(t, "the import does not end")
 	return nil, nil
 }
 
@@ -361,75 +401,91 @@ func TestImportReadsEveryDay(t *testing.T) {
 		"700 on a day, by calendar":  later(days(700, "2026-12-01", 8, 1)),
 		"250 in a calendar, by type": later(days(250, "2026-12-01", 1, 3)),
 	} {
-		s := newService(t)
-		s.holds(all)
-		for kind, executor := range s.executors(t) {
-			booked, err := everything(t, executor)
-			if err != nil || len(booked) != len(all) {
-				t.Errorf("%s %s: %d of %d, %v", kind, name, len(booked), len(all), err)
-			}
-		}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := newService(t)
+				s.holds(all)
+				return s
+			}, func(t *testing.T, executor integrations.Executor, _ *service) {
+				booked, err := everything(t, executor)
+				require.NoError(t, err)
+				assert.Equal(t, bookedIDs(all), booked)
+			})
+		})
 	}
 }
 
 func TestImportDayBeyondReach(t *testing.T) {
-	s := newService(t)
-	s.holds(days(700, "2026-12-01", 1, 1))
-	for kind, executor := range s.executors(t) {
+	all := days(700, "2026-12-01", 1, 1)
+	each(t, func() *service {
+		s := newService(t)
+		s.holds(all)
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		booked, err := everything(t, executor)
-		if err == nil || len(booked) != 100 {
-			t.Errorf("%s: %d, %v", kind, len(booked), err)
+		// The executor keeps the adapter's own error to itself, so the last read shows what it gave up on.
+		require.ErrorContains(t, err, "failed")
+		queries := s.queries["GET /appointments"]
+		require.NotEmpty(t, queries)
+		last := queries[len(queries)-1]
+		assert.Equal(t, "1", last.Get("calendarID"))
+		assert.Equal(t, "1", last.Get("appointmentTypeID"))
+		assert.Equal(t, bookedIDs(all[:100]), booked)
+	})
+}
+
+// imported are the message ids of a page's events and "skipped id" of each record left out.
+func imported(page *v1.ReadImportPageResponse) []string {
+	var got []string
+	for _, operation := range page.GetOperations() {
+		if operation.GetSkipped() != nil {
+			got = append(got, "skipped "+operation.GetSkipped().GetExternalId())
+			continue
 		}
+		got = append(got, operation.GetEvent().GetMessageId())
 	}
+	return got
 }
 
 func TestImport(t *testing.T) {
-	rows := []string{
-		`{"id":1,"email":"jordan@example.com","datetime":"2026-12-01T10:00:00-0500","datetimeCreated":"2026-11-20T10:00:00-0500","noShow":true,"canceled":true}`,
-		`{"id":2,"datetime":"2026-12-01T10:00:00-0500"}`,
-		`{"id":3,"email":"jordan@example.com","datetime":"2026-12-02T10:00:00-0500","dateCreated":"November 20, 2026"}`,
+	rows := list{
+		object{"id": 1, "email": "jordan@example.com", "datetime": "2026-12-01T10:00:00-0500", "datetimeCreated": "2026-11-20T10:00:00-0500",
+			"noShow": true, "canceled": true},
+		object{"id": 2, "datetime": "2026-12-01T10:00:00-0500"},
+		object{"id": 3, "email": "jordan@example.com", "datetime": "2026-12-02T10:00:00-0500", "dateCreated": "November 20, 2026"},
 	}
-	list := func(rows []string) reply { return reply{200, "[" + strings.Join(rows, ",") + "]"} }
-	s := newService(t)
-	for kind, executor := range s.executors(t) {
-		s.replies["GET /appointments"] = []reply{list(rows), list(rows), list(rows[2:])}
-		s.queries["GET /appointments"] = nil
+	all, last := reply{200, jsontest.Of(rows)}, reply{200, jsontest.Of(rows[2:])}
+	each(t, func() *service {
+		s := newService(t)
+		s.replies["GET /appointments"] = []reply{all, all, last}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		first := read(t, executor, importRequest(nil, ""))
-		if first.GetComplete() || len(first.GetOperations()) != 4 {
-			t.Fatalf("%s: %v %v", kind, first.GetComplete(), first.GetOperations())
-		}
-		got := first.GetOperations()
-		if got[0].GetEvent().GetMessageId() != "acuity-1-booked" || got[1].GetEvent().GetMessageId() != "acuity-1-noshow" ||
-			got[2].GetSkipped().GetExternalId() != "2" ||
-			got[3].GetEvent().GetOccurredAt().AsTime().Format(time.RFC3339) != "2026-11-20T00:00:00Z" {
-			t.Errorf("%s: %v", kind, got)
-		}
+		assert.False(t, first.GetComplete())
+		require.Equal(t, []string{"acuity-1-booked", "acuity-1-noshow", "skipped 2", "acuity-3-booked"}, imported(first))
+		assert.Equal(t, "2026-11-20T00:00:00Z", first.GetOperations()[3].GetEvent().GetOccurredAt().AsTime().Format(time.RFC3339))
 		second := read(t, executor, importRequest(first.GetCheckpoint(), ""))
+		assert.False(t, second.GetComplete())
+		assert.Empty(t, second.GetOperations())
 		third := read(t, executor, importRequest(second.GetCheckpoint(), ""))
-		if second.GetComplete() || !third.GetComplete() || len(second.GetOperations())+len(third.GetOperations()) != 0 {
-			t.Errorf("%s: %v %v", kind, second, third)
-		}
+		assert.True(t, third.GetComplete())
+		assert.Empty(t, third.GetOperations())
 		queries := s.queries["GET /appointments"]
-		for _, want := range []string{"showall=true", "excludeForms=true", "direction=ASC", "minDate=2026-12-01", "max=100"} {
-			if !strings.Contains(queries[1], want) {
-				t.Errorf("%s: %s lacks %s", kind, queries[1], want)
-			}
-		}
+		require.Len(t, queries, 3)
+		assert.Equal(t, url.Values{
+			"showall": {"true"}, "excludeForms": {"true"}, "direction": {"ASC"}, "minDate": {"2026-12-01"}, "max": {"100"},
+		}, queries[1])
 		// The booking was made before the bound, the appointment was to start after it.
-		s.replies["GET /appointments"] = []reply{list(rows)}
+		s.replies["GET /appointments"] = []reply{all}
 		bounded := read(t, executor, importRequest(nil, "2026-12-01T00:00:00Z"))
-		if len(bounded.GetOperations()) != 3 || bounded.GetOperations()[0].GetEvent().GetTrack().GetAction() != "Meeting Booked" {
-			t.Errorf("%s: %v", kind, bounded)
-		}
-		if none := read(t, executor, importRequest(nil, "2026-11-20T00:00:00Z")); len(none.GetOperations()) != 1 {
-			t.Errorf("%s: the end is not exclusive: %v", kind, none)
-		}
+		require.Equal(t, []string{"acuity-1-booked", "skipped 2", "acuity-3-booked"}, imported(bounded))
+		assert.Equal(t, "Meeting Booked", bounded.GetOperations()[0].GetEvent().GetTrack().GetAction())
+		// The end is exclusive.
+		assert.Equal(t, []string{"skipped 2"}, imported(read(t, executor, importRequest(nil, "2026-11-20T00:00:00Z"))))
 		other := importRequest(nil, "")
 		other.Account.Id = "7"
-		if got := read(t, executor, other); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-			t.Errorf("%s: %v", kind, got)
-		}
-	}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, read(t, executor, other).GetIssue().GetKind())
+	})
 }
 
 func check(t *testing.T, executor integrations.Executor, values map[string]string) *v1.CheckConnectionResponse {
@@ -437,97 +493,93 @@ func check(t *testing.T, executor integrations.Executor, values map[string]strin
 	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Access: integrations.ByCredentials(values)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
+func TestConnectionIsNamedByTheAccount(t *testing.T) {
+	each(t, func() *service { return newService(t) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+		got := check(t, executor, credentials)
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, got.GetAccess())
+		assert.Equal(t, account, got.GetAccountId())
+	})
+}
+
 func TestARefusedRequest(t *testing.T) {
-	s := newService(t)
-	s.replies["GET /me"] = []reply{{404, `<p>jordan@example.com ` + key}}
-	for kind, executor := range s.executors(t) {
+	each(t, func() *service {
+		s := newService(t)
+		s.replies["GET /me"] = []reply{{404, `<p>jordan@example.com ` + key}}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		got := check(t, executor, credentials)
-		if got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED ||
-			got.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN || strings.Contains(got.String(), key) {
-			t.Errorf("%s: %v", kind, got)
-		}
-		if got := read(t, executor, importRequest(nil, "")); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED {
-			t.Errorf("%s: import %v", kind, got)
-		}
-	}
-	for kind, executor := range newService(t).executors(t) {
-		got := check(t, executor, credentials)
-		if got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || got.GetAccountId() != account {
-			t.Errorf("%s: %v", kind, got)
-		}
-	}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, got.GetIssue().GetKind())
+		assert.Equal(t, v1.CheckState_CHECK_STATE_UNKNOWN, got.GetAccess())
+		assert.NotContains(t, got.String(), key)
+		assert.NotContains(t, got.String(), "jordan@example.com")
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, read(t, executor, importRequest(nil, "")).GetIssue().GetKind())
+	})
 }
 
 func TestSubscription(t *testing.T) {
-	for _, kind := range []string{"embedded", "remote"} {
+	hook := func(id int, event, target, status string) object {
+		return object{"id": id, "event": event, "target": target, "status": status}
+	}
+	each(t, func() *service {
 		s := newService(t)
-		executor := s.executors(t)[kind]
+		s.replies["GET /webhooks"] = []reply{{200, jsontest.Of(list{
+			hook(1, "appointment.scheduled", address, "active"),
+			hook(2, "appointment.canceled", address, "disabled"),
+			hook(3, "appointment.scheduled", "https://other.example.com/", "active"),
+		})}}
+		s.replies["DELETE /webhooks/2"] = []reply{{204, ""}}
+		return s
+	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		set := func(active bool) *v1.TopicSubscriptionResponse {
 			response, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 				Account: &v1.Account{ProviderId: acuity.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "appointments", Url: address,
 				Active: active,
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			return response
 		}
-		hooks := `[{"id":1,"event":"appointment.scheduled","target":"` + address + `","status":"active"},` +
-			`{"id":2,"event":"appointment.canceled","target":"` + address + `","status":"disabled"},` +
-			`{"id":3,"event":"appointment.scheduled","target":"https://other.example.com/","status":"active"}]`
-		s.replies["GET /webhooks"] = []reply{{200, hooks}}
-		s.replies["DELETE /webhooks/2"] = []reply{{204, ""}}
-		got := set(true)
-		if got.GetIssue().GetKind() != 0 || got.GetVerificationSettings()["signingKey"] != key {
-			t.Errorf("%s: %v", kind, got)
-		}
-		want := []string{"GET /me", "GET /webhooks", "POST /webhooks", "POST /webhooks", "DELETE /webhooks/2"}
-		if !slices.Equal(s.sent, want) || !strings.Contains(s.bodies[0], `"appointment.rescheduled"`) ||
-			!strings.Contains(s.bodies[1], `"appointment.canceled"`) {
-			t.Errorf("%s: %v %v", kind, s.sent, s.bodies)
-		}
+		made := set(true)
+		assert.Nil(t, made.GetIssue())
+		assert.Equal(t, key, made.GetVerificationSettings()["signingKey"])
+		assert.Equal(t, []string{"GET /me", "GET /webhooks", "POST /webhooks", "POST /webhooks", "DELETE /webhooks/2"}, s.sent)
+		require.Len(t, s.bodies, 2)
+		jsontest.Same(t, []byte(s.bodies[0]), jsontest.Of(object{"event": "appointment.rescheduled", "target": address}))
+		jsontest.Same(t, []byte(s.bodies[1]), jsontest.Of(object{"event": "appointment.canceled", "target": address}))
+
 		s.sent = nil
 		s.replies["DELETE /webhooks/1"] = []reply{{404, ""}}
-		if got := set(false); got.GetIssue().GetKind() != 0 || !slices.Equal(s.sent, []string{"GET /me", "GET /webhooks", "DELETE /webhooks/2", "DELETE /webhooks/1"}) {
-			t.Errorf("%s: %v %v", kind, got, s.sent)
-		}
+		assert.Nil(t, set(false).GetIssue())
+		assert.Equal(t, []string{"GET /me", "GET /webhooks", "DELETE /webhooks/2", "DELETE /webhooks/1"}, s.sent)
+
 		s.replies["GET /webhooks"] = []reply{{200, `[]`}}
 		s.replies["POST /webhooks"] = []reply{{400, `{}`}}
-		if got := set(true); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || len(got.GetVerificationSettings()) != 0 {
-			t.Errorf("%s: %v", kind, got)
-		}
-	}
+		full := set(true)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, full.GetIssue().GetKind())
+		assert.Empty(t, full.GetVerificationSettings())
+	})
 }
 
 func TestSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(acuity.New(&http.Client{Transport: newService(t)})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(acuity.New(&http.Client{Transport: newService(t)})))
 	integrationstest.SettingsVersions(t, registry, acuity.ID, func(t *testing.T, executor integrations.Executor, _ uint32, example integrationstest.SettingsExample) {
-		if got := check(t, executor, example.Account); got.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Errorf("response %v", got)
-		}
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, check(t, executor, example.Account).GetAccess())
 	})
 }
 
 func TestImportOfAPageWithoutItsList(t *testing.T) {
-	s := newService(t)
-	for kind, executor := range s.executors(t) {
+	each(t, func() *service { return newService(t) }, func(t *testing.T, executor integrations.Executor, s *service) {
 		s.replies["GET /appointments"] = []reply{{200, `{}`}}
 		missing := read(t, executor, importRequest(nil, ""))
-		if missing.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || missing.GetComplete() {
-			t.Errorf("%s: a missing list: %v", kind, missing)
-		}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, missing.GetIssue().GetKind())
+		assert.False(t, missing.GetComplete())
 		s.replies["GET /appointments"] = []reply{{200, `[]`}}
-		if empty := read(t, executor, importRequest(nil, "")); empty.GetIssue() != nil || !empty.GetComplete() {
-			t.Errorf("%s: an empty list: %v", kind, empty)
-		}
-	}
+		empty := read(t, executor, importRequest(nil, ""))
+		assert.Nil(t, empty.GetIssue())
+		assert.True(t, empty.GetComplete())
+	})
 }
