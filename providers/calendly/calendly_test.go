@@ -477,21 +477,25 @@ func TestImportLargeMeeting(t *testing.T) {
 		}
 		return reply{200, listed(next, all...)}
 	}
-	s := newService(admin)
-	s.replies["GET /scheduled_events"] = []reply{{200, listed(nil, object{"uri": "https://api.calendly.com/scheduled_events/EVENT1"})}}
-	s.replies["GET /scheduled_events/EVENT1/invitees"] = []reply{
-		people("A", "https://api.calendly.com/x?page_token=MORE"), people("B", nil),
+	for _, kind := range []string{"embedded", "remote"} {
+		t.Run(kind, func(t *testing.T) {
+			s := newService(admin)
+			s.replies["GET /scheduled_events"] = []reply{{200, listed(nil, object{"uri": "https://api.calendly.com/scheduled_events/EVENT1"})}}
+			s.replies["GET /scheduled_events/EVENT1/invitees"] = []reply{
+				people("A", "https://api.calendly.com/x?page_token=MORE"), people("B", nil),
+			}
+			executor := s.executors(t)[kind]
+			first := read(t, executor, "ORG1", nil, "")
+			assert.False(t, first.GetComplete())
+			require.Len(t, first.GetOperations(), 200)
+			second := read(t, executor, "ORG1", first.GetCheckpoint(), "")
+			assert.True(t, second.GetComplete())
+			assert.Len(t, second.GetOperations(), 200)
+			assert.Equal(t, []url.Values{
+				{"count": {"100"}}, {"count": {"100"}, "page_token": {"MORE"}},
+			}, s.queries["GET /scheduled_events/EVENT1/invitees"])
+		})
 	}
-	executor := s.executors(t)["remote"]
-	first := read(t, executor, "ORG1", nil, "")
-	assert.False(t, first.GetComplete())
-	require.Len(t, first.GetOperations(), 200)
-	second := read(t, executor, "ORG1", first.GetCheckpoint(), "")
-	assert.True(t, second.GetComplete())
-	assert.Len(t, second.GetOperations(), 200)
-	assert.Equal(t, []url.Values{
-		{"count": {"100"}}, {"count": {"100"}, "page_token": {"MORE"}},
-	}, s.queries["GET /scheduled_events/EVENT1/invitees"])
 }
 
 func TestSettingsVersions(t *testing.T) {
