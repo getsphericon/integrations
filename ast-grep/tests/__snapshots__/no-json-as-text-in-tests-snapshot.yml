@@ -28,6 +28,34 @@ snapshots:
       style: secondary
       start: 0
       end: 13
+  "body := \"[\" + rows + \"]\"":
+    labels:
+    - source: "\"[\" + rows + \"]\""
+      style: primary
+      start: 8
+      end: 24
+    - source: +
+      style: secondary
+      start: 19
+      end: 20
+    - source: "\"[\""
+      style: secondary
+      start: 8
+      end: 11
+  "body := \"[\" + strings.Repeat(\"{},\", 100) + \"{}]\"":
+    labels:
+    - source: "\"[\" + strings.Repeat(\"{},\", 100) + \"{}]\""
+      style: primary
+      start: 8
+      end: 48
+    - source: +
+      style: secondary
+      start: 41
+      end: 42
+    - source: "\"[\""
+      style: secondary
+      start: 8
+      end: 11
   "body := \"{\\\"id\\\":\" + id + \"}\"":
     labels:
     - source: "\"{\\\"id\\\":\" + id + \"}\""
@@ -98,6 +126,54 @@ snapshots:
       style: secondary
       start: 16
       end: 29
+  "body := fmt.Appendf(nil, `{\"id\":%q}`, id)":
+    labels:
+    - source: fmt.Appendf(nil, `{"id":%q}`, id)
+      style: primary
+      start: 8
+      end: 41
+    - source: fmt.Appendf
+      style: secondary
+      start: 8
+      end: 19
+    - source: fmt.Appendf
+      style: secondary
+      start: 8
+      end: 19
+    - source: fmt.Appendf(nil, `{"id":%q}`, id)
+      style: secondary
+      start: 8
+      end: 41
+    - source: (nil, `{"id":%q}`, id)
+      style: secondary
+      start: 19
+      end: 41
+    - source: "`{\"id\":%q}`"
+      style: secondary
+      start: 25
+      end: 36
+    - source: "`{\"id\":%q}`"
+      style: secondary
+      start: 25
+      end: 36
+  "body := fmt.Sprintf(\"[%q]\", id)":
+    labels:
+    - source: fmt.Sprintf("[%q]", id)
+      style: primary
+      start: 8
+      end: 31
+    - source: fmt.Sprintf
+      style: secondary
+      start: 8
+      end: 19
+    - source: "\"[%q]\""
+      style: secondary
+      start: 20
+      end: 26
+    - source: "\"[%q]\""
+      style: secondary
+      start: 20
+      end: 26
   "body := fmt.Sprintf(\"{\\\"id\\\":%d}\", id)":
     labels:
     - source: fmt.Sprintf("{\"id\":%d}", id)
@@ -116,6 +192,42 @@ snapshots:
       style: secondary
       start: 20
       end: 33
+  "body := fmt.Sprintf(\"{\\\"id\\\":\\\"prefix-%s\\\"}\", id)":
+    labels:
+    - source: fmt.Sprintf("{\"id\":\"prefix-%s\"}", id)
+      style: primary
+      start: 8
+      end: 49
+    - source: fmt.Sprintf
+      style: secondary
+      start: 8
+      end: 19
+    - source: "\"{\\\"id\\\":\\\"prefix-%s\\\"}\""
+      style: secondary
+      start: 20
+      end: 44
+    - source: "\"{\\\"id\\\":\\\"prefix-%s\\\"}\""
+      style: secondary
+      start: 20
+      end: 44
+  "body := fmt.Sprintf(`[%d,%d]`, first, second)":
+    labels:
+    - source: fmt.Sprintf(`[%d,%d]`, first, second)
+      style: primary
+      start: 8
+      end: 45
+    - source: fmt.Sprintf
+      style: secondary
+      start: 8
+      end: 19
+    - source: "`[%d,%d]`"
+      style: secondary
+      start: 20
+      end: 29
+    - source: "`[%d,%d]`"
+      style: secondary
+      start: 20
+      end: 29
   "body := fmt.Sprintf(`{\"id\":%d}`, id)":
     labels:
     - source: fmt.Sprintf(`{"id":%d}`, id)
@@ -152,6 +264,20 @@ snapshots:
       style: secondary
       start: 20
       end: 48
+  "body := rows + \",{\\\"id\\\":2}\"":
+    labels:
+    - source: rows + ",{\"id\":2}"
+      style: primary
+      start: 8
+      end: 28
+    - source: +
+      style: secondary
+      start: 13
+      end: 14
+    - source: "\",{\\\"id\\\":2}\""
+      style: secondary
+      start: 15
+      end: 28
   "body := rows + `,{\"id\":2}`":
     labels:
     - source: rows + `,{"id":2}`
@@ -184,6 +310,24 @@ snapshots:
       style: secondary
       start: 28
       end: 44
+  "body := strings.Replace(sample, \"\\\"state\\\":\\\"open\\\"\", \"\", 1)":
+    labels:
+    - source: strings.Replace(sample, "\"state\":\"open\"", "", 1)
+      style: primary
+      start: 8
+      end: 60
+    - source: strings.Replace
+      style: secondary
+      start: 8
+      end: 23
+    - source: "\"\\\"state\\\":\\\"open\\\"\""
+      style: secondary
+      start: 32
+      end: 52
+    - source: "\"\\\"state\\\":\\\"open\\\"\""
+      style: secondary
+      start: 32
+      end: 52
   "body := strings.Replace(sample, `\"state\":\"open\"`, `\"state\":\"closed\"`, 1)":
     labels:
     - source: strings.Replace(sample, `"state":"open"`, `"state":"closed"`, 1)
@@ -202,6 +346,24 @@ snapshots:
       style: secondary
       start: 32
       end: 48
+  "body := strings.ReplaceAll(sample, \"\\\"open\\\"\", \"\\\"closed\\\"\")":
+    labels:
+    - source: strings.ReplaceAll(sample, "\"open\"", "\"closed\"")
+      style: primary
+      start: 8
+      end: 60
+    - source: strings.ReplaceAll
+      style: secondary
+      start: 8
+      end: 26
+    - source: "\"\\\"open\\\"\""
+      style: secondary
+      start: 35
+      end: 45
+    - source: "\"\\\"open\\\"\""
+      style: secondary
+      start: 35
+      end: 45
   "body := strings.ReplaceAll(sample, `\"open\"`, `\"closed\"`)":
     labels:
     - source: strings.ReplaceAll(sample, `"open"`, `"closed"`)
@@ -230,6 +392,18 @@ snapshots:
       style: secondary
       start: 0
       end: 11
+    - source: fmt.Fprintf
+      style: secondary
+      start: 0
+      end: 11
+    - source: fmt.Fprintf(w, `{"id":%q}`, id)
+      style: secondary
+      start: 0
+      end: 31
+    - source: (w, `{"id":%q}`, id)
+      style: secondary
+      start: 11
+      end: 31
     - source: "`{\"id\":%q}`"
       style: secondary
       start: 15
@@ -238,6 +412,24 @@ snapshots:
       style: secondary
       start: 15
       end: 26
+  "found := strings.Contains(body, \"\\\"state\\\":\\\"open\\\"\")":
+    labels:
+    - source: strings.Contains(body, "\"state\":\"open\"")
+      style: primary
+      start: 9
+      end: 53
+    - source: strings.Contains
+      style: secondary
+      start: 9
+      end: 25
+    - source: "\"\\\"state\\\":\\\"open\\\"\""
+      style: secondary
+      start: 32
+      end: 52
+    - source: "\"\\\"state\\\":\\\"open\\\"\""
+      style: secondary
+      start: 32
+      end: 52
   "found := strings.Contains(body, `\"state\":\"open\"`)":
     labels:
     - source: strings.Contains(body, `"state":"open"`)
@@ -266,15 +458,7 @@ snapshots:
       style: secondary
       start: 35
       end: 36
-    - source: json.RawMessage
+    - source: "\"[\""
       style: secondary
-      start: 8
-      end: 23
-    - source: json.RawMessage("[" + rows + "]")
-      style: secondary
-      start: 8
-      end: 41
-    - source: ("[" + rows + "]")
-      style: secondary
-      start: 23
-      end: 41
+      start: 24
+      end: 27

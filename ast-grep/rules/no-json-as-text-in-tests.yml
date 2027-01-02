@@ -35,7 +35,12 @@ rule:
             - has:
                 stopBy: end
                 kind: interpreted_string_literal
-                regex: '\\"[\w$.-]+\\"\s*:'
+                # The same in the other quotes. An address in brackets is net.JoinHostPort's.
+                any:
+                  - regex: '^"\s*[\[{]+\s*\\"'
+                  - regex: '^"\s*[\[{]\s*"$'
+                  - regex: '^"[\s\]}]*,\s*(\\"|\{)'
+                  - regex: '\\"[\w$.-]+\\"\s*:'
             # A raw value, whatever its parts.
             - inside:
                 kind: argument_list
@@ -53,11 +58,28 @@ rule:
         - has:
             field: arguments
             has:
+              # The format comes first, or after what it is written to. JSON among the other arguments is only shown.
               any:
-                - kind: raw_string_literal
-                  regex: '^`(\s*[\[{]+\s*"(?s:.*)%|(?s:.*)"[\w$.-]+"\s*:\s*[\[{]*"?%)'
-                - kind: interpreted_string_literal
-                  regex: '\\"[\w$.-]+\\"\s*:\s*[\[{]*(\\")?%'
+                - nthChild: 1
+                - nthChild: 2
+                  inside:
+                    kind: argument_list
+                    inside:
+                      kind: call_expression
+                      has:
+                        field: function
+                        regex: '^fmt\.(Fprintf|Appendf)$'
+              all:
+                - any:
+                    - kind: raw_string_literal
+                      any:
+                        - regex: '^`(\s*[\[{]+\s*"(?s:.*)%|(?s:.*)"[\w$.-]+"\s*:\s*[\[{]*"?%)'
+                        # A list of values.
+                        - regex: '^`\s*\[(?s:.*)%(?s:.*)\]\s*`$'
+                    - kind: interpreted_string_literal
+                      any:
+                        - regex: '^"\s*[\[{]+\s*\\".*%|\\"[\w$.-]+\\"\s*:\s*[\[{]*(\\")?%'
+                        - regex: '^"\s*\[.*%.*\]\s*"$'
     # A document changed as text: a replacement that finds nothing leaves the test with the wrong body.
     - kind: call_expression
       all:
@@ -68,9 +90,12 @@ rule:
             field: arguments
             has:
               stopBy: end
-              kind: raw_string_literal
               # A key, or a quoted value. A lone quote is what an escape replaces.
-              regex: '"[\w$.-]+"\s*:|^`"[^`]|[^`\\]"`$'
+              any:
+                - kind: raw_string_literal
+                  regex: '"[\w$.-]+"\s*:|^`"[^`]|[^`\\]"`$'
+                - kind: interpreted_string_literal
+                  regex: '\\"[\w$.-]+\\"\s*:|^"\\"[^"]|[^"\\]\\""$'
     # A document searched as text.
     - kind: call_expression
       all:
@@ -81,8 +106,11 @@ rule:
             field: arguments
             has:
               stopBy: end
-              kind: raw_string_literal
-              regex: '"[\w$.-]+"\s*:'
+              any:
+                - kind: raw_string_literal
+                  regex: '"[\w$.-]+"\s*:'
+                - kind: interpreted_string_literal
+                  regex: '\\"[\w$.-]+\\"\s*:'
     # JSONEq rounds large numbers.
     - kind: call_expression
       has:
