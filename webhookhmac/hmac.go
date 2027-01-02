@@ -97,27 +97,25 @@ func (s Scheme) Verify(req *v1.VerifyCallbackRequest, secret string, now time.Ti
 	case Body:
 	case TimestampAndBody, IDTimestampAndBody:
 		if s.Input == IDTimestampAndBody {
-			id := singleHeader(req, s.IDHeader)
-			if len(id) == 0 {
+			id := Header(req, s.IDHeader)
+			if id == "" {
 				return false
 			}
-			_, _ = mac.Write(id)
-			_, _ = mac.Write([]byte("."))
+			_, _ = mac.Write([]byte(id + "."))
 		}
-		timestamp := singleHeader(req, s.TimestampHeader)
-		seconds, err := strconv.ParseInt(string(timestamp), 10, 64)
+		timestamp := Header(req, s.TimestampHeader)
+		seconds, err := strconv.ParseInt(timestamp, 10, 64)
 		if err != nil || !s.fresh(time.Unix(seconds, 0), now) {
 			return false
 		}
-		_, _ = mac.Write(timestamp)
-		_, _ = mac.Write([]byte("."))
+		_, _ = mac.Write([]byte(timestamp + "."))
 	case RFC3339AndBody:
-		timestamp := singleHeader(req, s.TimestampHeader)
-		at, err := time.Parse(time.RFC3339, string(timestamp))
+		timestamp := Header(req, s.TimestampHeader)
+		at, err := time.Parse(time.RFC3339, timestamp)
 		if err != nil || !s.fresh(at, now) {
 			return false
 		}
-		_, _ = mac.Write(timestamp)
+		_, _ = mac.Write([]byte(timestamp))
 	case MethodQueryAndBody:
 		address, err := url.Parse(req.GetUrl())
 		// A newline in either component would make the delimiter ambiguous.
@@ -129,7 +127,7 @@ func (s Scheme) Verify(req *v1.VerifyCallbackRequest, secret string, now time.Ti
 		return false
 	}
 	_, _ = mac.Write(req.GetBody())
-	return s.matches(string(singleHeader(req, s.SignatureHeader)), mac.Sum(nil))
+	return s.matches(Header(req, s.SignatureHeader), mac.Sum(nil))
 }
 
 // matches reports whether the signature header carries the digest.
@@ -162,22 +160,4 @@ func (s Scheme) matches(header string, sum []byte) bool {
 
 func (s Scheme) fresh(at, now time.Time) bool {
 	return s.Tolerance > 0 && !at.Before(now.Add(-s.Tolerance)) && !at.After(now.Add(s.Tolerance))
-}
-
-func singleHeader(req *v1.VerifyCallbackRequest, name string) []byte {
-	if name == "" {
-		return nil
-	}
-	var value []byte
-	for _, header := range req.GetHeaders() {
-		if !strings.EqualFold(header.GetName(), name) {
-			continue
-		}
-		values := header.GetValues()
-		if value != nil || len(values) != 1 || len(values[0]) == 0 {
-			return nil
-		}
-		value = values[0]
-	}
-	return value
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 const (
@@ -82,19 +83,8 @@ type event struct {
 // authentic checks the basic authentication the member chose for the webhook.
 func authentic(req *v1.VerifyCallbackRequest) bool {
 	username, password := req.GetSettings()[usernameSetting], req.GetSettings()[passwordSetting]
-	header := http.Header{}
-	for _, field := range req.GetHeaders() {
-		if strings.EqualFold(field.GetName(), "Authorization") {
-			for _, value := range field.GetValues() {
-				header.Add("Authorization", string(value))
-			}
-		}
-	}
-	if username == "" || password == "" || len(header.Values("Authorization")) != 1 {
-		return false
-	}
-	user, sent, ok := (&http.Request{Header: header}).BasicAuth()
-	return ok && subtle.ConstantTimeCompare([]byte(user), []byte(username))&
+	user, sent, ok := webhookhmac.BasicAuth(req)
+	return ok && username != "" && password != "" && subtle.ConstantTimeCompare([]byte(user), []byte(username))&
 		subtle.ConstantTimeCompare([]byte(sent), []byte(password)) == 1
 }
 

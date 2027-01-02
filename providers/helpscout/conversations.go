@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -63,12 +62,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if !signature.Verify(req, req.GetSettings()[signingSetting], time.Time{}) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC), nil
 	}
-	var event string
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), eventHeader) && len(header.GetValues()) == 1 {
-			event = string(header.GetValues()[0])
-		}
-	}
+	event := webhookhmac.Header(req, eventHeader)
 	if req.GetMethod() != http.MethodPost || event == "" {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}

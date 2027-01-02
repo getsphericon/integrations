@@ -17,6 +17,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 // orderTopics are the webhook topics of the orders subscription. orders/updated also reports refunds
@@ -188,11 +189,11 @@ func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest)
 	response := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
 	shop, secret := req.GetAccount().GetId(), req.GetAccount().GetOauthClient().GetClientSecret()
 	if req.GetMethod() != http.MethodPost || req.GetExpectedUrl() == "" || req.GetUrl() != req.GetExpectedUrl() ||
-		!shopDomain.MatchString(shop) || callbackHeader(req, "X-Shopify-Shop-Domain") != shop ||
-		secret == "" || !validHMAC(req.GetBody(), callbackHeader(req, "X-Shopify-Hmac-Sha256"), secret) {
+		!shopDomain.MatchString(shop) || webhookhmac.Header(req, "X-Shopify-Shop-Domain") != shop ||
+		secret == "" || !validHMAC(req.GetBody(), webhookhmac.Header(req, "X-Shopify-Hmac-Sha256"), secret) {
 		return response, nil
 	}
-	topic := callbackHeader(req, "X-Shopify-Topic")
+	topic := webhookhmac.Header(req, "X-Shopify-Topic")
 	if !slices.ContainsFunc(orderTopics, func(t struct{ header, name string }) bool { return t.header == topic }) {
 		response.Outcome = v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED
 		return response, nil
@@ -229,18 +230,4 @@ func validHMAC(body []byte, signature, secret string) bool {
 	expected := hmac.New(sha256.New, []byte(secret))
 	_, _ = expected.Write(body)
 	return hmac.Equal(provided, expected.Sum(nil))
-}
-
-func callbackHeader(req *v1.VerifyCallbackRequest, name string) string {
-	var value string
-	var found bool
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), name) {
-			if found || len(header.GetValues()) != 1 {
-				return ""
-			}
-			value, found = string(header.GetValues()[0]), true
-		}
-	}
-	return value
 }

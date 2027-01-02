@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/twilio/twilio-go/client"
 )
 
@@ -91,19 +92,14 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 }
 
 func validSignature(req *v1.VerifyCallbackRequest) bool {
-	var signatures [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), client.SignatureHeader) {
-			signatures = append(signatures, header.GetValues()...)
-		}
-	}
-	if len(signatures) != 1 || req.GetUrl() == "" {
+	signature := webhookhmac.Header(req, client.SignatureHeader)
+	if signature == "" || req.GetUrl() == "" {
 		return false
 	}
 	for _, name := range []string{"authToken", "previousAuthToken"} {
 		if token := req.GetAccount().GetCredentials().GetValues()[name]; token != "" {
 			validator := client.NewRequestValidator(token)
-			if validator.ValidateBody(req.GetUrl(), req.GetBody(), string(signatures[0])) {
+			if validator.ValidateBody(req.GetUrl(), req.GetBody(), signature) {
 				return true
 			}
 		}

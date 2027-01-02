@@ -5,9 +5,9 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"strconv"
-	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/mymmrac/telego"
 	"google.golang.org/protobuf/proto"
 )
@@ -16,18 +16,13 @@ const SecretHeader = "X-Telegram-Bot-Api-Secret-Token"
 
 func (*Adapter) VerifyCallback(_ context.Context, req *v1.VerifyCallbackRequest) (*v1.VerifyCallbackResponse, error) {
 	reply := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
-	var values [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), SecretHeader) {
-			values = append(values, header.GetValues()...)
-		}
-	}
-	if len(values) != 1 || len(values[0]) == 0 {
+	sent := []byte(webhookhmac.Header(req, SecretHeader))
+	if len(sent) == 0 {
 		return reply, nil
 	}
 	secrets := req.GetAccount().GetCredentials().GetValues()
-	current := subtle.ConstantTimeCompare(values[0], []byte(secrets["secret"]))
-	previous := subtle.ConstantTimeCompare(values[0], []byte(secrets["previousSecret"]))
+	current := subtle.ConstantTimeCompare(sent, []byte(secrets["secret"]))
+	previous := subtle.ConstantTimeCompare(sent, []byte(secrets["previousSecret"]))
 	if current|previous != 1 {
 		return reply, nil
 	}

@@ -66,12 +66,7 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 		return response, nil
 	}
 	// The signature covers this header, which keeps its value across retries.
-	var eventID string
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), scheme.IDHeader) {
-			eventID = string(header.GetValues()[0])
-		}
-	}
+	eventID := webhookhmac.Header(req, scheme.IDHeader)
 	data := received.Data
 	events := &v1.SMSEvents{}
 	switch received.Type {

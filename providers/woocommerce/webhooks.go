@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
@@ -53,7 +52,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if req.GetMethod() != http.MethodPost {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
-	if !slices.Contains(orderTopics, header(req, topicHeader)) {
+	if !slices.Contains(orderTopics, webhookhmac.Header(req, topicHeader)) {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED)
 	}
 	var row orderRecord
@@ -81,15 +80,6 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 			DeliveryId: id,
 		}},
 	}, nil
-}
-
-func header(req *v1.VerifyCallbackRequest, name string) string {
-	for _, h := range req.GetHeaders() {
-		if strings.EqualFold(h.GetName(), name) && len(h.GetValues()) == 1 {
-			return string(h.GetValues()[0])
-		}
-	}
-	return ""
 }
 
 // SetTopicSubscription keeps one active webhook of each order topic at the address, signing with the

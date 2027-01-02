@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 const (
@@ -71,21 +72,13 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 }
 
 func validSignature(req *v1.VerifyCallbackRequest) bool {
-	var signatures, nonces [][]byte
-	for _, h := range req.GetHeaders() {
-		switch {
-		case strings.EqualFold(h.GetName(), signatureHeader):
-			signatures = append(signatures, h.GetValues()...)
-		case strings.EqualFold(h.GetName(), nonceHeader):
-			nonces = append(nonces, h.GetValues()...)
-		}
-	}
+	nonce := webhookhmac.Header(req, nonceHeader)
 	token := req.GetAccount().GetCredentials().GetValues()["authToken"]
 	uri, _, _ := strings.Cut(req.GetUrl(), "?")
-	if len(signatures) != 1 || len(nonces) != 1 || len(nonces[0]) == 0 || token == "" || uri == "" {
+	if nonce == "" || token == "" || uri == "" {
 		return false
 	}
-	signature, err := base64.StdEncoding.DecodeString(string(signatures[0]))
+	signature, err := base64.StdEncoding.DecodeString(webhookhmac.Header(req, signatureHeader))
 	if err != nil {
 		return false
 	}
@@ -93,7 +86,7 @@ func validSignature(req *v1.VerifyCallbackRequest) bool {
 	// uses HTTPS and correlates the notice to a message on the same sending route.
 	mac := hmac.New(sha256.New, []byte(token))
 	_, _ = mac.Write([]byte(uri))
-	_, _ = mac.Write(nonces[0])
+	_, _ = mac.Write([]byte(nonce))
 	return hmac.Equal(mac.Sum(nil), signature)
 }
 

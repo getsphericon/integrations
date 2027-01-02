@@ -10,11 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/samber/lo"
 )
 
@@ -109,22 +109,13 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 }
 
 func signed(req *v1.VerifyCallbackRequest, key string) bool {
-	var sent []byte
-	var found int
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), signatureHeader) {
-			for _, value := range header.GetValues() {
-				sent, found = value, found+1
-			}
-		}
-	}
-	if key == "" || found != 1 || req.GetUrl() == "" {
+	if key == "" || req.GetUrl() == "" {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write([]byte(req.GetUrl()))
 	_, _ = mac.Write(req.GetBody())
-	return hmac.Equal(sent, []byte(base64.StdEncoding.EncodeToString(mac.Sum(nil))))
+	return hmac.Equal([]byte(webhookhmac.Header(req, signatureHeader)), []byte(base64.StdEncoding.EncodeToString(mac.Sum(nil))))
 }
 
 func ignoreOperation(reason string) *v1.EventSourceResult {

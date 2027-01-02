@@ -6,13 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 // Telnyx asks receivers to reject a webhook signed more than five minutes ago.
@@ -114,28 +113,20 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 
 // validSignature checks Telnyx's Ed25519 signature of the timestamp, a bar and the raw body.
 func validSignature(req *v1.VerifyCallbackRequest, now time.Time) bool {
-	var signatures, timestamps [][]byte
-	for _, header := range req.GetHeaders() {
-		switch {
-		case strings.EqualFold(header.GetName(), signatureHeader):
-			signatures = append(signatures, header.GetValues()...)
-		case strings.EqualFold(header.GetName(), timestampHeader):
-			timestamps = append(timestamps, header.GetValues()...)
-		}
-	}
+	timestamp := webhookhmac.Header(req, timestampHeader)
 	key, err := base64.StdEncoding.DecodeString(req.GetAccount().GetCredentials().GetValues()["publicKey"])
-	if err != nil || len(key) != ed25519.PublicKeySize || len(signatures) != 1 || len(timestamps) != 1 {
+	if err != nil || len(key) != ed25519.PublicKeySize {
 		return false
 	}
-	seconds, err := strconv.ParseInt(string(timestamps[0]), 10, 64)
+	seconds, err := strconv.ParseInt(timestamp, 10, 64)
 	if err != nil || now.Sub(time.Unix(seconds, 0)).Abs() > tolerance {
 		return false
 	}
-	signature, err := base64.StdEncoding.DecodeString(string(signatures[0]))
+	signature, err := base64.StdEncoding.DecodeString(webhookhmac.Header(req, signatureHeader))
 	if err != nil {
 		return false
 	}
-	signed := append(append(slices.Clone(timestamps[0]), '|'), req.GetBody()...)
+	signed := append([]byte(timestamp+"|"), req.GetBody()...)
 	return ed25519.Verify(key, signed, signature)
 }
 

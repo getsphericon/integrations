@@ -12,6 +12,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 type callbackClaims struct {
@@ -68,16 +69,11 @@ func verifySignature(req *integrationv1.VerifyCallbackRequest) bool {
 	if key == "" || secret == "" {
 		return false
 	}
-	var tokens [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), "Authorization") {
-			tokens = append(tokens, header.GetValues()...)
-		}
-	}
-	if len(tokens) != 1 || len(tokens[0]) > 8<<10 {
+	authorization := webhookhmac.Header(req, "Authorization")
+	if len(authorization) > 8<<10 {
 		return false
 	}
-	scheme, raw, found := strings.Cut(string(tokens[0]), " ")
+	scheme, raw, found := strings.Cut(authorization, " ")
 	if !found || !strings.EqualFold(scheme, "Bearer") {
 		return false
 	}

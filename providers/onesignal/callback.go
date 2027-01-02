@@ -5,10 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"unicode/utf8"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 const authorizationHeader = "Authorization"
@@ -72,12 +72,6 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 // authorized compares the header that the customer added to the event stream: Event Streams are not
 // signed. https://documentation.onesignal.com/docs/en/event-streams#authentication-headers
 func authorized(req *v1.VerifyCallbackRequest) bool {
-	var values [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), authorizationHeader) {
-			values = append(values, header.GetValues()...)
-		}
-	}
 	token := req.GetAccount().GetCredentials().GetValues()["webhookToken"]
-	return token != "" && len(values) == 1 && subtle.ConstantTimeCompare(values[0], []byte("Bearer "+token)) == 1
+	return token != "" && subtle.ConstantTimeCompare([]byte(webhookhmac.Header(req, authorizationHeader)), []byte("Bearer "+token)) == 1
 }
