@@ -68,6 +68,10 @@ func (a *Adapter) stages(ctx context.Context, key string) (map[string]stage, *v1
 	}
 	found := make(map[string]stage)
 	for _, pipeline := range pipelines.Results {
+		// The deals in its stages would look like deals in removed ones.
+		if pipeline.Stages == nil {
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
+		}
 		for _, one := range pipeline.Stages {
 			probability, err := strconv.ParseFloat(one.Metadata.Probability, 64)
 			found[one.ID] = stage{
@@ -190,9 +194,15 @@ func (a *Adapter) moves(ctx context.Context, key string, position dealPosition, 
 	if err != nil || issue != nil {
 		return rest, issue, err
 	}
-	found, issue, err := a.batch(ctx, key, dealsPath, position.IDs, []string{amountProperty, currencyProperty}, []string{stageProperty})
+	found, issue, err := a.batch(ctx, key, dealsPath, position.IDs, []string{amountProperty, currencyProperty, stageProperty}, []string{stageProperty})
 	if err != nil || issue != nil {
 		return rest, issue, err
+	}
+	// A deal in a stage came into it at some moment, so without a history its answer is not whole.
+	if slices.ContainsFunc(found, func(deal record) bool {
+		return deal.text(stageProperty) != "" && len(deal.PropertiesWithHistory[stageProperty]) == 0
+	}) {
+		return rest, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
 	}
 	currency, issue, err := a.onlyCurrency(ctx, key, found)
 	if err != nil || issue != nil {
@@ -324,6 +334,10 @@ func (a *Adapter) lowestContacts(ctx context.Context, key string, ids []string) 
 		}
 		var more []input
 		for _, row := range page.Results {
+			// HubSpot always gives the list: without it the deal would look like one with no contact.
+			if row.To == nil {
+				return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, nil
+			}
 			for _, to := range row.To {
 				id, err := to.ToObjectID.Int64()
 				if found := lowest[row.From.ID]; err == nil && id > 0 && (found == 0 || id < found) {

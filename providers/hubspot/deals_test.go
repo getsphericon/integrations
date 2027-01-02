@@ -227,7 +227,7 @@ func TestAWonDealIsAboutItsContact(t *testing.T) {
 
 		assert.Equal(t, []string{listDeals, getPipelines, batchDeals, readAssociations, readContacts}, hub.calls)
 		jsontest.Same(t, hub.bodyOf(t, batchDeals),
-			`{"inputs":[{"id":"7"}],"properties":["amount","deal_currency_code"],"propertiesWithHistory":["dealstage"]}`)
+			`{"inputs":[{"id":"7"}],"properties":["amount","deal_currency_code","dealstage"],"propertiesWithHistory":["dealstage"]}`)
 		jsontest.Same(t, hub.bodyOf(t, readAssociations), `{"inputs":[{"id":"7"}]}`)
 		jsontest.Same(t, hub.bodyOf(t, readContacts), `{"inputs":[{"id":"501"}],"properties":["email","firstname","lastname"]}`)
 	})
@@ -407,6 +407,36 @@ func TestAFailedReadOfDeals(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A part that is missing from a record of a list would lose the events of the deal for good.
+func TestADealReadInPartIsReadAgain(t *testing.T) {
+	deal := dealRow("7", object{"amount": "10", "deal_currency_code": "EUR", "dealstage": "won"}, history("won"))
+	for name, test := range map[string]struct {
+		call, body string
+	}{
+		"a pipeline without stages":     {getPipelines, jsontest.Edit(t, pipelines, jsontest.Remove("/results/0/stages"))},
+		"a pipeline of null stages":     {getPipelines, jsontest.Edit(t, pipelines, jsontest.Replace("/results/0/stages", nil))},
+		"a deal without its contacts":   {readAssociations, `{"results":[{"from":{"id":"7"}}]}`},
+		"a deal of null contacts":       {readAssociations, `{"results":[{"from":{"id":"7"},"to":null}]}`},
+		"a deal without any history":    {batchDeals, jsontest.Edit(t, results(deal), jsontest.Remove("/results/0/propertiesWithHistory"))},
+		"a deal without that of stages": {batchDeals, jsontest.Edit(t, results(deal), jsontest.Remove("/results/0/propertiesWithHistory/dealstage"))},
+		"a deal of an empty history":    {batchDeals, jsontest.Edit(t, results(deal), jsontest.Replace("/results/0/propertiesWithHistory/dealstage", list{}))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, with(oneDeal(priced, history("won")), test.call, 200, test.body), func(t *testing.T, executor integrations.Executor, _ *account) {
+				assertRefused(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, readDeals(t, executor, nil))
+			})
+		})
+	}
+}
+
+func TestADealOfNoStageTellsNothing(t *testing.T) {
+	each(t, oneDeal(object{"amount": "10", "deal_currency_code": "EUR", "dealstage": nil}, list{}), func(t *testing.T, executor integrations.Executor, _ *account) {
+		page := readDeals(t, executor, nil)
+		assert.True(t, page.GetComplete())
+		assert.Empty(t, tracks(t, page))
+	})
 }
 
 // The stream is held to the contract of every CRM's won deals. A deal is added in the open stage and moved.

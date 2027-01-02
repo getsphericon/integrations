@@ -215,9 +215,16 @@ func (a *Adapter) changed(ctx context.Context, key string, of records, window *v
 		return nil, answer.Issue, err
 	}
 	next := page.Paging.Next.After
-	if next == "" || len(page.Results) == 0 {
+	if next == "" {
 		out.Complete = true
 		return page.ids(), nil, nil
+	}
+	if len(page.Results) == 0 {
+		if next == position.After {
+			return nil, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}, errResponse
+		}
+		out.Checkpoint, err = json.Marshal(changePosition{From: position.From, After: next})
+		return nil, nil, err
 	}
 	last, err := time.Parse(time.RFC3339Nano, page.Results[len(page.Results)-1].text(of.modified))
 	if err != nil || last.UnixMilli() < position.From || !last.Before(until) || next == position.After {

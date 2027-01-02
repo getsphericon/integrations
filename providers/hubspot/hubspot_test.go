@@ -476,6 +476,7 @@ func TestAPageThatCannotBeGoneOnFromFails(t *testing.T) {
 	}{
 		"the list gives the same page":   {listContacts, found(object{"id": "501"}, "500"), "500"},
 		"the search gives the same page": {searchContacts, found(changedAt(1, period.from), "25"), jsontest.Of(object{"from": period.from.UnixMilli(), "after": "25"})},
+		"an empty page names itself":     {searchContacts, `{"results":[],"paging":{"next":{"after":"25"}}}`, jsontest.Of(object{"from": period.from.UnixMilli(), "after": "25"})},
 		"changed before the period":      {searchContacts, found(changedAt(1, period.from.Add(-time.Second)), "25"), ""},
 		"changed at its end":             {searchContacts, found(changedAt(1, period.until), "25"), ""},
 		"changed at no moment":           {searchContacts, found(object{"id": "1"}, "25"), ""},
@@ -494,6 +495,32 @@ func TestAPageThatCannotBeGoneOnFromFails(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A page that names the next one is not the last, whatever it holds.
+func TestAnEmptyPageOfTheSearchDoesNotEndTheRead(t *testing.T) {
+	answers := oneContact(object{})
+	answers[searchContacts] = func(_ url.Values, body string) reply {
+		var asked struct{ After string }
+		_ = json.Unmarshal([]byte(body), &asked)
+		if asked.After == "" {
+			return reply{body: `{"results":[],"paging":{"next":{"after":"25"}}}`}
+		}
+		return reply{body: jsontest.Of(object{"results": list{changedAt(501, period.from)}})}
+	}
+	each(t, answers, func(t *testing.T, executor integrations.Executor, hub *account) {
+		page := read(t, executor, ofPeriod)
+		require.Nil(t, page.GetIssue())
+		assert.Empty(t, page.GetOperations())
+		require.False(t, page.GetComplete())
+		page = read(t, executor, func(req *v1.ReadImportPageRequest) {
+			ofPeriod(req)
+			req.Checkpoint = page.GetCheckpoint()
+		})
+		assert.Len(t, page.GetOperations(), 1)
+		assert.True(t, page.GetComplete())
+		jsontest.Same(t, []byte(hub.bodies[1]), jsontest.Edit(t, search("lastmodifieddate"), jsontest.Add("/after", "25")))
+	})
 }
 
 func TestAContactWithoutAnIDFailsTheRead(t *testing.T) {
