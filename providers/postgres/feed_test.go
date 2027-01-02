@@ -24,11 +24,16 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/warehouse"
 	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const example = "example-feed"
+
+// object is a JSON object.
+type object = map[string]any
 
 var morning = time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 
@@ -46,9 +51,7 @@ func (d *feedDatabase) target(name string) *v1.WarehouseTableTarget {
 	d.t.Helper()
 	tables := warehouse.Tables()
 	at := slices.IndexFunc(tables, func(table *v1.WarehouseTable) bool { return table.GetName() == name })
-	if at < 0 {
-		d.t.Fatalf("the contract has no table %s", name)
-	}
+	require.GreaterOrEqual(d.t, at, 0, "the contract has no table %s", name)
 	target := d.Connection()
 	target.Feed, target.Table = example, tables[at]
 	return target
@@ -66,17 +69,15 @@ func removeContact(id int64) *v1.WarehouseRemoval {
 func send(t testing.TB, executor integrations.Executor, target *v1.WarehouseTableTarget, removals []*v1.WarehouseRemoval, rows ...*v1.WarehouseRow) {
 	t.Helper()
 	response, err := executor.LoadWarehouseTable(t.Context(), target, listOf(removals), listOf(rows))
-	if err != nil || response.GetIssue() != nil {
-		t.Fatalf("a load of %s answers %v, %v", target.GetTable().GetName(), response, err)
-	}
+	require.NoError(t, err, "a load of %s", target.GetTable().GetName())
+	require.Nil(t, response.GetIssue(), "a load of %s", target.GetTable().GetName())
 }
 
 func swap(t testing.TB, executor integrations.Executor, target *v1.WarehouseTableTarget) {
 	t.Helper()
 	response, err := executor.SwapWarehouseTable(t.Context(), target)
-	if err != nil || response.GetIssue() != nil {
-		t.Fatalf("a swap of %s answers %v, %v", target.GetTable().GetName(), response, err)
-	}
+	require.NoError(t, err, "a swap of %s", target.GetTable().GetName())
+	require.Nil(t, response.GetIssue(), "a swap of %s", target.GetTable().GetName())
 }
 
 // beside loads a table beside the present one, and is the target of its swap.
@@ -126,9 +127,7 @@ func property(name string, kind v1.WarehouseType) *v1.WarehouseViewProperty {
 func (d *feedDatabase) through(pass func(sent []byte) (on []byte, hears bool)) map[string]string {
 	d.t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		d.t.Fatal(err)
-	}
+	require.NoError(d.t, err)
 	ended := make(chan struct{})
 	d.t.Cleanup(func() { close(ended); _ = listener.Close() })
 	go func() {
@@ -173,7 +172,8 @@ func (d *feedDatabase) through(pass func(sent []byte) (on []byte, hears bool)) m
 			}()
 		}
 	}()
-	host, port, _ := net.SplitHostPort(listener.Addr().String())
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(d.t, err)
 	return d.with(map[string]string{"host": host, "port": port})
 }
 
@@ -183,34 +183,38 @@ func isCommit(sent []byte) bool { return bytes.Contains(sent, []byte("Q\x00\x00\
 // A COMMIT that was carried out and not answered is not known to be, so it is no answer. The same call again changes
 // nothing.
 func TestDoesNotKnowTheOutcomeOfALostCommit(t *testing.T) {
-	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
-		send(t, executor, db.target("tags"), nil)
-		for _, arrives := range []bool{true, false} {
-			target := db.beside(t, executor, "events", fmt.Sprintf("arrives-%t", arrives), event(1, 1, nil))
-			target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) {
-				if !isCommit(sent) {
-					return sent, true
+	for name, c := range map[string]struct{ arrives, stands bool }{
+		"that arrives, with no table before": {arrives: true}, "that arrives": {arrives: true, stands: true}, "that is lost on its way": {stands: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+				send(t, executor, db.target("tags"), nil)
+				if c.stands {
+					send(t, executor, db.target("events"), nil, event(2, 1, nil))
 				}
-				if arrives {
-					return sent, false
-				}
-				return nil, false
-			}))
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-			response, err := executor.SwapWarehouseTable(ctx, target)
-			if err == nil {
-				t.Errorf("a swap whose answer was lost answers %v", response)
-			}
-			<-ctx.Done()
-			cancel()
-			target.Account.Access = integrations.ByCredentials(db.credentials)
-			swap(t, executor, target)
-			db.answers(t, "SELECT id FROM NAME.events", "1")
-			if got := db.Tables(); !slices.Equal(got, []string{"events", "events__internal", "tags", "tags__internal"}) {
-				t.Errorf("after a lost swap the schema has %v", got)
-			}
-		}
-	})
+				target := db.beside(t, executor, "events", "anew", event(1, 1, nil))
+				target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) {
+					if !isCommit(sent) {
+						return sent, true
+					}
+					if c.arrives {
+						return sent, false
+					}
+					return nil, false
+				}))
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				_, err := executor.SwapWarehouseTable(ctx, target)
+				// The connection broke, which the adapter does not take for an answer.
+				require.ErrorContains(t, err, "failed")
+				<-ctx.Done()
+				target.Account.Access = integrations.ByCredentials(db.credentials)
+				swap(t, executor, target)
+				db.answers(t, "SELECT id FROM NAME.events", "1")
+				assert.Equal(t, []string{"events", "events__internal", "tags", "tags__internal"}, db.Tables())
+			})
+		})
+	}
 }
 
 // The rows of a call that was given up are on their way when the person is removed. The removal waits for them.
@@ -233,9 +237,8 @@ func TestRemovesWhatALostCallStillWrites(t *testing.T) {
 		ctx, giveUp := context.WithCancel(t.Context())
 		go func() {
 			defer close(lost)
-			if response, err := executor.LoadWarehouseTable(ctx, target, nil, listOf([]*v1.WarehouseRow{event(1, 1, by(10))})); err == nil {
-				t.Errorf("a load that was given up answers %v", response)
-			}
+			_, err := executor.LoadWarehouseTable(ctx, target, nil, listOf([]*v1.WarehouseRow{event(1, 1, by(10))}))
+			assert.ErrorIs(t, err, context.Canceled)
 		}()
 		<-held
 		giveUp()
@@ -269,9 +272,8 @@ func TestLeavesNoTransactionOpenPastItsCall(t *testing.T) {
 		}))
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		if response, err := executor.LoadWarehouseTable(ctx, target, nil, listOf([]*v1.WarehouseRow{event(1, 1, nil)})); err == nil {
-			t.Errorf("a load that broke off answers %v", response)
-		}
+		_, err := executor.LoadWarehouseTable(ctx, target, nil, listOf([]*v1.WarehouseRow{event(1, 1, nil)}))
+		require.ErrorContains(t, err, "failed")
 		open := "SELECT count(*) FROM pg_stat_activity WHERE usename = 'NAME' AND xact_start IS NOT NULL"
 		db.answers(t, open, "1")
 		<-ctx.Done()
@@ -312,9 +314,8 @@ func TestKeepsTheNewestOfTheSameRowInOneLoad(t *testing.T) {
 		// The same rows again write nothing.
 		written := "SELECT ctid, xmin FROM NAME.events__internal"
 		before, err := db.ask(db.admin, written)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
+		require.Len(t, before, 1)
 		send(t, executor, db.target("events"), nil, event(1, 3, by(3)), event(1, 1, by(1)))
 		db.answers(t, written, strings.Join(before[0], "|"))
 	})
@@ -385,7 +386,7 @@ func TestTakesALargeLoad(t *testing.T) {
 func (d *feedDatabase) analyst() string {
 	d.t.Helper()
 	name := "analyst_" + d.schema
-	d.run("CREATE ROLE analyst_NAME LOGIN PASSWORD '" + feedPassword + "'")
+	d.run("CREATE ROLE analyst_NAME LOGIN PASSWORD " + d.literal(feedPassword))
 	d.run("CREATE SCHEMA reports_NAME AUTHORIZATION analyst_NAME")
 	d.run("GRANT USAGE ON SCHEMA NAME TO analyst_NAME")
 	d.t.Cleanup(func() {
@@ -412,14 +413,12 @@ func TestKeepsWhatACustomerBuiltOnATable(t *testing.T) {
 			"CREATE MATERIALIZED VIEW reports_NAME.kept AS SELECT id, action FROM NAME.events",
 			"CREATE UNIQUE INDEX ON reports_NAME.kept (id)",
 		} {
-			if _, err := db.ask(conn, statement); err != nil {
-				t.Fatalf("%s: %v", statement, err)
-			}
+			_, err := db.ask(conn, statement)
+			require.NoError(t, err, statement)
 		}
 		// PostgreSQL has no foreign key to a view, so none is there to stop a swap.
-		if _, err := db.ask(conn, "CREATE TABLE reports_NAME.notes (event_id bigint REFERENCES NAME.events (id))"); err == nil {
-			t.Error("a foreign key to the Events was made")
-		}
+		_, err := db.ask(conn, "CREATE TABLE reports_NAME.notes (event_id bigint REFERENCES NAME.events (id))")
+		require.ErrorContains(t, err, "is not a table")
 		for turn := range int64(3) {
 			id := fmt.Sprint(turn + 2)
 			swap(t, executor, db.beside(t, executor, "events", "anew-"+id, event(turn+2, 1, nil)))
@@ -431,9 +430,8 @@ func TestKeepsWhatACustomerBuiltOnATable(t *testing.T) {
 			} {
 				db.answersTo(t, conn, query, want)
 			}
-			if _, err := db.ask(conn, "REFRESH MATERIALIZED VIEW CONCURRENTLY reports_NAME.kept"); err != nil {
-				t.Error(err)
-			}
+			_, err := db.ask(conn, "REFRESH MATERIALIZED VIEW CONCURRENTLY reports_NAME.kept")
+			require.NoError(t, err)
 			db.answersTo(t, conn, "SELECT id FROM reports_NAME.kept", id)
 		}
 	})
@@ -450,9 +448,8 @@ func TestChangesAViewWithItsGrants(t *testing.T) {
 		db.run("GRANT SELECT ON NAME.message_clicked TO analyst_NAME WITH GRANT OPTION; GRANT SELECT ON NAME.message_clicked TO PUBLIC")
 		grants := "SELECT relacl FROM pg_class WHERE oid = 'NAME.message_clicked'::regclass"
 		before, err := db.ask(db.admin, grants)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
+		require.Len(t, before, 1)
 		kind := "SELECT pg_typeof(seats) FROM NAME.message_clicked"
 		db.run("CREATE VIEW reports_NAME.own AS SELECT seats FROM NAME.message_clicked")
 		target.Views = clicked(property("seats", whole))
@@ -481,16 +478,13 @@ func TestSwapsUnderReaders(t *testing.T) {
 		go func() {
 			defer close(answered)
 			response, err := executor.SwapWarehouseTable(ctx, target)
-			if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-				t.Errorf("a swap under a long report answers %v, %v", response, err)
-			}
+			assert.NoError(t, err)
+			same(t, &v1.SwapWarehouseTableResponse{Issue: unavailable()}, response)
 		}()
 		time.Sleep(300 * time.Millisecond)
 		began := time.Now()
 		db.answers(t, "SELECT id FROM NAME.events", "1")
-		if waited := time.Since(began); waited > 2*time.Second {
-			t.Errorf("a reader waited %s behind the swap", waited)
-		}
+		assert.LessOrEqual(t, time.Since(began), 2*time.Second)
 		<-answered
 		db.answers(t, "SELECT id FROM NAME.events", "1")
 
@@ -502,32 +496,35 @@ func TestSwapsUnderReaders(t *testing.T) {
 
 // Whatever stands under a name that the feed uses for itself is left alone, a type included.
 func TestRefusesWhatHasOneOfItsNames(t *testing.T) {
-	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
-		for _, made := range []string{"TABLE NAME.tags (id int)", "TABLE NAME.tags__internal (id int)", "TABLE NAME.tags__new (id int)", "SEQUENCE NAME.tags", "TYPE NAME.tags AS ENUM ('a')"} {
-			db.run("CREATE " + made)
-			response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
-			if err != nil || !response.GetForeignTable() {
-				t.Errorf("a load beside the %s answers %v, %v", made, response, err)
-			}
-			if got := checkFeed(t, executor, db.credentials); !slices.Equal(got.GetForeignTables(), []string{"tags"}) {
-				t.Errorf("the check beside the %s says %v", made, got)
-			}
-			words := strings.Fields(made)
-			db.run("DROP " + words[0] + " " + words[1])
-		}
-	})
+	for _, made := range []string{"TABLE NAME.tags (id int)", "TABLE NAME.tags__internal (id int)", "TABLE NAME.tags__new (id int)", "SEQUENCE NAME.tags", "TYPE NAME.tags AS ENUM ('a')"} {
+		t.Run(made, func(t *testing.T) {
+			eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+				db.run("CREATE " + made)
+				response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
+				require.NoError(t, err)
+				same(t, &v1.LoadWarehouseTableResponse{Issue: setup(""), ForeignTable: true}, response)
+				foreign := feature(setup(""))
+				foreign.ForeignTables = []string{"tags"}
+				checksFeed(t, executor, db.credentials, foreign)
+				// It stands as it was, for it can be dropped.
+				words := strings.Fields(made)
+				db.run("DROP " + words[0] + " " + words[1])
+				assert.Empty(t, db.Tables())
+			})
+		})
+	}
 }
 
 // A value that PostgreSQL refuses would fail the load, and the feed would stand still.
 func TestTakesEveryValue(t *testing.T) {
 	deep := strings.Repeat(`{"a":[`, 4999) + "1" + strings.Repeat(`]}`, 4999)
-	long := "0." + strings.Repeat("1", 20_000)
+	long := json.Number("0." + strings.Repeat("1", 20_000))
 	for name, c := range map[string]struct{ given, want string }{
 		"64 bits and more":      {`{"a":9223372036854775807,"b":36893488147419103232}`, `{"a":9223372036854775807,"b":36893488147419103232}`},
 		"past a double":         {`{"a":1e400,"b":[-1E+400]}`, `{"a":"1e400","b":["-1E+400"]}`},
 		"below a double":        {`{"a":1e-400,"b":-1e-20000}`, `{"a":0,"b":0}`},
 		"the edges of a double": {`{"a":5e-324,"b":1.7976931348623157e308}`, ``},
-		"a long number":         {`{"a":` + long + `}`, `{"a":0.1111111111111111}`},
+		"a long number":         {jsontest.Of(object{"a": long}), `{"a":0.1111111111111111}`},
 		"a zero byte":           {`{"a":"x\u0000y","b\u0000":1}`, `{"a":"x\ufffdy","b\ufffd":1}`},
 		"a written zero byte":   {`{"a":"x\\u0000y"}`, `{"a":"x\\u0000y"}`},
 		"half a surrogate pair": {`{"a":"x\ud800y","\udfff":1}`, `{"a":"x\ufffdy","\ufffd":1}`},
@@ -545,18 +542,19 @@ func TestTakesEveryValue(t *testing.T) {
 				send(t, executor, target, nil, event(1, 1, with(c.given)))
 				send(t, executor, db.target("contacts"), nil, contact(1, func(row *v1.WarehouseContact) { row.CustomFields = c.given }))
 				send(t, executor, db.target("orders"), nil, &v1.WarehouseRow{Row: &v1.WarehouseRow_Order{Order: order}})
-				if got := db.Rows("message_clicked"); len(got) != 1 {
-					t.Errorf("the view shows %v", got)
-				}
+				assert.Len(t, db.Rows("message_clicked"), 1)
 				if c.want == "" {
 					return
 				}
-				for _, got := range []json.RawMessage{
-					db.Rows("events")[0]["properties"].(json.RawMessage), db.Rows("contacts")[0]["custom_fields"].(json.RawMessage),
-					db.Rows("orders")[0]["lines"].([]json.RawMessage)[0],
-				} {
-					jsontest.Same(t, got, c.want)
-				}
+				events, contacts, orders := db.Rows("events"), db.Rows("contacts"), db.Rows("orders")
+				require.Len(t, events, 1)
+				require.Len(t, contacts, 1)
+				require.Len(t, orders, 1)
+				lines := orders[0]["lines"].([]json.RawMessage)
+				require.Len(t, lines, 2)
+				jsontest.Same(t, events[0]["properties"].(json.RawMessage), c.want)
+				jsontest.Same(t, contacts[0]["custom_fields"].(json.RawMessage), c.want)
+				jsontest.Same(t, lines[0], c.want)
 			})
 		})
 	}
@@ -578,54 +576,54 @@ func TestTakesEveryValue(t *testing.T) {
 
 // Each value either reads as its type or as nothing. None fails the query, which a cast alone would.
 func TestReadsAPropertyOfAnyValue(t *testing.T) {
-	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
-		type values map[string]string
-		for kind, cases := range map[v1.WarehouseType]values{
-			v1.WarehouseType_WAREHOUSE_TYPE_INTEGER: {
-				`9223372036854775807`: "9223372036854775807", `-9223372036854775808`: "-9223372036854775808", `9223372036854775808`: "null", `1e3`: "1000",
-				`1.5`: "null", `"1"`: "null", `1e300`: "null",
-			},
-			v1.WarehouseType_WAREHOUSE_TYPE_NUMBER: {`18446744073709551616`: "1.8446744073709552e+19", `-0.0`: "0", `5e-324`: "5e-324", `"1"`: "null"},
-			v1.WarehouseType_WAREHOUSE_TYPE_TEXT:   {`1.50`: "1.50", `""`: "", `[]`: "null"},
-			v1.WarehouseType_WAREHOUSE_TYPE_DATE: {
-				`"2024-02-29"`: "2024-02-29", `"2026-02-29"`: "null", `"1900-02-29"`: "null", `"2000-02-29"`: "2000-02-29", `"2026-04-31"`: "null",
-				`"2026-13-01"`: "null", `"0000-01-01"`: "null", `"0001-01-01"`: "0001-01-01", `"9999-12-31"`: "9999-12-31", `"2026-1-1"`: "null",
-				`"2026-03-04 "`: "null", `"2026-03-04\n"`: "null", `"infinity"`: "null", `"today"`: "null",
-			},
-			v1.WarehouseType_WAREHOUSE_TYPE_TIME: {
-				`"2026-03-04T05:06:07Z"`: "2026-03-04 05:06:07+00", `"2026-03-04t05:06:07.1239999z"`: "2026-03-04 05:06:07.123999+00",
-				`"2026-03-04T05:06:60Z"`: "2026-03-04 05:07:00+00", `"2026-03-04T23:59:60.9Z"`: "null", `"2026-03-04T23:59:60.0Z"`: "2026-03-05 00:00:00+00", `"2026-03-04T05:06:07-15:59"`: "2026-03-04 21:05:07+00", `"2026-03-04T05:06:07+16:00"`: "null",
-				`"2026-03-04T24:00:00Z"`: "null", `"2026-02-30T05:06:07Z"`: "null", `"2026-03-04T05:06:07"`: "null", `"2026-03-04 05:06:07Z"`: "null",
-				`"9999-12-31T23:59:59.9999999Z"`: "9999-12-31 23:59:59.999999+00", `"now"`: "null",
-			},
-			v1.WarehouseType_WAREHOUSE_TYPE_DECIMAL: {`"-1.50"`: "-1.50", `"1.1234567891"`: "null", `"NaN"`: "null", `"1e5"`: "null", `1.5`: "null"},
-			v1.WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST: {
-				`[3,1,2]`: "{3,1,2}", `[1,null]`: "{}", `[1,"a"]`: "{}", `[1.5]`: "{}", `[[1]]`: "{}", `[9223372036854775808]`: "{}", `{"a":1}`: "{}",
-			},
-			v1.WarehouseType_WAREHOUSE_TYPE_JSON_LIST: {`[{"b":1},{}]`: `[{"b": 1}, {}]`, `[{},null]`: "[]", `[[{}]]`: "[]", `{"a":1}`: "[]"},
-			v1.WarehouseType_WAREHOUSE_TYPE_JSON:      {`{"b":1}`: `{"b": 1}`, `[{}]`: "{}", `"{}"`: "{}"},
-		} {
-			target := db.target("events")
-			target.Views = clicked(property("value", kind))
-			var rows []*v1.WarehouseRow
-			var want []string
-			for given, shown := range cases {
-				id := int64(len(rows) + 1)
-				rows, want = append(rows, event(id, int64(kind), with(`{"value":`+given+`}`))), append(want, given+" "+shown)
-			}
-			send(t, executor, target, []*v1.WarehouseRemoval{}, rows...)
-			lines, err := db.ask(db.admin, "SET TimeZone = 'UTC'; SELECT value FROM NAME.message_clicked ORDER BY id")
-			if err != nil {
-				t.Errorf("%s: %v", kind, err)
-			}
-			for i, line := range lines[:min(len(lines), len(want))] {
-				if given, _, _ := strings.Cut(want[i], " "); !strings.HasSuffix(want[i], " "+line[0]) {
-					t.Errorf("%s %s shows %q, want %q", kind, given, line[0], want[i])
+	// What a view shows of each value.
+	type values map[string]string
+	for kind, cases := range map[v1.WarehouseType]values{
+		v1.WarehouseType_WAREHOUSE_TYPE_INTEGER: {
+			`9223372036854775807`: "9223372036854775807", `-9223372036854775808`: "-9223372036854775808", `9223372036854775808`: "null", `1e3`: "1000",
+			`1.5`: "null", `"1"`: "null", `1e300`: "null",
+		},
+		v1.WarehouseType_WAREHOUSE_TYPE_NUMBER: {`18446744073709551616`: "1.8446744073709552e+19", `-0.0`: "0", `5e-324`: "5e-324", `"1"`: "null"},
+		v1.WarehouseType_WAREHOUSE_TYPE_TEXT:   {`1.50`: "1.50", `""`: "", `[]`: "null"},
+		v1.WarehouseType_WAREHOUSE_TYPE_DATE: {
+			`"2024-02-29"`: "2024-02-29", `"2026-02-29"`: "null", `"1900-02-29"`: "null", `"2000-02-29"`: "2000-02-29", `"2026-04-31"`: "null",
+			`"2026-13-01"`: "null", `"0000-01-01"`: "null", `"0001-01-01"`: "0001-01-01", `"9999-12-31"`: "9999-12-31", `"2026-1-1"`: "null",
+			`"2026-03-04 "`: "null", `"2026-03-04\n"`: "null", `"infinity"`: "null", `"today"`: "null",
+		},
+		v1.WarehouseType_WAREHOUSE_TYPE_TIME: {
+			`"2026-03-04T05:06:07Z"`: "2026-03-04 05:06:07+00", `"2026-03-04t05:06:07.1239999z"`: "2026-03-04 05:06:07.123999+00",
+			`"2026-03-04T05:06:60Z"`: "2026-03-04 05:07:00+00", `"2026-03-04T23:59:60.9Z"`: "null", `"2026-03-04T23:59:60.0Z"`: "2026-03-05 00:00:00+00", `"2026-03-04T05:06:07-15:59"`: "2026-03-04 21:05:07+00", `"2026-03-04T05:06:07+16:00"`: "null",
+			`"2026-03-04T24:00:00Z"`: "null", `"2026-02-30T05:06:07Z"`: "null", `"2026-03-04T05:06:07"`: "null", `"2026-03-04 05:06:07Z"`: "null",
+			`"9999-12-31T23:59:59.9999999Z"`: "9999-12-31 23:59:59.999999+00", `"now"`: "null",
+		},
+		v1.WarehouseType_WAREHOUSE_TYPE_DECIMAL: {`"-1.50"`: "-1.50", `"1.1234567891"`: "null", `"NaN"`: "null", `"1e5"`: "null", `1.5`: "null"},
+		v1.WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST: {
+			`[3,1,2]`: "{3,1,2}", `[1,null]`: "{}", `[1,"a"]`: "{}", `[1.5]`: "{}", `[[1]]`: "{}", `[9223372036854775808]`: "{}", `{"a":1}`: "{}",
+		},
+		v1.WarehouseType_WAREHOUSE_TYPE_JSON_LIST: {`[{"b":1},{}]`: `[{"b": 1}, {}]`, `[{},null]`: "[]", `[[{}]]`: "[]", `{"a":1}`: "[]"},
+		v1.WarehouseType_WAREHOUSE_TYPE_JSON:      {`{"b":1}`: `{"b": 1}`, `[{}]`: "{}", `"{}"`: "{}"},
+	} {
+		t.Run(kind.String(), func(t *testing.T) {
+			eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
+				target := db.target("events")
+				target.Views = clicked(property("value", kind))
+				given := slices.Collect(maps.Keys(cases))
+				rows := make([]*v1.WarehouseRow, len(given))
+				for i, value := range given {
+					rows[i] = event(int64(i+1), 1, with(jsontest.Of(object{"value": json.RawMessage(value)})))
 				}
-			}
-			db.run("DROP TABLE NAME.events__internal CASCADE")
-		}
-	})
+				send(t, executor, target, nil, rows...)
+				lines, err := db.ask(db.admin, "SET TimeZone = 'UTC'; SELECT value FROM NAME.message_clicked ORDER BY id")
+				require.NoError(t, err)
+				require.Len(t, lines, len(given))
+				shown := values{}
+				for i, line := range lines {
+					shown[given[i]] = line[0]
+				}
+				assert.Equal(t, cases, shown)
+			})
+		})
+	}
 }
 
 // The plan of a query over a view goes by the indexes of the table behind it.
@@ -650,12 +648,10 @@ func TestReadsAPartOfTheEventsByAnIndex(t *testing.T) {
 			"SELECT action FROM NAME.events WHERE contact_id = 7 ORDER BY occurred_at",
 		} {
 			plan, err := db.ask(db.admin, "EXPLAIN "+query)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if text := fmt.Sprint(plan); !strings.Contains(text, "Index") || strings.Contains(text, "Seq Scan") {
-				t.Errorf("%s reads by %s", query, text)
-			}
+			require.NoError(t, err)
+			text := fmt.Sprint(plan)
+			assert.Contains(t, text, "Index", query)
+			assert.NotContains(t, text, "Seq Scan", query)
 		}
 	})
 }
@@ -667,9 +663,9 @@ func TestSaysThatATableWasChanged(t *testing.T) {
 		db.run("ALTER TABLE NAME.tags__internal ADD CHECK (name <> 'ann@example.com')")
 		row := &v1.WarehouseRow{Row: &v1.WarehouseRow_Tag{Tag: &v1.WarehouseTag{Id: 1, Name: "ann@example.com"}}}
 		response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, listOf([]*v1.WarehouseRow{row}))
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || strings.Contains(fmt.Sprint(response, err), "ann@") {
-			t.Errorf("a load answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		// It has nothing else, so nothing of the row.
+		same(t, &v1.LoadWarehouseTableResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}}, response)
 	})
 }
 
@@ -680,9 +676,8 @@ func TestDropsNothingThatReadsTheTableBehindTheView(t *testing.T) {
 		db.run("CREATE VIEW NAME.own AS SELECT id FROM NAME.events__internal")
 		target := db.beside(t, executor, "events", "anew", event(2, 1, nil))
 		response, err := executor.SwapWarehouseTable(t.Context(), target)
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-			t.Errorf("a swap answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.SwapWarehouseTableResponse{Issue: setup("")}, response)
 		db.answers(t, "SELECT id FROM NAME.own UNION ALL SELECT id FROM NAME.events", "1", "1")
 		db.run("DROP VIEW NAME.own")
 		swap(t, executor, target)
@@ -694,9 +689,7 @@ func TestEndsWithTheErrorOfItsCaller(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		broken := errors.New("the rows could not be read")
 		_, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, func(yield func(*v1.WarehouseRow, error) bool) { yield(nil, broken) })
-		if !errors.Is(err, broken) {
-			t.Errorf("a load answers %v", err)
-		}
+		assert.ErrorIs(t, err, broken)
 	})
 }
 
@@ -714,23 +707,20 @@ func TestTakesNoLostGrantForADroppedTable(t *testing.T) {
 				send(t, executor, db.target("events"), nil, event(1, 1, nil))
 				full := db.beside(t, executor, "events", "anew", event(2, 1, nil))
 				db.run(revoked)
-				denied := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED}
 				if name != "to make something" {
 					part, continued := db.target("events"), db.target("events")
 					part.Reload, continued.Continues = full.GetReload(), true
 					// One that is no part of the load anew ends it, and so comes last.
 					for _, target := range []*v1.WarehouseTableTarget{part, continued, db.target("events")} {
 						response, err := executor.LoadWarehouseTable(t.Context(), target, nil, listOf([]*v1.WarehouseRow{event(3, 1, nil)}))
-						if err != nil || !proto.Equal(response, &v1.LoadWarehouseTableResponse{Issue: denied}) {
-							t.Errorf("a load answers %v, %v", response, err)
-						}
+						require.NoError(t, err)
+						same(t, &v1.LoadWarehouseTableResponse{Issue: denied()}, response)
 					}
 				}
 				if name == "to make something" {
 					response, err := executor.SwapWarehouseTable(t.Context(), full)
-					if err != nil || !proto.Equal(response, &v1.SwapWarehouseTableResponse{Issue: denied}) {
-						t.Errorf("a swap answers %v, %v", response, err)
-					}
+					require.NoError(t, err)
+					same(t, &v1.SwapWarehouseTableResponse{Issue: denied()}, response)
 				}
 				db.answers(t, "SELECT id FROM NAME.events__internal", "1")
 				db.run("ALTER SCHEMA NAME OWNER TO NAME; ALTER TABLE NAME.events__internal OWNER TO NAME; ALTER TABLE IF EXISTS NAME.events__new OWNER TO NAME; GRANT ALL ON NAME.events__internal TO NAME; GRANT ALL ON SCHEMA NAME TO NAME")
@@ -771,10 +761,7 @@ func TestNamesTheSettingToChange(t *testing.T) {
 			credentials["tls"] = "verify"
 			maps.Copy(credentials, c.change)
 			each(t, true, func(t *testing.T, executor integrations.Executor) {
-				want := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, Setting: c.want}
-				if report := check(t, executor, credentials); !proto.Equal(report.GetIssue(), want) {
-					t.Errorf("the check answers %v, want %v", report, want)
-				}
+				refuses(t, executor, credentials, setup(c.want))
 			})
 		})
 	}
@@ -800,9 +787,7 @@ func campaignSpend() []*v1.WarehouseView {
 func guide(t testing.TB, db *feedDatabase) []string {
 	t.Helper()
 	text, err := os.ReadFile("README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var blocks []string
 	for _, block := range strings.Split(string(text), "```sql\n")[1:] {
 		block, _, _ = strings.Cut(block, "```")
@@ -816,9 +801,7 @@ func guide(t testing.TB, db *feedDatabase) []string {
 func TestDoesWhatTheGuideSays(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		blocks := guide(t, db)
-		if len(blocks) != 11 {
-			t.Fatalf("the guide has %d blocks", len(blocks))
-		}
+		require.Len(t, blocks, 11)
 		db.run("DROP SCHEMA NAME")
 		db.run(blocks[0])
 		db.run(blocks[1])
@@ -828,13 +811,10 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 				db.run("DROP ROLE " + user)
 			}
 		})
-		if _, err := db.ask(db.connect("sync_"+db.schema), blocks[2]); err != nil {
-			t.Fatal(err)
-		}
+		_, err := db.ask(db.connect("sync_"+db.schema), blocks[2])
+		require.NoError(t, err)
 		db.credentials["username"] = "sync_" + db.schema
-		if got := checkFeed(t, executor, db.credentials); got.GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Fatalf("the check says %v", got)
-		}
+		checksFeed(t, executor, db.credentials, feature(nil))
 
 		next := morning.Add(24 * time.Hour)
 		click := func(id, person, broadcast int64, at time.Time, machine bool) *v1.WarehouseRow {
@@ -873,8 +853,9 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 		analyst := db.connect("analyst_" + db.schema)
 		defer func() {
 			db.answersTo(t, analyst, "BEGIN; SELECT count(*) FROM NAME.events", "4")
-			if lines, err := db.ask(db.admin, blocks[10]); err != nil || len(lines) != 1 || lines[0][1] != "analyst_"+db.schema {
-				t.Errorf("who reads the Events is %v, %v", lines, err)
+			lines, err := db.ask(db.admin, blocks[10])
+			if assert.NoError(t, err) && assert.Len(t, lines, 1) {
+				assert.Equal(t, "analyst_"+db.schema, lines[0][1])
 			}
 		}()
 		target := db.target("ad_spend")
@@ -918,14 +899,11 @@ func TestKeepsReadersOutForSecondsOnly(t *testing.T) {
 		}))
 		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 		defer cancel()
-		if response, err := executor.SwapWarehouseTable(ctx, target); err == nil {
-			t.Errorf("a swap that broke off answers %v", response)
-		}
+		_, err := executor.SwapWarehouseTable(ctx, target)
+		require.ErrorContains(t, err, "failed")
 		began := time.Now()
 		db.answers(t, "SELECT id FROM NAME.events", "1")
-		if waited := time.Since(began); waited > 8*time.Second {
-			t.Errorf("a reader waited %s", waited)
-		}
+		assert.LessOrEqual(t, time.Since(began), 8*time.Second)
 	})
 }
 
@@ -940,7 +918,7 @@ func TestRemovesBeforeItChangesAnything(t *testing.T) {
 		own    string
 		report string
 		after  []*v1.WarehouseViewProperty
-		want   v1.IssueKind
+		want   *v1.Issue
 		shows  []string
 	}{
 		"a view that is read gains a column": {
@@ -952,7 +930,7 @@ func TestRemovesBeforeItChangesAnything(t *testing.T) {
 			shows: []string{"SELECT pg_typeof(seats), seats FROM NAME.message_clicked", "text|3"},
 		},
 		"the table gains a column": {
-			before: fewer, report: "events", after: []*v1.WarehouseViewProperty{property("seats", text)}, want: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+			before: fewer, report: "events", after: []*v1.WarehouseViewProperty{property("seats", text)}, want: unavailable(),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -975,9 +953,8 @@ func TestRemovesBeforeItChangesAnything(t *testing.T) {
 				defer cancel()
 				later := event(2, 1, with(`{"seats":3}`))
 				response, err := executor.LoadWarehouseTable(ctx, target, listOf([]*v1.WarehouseRemoval{removeContact(10)}), listOf([]*v1.WarehouseRow{later}))
-				if err != nil || response.GetIssue().GetKind() != c.want {
-					t.Errorf("a load under a report answers %v, %v", response, err)
-				}
+				require.NoError(t, err)
+				same(t, &v1.LoadWarehouseTableResponse{Issue: c.want}, response)
 				db.answers(t, "SELECT count(*) FROM NAME.events WHERE id = 1", "0")
 
 				db.answersTo(t, report, "ROLLBACK")
@@ -1006,9 +983,8 @@ func TestAsksOnceForAllViews(t *testing.T) {
 			return messages
 		}
 		// The network may part a message in two.
-		if none, many := sent(0), sent(20); many > none+10 {
-			t.Errorf("a load sends %d messages with no view and %d with 20", none, many)
-		}
+		none := sent(0)
+		assert.LessOrEqual(t, sent(20), none+10)
 	})
 }
 
@@ -1019,14 +995,13 @@ func TestSwapsForTheOwnerAlone(t *testing.T) {
 		send(t, executor, db.target("events"), nil, event(1, 1, nil))
 		analyst := db.connect(db.analyst())
 		db.run("GRANT SELECT ON NAME.events TO analyst_NAME")
-		db.run("CREATE ROLE next_NAME LOGIN PASSWORD '" + feedPassword + "'; GRANT NAME TO next_NAME")
+		db.run("CREATE ROLE next_NAME LOGIN PASSWORD " + db.literal(feedPassword) + "; GRANT NAME TO next_NAME")
 		t.Cleanup(func() { db.run("DROP OWNED BY next_NAME CASCADE; DROP ROLE next_NAME") })
 		db.credentials["username"] = "next_" + db.schema
 		target := db.beside(t, executor, "events", "anew", event(2, 1, nil))
 		response, err := executor.SwapWarehouseTable(t.Context(), target)
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-			t.Errorf("a swap by another user answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.SwapWarehouseTableResponse{Issue: denied()}, response)
 		db.answersTo(t, analyst, "SELECT id FROM NAME.events", "1")
 		// As the guide says.
 		db.run("REASSIGN OWNED BY NAME TO next_NAME")
@@ -1041,13 +1016,11 @@ func TestWaitsForAServerThatTakesNoWrites(t *testing.T) {
 		target := db.beside(t, executor, "tags", "anew")
 		db.run("ALTER ROLE NAME SET default_transaction_read_only = on")
 		load, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
-		if err != nil || load.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			t.Errorf("a load answers %v, %v", load, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.LoadWarehouseTableResponse{Issue: unavailable()}, load)
 		response, err := executor.SwapWarehouseTable(t.Context(), target)
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			t.Errorf("a swap answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.SwapWarehouseTableResponse{Issue: unavailable()}, response)
 	})
 }
 
@@ -1055,24 +1028,22 @@ func TestWaitsForAServerThatTakesNoWrites(t *testing.T) {
 func TestKeepsRightsAndOptionsOfAView(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		db.analyst()
-		if _, err := db.ask(db.connect(db.schema), "ALTER DEFAULT PRIVILEGES IN SCHEMA NAME GRANT SELECT ON TABLES TO analyst_NAME"); err != nil {
-			t.Fatal(err)
-		}
+		_, err := db.ask(db.connect(db.schema), "ALTER DEFAULT PRIVILEGES IN SCHEMA NAME GRANT SELECT ON TABLES TO analyst_NAME")
+		require.NoError(t, err)
 		target := db.target("events")
 		target.Views = clicked(property("seats", v1.WarehouseType_WAREHOUSE_TYPE_TEXT))
 		send(t, executor, target, nil, event(1, 1, with(`{"seats":3}`)))
 		db.run("REVOKE SELECT ON NAME.message_clicked FROM analyst_NAME; GRANT SELECT (id) ON NAME.message_clicked TO analyst_NAME WITH GRANT OPTION")
 		db.run("ALTER VIEW NAME.message_clicked SET (security_barrier = true); ALTER VIEW NAME.events SET (security_barrier = true, security_invoker = true)")
 		db.run("GRANT SELECT (id) ON NAME.events TO PUBLIC; GRANT SELECT (id) ON NAME.events__internal TO PUBLIC")
-		held := func() string {
+		held := func() [][]string {
 			t.Helper()
 			lines, err := db.ask(db.admin, `SELECT relname, reloptions, has_table_privilege('analyst_NAME', oid, 'SELECT'), has_column_privilege('analyst_NAME', oid, 'id', 'SELECT WITH GRANT OPTION'),
 				(SELECT array_agg(attname || attacl::text ORDER BY attnum) FROM pg_attribute WHERE attrelid = c.oid AND attacl IS NOT NULL)
 				FROM pg_class c WHERE relnamespace = 'NAME'::regnamespace AND relkind IN ('r', 'v') ORDER BY relname`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return fmt.Sprint(lines)
+			require.NoError(t, err)
+			require.NotEmpty(t, lines)
+			return lines
 		}
 		before := held()
 		target.Views = clicked(property("seats", v1.WarehouseType_WAREHOUSE_TYPE_INTEGER))
@@ -1080,9 +1051,7 @@ func TestKeepsRightsAndOptionsOfAView(t *testing.T) {
 		db.answers(t, "SELECT pg_typeof(seats) FROM NAME.message_clicked", "bigint")
 		swap(t, executor, db.beside(t, executor, "events", "anew", event(2, 1, nil)))
 		db.answers(t, "SELECT id FROM NAME.events", "2")
-		if after := held(); after != before {
-			t.Errorf("the rights are\n%s\nand were\n%s", after, before)
-		}
+		assert.Equal(t, before, held())
 	})
 }
 
@@ -1099,7 +1068,10 @@ func TestTakesARowThatFitsNoIndexAndNoCalendar(t *testing.T) {
 		target.Views = clicked()
 		target.Views[0].Action = long.String()
 		send(t, executor, target, nil, event(1, 1, action))
-		db.answers(t, "SELECT id, octet_length(action) BETWEEN 1900 AND 2000, starts_with('"+long.String()+"', action) FROM NAME.events", "1|t|t")
+		db.answers(t, "SELECT id, octet_length(action) BETWEEN 1900 AND 2000 FROM NAME.events", "1|t")
+		var begins bool
+		require.NoError(t, db.admin.QueryRow(t.Context(), "SELECT starts_with($1::text, action) FROM "+db.name("events"), long.String()).Scan(&begins))
+		assert.True(t, begins)
 		db.answers(t, "SELECT id FROM NAME.message_clicked", "1")
 		send(t, executor, db.target("contacts"), nil, contact(1, func(row *v1.WarehouseContact) { row.Birthday = proto.String("0000-02-29") }))
 		db.answers(t, "SELECT id, birthday FROM NAME.contacts", "1|null")
@@ -1112,29 +1084,23 @@ func TestWritesToNoTableOfSomebodyElse(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		send(t, executor, db.target("tags"), nil)
 		mark, err := db.ask(db.admin, "SELECT obj_description('NAME.tags__internal'::regclass)")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		db.run("DROP TABLE NAME.tags__internal CASCADE")
 		other := db.connect(db.analyst())
 		db.run("GRANT CREATE ON SCHEMA NAME TO analyst_NAME")
 		for _, statement := range []string{
-			"CREATE TABLE NAME.tags__internal (id bigint PRIMARY KEY, version bigint, name text)", "COMMENT ON TABLE NAME.tags__internal IS '" + mark[0][0] + "'",
+			"CREATE TABLE NAME.tags__internal (id bigint PRIMARY KEY, version bigint, name text)", "COMMENT ON TABLE NAME.tags__internal IS " + db.literal(mark[0][0]),
 			"GRANT ALL ON NAME.tags__internal TO PUBLIC",
 		} {
-			if _, err := db.ask(other, statement); err != nil {
-				t.Fatalf("%s: %v", statement, err)
-			}
+			_, err := db.ask(other, statement)
+			require.NoError(t, err, statement)
 		}
 		row := &v1.WarehouseRow{Row: &v1.WarehouseRow_Tag{Tag: &v1.WarehouseTag{Id: 1, Name: "vip"}}}
 		response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, listOf([]*v1.WarehouseRow{row}))
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-			t.Errorf("a load answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.LoadWarehouseTableResponse{Issue: denied()}, response)
 		db.answers(t, "SELECT count(*) FROM NAME.tags__internal", "0")
-		if got := checkFeed(t, executor, db.credentials); !slices.Equal(got.GetMissingRights(), []string{"OWNER"}) {
-			t.Errorf("the check says %v", got)
-		}
+		checksFeed(t, executor, db.credentials, lacks("OWNER"))
 	})
 }
 
@@ -1150,18 +1116,12 @@ func TestSwapsNoTableWithRowSecurity(t *testing.T) {
 		target := db.beside(t, executor, "events", "anew", event(1, 1, nil), event(2, 1, nil), event(3, 1, nil))
 		stood := db.Tables()
 		response, err := executor.SwapWarehouseTable(t.Context(), target)
-		setup := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
-		if err != nil || !proto.Equal(response, &v1.SwapWarehouseTableResponse{Issue: setup}) {
-			t.Errorf("a swap answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.SwapWarehouseTableResponse{Issue: setup("")}, response)
 		db.answersTo(t, analyst, seen, "1")
 		db.answers(t, seen, "1", "2")
-		if got := db.Tables(); !slices.Equal(got, stood) {
-			t.Errorf("the refused swap left %v, want %v", got, stood)
-		}
-		if got := checkFeed(t, executor, db.credentials); got.GetAvailability() != v1.CheckState_CHECK_STATE_UNAVAILABLE || !proto.Equal(got.GetIssue(), setup) || got.GetForeignTables() != nil {
-			t.Errorf("the check says %v", got)
-		}
+		assert.Equal(t, stood, db.Tables())
+		checksFeed(t, executor, db.credentials, feature(setup("")))
 		db.run("ALTER TABLE NAME.events__internal DISABLE ROW LEVEL SECURITY")
 		swap(t, executor, target)
 		db.answers(t, seen, "1", "2", "3")

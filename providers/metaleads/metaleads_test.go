@@ -1,15 +1,16 @@
 package metaleads_test
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,11 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/metaleads"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -47,6 +53,12 @@ var (
 	tokens       = map[string]string{getPage: userToken, getHooks: appToken, addHook: appToken, endHook: appToken}
 )
 
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
 type sent struct {
 	call   string
 	params url.Values
@@ -55,11 +67,13 @@ type sent struct {
 // graph answers "METHOD /path" and refuses a call made with another token than Meta would take.
 type graph struct {
 	answers map[string]string
-	// refusals are the error codes of a call, with a 403 when "403 " goes before the code, or "down".
+	// refusals are the error codes of a call, with a status when one goes before the code, as in "403 368", or "down".
 	refusals map[string]string
 	sent     []sent
 	// onRegister runs while Meta handles the registration of an address.
 	onRegister func(params url.Values)
+	// token is the one Meta takes for what belongs to the Page, pageToken when empty.
+	token string
 	// adless refuses the fields of the ad, as a token without access to the ads is.
 	adless bool
 }
@@ -68,11 +82,15 @@ func (g *graph) RoundTrip(req *http.Request) (*http.Response, error) {
 	path, versioned := strings.CutPrefix(req.URL.Path, "/v27.0")
 	call := req.Method + " " + path
 	want := pageToken
+	if g.token != "" {
+		want = g.token
+	}
 	if token, ok := tokens[call]; ok {
 		want = token
 	}
-	if req.URL.Host != "graph.facebook.com" || !versioned || req.Header.Get("Authorization") != "Bearer "+want {
-		return nil, fmt.Errorf("unexpected host, version or token for %s", call)
+	if req.URL.Scheme != "https" || req.URL.Host != "graph.facebook.com" || !versioned || req.Header.Get("Authorization") != "Bearer "+want {
+		g.sent = append(g.sent, sent{"unexpected " + req.Method + " " + req.URL.Host, nil})
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	params := req.URL.Query()
 	if req.Body != nil {
@@ -95,11 +113,12 @@ func (g *graph) RoundTrip(req *http.Request) (*http.Response, error) {
 	case refusal == "down":
 		status, answer = http.StatusBadGateway, "<html>"
 	case refusal != "":
-		code, forbidden := strings.CutPrefix(refusal, "403 ")
-		status, answer = http.StatusBadRequest, fmt.Sprintf(`{"error":{"message":"private","code":%s}}`, code)
-		if forbidden {
-			status = http.StatusForbidden
+		status = http.StatusBadRequest
+		if other, code, ok := strings.Cut(refusal, " "); ok {
+			status, _ = strconv.Atoi(other)
+			refusal = code
 		}
+		answer = jsontest.Of(object{"error": object{"message": "private", "code": json.Number(refusal)}})
 	case answer == "":
 		answer = `{"success":true}`
 	}
@@ -116,13 +135,12 @@ func selected(answer, fields string) string {
 		return answer
 	}
 	tree, _ := fieldTree(fields)
-	if object, ok := body.(map[string]any); ok && object["data"] != nil {
-		object["data"] = prune(object["data"], tree)
+	if answer, ok := body.(object); ok && answer["data"] != nil {
+		answer["data"] = prune(answer["data"], tree)
 	} else {
 		body = prune(body, tree)
 	}
-	kept, _ := json.Marshal(body)
-	return string(kept)
+	return jsontest.Of(body)
 }
 
 type tree map[string]tree
@@ -154,11 +172,11 @@ func fieldTree(fields string) (tree, string) {
 
 func prune(value any, fields tree) any {
 	switch value := value.(type) {
-	case []any:
+	case list:
 		for i := range value {
 			value[i] = prune(value[i], fields)
 		}
-	case map[string]any:
+	case object:
 		for name := range value {
 			nested, asked := fields[name]
 			switch {
@@ -173,32 +191,56 @@ func prune(value any, fields tree) any {
 }
 
 func (g *graph) calls() []string {
-	calls := make([]string, len(g.sent))
-	for i, request := range g.sent {
-		calls[i] = request.call
+	var calls []string
+	for _, request := range g.sent {
+		calls = append(calls, request.call)
 	}
 	return calls
 }
 
-const (
-	pageBody = `{"id":"1001","name":"Example Bakery","access_token":"` + pageToken + `"}`
-	boxes    = `[{"key":"news","text":"Send me news by email","is_required":false,"is_checked_by_default":false},
+var (
+	boxes = json.RawMessage(`[{"key":"news","text":"Send me news by email","is_required":false,"is_checked_by_default":false},
 		{"key":"terms","text":"I accept the terms","is_checked_by_default":false},
-		{"key":"offers","text":"Send me offers","is_required":false,"is_checked_by_default":true}]`
-	formBody = `{"id":"3003","name":"Spring form","status":"ACTIVE",
-		"questions":[{"key":"your_email","type":"EMAIL"},{"key":"full_name","type":"FULL_NAME"},{"key":"phone_number","type":"PHONE"},{"key":"cake","type":"CUSTOM"}],
-		"legal_content":{"custom_disclaimer":{"checkboxes":` + boxes + `}}}`
-	leadBody = `{"id":"4004","created_time":"2026-12-01T10:00:00+0000","form_id":"3003",
-		"ad_id":"5005","ad_name":"Cakes","campaign_id":"6006","campaign_name":"Spring","platform":"ig","is_organic":false,
-		"field_data":[{"name":"your_email","values":["ada@example.com"]},{"name":"full_name","values":["Ada King Lovelace"]},
-			{"name":"phone_number","values":["+44 20 7946 0958"]},{"name":"cake","values":["Lemon","Plum"]},{"name":"empty","values":[]}],
-		"custom_disclaimer_responses":[{"checkbox_key":"news","is_checked":"1"},{"checkbox_key":"terms","is_checked":"1"},{"checkbox_key":"offers","is_checked":"1"}]}`
+		{"key":"offers","text":"Send me offers","is_required":false,"is_checked_by_default":true}]`)
+	pageBody = jsontest.Of(object{"id": "1001", "name": "Example Bakery", "access_token": pageToken})
+	formBody = jsontest.Of(object{
+		"id": "3003", "name": "Spring form", "status": "ACTIVE", "legal_content": asking(boxes),
+		"questions": list{
+			object{"key": "your_email", "type": "EMAIL"}, object{"key": "full_name", "type": "FULL_NAME"},
+			object{"key": "phone_number", "type": "PHONE"}, object{"key": "cake", "type": "CUSTOM"},
+		},
+	})
 )
+
+const leadBody = `{"id":"4004","created_time":"2026-12-01T10:00:00+0000","form_id":"3003",
+	"ad_id":"5005","ad_name":"Cakes","campaign_id":"6006","campaign_name":"Spring","platform":"ig","is_organic":false,
+	"field_data":[{"name":"your_email","values":["ada@example.com"]},{"name":"full_name","values":["Ada King Lovelace"]},
+		{"name":"phone_number","values":["+44 20 7946 0958"]},{"name":"cake","values":["Lemon","Plum"]},{"name":"empty","values":[]}],
+	"custom_disclaimer_responses":[{"checkbox_key":"news","is_checked":"1"},{"checkbox_key":"terms","is_checked":"1"},{"checkbox_key":"offers","is_checked":"1"}]}`
+
+// asking is the legal content of a form with these checkboxes.
+func asking(checkboxes any) object {
+	return object{"custom_disclaimer": object{"checkboxes": checkboxes}}
+}
+
+// dataOf is a list as Meta answers it.
+func dataOf(rows ...any) string { return jsontest.Of(object{"data": append(list{}, rows...)}) }
 
 func answers() map[string]string {
 	return map[string]string{
 		getPage: pageBody, getForm: formBody, getLead: leadBody, getLeads: `{"data":[{"id":"4004"}]}`,
-		getForms: `{"data":[` + formBody + `]}`, getHooks: `{"data":[]}`,
+		getForms: dataOf(json.RawMessage(formBody)), getHooks: `{"data":[]}`,
+	}
+}
+
+func plain() *graph { return &graph{} }
+
+// answering opens a Graph API that has another answer to one call.
+func answering(call, answer string) func() *graph {
+	return func() *graph {
+		g := &graph{answers: answers()}
+		g.answers[call] = answer
+		return g
 	}
 }
 
@@ -212,9 +254,7 @@ func each(t *testing.T, open func() *graph, run func(t *testing.T, executor inte
 				g.answers = answers()
 			}
 			registry := executor.NewRegistry()
-			if err := registry.Register(metaleads.New(&http.Client{Transport: g})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(metaleads.New(&http.Client{Transport: g})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -224,101 +264,214 @@ func each(t *testing.T, open func() *graph, run func(t *testing.T, executor inte
 	}
 }
 
-func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
-	available, unavailable, unknown := v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
+func accountOf(page string) *v1.Account {
+	return &v1.Account{ProviderId: metaleads.ID, SettingsVersion: metaleads.SettingsVersion, Id: page, Access: integrations.ByCredentials(credentials)}
+}
+
+func check(t *testing.T, executor integrations.Executor, version uint32, credentials map[string]string) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: version, Access: integrations.ByCredentials(credentials)},
+	})
+	require.NoError(t, err)
+	return report
+}
+
+func TestTheCheckReadsThePage(t *testing.T) {
+	unavailable, unknown := v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
 	for name, test := range map[string]struct {
-		refusals      map[string]string
-		access, leads v1.CheckState
-		issue         v1.IssueKind
+		refusal string
+		access  v1.CheckState
+		issue   v1.IssueKind
 	}{
-		"all is allowed":       {nil, available, available, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
-		"an expired token":     {map[string]string{getPage: "190"}, unavailable, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"an unknown Page":      {map[string]string{getPage: "100"}, unavailable, 0, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"a limit of the Page":  {map[string]string{getPage: "80001"}, unknown, 0, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"an outage":            {map[string]string{getPage: "down"}, unknown, 0, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"no access to forms":   {map[string]string{getForms: "200"}, available, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no access to leads":   {map[string]string{getLeads: "10"}, available, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"a limit of the leads": {map[string]string{getLeads: "80005"}, available, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"an expired token":    {"190", unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"an unknown Page":     {"100", unavailable, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
+		"a limit of the Page": {"80001", unknown, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"an outage":           {"down", unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"an odd refusal":      {"9999", unknown, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"no code":             {"403 0", unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *graph { return &graph{refusals: test.refusals} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
-				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
+			each(t, func() *graph { return &graph{refusals: map[string]string{getPage: test.refusal}} },
+				func(t *testing.T, executor integrations.Executor, g *graph) {
+					report := check(t, executor, metaleads.SettingsVersion, credentials)
+					assert.Equal(t, test.access, report.GetAccess())
+					assert.Equal(t, test.issue, report.GetIssue().GetKind())
+					assert.Empty(t, report.GetAccountId())
+					assert.Empty(t, report.GetSubscriptionTopics())
+					assert.Equal(t, []string{getPage}, g.calls())
 				})
-				if err != nil || report.GetAccess() != test.access {
-					t.Fatalf("report = %v, %v", report, err)
+		})
+	}
+}
+
+func TestAnAnswerWithoutThePageIsNoPage(t *testing.T) {
+	each(t, answering(getPage, `{}`), func(t *testing.T, executor integrations.Executor, g *graph) {
+		report := check(t, executor, metaleads.SettingsVersion, credentials)
+		assert.Equal(t, v1.CheckState_CHECK_STATE_UNKNOWN, report.GetAccess())
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, report.GetIssue().GetKind())
+		assert.Equal(t, []string{getPage}, g.calls())
+	})
+}
+
+// The Page has answered, so what its forms and leads answer is said of their topic alone.
+func TestTheCheckTellsWhetherLeadsCanBeRead(t *testing.T) {
+	available, unavailable, unknown := v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
+	all := []string{getPage, getForms, getLeads}
+	for name, test := range map[string]struct {
+		call, answer, refusal string
+		leads                 v1.CheckState
+		issue                 v1.IssueKind
+		calls                 []string
+	}{
+		"all is allowed":            {"", "", "", available, v1.IssueKind_ISSUE_KIND_UNSPECIFIED, all},
+		"no form yet":               {getForms, `{"data":[]}`, "", available, v1.IssueKind_ISSUE_KIND_UNSPECIFIED, all[:2]},
+		"no access to forms":        {getForms, "", "200", unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, all[:2]},
+		"no access to leads":        {getLeads, "", "10", unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, all},
+		"a limit of the leads":      {getLeads, "", "80005", unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, all},
+		"no list of forms":          {getForms, `{}`, "", unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, all[:2]},
+		"no list of leads":          {getLeads, `{}`, "", unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, all},
+		"a form whose id is a path": {getForms, `{"data":[{"id":"../3003"}]}`, "", unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, all[:2]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *graph {
+				g := &graph{answers: answers(), refusals: map[string]string{test.call: test.refusal}}
+				if test.answer != "" {
+					g.answers[test.call] = test.answer
 				}
-				if test.access != available {
-					if report.GetIssue().GetKind() != test.issue {
-						t.Errorf("issue = %v", report.GetIssue().GetKind())
-					}
-					return
-				}
-				leads := report.GetSubscriptionTopics()[0]
-				if report.GetAccountId() != "1001" || leads.GetId() != "leads" || leads.GetAvailability() != test.leads || leads.GetIssue().GetKind() != test.issue {
-					t.Errorf("report = %v", report)
-				}
+				return g
+			}, func(t *testing.T, executor integrations.Executor, g *graph) {
+				report := check(t, executor, metaleads.SettingsVersion, credentials)
+				assert.Equal(t, available, report.GetAccess())
+				assert.Nil(t, report.GetIssue())
+				assert.Equal(t, "1001", report.GetAccountId())
+				require.Len(t, report.GetSubscriptionTopics(), 1)
+				topic := report.GetSubscriptionTopics()[0]
+				assert.Equal(t, "leads", topic.GetId())
+				assert.Equal(t, test.leads, topic.GetAvailability())
+				assert.Equal(t, test.issue, topic.GetIssue().GetKind())
+				assert.Equal(t, test.calls, g.calls())
 			})
 		})
 	}
 }
 
-func subscribe(t *testing.T, executor integrations.Executor, active bool) v1.IssueKind {
+func TestAnAccountWithoutAPageOrATokenIsNotCalled(t *testing.T) {
+	for name, credentials := range map[string]map[string]string{
+		"a Page that is no id": {"pageId": "me", "accessToken": userToken}, "no token": {"pageId": "1001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, plain, func(t *testing.T, executor integrations.Executor, g *graph) {
+				report := check(t, executor, metaleads.SettingsVersion, credentials)
+				assert.Equal(t, v1.CheckState_CHECK_STATE_UNAVAILABLE, report.GetAccess())
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, report.GetIssue().GetKind())
+				assert.Empty(t, g.calls())
+			})
+		})
+	}
+}
+
+// A token of the Page itself reads the Page and gets no other one for it.
+func TestAPageThatGivesNoTokenIsReadWithTheGivenOne(t *testing.T) {
+	each(t, func() *graph {
+		g := answering(getPage, `{"id":"1001","name":"Example Bakery"}`)()
+		g.token = userToken
+		return g
+	}, func(t *testing.T, executor integrations.Executor, g *graph) {
+		report := check(t, executor, metaleads.SettingsVersion, credentials)
+		require.Len(t, report.GetSubscriptionTopics(), 1)
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetSubscriptionTopics()[0].GetAvailability())
+		assert.Equal(t, []string{getPage, getForms, getLeads}, g.calls())
+	})
+}
+
+func TestWhatMetasCodesSay(t *testing.T) {
+	const (
+		throttled = v1.IssueKind_ISSUE_KIND_THROTTLED
+		invalid   = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+		denied    = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+		setup     = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
+		passing   = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
+		odd       = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
+	)
+	for code, want := range map[int32]v1.IssueKind{
+		4: throttled, 17: throttled, 32: throttled, 341: throttled, 613: throttled, 80000: throttled, 80099: throttled, 80100: odd,
+		102: invalid, 190: invalid, 10: denied, 200: denied, 299: denied, 300: odd, 100: setup, 803: setup, 1: passing, 2: passing, 368: passing,
+	} {
+		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {
+			each(t, func() *graph { return &graph{refusals: map[string]string{getPage: strconv.Itoa(int(code))}} },
+				func(t *testing.T, executor integrations.Executor, _ *graph) {
+					issue := check(t, executor, metaleads.SettingsVersion, credentials).GetIssue()
+					assert.Equal(t, want, issue.GetKind())
+					assert.Equal(t, code, issue.GetErrorCode())
+				})
+		})
+	}
+}
+
+func subscribe(t *testing.T, executor integrations.Executor, active bool, settings map[string]string) v1.IssueKind {
 	t.Helper()
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Id: "1001", Access: integrations.ByCredentials(credentials)}, TopicId: "leads", Url: address, Active: active,
-		VerificationSettings: verification,
+		Account: accountOf("1001"), TopicId: "leads", Url: address, Active: active, VerificationSettings: settings,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply.GetIssue().GetKind()
 }
 
-func TestSubscribingAnswersMetasOwnCheckOfTheAddress(t *testing.T) {
-	var executor integrations.Executor
-	open := func() *graph {
-		g := &graph{}
-		g.onRegister = func(params url.Values) {
-			if params.Get("callback_url") != address || params.Get("object") != "page" || params.Get("fields") != "leadgen" {
-				t.Errorf("registered %v", params)
-			}
-			for token, want := range map[string]v1.CallbackOutcome{
-				params.Get("verify_token"): v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
-				"guess":                    v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC,
-			} {
-				query := url.Values{"hub.mode": {"subscribe"}, "hub.challenge": {"1158201444"}, "hub.verify_token": {token}}
-				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-					Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1}, Method: http.MethodGet, Url: address + "?" + query.Encode(), Settings: verification,
-				})
-				if err != nil || reply.GetOutcome() != want {
-					t.Errorf("challenge: %v, %v", reply, err)
-				}
-				if want == v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED && string(reply.GetChallenge().GetBody()) != "1158201444" {
-					t.Errorf("answered %q", reply.GetChallenge().GetBody())
-				}
-			}
-		}
-		return g
+// challenge is Meta's check of the address with a token.
+func challenge(mode, text, token string, settings map[string]string) *v1.VerifyCallbackRequest {
+	query := url.Values{"hub.mode": {mode}, "hub.challenge": {text}, "hub.verify_token": {token}}
+	return &v1.VerifyCallbackRequest{
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: metaleads.SettingsVersion},
+		Method:  http.MethodGet, Url: address + "?" + query.Encode(), Settings: settings,
 	}
-	each(t, open, func(t *testing.T, running integrations.Executor, g *graph) {
-		executor = running
-		if issue := subscribe(t, executor, true); issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
-			t.Fatalf("issue = %v", issue)
+}
+
+func TestSubscribingAnswersMetasOwnCheckOfTheAddress(t *testing.T) {
+	const text = "1158201444"
+	each(t, plain, func(t *testing.T, executor integrations.Executor, g *graph) {
+		var token string
+		var failed error
+		replies := map[string]*v1.VerifyCallbackResponse{}
+		g.onRegister = func(params url.Values) {
+			token = params.Get("verify_token")
+			for name, request := range map[string]*v1.VerifyCallbackRequest{
+				"the token":    challenge("subscribe", text, token, verification),
+				"a guess":      challenge("subscribe", text, "guess", verification),
+				"another mode": challenge("unsubscribe", text, token, verification),
+				"no challenge": challenge("subscribe", "", token, verification),
+			} {
+				reply, err := executor.VerifyCallback(t.Context(), request)
+				replies[name], failed = reply, errors.Join(failed, err)
+			}
 		}
-		if calls := g.calls(); !slices.Equal(calls, []string{getHooks, getPage, addHook, install}) {
-			t.Errorf("calls = %v", calls)
-		}
-		if fields := g.sent[3].params.Get("subscribed_fields"); fields != "leadgen" {
-			t.Errorf("the Page sends %q", fields)
-		}
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_UNSPECIFIED, subscribe(t, executor, true, verification))
+		require.Equal(t, []string{getHooks, getPage, addHook, install}, g.calls())
+		require.NoError(t, failed)
+		assert.Empty(t, cmp.Diff(map[string]*v1.VerifyCallbackResponse{
+			"the token": {
+				Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
+				Result:  &v1.VerifyCallbackResponse_Challenge{Challenge: &v1.CallbackChallenge{Body: []byte(text), ContentType: "text/plain"}},
+			},
+			"a guess":      {Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+			"another mode": {Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+			"no challenge": {Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		}, replies, protocmp.Transform()))
+		assert.NotEmpty(t, token)
+		// The token is shown to whoever reads the app's webhooks, and the secret is not.
+		assert.NotContains(t, token, appSecret)
+		assert.Equal(t, url.Values{
+			"object": {"page"}, "callback_url": {address}, "fields": {"leadgen"}, "include_values": {"true"}, "verify_token": {token},
+		}, g.sent[2].params)
+		assert.Equal(t, url.Values{"subscribed_fields": {"leadgen"}}, g.sent[3].params)
 	})
 }
 
 func TestTheOneAddressOfAnApp(t *testing.T) {
 	hooks := func(callback string) string {
-		return fmt.Sprintf(`{"data":[{"object":"user","callback_url":"https://example.com/user"},{"object":"page","callback_url":%q}]}`, callback)
+		return dataOf(object{"object": "page", "callback_url": callback}, object{"object": "user", "callback_url": "https://example.com/user"})
 	}
+	const other = "https://example.com/other"
 	for name, test := range map[string]struct {
 		present  string
 		active   bool
@@ -326,31 +479,30 @@ func TestTheOneAddressOfAnApp(t *testing.T) {
 		issue    v1.IssueKind
 		calls    []string
 	}{
-		"ours is registered again":            {address, true, nil, 0, []string{getHooks, getPage, addHook, install}},
-		"another's is not replaced":           {"https://example.com/other", true, nil, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, []string{getHooks}},
-		"another's is not removed":            {"https://example.com/other", false, nil, 0, []string{getHooks}},
-		"ours is removed":                     {address, false, nil, 0, []string{getHooks, getPage, endHook, remove}},
-		"ours is removed with an old token":   {address, false, map[string]string{getPage: "190"}, 0, []string{getHooks, getPage, endHook}},
-		"a removal Meta refuses is not ended": {address, false, map[string]string{endHook: "4"}, v1.IssueKind_ISSUE_KIND_THROTTLED, []string{getHooks, getPage, endHook}},
-		"a wrong app secret":                  {address, true, map[string]string{getHooks: "190"}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{getHooks}},
-		"a Page the token may not manage":     {address, true, map[string]string{install: "200"}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{getHooks, getPage, addHook, install}},
+		"ours is registered again":            {hooks(address), true, nil, 0, []string{getHooks, getPage, addHook, install}},
+		"another's is not replaced":           {hooks(other), true, nil, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, []string{getHooks}},
+		"another's is not removed":            {hooks(other), false, nil, 0, []string{getHooks}},
+		"ours is removed":                     {hooks(address), false, nil, 0, []string{getHooks, getPage, endHook, remove}},
+		"none is there to remove":             {hooks(""), false, nil, 0, []string{getHooks, getPage, remove}},
+		"ours is removed with an old token":   {hooks(address), false, map[string]string{getPage: "190"}, 0, []string{getHooks, getPage, endHook}},
+		"a removal Meta refuses is not ended": {hooks(address), false, map[string]string{endHook: "4"}, v1.IssueKind_ISSUE_KIND_THROTTLED, []string{getHooks, getPage, endHook}},
+		"a wrong app secret":                  {hooks(address), true, map[string]string{getHooks: "190"}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{getHooks}},
+		"an old token registers nothing":      {hooks(address), true, map[string]string{getPage: "190"}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{getHooks, getPage}},
+		"a Page the token may not manage":     {hooks(address), true, map[string]string{install: "200"}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{getHooks, getPage, addHook, install}},
+		"an answer without the addresses":     {`{}`, true, nil, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, []string{getHooks}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph {
-				g := &graph{answers: answers(), refusals: test.refusals}
-				g.answers[getHooks] = hooks(test.present)
+				g := answering(getHooks, test.present)()
+				g.refusals = test.refusals
 				return g
 			}, func(t *testing.T, executor integrations.Executor, g *graph) {
-				if issue := subscribe(t, executor, test.active); issue != test.issue {
-					t.Errorf("issue = %v", issue)
-				}
-				if calls := g.calls(); !slices.Equal(calls, test.calls) {
-					t.Errorf("calls = %v", calls)
-				}
+				assert.Equal(t, test.issue, subscribe(t, executor, test.active, verification))
+				assert.Equal(t, test.calls, g.calls())
 				for _, request := range g.sent {
 					// Without the object Meta would end every subscription of the app.
-					if request.call == endHook && request.params.Get("object") != "page" {
-						t.Errorf("removed %v", request.params)
+					if request.call == endHook {
+						assert.Equal(t, url.Values{"object": {"page"}}, request.params)
 					}
 				}
 			})
@@ -358,293 +510,537 @@ func TestTheOneAddressOfAnApp(t *testing.T) {
 	}
 }
 
-func deliver(t *testing.T, executor integrations.Executor, secret, body string) *v1.VerifyCallbackResponse {
-	t.Helper()
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body), Settings: verification,
-		Headers: []*v1.CallbackHeader{{Name: "X-Hub-Signature-256", Values: [][]byte{[]byte("sha256=" + hex.EncodeToString(mac.Sum(nil)))}}},
-	})
-	if err != nil {
-		t.Fatal(err)
+func TestAnAppWithoutAnIdOrASecretIsNotCalled(t *testing.T) {
+	for name, settings := range map[string]map[string]string{
+		"an app that is no id": {"appId": "me", "appSecret": appSecret}, "no secret": {"appId": "2002"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, plain, func(t *testing.T, executor integrations.Executor, g *graph) {
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, subscribe(t, executor, true, settings))
+				assert.Empty(t, g.calls())
+			})
+		})
 	}
+}
+
+func signature(key, body string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	_, _ = io.WriteString(mac, body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// delivery is a notification signed with a key.
+func delivery(key, body string) *v1.VerifyCallbackRequest {
+	return &v1.VerifyCallbackRequest{
+		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: metaleads.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
+		Settings: verification,
+		Headers:  []*v1.CallbackHeader{{Name: "X-Hub-Signature-256", Values: [][]byte{[]byte("sha256=" + signature(key, body))}}},
+	}
+}
+
+func send(t *testing.T, executor integrations.Executor, request *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
+	t.Helper()
+	reply, err := executor.VerifyCallback(t.Context(), request)
+	require.NoError(t, err)
 	return reply
 }
 
-func change(lead string) string {
-	return `{"field":"leadgen","value":{"leadgen_id":` + lead + `,"page_id":1001,"form_id":3003,"created_time":1796119200}}`
+// change tells of a lead, whose id Meta writes as a number or as a string.
+func change(lead any) object {
+	return object{"field": "leadgen", "value": object{"leadgen_id": lead, "page_id": 1001, "form_id": 3003, "created_time": 1796119200}}
 }
 
-func batch(changes ...string) string {
-	return `{"object":"page","entry":[{"id":1001,"time":1796119200,"changes":[` + strings.Join(changes, ",") + `]}]}`
+func batch(changes ...any) string {
+	return jsontest.Of(object{"object": "page", "entry": list{object{"id": 1001, "time": 1796119200, "changes": append(list{}, changes...)}}})
+}
+
+func referenceOf(page, lead string) *v1.NotificationReference {
+	return &v1.NotificationReference{Kind: "lead", Id: page + "/" + lead, DeliveryId: "lead:" + lead}
 }
 
 func TestEachLeadOfANotificationIsNamed(t *testing.T) {
-	verified, unsupported, malformed := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
+	nameless := object{"field": "leadgen", "value": object{"page_id": 1001}}
+	// most is as many leads as one delivery can name.
+	most, mostNamed := list{}, []*v1.NotificationReference{}
+	for i := range integrations.MaxNotificationReferences {
+		most, mostNamed = append(most, change(i+1)), append(mostNamed, referenceOf("1001", strconv.Itoa(i+1)))
+	}
 	for name, test := range map[string]struct {
-		secret, body string
-		outcome      v1.CallbackOutcome
-		leads        []string
+		body  string
+		leads []*v1.NotificationReference
 	}{
-		"a batch":               {appSecret, batch(change("4004"), change(`"4005"`), change("4004")), verified, []string{"lead:4004", "lead:4005"}},
-		"an id past a float":    {appSecret, batch(change("12345678901234567891")), verified, []string{"lead:12345678901234567891"}},
-		"another field":         {appSecret, batch(`{"field":"feed","value":{"item":"post"}}`), unsupported, nil},
-		"another object":        {appSecret, strings.Replace(batch(change("4004")), `"page"`, `"user"`, 1), unsupported, nil},
-		"a lead without its id": {appSecret, batch(`{"field":"leadgen","value":{"page_id":1001}}`), malformed, nil},
-		"one lead of two read":  {appSecret, batch(`{"field":"leadgen","value":{"page_id":1001}}`, change("4004")), verified, []string{"lead:4004"}},
-		"not JSON":              {appSecret, "lead", malformed, nil},
-		"another secret":        {"guess", batch(change("4004")), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, nil},
+		"a batch": {batch(change(4004), change("4005"), change(4004)), []*v1.NotificationReference{referenceOf("1001", "4004"), referenceOf("1001", "4005")}},
+		"an id past a float": {
+			batch(change(json.Number("12345678901234567891"))), []*v1.NotificationReference{referenceOf("1001", "12345678901234567891")},
+		},
+		"one lead of two read":             {batch(nameless, change(4004)), []*v1.NotificationReference{referenceOf("1001", "4004")}},
+		"as many as one delivery can name": {batch(most...), mostNamed},
+		"a lead that names its Page is of that one": {
+			jsontest.Edit(t, batch(change(4004)), jsontest.Replace("/entry/0/id", 1009)), []*v1.NotificationReference{referenceOf("1001", "4004")},
+		},
+		"a lead without its Page is of the entry's": {
+			jsontest.Edit(t, batch(change(4004)), jsontest.Replace("/entry/0/id", 1009), jsontest.Remove("/entry/0/changes/0/value/page_id")),
+			[]*v1.NotificationReference{referenceOf("1009", "4004")},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *graph { return &graph{} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
-				reply := deliver(t, executor, test.secret, test.body)
-				var leads []string
+			want := &v1.VerifyCallbackResponse{
+				Outcome:         v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED,
+				Result:          &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{NotificationReferences: test.leads}},
+				Acknowledgement: &v1.CallbackChallenge{StatusCode: http.StatusOK},
+			}
+			each(t, plain, func(t *testing.T, executor integrations.Executor, g *graph) {
+				reply := send(t, executor, delivery(appSecret, test.body))
+				assert.Empty(t, cmp.Diff(want, reply, protocmp.Transform()))
 				for _, reference := range reply.GetBusinessEvents().GetNotificationReferences() {
-					if !integrations.ValidNotificationReference(reference) {
-						t.Errorf("reference = %v", reference)
-					}
-					leads = append(leads, reference.GetDeliveryId())
+					assert.True(t, integrations.ValidNotificationReference(reference), reference.GetId())
 				}
-				if reply.GetOutcome() != test.outcome || !slices.Equal(leads, test.leads) {
-					t.Errorf("reply = %v", reply)
-				}
+				assert.Empty(t, g.calls())
 			})
 		})
 	}
 }
 
-func resolve(t *testing.T, executor integrations.Executor, account string) (*v1.ResolveNotificationResponse, error) {
+func TestANotificationThatNamesNoLead(t *testing.T) {
+	unsupported, malformed := v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
+	put := delivery(appSecret, batch(change(4004)))
+	put.Method = http.MethodPut
+	tooMany := list{}
+	for i := range integrations.MaxNotificationReferences + 1 {
+		tooMany = append(tooMany, change(i+1))
+	}
+	for name, test := range map[string]struct {
+		request *v1.VerifyCallbackRequest
+		outcome v1.CallbackOutcome
+	}{
+		"another field":         {delivery(appSecret, batch(object{"field": "feed", "value": object{"item": "post"}})), unsupported},
+		"another object":        {delivery(appSecret, jsontest.Edit(t, batch(change(4004)), jsontest.Replace("/object", "user"))), unsupported},
+		"a lead without its id": {delivery(appSecret, batch(object{"field": "leadgen", "value": object{"page_id": 1001}})), malformed},
+		"a Page whose id is a path": {
+			delivery(appSecret, jsontest.Edit(t, batch(change(4004)), jsontest.Replace("/entry/0/changes/0/value/page_id", "../1001"))), malformed,
+		},
+		"a lead whose id is a path":             {delivery(appSecret, batch(change("../4004"))), malformed},
+		"more leads than one delivery can name": {delivery(appSecret, batch(tooMany...)), malformed},
+		"not JSON":                              {delivery(appSecret, "lead"), malformed},
+		"a PUT":                                 {put, malformed},
+		"another secret":                        {delivery("guess", batch(change(4004))), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, plain, func(t *testing.T, executor integrations.Executor, _ *graph) {
+				reply := send(t, executor, test.request)
+				assert.Equal(t, test.outcome, reply.GetOutcome())
+				assert.Nil(t, reply.GetResult())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	// Anyone can sign with an empty key, and make of it the token of the address.
+	requests := map[string]func() *v1.VerifyCallbackRequest{
+		"a notification": func() *v1.VerifyCallbackRequest { return delivery("", batch(change(4004))) },
+		"a check of the address": func() *v1.VerifyCallbackRequest {
+			return challenge("subscribe", "1158201444", signature("", "sphericon lead webhook"), nil)
+		},
+	}
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"appId": "2002", "appSecret": ""}} {
+		for what, request := range requests {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				each(t, plain, func(t *testing.T, executor integrations.Executor, _ *graph) {
+					forged := request()
+					forged.Settings = settings
+					reply := send(t, executor, forged)
+					assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+					assert.Nil(t, reply.GetResult())
+				})
+			})
+		}
+	}
+}
+
+// resolve reads the lead of a genuine notification for the account of a Page.
+func resolve(t *testing.T, executor integrations.Executor, page string) (*v1.ResolveNotificationResponse, error) {
 	t.Helper()
-	reference := deliver(t, executor, appSecret, batch(change("4004"))).GetBusinessEvents().GetNotificationReferences()[0]
-	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: reference,
-	})
+	references := send(t, executor, delivery(appSecret, batch(change(4004)))).GetBusinessEvents().GetNotificationReferences()
+	require.Len(t, references, 1)
+	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{Account: accountOf(page), Reference: references[0]})
+}
+
+// operations are the person and the event of the lead.
+func operations(t *testing.T, executor integrations.Executor) (identify, track *v1.EventSourceResult) {
+	t.Helper()
+	reply, err := resolve(t, executor, "1001")
+	require.NoError(t, err)
+	assert.Nil(t, reply.GetIssue())
+	items := reply.GetOperations().GetItems()
+	require.Len(t, items, 2)
+	return items[0], items[1]
 }
 
 func TestALeadIsAboutThePersonWhoAnswered(t *testing.T) {
-	each(t, func() *graph { return &graph{} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
-		reply, err := resolve(t, executor, "1001")
-		items := reply.GetOperations().GetItems()
-		if err != nil || len(items) != 2 {
-			t.Fatalf("reply = %v, %v", reply, err)
-		}
-		at := time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
-		for _, item := range items {
-			if item.GetMessageId() != "lead:4004" || item.GetEmail() != "ada@example.com" || item.GetUserId() != "" || !item.GetOccurredAt().AsTime().Equal(at) {
-				t.Errorf("operation = %v", item)
-			}
-		}
-		jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"ada@example.com","firstName":"Ada","lastName":"King Lovelace","phone":"+442079460958"}`)
-		track := items[1].GetTrack()
-		if track.GetAction() != "Lead Form Submitted" {
-			t.Errorf("action = %q", track.GetAction())
-		}
-		jsontest.Same(t, track.GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","adId":"5005","adName":"Cakes",
+	const id, email = "lead:4004", "ada@example.com"
+	at := timestamppb.New(time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC))
+	each(t, plain, func(t *testing.T, executor integrations.Executor, g *graph) {
+		identify, track := operations(t, executor)
+		assert.Empty(t, cmp.Diff(&v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: id, OccurredAt: at, Email: email,
+			Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{}},
+		}, identify, protocmp.Transform(), protocmp.IgnoreFields(&v1.EventSourceIdentify{}, "traits_json")))
+		jsontest.Same(t, identify.GetIdentify().GetTraitsJson(),
+			`{"email":"ada@example.com","firstName":"Ada","lastName":"King Lovelace","phone":"+442079460958"}`)
+		// The box that is ticked from the start is no question.
+		assert.Empty(t, cmp.Diff(&v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: id, OccurredAt: at, Email: email,
+			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{
+				Action: "Lead Form Submitted",
+				ConsentSubmission: &v1.ConsentSubmission{FormId: "3003", FormName: "Spring form", Answers: []*v1.ConsentAnswer{
+					{QuestionId: "news", Ticked: true, Wording: "Send me news by email", Brand: "Example Bakery"},
+					{QuestionId: "terms", Ticked: true, Wording: "I accept the terms", Required: true, Brand: "Example Bakery"},
+				}},
+			}},
+		}, track, protocmp.Transform(), protocmp.IgnoreFields(&v1.EventSourceTrack{}, "properties_json")))
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","adId":"5005","adName":"Cakes",
 			"campaignId":"6006","campaignName":"Spring","platform":"ig","organic":false,"answers":{"cake":"Lemon, Plum"}}`)
-		submission := track.GetConsentSubmission()
-		if submission.GetFormId() != "3003" || submission.GetFormName() != "Spring form" || len(submission.GetAnswers()) != 2 {
-			t.Fatalf("submission = %v", submission)
-		}
-		news, terms := submission.GetAnswers()[0], submission.GetAnswers()[1]
-		if news.GetQuestionId() != "news" || !news.GetTicked() || news.GetRequired() || news.GetWording() != "Send me news by email" || news.GetBrand() != "Example Bakery" {
-			t.Errorf("news = %v", news)
-		}
-		if terms.GetQuestionId() != "terms" || !terms.GetRequired() {
-			t.Errorf("terms = %v", terms)
-		}
+		assert.Equal(t, []string{getPage, getLead, getForm}, g.calls())
 	})
 }
 
-func TestAWorkEmailNamesThePersonWhenThereIsNoOther(t *testing.T) {
-	both := strings.Replace(leadBody, `{"name":"cake"`, `{"name":"work_email","values":["ada@work.example.com"]},{"name":"cake"`, 1)
-	for name, test := range map[string]struct{ lead, email string }{
-		"both":      {both, "ada@example.com"},
-		"work only": {strings.Replace(both, `"ada@example.com"`, "", 1), "ada@work.example.com"},
+func TestWhichAnswersNameThePerson(t *testing.T) {
+	answer := func(name, value string) jsontest.Change {
+		return jsontest.Add("/field_data/-", object{"name": name, "values": list{value}})
+	}
+	workEmail, workPhone := answer("work_email", "ada@work.example.com"), answer("work_phone_number", "+1 650-555-0123")
+	for name, test := range map[string]struct {
+		changes []jsontest.Change
+		want    object
+	}{
+		"a work email and phone beside the others": {
+			[]jsontest.Change{workEmail, workPhone},
+			object{"email": "ada@example.com", "firstName": "Ada", "lastName": "King Lovelace", "phone": "+442079460958"},
+		},
+		"a work email only": {
+			[]jsontest.Change{workEmail, jsontest.Replace("/field_data/0/values", list{})},
+			object{"email": "ada@work.example.com", "firstName": "Ada", "lastName": "King Lovelace", "phone": "+442079460958"},
+		},
+		"a work phone only": {
+			[]jsontest.Change{workPhone, jsontest.Replace("/field_data/2/values", list{})},
+			object{"email": "ada@example.com", "firstName": "Ada", "lastName": "King Lovelace", "phone": "+16505550123"},
+		},
+		"a first name beside the full one": {
+			[]jsontest.Change{answer("first_name", "Augusta")},
+			object{"email": "ada@example.com", "firstName": "Augusta", "phone": "+442079460958"},
+		},
+		"a last name beside the full one": {
+			[]jsontest.Change{answer("last_name", "Byron")},
+			object{"email": "ada@example.com", "lastName": "Byron", "phone": "+442079460958"},
+		},
+		"a full name of two words": {
+			[]jsontest.Change{jsontest.Replace("/field_data/1/values", list{"Ada  Lovelace"})},
+			object{"email": "ada@example.com", "firstName": "Ada", "lastName": "Lovelace", "phone": "+442079460958"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *graph {
-				g := &graph{answers: answers()}
-				g.answers[getLead] = test.lead
-				return g
-			}, func(t *testing.T, executor integrations.Executor, _ *graph) {
-				reply, err := resolve(t, executor, "1001")
-				if items := reply.GetOperations().GetItems(); err != nil || len(items) != 2 || items[0].GetEmail() != test.email {
-					t.Errorf("reply = %v, %v", reply, err)
-				}
+			each(t, answering(getLead, jsontest.Edit(t, leadBody, test.changes...)), func(t *testing.T, executor integrations.Executor, _ *graph) {
+				identify, track := operations(t, executor)
+				jsontest.Same(t, identify.GetIdentify().GetTraitsJson(), jsontest.Of(test.want))
+				assert.Equal(t, test.want["email"], identify.GetEmail())
+				assert.Equal(t, test.want["email"], track.GetEmail())
 			})
 		})
 	}
 }
 
-func TestAnUntickedBoxIsNoConsent(t *testing.T) {
-	for name, responses := range map[string]string{
-		"left empty": `[{"checkbox_key":"news","is_checked":""}]`, "not reported": `[]`,
+func TestOnlyATickedBoxIsConsent(t *testing.T) {
+	said := func(value any) list { return list{object{"checkbox_key": "news", "is_checked": value}} }
+	for name, test := range map[string]struct {
+		responses list
+		ticked    bool
+	}{
+		"left empty":             {said(""), false},
+		"not reported":           {list{}, false},
+		"unticked, as a boolean": {said(false), false},
+		"ticked, as a boolean":   {said(true), true},
+		"ticked, as a number":    {said(1), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *graph {
-				g := &graph{answers: answers()}
-				g.answers[getLead] = leadBody[:strings.Index(leadBody, `"custom_disclaimer_responses"`)] + `"custom_disclaimer_responses":` + responses + `}`
-				return g
-			}, func(t *testing.T, executor integrations.Executor, _ *graph) {
-				reply, err := resolve(t, executor, "1001")
-				if err != nil || len(reply.GetOperations().GetItems()) != 2 {
-					t.Fatalf("reply = %v, %v", reply, err)
+			lead := jsontest.Edit(t, leadBody, jsontest.Replace("/custom_disclaimer_responses", test.responses))
+			each(t, answering(getLead, lead), func(t *testing.T, executor integrations.Executor, _ *graph) {
+				_, track := operations(t, executor)
+				ticked := map[string]bool{}
+				for _, answer := range track.GetTrack().GetConsentSubmission().GetAnswers() {
+					ticked[answer.GetQuestionId()] = answer.GetTicked()
 				}
-				for _, answer := range reply.GetOperations().GetItems()[1].GetTrack().GetConsentSubmission().GetAnswers() {
-					if answer.GetTicked() {
-						t.Errorf("answer = %v", answer)
-					}
-				}
+				assert.Equal(t, map[string]bool{"news": test.ticked, "terms": false}, ticked)
 			})
 		})
 	}
+}
+
+func TestAFormWithoutBoxesAsksForNoConsent(t *testing.T) {
+	form := jsontest.Edit(t, formBody, jsontest.Remove("/legal_content"))
+	each(t, answering(getForm, form), func(t *testing.T, executor integrations.Executor, _ *graph) {
+		_, track := operations(t, executor)
+		assert.Nil(t, track.GetTrack().GetConsentSubmission())
+	})
+}
+
+// The names of the answers tell who the person is when no form tells their types.
+func TestALeadWithoutAFormIsReadWithoutIt(t *testing.T) {
+	lead := jsontest.Edit(t, leadBody, jsontest.Remove("/form_id"), jsontest.Replace("/field_data/0/name", "email"), jsontest.Remove("/field_data/3"))
+	each(t, answering(getLead, lead), func(t *testing.T, executor integrations.Executor, g *graph) {
+		identify, track := operations(t, executor)
+		assert.Equal(t, "ada@example.com", identify.GetEmail())
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(), `{"leadId":"4004","adId":"5005","adName":"Cakes",
+			"campaignId":"6006","campaignName":"Spring","platform":"ig","organic":false}`)
+		assert.Nil(t, track.GetTrack().GetConsentSubmission())
+		assert.Equal(t, []string{getPage, getLead}, g.calls())
+	})
+}
+
+func TestALeadWithoutAccessToTheAdsIsReadWithoutThem(t *testing.T) {
+	each(t, func() *graph { return &graph{adless: true} }, func(t *testing.T, executor integrations.Executor, g *graph) {
+		_, track := operations(t, executor)
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","answers":{"cake":"Lemon, Plum"}}`)
+		assert.Equal(t, []string{getPage, getLead, getLead, getForm}, g.calls())
+	})
 }
 
 func TestALeadThatCannotBeReadInFull(t *testing.T) {
+	// A refusal that may be of the ads alone is asked about again without them.
+	once, twice := []string{getPage, getLead}, []string{getPage, getLead, getLead}
+	withForm := []string{getPage, getLead, getForm}
+	refusedWith := func(call, refusal string) *graph { return &graph{refusals: map[string]string{call: refusal}} }
 	for name, test := range map[string]struct {
-		account  string
-		refusals map[string]string
-		adless   bool
-		lead     string
-		check    func(t *testing.T, reply *v1.ResolveNotificationResponse, err error)
+		graph *graph
+		page  string
+		want  *v1.ResolveNotificationResponse
+		calls []string
 	}{
-		"gone, or not loaded for now": {refusals: map[string]string{getLead: "100"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)},
-		"while the app is blocked":    {refusals: map[string]string{getLead: "403 368"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
-		"refused with an odd code":    {refusals: map[string]string{getLead: "403 9999"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
-		"past the application limit":  {refusals: map[string]string{getLead: "341"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED)},
-		"withheld": {refusals: map[string]string{getLead: "10"}, check: func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-			if err != nil || reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED {
-				t.Errorf("reply = %v, %v", reply, err)
-			}
-		}},
-		"of another Page": {account: "1002", check: skippedAs("the lead is of another Page")},
-		"without an email": {lead: `{"id":"4004","created_time":"2026-12-01T10:00:00+0000","form_id":"3003","field_data":[{"name":"phone_number","values":["+442079460958"]}]}`,
-			check: skippedAs("the lead has no email address")},
-		"without access to the ads": {adless: true, check: func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-			items := reply.GetOperations().GetItems()
-			if err != nil || len(items) != 2 {
-				t.Fatalf("reply = %v, %v", reply, err)
-			}
-			jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), `{"leadId":"4004","formId":"3003","formName":"Spring form","answers":{"cake":"Lemon, Plum"}}`)
-		}},
-		"of a form not loaded for now": {refusals: map[string]string{getForm: "100"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED)},
-		"of a form withheld":           {refusals: map[string]string{getForm: "10"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED)},
-		"an expired token":             {refusals: map[string]string{getPage: "190"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
-		"a limit":                      {refusals: map[string]string{getLead: "80005"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED)},
-		"an outage":                    {refusals: map[string]string{getLead: "down"}, check: retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
+		"gone, or not loaded for now":   {refusedWith(getLead, "100"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 100), twice},
+		"while the app is blocked":      {refusedWith(getLead, "403 368"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 368), once},
+		"refused with an odd code":      {refusedWith(getLead, "403 9999"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 9999), once},
+		"unauthorized with an odd code": {refusedWith(getLead, "401 9999"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 9999), once},
+		"past the application limit":    {refusedWith(getLead, "341"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED, 341), once},
+		"withheld": {refusedWith(getLead, "10"), "1001", &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{
+			Ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED,
+		}}, twice},
+		"of another Page": {&graph{}, "1002", skippedAs("the lead is of another Page"), nil},
+		"without an email": {
+			answering(getLead, jsontest.Edit(t, leadBody, jsontest.Replace("/field_data/0/values", list{})))(), "1001",
+			skippedAs("the lead has no email address"), withForm,
+		},
+		"of a form not loaded for now": {refusedWith(getForm, "100"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 100), withForm},
+		"of a form withheld":           {refusedWith(getForm, "10"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 10), withForm},
+		"an expired token":             {refusedWith(getPage, "190"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 190), once[:1]},
+		"a limit":                      {refusedWith(getLead, "80005"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED, 80005), once},
+		"an outage":                    {refusedWith(getLead, "down"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0), once},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *graph {
-				g := &graph{answers: answers(), refusals: test.refusals, adless: test.adless}
-				if test.lead != "" {
-					g.answers[getLead] = test.lead
-				}
-				return g
-			}, func(t *testing.T, executor integrations.Executor, _ *graph) {
-				account := test.account
-				if account == "" {
-					account = "1001"
-				}
-				reply, err := resolve(t, executor, account)
-				test.check(t, reply, err)
+			each(t, func() *graph { return &graph{answers: test.graph.answers, refusals: test.graph.refusals} },
+				func(t *testing.T, executor integrations.Executor, g *graph) {
+					reply, err := resolve(t, executor, test.page)
+					require.NoError(t, err)
+					assert.Empty(t, cmp.Diff(test.want, reply, protocmp.Transform()))
+					assert.Equal(t, test.calls, g.calls())
+				})
+		})
+	}
+}
+
+func skippedAs(reason string) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{Operations: &v1.NotificationOperations{
+		Items: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}}},
+	}}}
+}
+
+// retriedFor tells that the lead was left to be read again, and why.
+func retriedFor(issue v1.IssueKind, code int32) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: issue, ErrorCode: code}}
+}
+
+func TestABrokenAnswerIsAnError(t *testing.T) {
+	for name, test := range map[string]struct {
+		call, answer string
+		calls        []string
+	}{
+		"another Page":          {getPage, jsontest.Edit(t, pageBody, jsontest.Replace("/id", "1002")), []string{getPage}},
+		"a lead without a time": {getLead, jsontest.Edit(t, leadBody, jsontest.Remove("/created_time")), []string{getPage, getLead}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, answering(test.call, test.answer), func(t *testing.T, executor integrations.Executor, g *graph) {
+				_, err := resolve(t, executor, "1001")
+				// The executor keeps the adapter's own error to itself.
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, test.calls, g.calls())
 			})
 		})
 	}
 }
 
-func skippedAs(reason string) func(*testing.T, *v1.ResolveNotificationResponse, error) {
-	return func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-		t.Helper()
-		items := reply.GetOperations().GetItems()
-		if err != nil || len(items) != 1 || items[0].GetIgnore().GetReason() != reason {
-			t.Errorf("reply = %v, %v", reply, err)
-		}
-	}
-}
-
-// retriedFor tells that the lead was left to be read again, and why.
-func retriedFor(issue v1.IssueKind) func(*testing.T, *v1.ResolveNotificationResponse, error) {
-	return func(t *testing.T, reply *v1.ResolveNotificationResponse, err error) {
-		t.Helper()
-		if err != nil || reply.GetIssue().GetKind() != issue || reply.GetResult() != nil {
-			t.Errorf("reply = %v, %v", reply, err)
-		}
+func TestAReferenceTheAdapterDidNotMakeIsAnError(t *testing.T) {
+	for name, reference := range map[string]*v1.NotificationReference{
+		"another kind":        {Kind: "form", Id: "1001/4004", DeliveryId: "lead:4004"},
+		"no Page":             {Kind: "lead", Id: "4004", DeliveryId: "lead:4004"},
+		"a lead of more path": {Kind: "lead", Id: "1001/4004/leads", DeliveryId: "lead:4004"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, plain, func(t *testing.T, executor integrations.Executor, g *graph) {
+				_, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{Account: accountOf("1001"), Reference: reference})
+				require.ErrorContains(t, err, "failed")
+				assert.Empty(t, g.calls())
+			})
+		})
 	}
 }
 
 func listForms(t *testing.T, executor integrations.Executor) *v1.ListConsentFormsResponse {
 	t.Helper()
-	reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{
-		Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: 1, Id: "1001", Access: integrations.ByCredentials(credentials)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	reply, err := executor.ListConsentForms(t.Context(), &v1.ListConsentFormsRequest{Account: accountOf("1001")})
+	require.NoError(t, err)
 	return reply
 }
 
 func TestTheFormsThatAskForConsent(t *testing.T) {
+	// box is an optional checkbox that is empty from the start.
+	box := func(key, text string) object {
+		return object{"key": key, "text": text, "is_required": false, "is_checked_by_default": false}
+	}
+	spring := json.RawMessage(formBody)
+	first := jsontest.Of(object{
+		"data": list{
+			spring, spring,
+			object{"id": "3007", "name": "Unknown default", "status": "ACTIVE", "legal_content": asking(list{object{"key": "news", "text": "News", "is_required": false}})},
+			object{"id": "3004", "name": "Old", "status": "ARCHIVED", "legal_content": asking(boxes)},
+			object{"id": "3005", "name": "No boxes", "status": "ACTIVE"},
+			object{"id": "../3008", "name": "An id that is a path", "status": "ACTIVE", "legal_content": asking(boxes)},
+		},
+		"paging": object{"next": "https://graph.facebook.com/next?access_token=private", "cursors": object{"after": "second"}},
+	})
+	second := jsontest.Of(object{
+		"data": list{object{"id": "3006", "name": "", "status": "ACTIVE", "legal_content": asking(list{
+			box("news", "News"), box(strings.Repeat("k", 257), "Long"), box("news", "The same key"), box("", "No key"), box("blank", " "),
+		})}},
+		"paging": object{"cursors": object{"after": "third"}},
+	})
+	want := &v1.ListConsentFormsResponse{Forms: []*v1.ConsentForm{
+		{Id: "3003", DisplayName: "Spring form", Questions: []*v1.ConsentQuestion{
+			{Id: "news", Wording: "Send me news by email"}, {Id: "terms", Wording: "I accept the terms", Required: true},
+		}},
+		{Id: "3006", DisplayName: "3006", Questions: []*v1.ConsentQuestion{{Id: "news", Wording: "News"}}},
+	}}
 	each(t, func() *graph {
-		g := &graph{answers: answers()}
-		g.answers[getForms] = `{"data":[` + formBody + `,` + formBody + `,{"id":"3007","name":"Unknown default","status":"ACTIVE","legal_content":{"custom_disclaimer":{"checkboxes":[{"key":"news","text":"News","is_required":false}]}}},
-			{"id":"3004","name":"Old","status":"ARCHIVED","legal_content":{"custom_disclaimer":{"checkboxes":` + boxes + `}}},
-			{"id":"3005","name":"No boxes","status":"ACTIVE"}],"paging":{"next":"https://graph.facebook.com/next?access_token=private","cursors":{"after":"second"}}}`
-		g.answers[getForms+"?after=second"] = `{"data":[{"id":"3006","name":"","status":"ACTIVE","legal_content":{"custom_disclaimer":{"checkboxes":[{"key":"news","text":"News","is_required":false,"is_checked_by_default":false},{"key":"` + strings.Repeat("k", 257) + `","text":"Long","is_checked_by_default":false}]}}}],"paging":{"cursors":{"after":"third"}}}`
+		g := answering(getForms, first)()
+		g.answers[getForms+"?after=second"] = second
 		return g
 	}, func(t *testing.T, executor integrations.Executor, g *graph) {
+		assert.Empty(t, cmp.Diff(want, listForms(t, executor), protocmp.Transform()))
+		require.Equal(t, []string{getPage, getForms, getForms}, g.calls())
+		assert.Empty(t, g.sent[1].params.Get("after"))
+		assert.Equal(t, "second", g.sent[2].params.Get("after"))
+	})
+}
+
+func TestAListOfFormsIsCutAtItsBound(t *testing.T) {
+	for name, test := range map[string]struct {
+		count      int
+		incomplete bool
+	}{
+		"at the bound": {integrations.MaxConsentForms, false}, "past the bound": {integrations.MaxConsentForms + 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows := list{}
+			for i := range test.count {
+				rows = append(rows, object{"id": strconv.Itoa(i + 1), "status": "ACTIVE", "legal_content": asking(boxes)})
+			}
+			each(t, answering(getForms, dataOf(rows...)), func(t *testing.T, executor integrations.Executor, _ *graph) {
+				reply := listForms(t, executor)
+				assert.Nil(t, reply.GetIssue())
+				assert.Len(t, reply.GetForms(), integrations.MaxConsentForms)
+				assert.Equal(t, test.incomplete, reply.GetIncomplete())
+			})
+		})
+	}
+}
+
+func TestTheQuestionsOfAFormAreCutAtTheirBound(t *testing.T) {
+	checkboxes := list{}
+	for i := range integrations.MaxConsentQuestions + 1 {
+		checkboxes = append(checkboxes, object{"key": strconv.Itoa(i), "text": "News", "is_checked_by_default": false})
+	}
+	each(t, answering(getForms, dataOf(object{"id": "3003", "status": "ACTIVE", "legal_content": asking(checkboxes)})),
+		func(t *testing.T, executor integrations.Executor, _ *graph) {
+			forms := listForms(t, executor).GetForms()
+			require.Len(t, forms, 1)
+			assert.Len(t, forms[0].GetQuestions(), integrations.MaxConsentQuestions)
+		})
+}
+
+// Only the cursor leads to the next page, so a link without one is not followed.
+func TestALinkWithoutACursorEndsTheForms(t *testing.T) {
+	page := jsontest.Of(object{"data": list{json.RawMessage(formBody)}, "paging": object{"next": "https://graph.facebook.com/next?access_token=private"}})
+	each(t, answering(getForms, page), func(t *testing.T, executor integrations.Executor, g *graph) {
 		reply := listForms(t, executor)
-		forms := reply.GetForms()
-		if reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(forms) != 2 || forms[0].GetDisplayName() != "Spring form" || forms[1].GetDisplayName() != "3006" {
-			t.Fatalf("forms = %v", reply)
-		}
-		if reply.GetIncomplete() {
-			t.Error("the whole list is called incomplete")
-		}
-		questions := forms[0].GetQuestions()
-		if len(questions) != 2 || questions[0].GetId() != "news" || questions[0].GetRequired() || questions[1].GetId() != "terms" || !questions[1].GetRequired() {
-			t.Errorf("questions = %v", questions)
-		}
-		if calls := g.calls(); !slices.Equal(calls, []string{getPage, getForms, getForms}) {
-			t.Errorf("calls = %v", calls)
-		}
+		assert.Len(t, reply.GetForms(), 1)
+		assert.False(t, reply.GetIncomplete())
+		assert.Equal(t, []string{getPage, getForms}, g.calls())
 	})
 }
 
 func TestFormsThatCannotBeRead(t *testing.T) {
-	each(t, func() *graph { return &graph{refusals: map[string]string{getForms: "200"}} }, func(t *testing.T, executor integrations.Executor, _ *graph) {
-		if reply := listForms(t, executor); reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || len(reply.GetForms()) != 0 {
-			t.Errorf("reply = %v", reply)
-		}
-	})
+	for name, test := range map[string]struct {
+		call, refusal string
+		want          v1.IssueKind
+		calls         []string
+	}{
+		"no access to forms": {getForms, "200", v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, []string{getPage, getForms}},
+		"an expired token":   {getPage, "190", v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{getPage}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *graph { return &graph{refusals: map[string]string{test.call: test.refusal}} },
+				func(t *testing.T, executor integrations.Executor, g *graph) {
+					reply := listForms(t, executor)
+					assert.Equal(t, test.want, reply.GetIssue().GetKind())
+					assert.Empty(t, reply.GetForms())
+					assert.Equal(t, test.calls, g.calls())
+				})
+		})
+	}
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(metaleads.New(&http.Client{Transport: &graph{answers: answers()}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(metaleads.New(&http.Client{Transport: &graph{answers: answers()}})))
 	integrationstest.SettingsVersions(t, registry, metaleads.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				Account: &v1.Account{ProviderId: metaleads.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
-			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != "1001" {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			report := check(t, executor, version, example.Account)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+			assert.Equal(t, "1001", report.GetAccountId())
 		})
 }
 
 func TestAnAnswerWithoutTheFormsIsNotAnEmptyList(t *testing.T) {
-	for body, read := range map[string]bool{`{"data":[]}`: true, `{"paging":{}}`: false} {
-		each(t, func() *graph {
-			g := &graph{answers: answers()}
-			g.answers[getForms] = body
-			return g
-		}, func(t *testing.T, executor integrations.Executor, _ *graph) {
-			if reply := listForms(t, executor); (reply.GetIssue() == nil) != read || len(reply.GetForms()) != 0 {
-				t.Errorf("%s: reply = %v", body, reply)
-			}
+	for name, test := range map[string]struct {
+		body string
+		want v1.IssueKind
+	}{
+		"empty":   {`{"data":[]}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"missing": {`{"paging":{}}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"null":    {`{"data":null}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, answering(getForms, test.body), func(t *testing.T, executor integrations.Executor, _ *graph) {
+				reply := listForms(t, executor)
+				assert.Equal(t, test.want, reply.GetIssue().GetKind())
+				assert.Empty(t, reply.GetForms())
+				assert.False(t, reply.GetIncomplete())
+			})
 		})
 	}
+}
+
+func TestACancelledContextIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := metaleads.New(nil).Callbacks.VerifyCallback(ctx, &v1.VerifyCallbackRequest{})
+	assert.ErrorIs(t, err, context.Canceled)
 }

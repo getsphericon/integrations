@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // feedDatabase is an empty schema of a real server, whose owner is the feed's user and nothing more.
@@ -42,13 +43,14 @@ func newFeedDatabase(t testing.TB) *feedDatabase {
 	raw := os.Getenv("POSTGRES_TEST_URL")
 	if raw == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("POSTGRES_TEST_URL is not set")
+			require.FailNow(t, "POSTGRES_TEST_URL is not set")
 		}
 		t.Skip("POSTGRES_TEST_URL is not set")
 	}
 	address, err := url.Parse(raw)
 	if err != nil {
-		t.Fatal("POSTGRES_TEST_URL is not a URL")
+		// The error would show the password.
+		require.FailNow(t, "POSTGRES_TEST_URL is not a URL")
 	}
 	db := &feedDatabase{t: t, address: address, schema: "feed_" + strings.ToLower(rand.Text())}
 	db.admin = db.connect("")
@@ -56,7 +58,7 @@ func newFeedDatabase(t testing.TB) *feedDatabase {
 		"host": address.Hostname(), "port": address.Port(), "database": strings.TrimPrefix(address.Path, "/"),
 		"username": db.schema, "password": feedPassword, "tls": "disable", "schema": db.schema,
 	}
-	db.run("CREATE ROLE NAME LOGIN PASSWORD '" + feedPassword + "'")
+	db.run("CREATE ROLE NAME LOGIN PASSWORD " + db.literal(feedPassword))
 	t.Cleanup(func() {
 		db.run("DROP SCHEMA IF EXISTS NAME CASCADE")
 		db.run("DROP OWNED BY NAME")
@@ -74,9 +76,7 @@ func (d *feedDatabase) connect(user string) *pgx.Conn {
 		address.User = url.UserPassword(user, feedPassword)
 	}
 	conn, err := pgx.Connect(d.t.Context(), address.String())
-	if err != nil {
-		d.t.Fatal(err)
-	}
+	require.NoError(d.t, err)
 	d.t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(d.t.Context())) })
 	return conn
 }
@@ -106,12 +106,19 @@ func (d *feedDatabase) ask(conn *pgx.Conn, statement string) ([][]string, error)
 	return lines, nil
 }
 
+// literal is a text for the statements that take no parameters.
+func (d *feedDatabase) literal(text string) string {
+	d.t.Helper()
+	escaped, err := d.admin.PgConn().EscapeString(text)
+	require.NoError(d.t, err)
+	return "'" + escaped + "'"
+}
+
 // run is ask of the server's user for a statement that has to succeed.
 func (d *feedDatabase) run(statement string) {
 	d.t.Helper()
-	if _, err := d.ask(d.admin, statement); err != nil {
-		d.t.Fatalf("%s: %v", statement, err)
-	}
+	_, err := d.ask(d.admin, statement)
+	require.NoError(d.t, err, statement)
 }
 
 // answers wants a query to give these lines, their values parted by a bar.
@@ -123,16 +130,13 @@ func (d *feedDatabase) answers(t testing.TB, query string, want ...string) {
 func (d *feedDatabase) answersTo(t testing.TB, conn *pgx.Conn, query string, want ...string) {
 	t.Helper()
 	lines, err := d.ask(conn, query)
-	if err != nil {
-		t.Errorf("%s: %v", query, err)
-		return
-	}
 	got := make([]string, len(lines))
 	for i, line := range lines {
 		got[i] = strings.Join(line, "|")
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("%s\ngives\n%s\nwant\n%s", query, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	if assert.NoError(t, err, query) {
+		// No line is not the same as an empty one.
+		assert.Equal(t, append([]string{}, want...), got, query)
 	}
 }
 
@@ -143,9 +147,7 @@ func (d *feedDatabase) Connection() *v1.WarehouseTableTarget {
 func (d *feedDatabase) Tables() []string {
 	d.t.Helper()
 	lines, err := d.ask(d.admin, "SELECT relname FROM pg_class WHERE relnamespace = 'NAME'::regnamespace AND relkind IN ('r', 'v', 'm') ORDER BY relname COLLATE \"C\"")
-	if err != nil {
-		d.t.Fatal(err)
-	}
+	require.NoError(d.t, err)
 	names := make([]string, len(lines))
 	for i, line := range lines {
 		names[i] = line[0]
@@ -157,7 +159,7 @@ func (d *feedDatabase) Tables() []string {
 func (d *feedDatabase) Rows(table string) []map[string]any {
 	d.t.Helper()
 	// A statement that was prepared would fail once a view has another column.
-	rows, _ := d.admin.Query(d.t.Context(), "SELECT * FROM "+pgx.Identifier{d.schema, table}.Sanitize()+" ORDER BY id", pgx.QueryExecModeExec)
+	rows, _ := d.admin.Query(d.t.Context(), "SELECT * FROM "+d.name(table)+" ORDER BY id", pgx.QueryExecModeExec)
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
 		out := make(map[string]any)
 		for i, raw := range row.RawValues() {
@@ -173,9 +175,7 @@ func (d *feedDatabase) Rows(table string) []map[string]any {
 	if server, ok := errors.AsType[*pgconn.PgError](err); ok && server.Code == "42P01" {
 		return nil
 	}
-	if err != nil {
-		d.t.Fatal(err)
-	}
+	require.NoError(d.t, err)
 	return found
 }
 
@@ -216,33 +216,34 @@ func scanned[T any](types *pgtype.Map, field pgconn.FieldDescription, raw []byte
 	return value, err
 }
 
+// name is that of a table or a view in the schema, as a statement has it.
+func (d *feedDatabase) name(name string) string { return pgx.Identifier{d.schema, name}.Sanitize() }
+
 func (d *feedDatabase) MakeTable(name string) {
 	d.t.Helper()
-	d.run(`CREATE TABLE NAME."` + name + `" (id bigint); INSERT INTO NAME."` + name + `" VALUES (7)`)
+	d.run("CREATE TABLE " + d.name(name) + " (id bigint); INSERT INTO " + d.name(name) + " VALUES (7)")
 }
 
 func (d *feedDatabase) MakeView(name, table string) {
 	d.t.Helper()
-	d.run(`CREATE VIEW NAME."` + name + `" AS SELECT id FROM NAME."` + table + `"`)
+	d.run("CREATE VIEW " + d.name(name) + " AS SELECT id FROM " + d.name(table))
 }
 
 // Drop takes the view in front of the rows along, as PostgreSQL asks for.
 func (d *feedDatabase) Drop(table string) {
 	d.t.Helper()
-	d.run(`DROP TABLE NAME."` + table + `__internal" CASCADE`)
+	d.run("DROP TABLE " + d.name(table+"__internal") + " CASCADE")
 }
 
 // Hold locks the table against changes, as an index does that is being made.
 func (d *feedDatabase) Hold(table string) (release func()) {
 	d.t.Helper()
 	conn := d.connect("")
-	if _, err := d.ask(conn, `BEGIN; LOCK TABLE NAME."`+table+`__internal" IN SHARE MODE`); err != nil {
-		d.t.Fatal(err)
-	}
+	_, err := d.ask(conn, "BEGIN; LOCK TABLE "+d.name(table+"__internal")+" IN SHARE MODE")
+	require.NoError(d.t, err)
 	return func() {
-		if _, err := d.ask(conn, "ROLLBACK"); err != nil {
-			d.t.Error(err)
-		}
+		_, err := d.ask(conn, "ROLLBACK")
+		assert.NoError(d.t, err)
 	}
 }
 
@@ -253,9 +254,8 @@ func TestHoldsToTheContract(t *testing.T) {
 // eachFeed runs a test against the adapter embedded and over gRPC, each time with an empty schema.
 func eachFeed(t *testing.T, run func(t *testing.T, executor integrations.Executor, db *feedDatabase)) {
 	t.Helper()
-	embedded := registry(t, true)
-	for name, executor := range map[string]integrations.Executor{"embedded": embedded, "grpc": integrationstest.Remote(t, embedded)} {
-		t.Run(name, func(t *testing.T) { run(t, executor, newFeedDatabase(t)) })
+	for mode, executor := range modes(t, registry(t, true)) {
+		t.Run(mode, func(t *testing.T) { run(t, executor, newFeedDatabase(t)) })
 	}
 }
 

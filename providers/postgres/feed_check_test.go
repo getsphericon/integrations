@@ -9,98 +9,94 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/postgres"
-	"google.golang.org/protobuf/proto"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// checkFeed is what the check of a Connection says of its feed. The Connection itself has to be available.
-func checkFeed(t testing.TB, executor integrations.Executor, credentials map[string]string) *v1.FeatureCheck {
-	t.Helper()
-	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: postgres.SettingsVersion, Access: integrations.ByCredentials(credentials)}, WarehouseFeed: example,
-	})
-	if err != nil || response.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || response.GetIssue() != nil || len(response.GetFeatures()) != 1 {
-		t.Fatalf("the check answers %v, %v", response, err)
+// feature is what a check says of a feed, which an issue keeps from being available.
+func feature(issue *v1.Issue) *v1.FeatureCheck {
+	availability := v1.CheckState_CHECK_STATE_AVAILABLE
+	if issue != nil {
+		availability = v1.CheckState_CHECK_STATE_UNAVAILABLE
 	}
-	return response.GetFeatures()[0]
+	return &v1.FeatureCheck{Capability: v1.Capability_CAPABILITY_WAREHOUSE_FEED, Availability: availability, Issue: issue}
+}
+
+func lacks(rights ...string) *v1.FeatureCheck {
+	lacking := feature(denied())
+	lacking.MissingRights = rights
+	return lacking
+}
+
+// checksFeed wants a check to find the connection available and to say this of its feed.
+func checksFeed(t *testing.T, executor integrations.Executor, credentials map[string]string, want *v1.FeatureCheck) {
+	t.Helper()
+	response, err := executor.CheckConnection(t.Context(), request(credentials, example))
+	require.NoError(t, err)
+	same(t, &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: accountID(credentials), Features: []*v1.FeatureCheck{want},
+	}, response)
 }
 
 func TestSaysWhatAFeedLacks(t *testing.T) {
-	issue := func(kind v1.IssueKind, setting string) *v1.FeatureCheck {
-		return &v1.FeatureCheck{Issue: &v1.Issue{Kind: kind, Setting: setting}}
-	}
-	setup := func(setting string) *v1.FeatureCheck { return issue(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, setting) }
-	lacks := func(rights ...string) *v1.FeatureCheck {
-		feature := issue(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, "")
-		feature.MissingRights = rights
-		return feature
-	}
 	// rewritten has the server asked something else, of the same length.
 	rewritten := func(db *feedDatabase, asked, instead string) {
 		instead += strings.Repeat(" ", len(asked)-len(instead))
 		db.credentials = db.through(func(sent []byte) ([]byte, bool) { return bytes.ReplaceAll(sent, []byte(asked), []byte(instead)), true })
 	}
 	for name, c := range map[string]struct {
-		change func(db *feedDatabase)
+		change func(t *testing.T, db *feedDatabase)
 		want   *v1.FeatureCheck
 	}{
-		"nothing": {func(*feedDatabase) {}, &v1.FeatureCheck{}},
-		"nothing, in a schema with tables of others": {func(db *feedDatabase) { db.MakeTable("customers") }, &v1.FeatureCheck{}},
-		"nothing, with rights in the schema of somebody else": {func(db *feedDatabase) {
+		"nothing": {func(*testing.T, *feedDatabase) {}, feature(nil)},
+		"nothing, in a schema with tables of others": {func(_ *testing.T, db *feedDatabase) { db.MakeTable("customers") }, feature(nil)},
+		"nothing, with rights in the schema of somebody else": {func(_ *testing.T, db *feedDatabase) {
 			db.run("ALTER SCHEMA NAME OWNER TO CURRENT_USER; GRANT USAGE, CREATE ON SCHEMA NAME TO NAME")
-		}, &v1.FeatureCheck{}},
-		"nothing, with a name in capitals": {func(db *feedDatabase) {
+		}, feature(nil)},
+		"nothing, with a name in capitals": {func(t *testing.T, db *feedDatabase) {
 			db.run(`CREATE SCHEMA "A ""b"" NAME" AUTHORIZATION NAME`)
-			db.t.Cleanup(func() { db.run(`DROP SCHEMA "A ""b"" NAME" CASCADE`) })
+			t.Cleanup(func() { db.run(`DROP SCHEMA "A ""b"" NAME" CASCADE`) })
 			db.credentials["schema"] = `A "b" ` + db.schema
-		}, &v1.FeatureCheck{}},
-		"the setting":      {func(db *feedDatabase) { delete(db.credentials, "schema") }, setup("schema")},
-		"a name that fits": {func(db *feedDatabase) { db.credentials["schema"] = strings.Repeat("ω", 32) }, setup("schema")},
-		"the schema":       {func(db *feedDatabase) { db.credentials["schema"] = "example_missing" }, setup("schema")},
-		"the right to make a table": {func(db *feedDatabase) {
+		}, feature(nil)},
+		"the setting":      {func(_ *testing.T, db *feedDatabase) { delete(db.credentials, "schema") }, feature(setup("schema"))},
+		"a name that fits": {func(_ *testing.T, db *feedDatabase) { db.credentials["schema"] = strings.Repeat("ω", 32) }, feature(setup("schema"))},
+		"the schema":       {func(_ *testing.T, db *feedDatabase) { db.credentials["schema"] = "example_missing" }, feature(setup("schema"))},
+		"the right to make a table": {func(_ *testing.T, db *feedDatabase) {
 			db.run("ALTER SCHEMA NAME OWNER TO CURRENT_USER; GRANT USAGE ON SCHEMA NAME TO NAME")
 		}, lacks("CREATE ON SCHEMA")},
-		"the right to look in": {func(db *feedDatabase) {
+		"the right to look in": {func(_ *testing.T, db *feedDatabase) {
 			db.run("ALTER SCHEMA NAME OWNER TO CURRENT_USER; GRANT CREATE ON SCHEMA NAME TO NAME")
 		}, lacks("USAGE ON SCHEMA")},
-		"every right": {func(db *feedDatabase) { db.run("ALTER SCHEMA NAME OWNER TO CURRENT_USER") }, lacks("USAGE ON SCHEMA", "CREATE ON SCHEMA")},
-		"tables of its own": {func(db *feedDatabase) {
-			send(db.t, registry(db.t.(*testing.T), true), db.target("tags"), nil)
+		"every right": {func(_ *testing.T, db *feedDatabase) { db.run("ALTER SCHEMA NAME OWNER TO CURRENT_USER") }, lacks("USAGE ON SCHEMA", "CREATE ON SCHEMA")},
+		"tables of its own": {func(t *testing.T, db *feedDatabase) {
+			send(t, registry(t, true), db.target("tags"), nil)
 			db.run("ALTER TABLE NAME.tags__internal OWNER TO CURRENT_USER")
 		}, lacks("OWNER")},
-		"to be the owner, and not one of its members": {func(db *feedDatabase) {
-			send(db.t, registry(db.t.(*testing.T), true), db.target("tags"), nil)
-			db.run("CREATE ROLE next_NAME LOGIN PASSWORD '" + feedPassword + "'; GRANT NAME TO next_NAME")
-			db.t.Cleanup(func() { db.run("DROP ROLE next_NAME") })
+		"to be the owner, and not one of its members": {func(t *testing.T, db *feedDatabase) {
+			send(t, registry(t, true), db.target("tags"), nil)
+			db.run("CREATE ROLE next_NAME LOGIN PASSWORD " + db.literal(feedPassword) + "; GRANT NAME TO next_NAME")
+			t.Cleanup(func() { db.run("DROP ROLE next_NAME") })
 			db.credentials["username"] = "next_" + db.schema
 		}, lacks("OWNER")},
-		"a database that is not published whole": {func(db *feedDatabase) {
+		"a database that is not published whole": {func(t *testing.T, db *feedDatabase) {
 			db.run("CREATE PUBLICATION all_NAME FOR ALL TABLES")
-			db.t.Cleanup(func() { db.run("DROP PUBLICATION all_NAME") })
-		}, setup("database")},
-		"leave to write":         {func(db *feedDatabase) { db.run("ALTER ROLE NAME SET default_transaction_read_only = on") }, setup("")},
-		"a server that is first": {func(db *feedDatabase) { rewritten(db, "pg_is_in_recovery()", "true") }, setup("host")},
-		"a newer server":         {func(db *feedDatabase) { rewritten(db, "::int / 10000", "::int / 20000") }, issue(v1.IssueKind_ISSUE_KIND_UNSUPPORTED, "")},
-		"a database of all characters": {func(db *feedDatabase) {
+			t.Cleanup(func() { db.run("DROP PUBLICATION all_NAME") })
+		}, feature(setup("database"))},
+		"leave to write":         {func(_ *testing.T, db *feedDatabase) { db.run("ALTER ROLE NAME SET default_transaction_read_only = on") }, feature(setup(""))},
+		"a server that is first": {func(_ *testing.T, db *feedDatabase) { rewritten(db, "pg_is_in_recovery()", "true") }, feature(setup("host"))},
+		"a newer server":         {func(_ *testing.T, db *feedDatabase) { rewritten(db, "::int / 10000", "::int / 20000") }, feature(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED})},
+		"a database of all characters": {func(t *testing.T, db *feedDatabase) {
 			db.run("CREATE DATABASE latin_NAME ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0")
-			db.t.Cleanup(func() { db.run("DROP DATABASE latin_NAME") })
+			t.Cleanup(func() { db.run("DROP DATABASE latin_NAME") })
 			db.credentials["database"] = "latin_" + db.schema
-		}, setup("database")},
+		}, feature(setup("database"))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
-				c.change(db)
+				c.change(t, db)
 				before := db.Tables()
-				want := proto.CloneOf(c.want)
-				want.Capability, want.Availability = v1.Capability_CAPABILITY_WAREHOUSE_FEED, v1.CheckState_CHECK_STATE_AVAILABLE
-				if want.GetIssue() != nil {
-					want.Availability = v1.CheckState_CHECK_STATE_UNAVAILABLE
-				}
-				if got := checkFeed(t, executor, db.credentials); !proto.Equal(got, want) {
-					t.Errorf("the check says %v, want %v", got, want)
-				}
-				if got := db.Tables(); len(got) != len(before) {
-					t.Errorf("the check left %v, want %v", got, before)
-				}
+				checksFeed(t, executor, db.credentials, c.want)
+				assert.Equal(t, before, db.Tables())
 			})
 		})
 	}
@@ -113,28 +109,22 @@ func TestAsksNothingOfADataSourceAlone(t *testing.T) {
 		db.run("CREATE VIEW NAME.contacts_sync AS SELECT 1 AS id, 'ann@example.com' AS email, now() AS updated_at; GRANT SELECT ON NAME.contacts_sync TO NAME")
 		credentials := maps.Clone(db.credentials)
 		delete(credentials, "schema")
-		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}})
-		want := &v1.CheckConnectionResponse{
-			Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: credentials["host"] + ":" + credentials["port"] + "/" + credentials["database"],
-		}
-		if err != nil || !proto.Equal(response, want) {
-			t.Errorf("the check answers %v, %v, want %v", response, err, want)
-		}
-		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			Account: &v1.Account{ProviderId: postgres.ID, SettingsVersion: 1, Id: want.GetAccountId(), Access: integrations.ByCredentials(credentials)}, StreamId: "customers", SyncMode: "all",
-			Parameters: map[string]string{"table": db.schema + ".contacts_sync"},
-		})
-		if err != nil || page.GetIssue() != nil || len(page.GetOperations()) != 1 {
-			t.Errorf("an import answers %v, %v", page, err)
-		}
+		same(t, &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: accountID(credentials)}, check(t, executor, credentials))
+		same(t, &v1.ReadImportPageResponse{
+			Complete: true, Operations: []*v1.ImportOperation{person(&v1.Customer{ExternalId: "1", Email: "ann@example.com"})},
+		}, read(t, executor, &v1.ReadImportPageRequest{
+			Account: &v1.Account{
+				ProviderId: postgres.ID, SettingsVersion: postgres.SettingsVersion, Id: accountID(credentials), Access: integrations.ByCredentials(credentials),
+			},
+			StreamId: "customers", SyncMode: "all", Parameters: map[string]string{"table": db.schema + ".contacts_sync"},
+		}))
 		// A load that comes all the same names the setting, and so does a load of a schema that went away.
 		target := db.target("tags")
 		for _, schema := range []string{"", "example_missing"} {
 			target.Account.Access = integrations.ByCredentials(db.with(map[string]string{"schema": schema}))
 			load, err := executor.LoadWarehouseTable(t.Context(), target, nil, nil)
-			if err != nil || load.GetIssue().GetSetting() != "schema" {
-				t.Errorf("a load into the schema %q answers %v, %v", schema, load, err)
-			}
+			require.NoError(t, err)
+			same(t, &v1.LoadWarehouseTableResponse{Issue: setup("schema")}, load, "into the schema %q", schema)
 		}
 	})
 }
@@ -174,21 +164,21 @@ func TestSaysWhatHoldsATable(t *testing.T) {
 				t.Cleanup(func() { db.run("DROP PUBLICATION IF EXISTS own_NAME; DROP SCHEMA reports_NAME CASCADE") })
 				send(t, executor, db.target("tags"), nil)
 				db.run(c.made)
-				want := &v1.FeatureCheck{Capability: v1.Capability_CAPABILITY_WAREHOUSE_FEED, Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
+				var want *v1.Issue
 				if c.held {
-					want.Availability, want.Issue = v1.CheckState_CHECK_STATE_UNAVAILABLE, &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
+					want = setup("")
 				}
-				if got := checkFeed(t, executor, db.credentials); !proto.Equal(got, want) {
-					t.Errorf("the check says %v, want %v", got, want)
-				}
+				checksFeed(t, executor, db.credentials, feature(want))
 				response, err := executor.SwapWarehouseTable(t.Context(), db.beside(t, executor, "tags", "anew"))
-				if err != nil || !proto.Equal(response.GetIssue(), want.GetIssue()) {
-					t.Errorf("a swap answers %v, %v, want %v", response, err, want.GetIssue())
-				}
+				require.NoError(t, err)
+				same(t, &v1.SwapWarehouseTableResponse{Issue: want}, response)
 				// The guide has a customer find the same.
 				lines, err := db.ask(db.admin, guide(t, db)[9])
-				if err != nil || (len(lines) != 0) != c.held {
-					t.Errorf("the guide finds %v, %v", lines, err)
+				require.NoError(t, err)
+				if c.held {
+					assert.NotEmpty(t, lines)
+				} else {
+					assert.Empty(t, lines)
 				}
 			})
 		})
@@ -198,9 +188,7 @@ func TestSaysWhatHoldsATable(t *testing.T) {
 		eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 			db.beside(t, executor, "tags", "anew")
 			db.run("CREATE VIEW NAME.own AS SELECT id FROM NAME.tags__new")
-			if got := checkFeed(t, executor, db.credentials); got.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED {
-				t.Errorf("the check says %v", got)
-			}
+			checksFeed(t, executor, db.credentials, feature(setup("")))
 			db.answers(t, guide(t, db)[9], db.schema+".tags__new|view "+db.schema+".own")
 		})
 	})
