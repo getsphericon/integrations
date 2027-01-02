@@ -6,28 +6,30 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/metaads"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func addressOf(i int) string { return fmt.Sprintf("person-%d@example.com", i) }
 
 func crowd(count int) []*v1.AdAudienceMember {
 	members := make([]*v1.AdAudienceMember, count)
 	for i := range members {
-		members[i] = &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", i)}
+		members[i] = &v1.AdAudienceMember{Email: addressOf(i)}
 	}
 	return members
 }
 
-func list(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
+func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
 	return func(yield func(*v1.AdAudienceMember, error) bool) {
 		for _, member := range members {
 			if !yield(member, nil) {
@@ -37,49 +39,48 @@ func list(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
 	}
 }
 
-func replace(t *testing.T, executor adExecutor, id string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
-	t.Helper()
-	response, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-		Account:    &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
-		ExternalId: id, Name: audienceName,
-	}, list(members...))
-	if err != nil {
-		t.Fatal(err)
-	}
+func (a *ads) target(external string) *v1.AdAudienceTarget {
+	return &v1.AdAudienceTarget{Account: a.account(a.saved), ExternalId: external, Name: audienceName}
+}
+
+func (a *ads) replace(external string, members ...*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
+	a.t.Helper()
+	response, err := a.executor.ReplaceAdAudience(a.t.Context(), a.target(external), listOf(members...))
+	require.NoError(a.t, err)
 	return response
 }
 
-func made(t *testing.T, executor adExecutor, count int) string {
-	t.Helper()
-	response := replace(t, executor, "", crowd(count)...)
-	if response.GetState() != processing || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" {
-		t.Fatalf("made %v", response)
-	}
+// replaced is the answer of a replacement that Meta took.
+func replaced(id string, people int64) *v1.ReplaceAdAudienceResponse {
+	return &v1.ReplaceAdAudienceResponse{ExternalId: id, State: processing, MembersSent: people}
+}
+
+func (a *ads) made(count int) string {
+	a.t.Helper()
+	response := a.replace("", crowd(count)...)
+	require.NotEmpty(a.t, response.GetExternalId(), response)
+	same(a.t, replaced(response.GetExternalId(), int64(count)), response)
 	return response.GetExternalId()
 }
 
-func read(t *testing.T, executor adExecutor, id string) *v1.ReadAdAudienceResponse {
-	t.Helper()
-	response, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		Account:    &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
-		ExternalId: id, Name: audienceName,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+func (a *ads) readRequest(external string) *v1.ReadAdAudienceRequest {
+	return &v1.ReadAdAudienceRequest{Account: a.account(a.saved), ExternalId: external, Name: audienceName}
+}
+
+func (a *ads) read(external string) *v1.ReadAdAudienceResponse {
+	a.t.Helper()
+	response, err := a.executor.ReadAdAudience(a.t.Context(), a.readRequest(external))
+	require.NoError(a.t, err)
 	return response
 }
 
-func remove(t *testing.T, executor adExecutor, id string) v1.IssueKind {
-	t.Helper()
-	response, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{
-		Account:    &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())},
-		ExternalId: id, Name: audienceName,
+func (a *ads) remove(external string) *v1.DeleteAdAudienceResponse {
+	a.t.Helper()
+	response, err := a.executor.DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{
+		Account: a.account(a.saved), ExternalId: external, Name: audienceName,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response.GetIssue().GetKind()
+	require.NoError(a.t, err)
+	return response
 }
 
 func hashed(value string) string {
@@ -87,244 +88,279 @@ func hashed(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// holds wants the audience to have the people of a crowd and no others.
+func holds(t *testing.T, held *stored, count int) {
+	t.Helper()
+	require.Len(t, held.rows, count)
+	for i, row := range held.rows {
+		require.Equal(t, []string{hashed(addressOf(i)), ""}, row, "row %d", i)
+	}
+}
+
 func TestAListBecomesAnAudienceOfHashes(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		response := replace(t, executor, "",
+	each(t, func(t *testing.T, a *ads) {
+		response := a.replace("",
 			&v1.AdAudienceMember{Email: " Ann@Example.com ", Phone: "+14155550100"},
 			&v1.AdAudienceMember{Phone: "+14155550101"},
 			&v1.AdAudienceMember{Email: "bob@example.com", Phone: "555-0100"},
 			&v1.AdAudienceMember{Email: "no address", Phone: "12"})
-		if response.GetMembersSent() != 3 || response.GetState() != processing {
-			t.Fatalf("made %v", response)
-		}
-		held := m.only()
-		want := [][]string{
+		same(t, replaced("2001", 3), response)
+		held := a.meta.only()
+		assert.Equal(t, audienceName, held.name)
+		assert.Equal(t, [][]string{
 			{hashed("ann@example.com"), hashed("14155550100")}, {"", hashed("14155550101")}, {hashed("bob@example.com"), ""},
-		}
-		if held.name != audienceName || !slices.EqualFunc(held.rows, want, slices.Equal) {
-			t.Errorf("%q holds %v", held.name, held.rows)
-		}
-		if state := read(t, executor, response.GetExternalId()).GetState(); state != ready {
-			t.Errorf("reads %v", state)
-		}
+		}, held.rows)
+		same(t, &v1.ReadAdAudienceResponse{State: ready}, a.read("2001"))
 		// Another list takes the place of this one, in a session of its own.
-		if next := replace(t, executor, response.GetExternalId(), crowd(2)...); next.GetExternalId() != response.GetExternalId() || next.GetState() != processing {
-			t.Fatalf("replaced %v", next)
-		}
-		if rows := m.only().rows; len(rows) != 2 || rows[0][0] != hashed("person-0@example.com") || m.sessions[0] == m.sessions[1] {
-			t.Errorf("holds %v after the sessions %v", rows, m.sessions)
-		}
+		same(t, replaced("2001", 2), a.replace("2001", crowd(2)...))
+		holds(t, a.meta.only(), 2)
+		require.Len(t, a.meta.sessions, 2)
+		assert.NotEqual(t, a.meta.sessions[0], a.meta.sessions[1])
 	})
 }
 
 func TestALongListGoesInBatchesOfOneSession(t *testing.T) {
 	for count, want := range map[int][]int{10_000: {10_000}, 10_001: {10_000, 1}, 25_001: {10_000, 10_000, 5001}} {
-		eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-			response := replace(t, executor, "", crowd(count)...)
-			if response.GetMembersSent() != int64(count) || !slices.Equal(m.batches, want) || len(m.sessions) != 1 {
-				t.Fatalf("made %v in batches of %v", response, m.batches)
-			}
-			rows := m.only().rows
-			for _, i := range []int{0, count / 2, count - 1} {
-				if rows[i][0] != hashed(fmt.Sprintf("person-%d@example.com", i)) {
-					t.Errorf("row %d is %v", i, rows[i])
-				}
-			}
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			each(t, func(t *testing.T, a *ads) {
+				a.made(count)
+				assert.Equal(t, want, a.meta.batches)
+				assert.Len(t, a.meta.sessions, 1)
+				holds(t, a.meta.only(), count)
+			})
 		})
 	}
 }
 
 func TestNobodyStaysInAnAudienceOfAnEmptyList(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		nobody := &v1.AdAudienceMember{Email: "no address"}
-		if short := replace(t, executor, "", nobody); short.GetState() != small || short.GetExternalId() != "" || m.made != 0 {
-			t.Errorf("made %v of nobody", short)
-		}
-		id := made(t, executor, 1)
-		m.audiences[id].lookalike = true
-		if kept := replace(t, executor, id); kept.GetIssue().GetKind() != setup || kept.GetExternalId() != id {
-			t.Errorf("an audience a look-alike is built on answers %v", kept)
-		}
-		if issue := remove(t, executor, id); issue != setup {
-			t.Errorf("its deletion answers %v", issue)
-		}
-		m.audiences[id].lookalike = false
-		for range 2 {
-			if short := replace(t, executor, id, nobody); short.GetState() != small || short.GetExternalId() != "" || len(m.audiences) != 0 {
-				t.Errorf("answers %v, %d audiences stand", short, len(m.audiences))
-			}
-		}
+	nobody := &v1.AdAudienceMember{Email: "no address"}
+	gone := &v1.ReplaceAdAudienceResponse{State: small}
+	eachOf(t, map[string]func(t *testing.T, a *ads){
+		"that was not made": func(t *testing.T, a *ads) {
+			same(t, gone, a.replace("", nobody))
+			assert.Equal(t, []string{listCall}, a.meta.calls)
+		},
+		"by its ID": func(t *testing.T, a *ads) {
+			same(t, gone, a.replace(a.made(1), nobody))
+			assert.Empty(t, a.meta.audiences)
+		},
+		"that is gone": func(t *testing.T, a *ads) {
+			same(t, gone, a.replace("999", nobody))
+			assert.Equal(t, []string{deleteCall, listCall}, a.meta.calls)
+		},
 		// The caller that lost the ID of its audience has it deleted by its name.
-		made(t, executor, 1)
-		if short := replace(t, executor, ""); short.GetState() != small || len(m.audiences) != 0 {
-			t.Errorf("answers %v, %d audiences stand", short, len(m.audiences))
-		}
+		"by its name": func(t *testing.T, a *ads) {
+			a.made(1)
+			same(t, gone, a.replace(""))
+			assert.Empty(t, a.meta.audiences)
+		},
+		"unless a look-alike is built on it": func(t *testing.T, a *ads) {
+			id := a.made(1)
+			a.meta.only().lookalike = true
+			refusal := &v1.Issue{Kind: setup, ErrorCode: 2656}
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: refusal}, a.replace(id))
+			same(t, &v1.DeleteAdAudienceResponse{Issue: refusal}, a.remove(id))
+			holds(t, a.meta.only(), 1)
+		},
 	})
 }
 
 func TestAMakingWhoseAnswerWasLostIsFoundByItsNameOnAnyPage(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
+	each(t, func(t *testing.T, a *ads) {
 		for i := range 250 {
-			m.add(fmt.Sprintf("%s %d", audienceName, i))
+			a.meta.add(fmt.Sprintf("%s %d", audienceName, i))
 		}
-		m.lost[createCall] = true
-		if lost := replace(t, executor, "", crowd(1)...); lost.GetIssue().GetKind() != down || lost.GetExternalId() != "" {
-			t.Fatalf("answers %v", lost)
-		}
-		clear(m.lost)
-		m.calls = nil
-		id := made(t, executor, 2)
-		if len(m.audiences) != 251 || m.count(createCall) != 0 || m.count(listCall) != 3 || len(m.audiences[id].rows) != 2 {
-			t.Errorf("%d audiences stand after %v", len(m.audiences), m.calls)
-		}
+		a.meta.lost[createCall] = true
+		same(t, &v1.ReplaceAdAudienceResponse{Issue: &v1.Issue{Kind: down}}, a.replace("", crowd(1)...))
+		clear(a.meta.lost)
+		a.meta.calls = nil
+		id := a.made(2)
+		assert.Len(t, a.meta.audiences, 251)
+		assert.Equal(t, []string{listCall, listCall, listCall, readCall, uploadCall}, a.meta.calls)
+		holds(t, a.meta.audiences[id], 2)
 	})
 }
 
 func TestAReplacementCutHalfwayIsSentAgain(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		id := made(t, executor, 3)
-		m.refusals[uploadCall], m.refusedFrom = graph(500, 2, 0), 2
-		if cut := replace(t, executor, id, crowd(15_000)...); cut.GetIssue().GetKind() != down || cut.GetExternalId() != id {
-			t.Fatalf("answers %v", cut)
-		}
-		if state := read(t, executor, id).GetState(); state != processing || len(m.only().rows) != 3 {
-			t.Errorf("reads %v while the session is open", state)
-		}
-		clear(m.refusals)
-		m.calls = nil
-		if busy := replace(t, executor, id, crowd(4)...); busy.GetIssue().GetKind() != down || m.count(uploadCall) != 0 {
-			t.Errorf("answers %v beside an open session after %v", busy, m.calls)
-		}
+	each(t, func(t *testing.T, a *ads) {
+		id := a.made(3)
+		a.meta.refusals[uploadCall], a.meta.refusedFrom = graph(500, 2, 0), 2
+		same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: &v1.Issue{Kind: down, ErrorCode: 2}}, a.replace(id, crowd(15_000)...))
+		// The session is open.
+		same(t, &v1.ReadAdAudienceResponse{State: processing}, a.read(id))
+		holds(t, a.meta.only(), 3)
+		clear(a.meta.refusals)
+		a.meta.calls = nil
+		same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: &v1.Issue{Kind: down}}, a.replace(id, crowd(4)...))
+		assert.Equal(t, []string{readCall}, a.meta.calls)
 		// Meta ends the session with what had arrived.
-		m.commit(m.only())
-		if rows := len(m.only().rows); rows != 10_000 {
-			t.Errorf("holds %d rows", rows)
-		}
-		if again := replace(t, executor, id, crowd(4)...); again.GetIssue().GetKind() != unspecified || len(m.only().rows) != 4 {
-			t.Errorf("answers %v", again)
-		}
+		a.meta.commit(a.meta.only())
+		holds(t, a.meta.only(), 10_000)
+		same(t, replaced(id, 4), a.replace(id, crowd(4)...))
+		holds(t, a.meta.only(), 4)
 		// The answer to the last batch is lost: the list is taken, and the caller cannot know it.
-		m.lost[uploadCall] = true
-		if lost := replace(t, executor, id, crowd(5)...); lost.GetIssue().GetKind() != down || len(m.only().rows) != 5 {
-			t.Errorf("answers %v", lost)
-		}
+		a.meta.lost[uploadCall] = true
+		same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: &v1.Issue{Kind: down}}, a.replace(id, crowd(5)...))
+		holds(t, a.meta.only(), 5)
 	})
 }
 
 func TestAnAudienceThatCouldNotBeFilledIsNotLeft(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		for _, from := range []int{1, 2} {
-			m.refusals[uploadCall], m.refusedFrom = graph(400, 80003, 2446079), from
-			if refused := replace(t, executor, "", crowd(10_001)...); refused.GetIssue().GetKind() != throttled || refused.GetExternalId() != "" || len(m.audiences) != 0 {
-				t.Errorf("answers %v, %d audiences stand", refused, len(m.audiences))
-			}
+	refusal := &v1.ReplaceAdAudienceResponse{Issue: &v1.Issue{Kind: throttled, ErrorCode: 80003}}
+	from := func(batch int, calls ...string) func(t *testing.T, a *ads) {
+		return func(t *testing.T, a *ads) {
+			a.meta.refusals[uploadCall], a.meta.refusedFrom = graph(400, 80003, 2446079), batch
+			same(t, refusal, a.replace("", crowd(10_001)...))
+			assert.Empty(t, a.meta.audiences)
+			assert.Equal(t, calls, a.meta.calls)
 		}
-		// When the deletion fails too, the next replacement takes the audience up.
-		m.refusedFrom = 0
-		m.refusals[deleteCall] = answer{}
-		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != throttled || len(m.audiences) != 1 {
-			t.Errorf("answers %v, %d audiences stand", refused, len(m.audiences))
-		}
-		clear(m.refusals)
-		made(t, executor, 1)
-		m.only()
+	}
+	eachOf(t, map[string]func(t *testing.T, a *ads){
+		"from the first batch":  from(1, listCall, createCall, uploadCall, deleteCall),
+		"from the second batch": from(2, listCall, createCall, uploadCall, uploadCall, deleteCall),
+		// The next replacement takes the audience up.
+		"unless its deletion fails too": func(t *testing.T, a *ads) {
+			a.meta.refusals[uploadCall], a.meta.refusals[deleteCall] = graph(400, 80003, 2446079), answer{}
+			same(t, refusal, a.replace("", crowd(1)...))
+			assert.Len(t, a.meta.audiences, 1)
+			clear(a.meta.refusals)
+			a.made(1)
+			holds(t, a.meta.only(), 1)
+		},
 	})
 }
 
 func TestAnAudienceFoundByItsNameOutlivesAFailedFill(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		m.add(audienceName)
-		m.refusals[uploadCall] = graph(500, 1, 0)
-		if refused := replace(t, executor, "", crowd(1)...); refused.GetIssue().GetKind() != down || len(m.audiences) != 1 {
-			t.Errorf("answers %v, %d audiences stand", refused, len(m.audiences))
-		}
+	each(t, func(t *testing.T, a *ads) {
+		id := a.meta.add(audienceName)
+		a.meta.refusals[uploadCall] = graph(500, 1, 0)
+		same(t, &v1.ReplaceAdAudienceResponse{Issue: &v1.Issue{Kind: down, ErrorCode: 1}}, a.replace("", crowd(1)...))
+		assert.Contains(t, a.meta.audiences, id)
+		assert.Zero(t, a.meta.count(deleteCall))
 	})
 }
 
+// Embedded only: a remote caller has its answer before the audience is deleted.
 func TestAnAudienceIsDeletedPastTheDeadlineOfItsRequest(t *testing.T) {
+	a := embedded(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	m := newMeta(t)
-	m.before = func(call string) {
+	a.meta.before = func(call string) {
 		if call == uploadCall {
 			cancel()
 		}
 	}
-	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...))
-	if !errors.Is(err, context.Canceled) || m.made != 1 || len(m.audiences) != 0 {
-		t.Errorf("%v, %d audiences stand of %d made", err, len(m.audiences), m.made)
-	}
+	_, err := a.executor.ReplaceAdAudience(ctx, a.target(""), listOf(crowd(1)...))
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []string{listCall, createCall, uploadCall, deleteCall}, a.meta.calls)
+	assert.Empty(t, a.meta.audiences)
 }
 
 func TestAListThatBreaksOffChangesNothing(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
+	each(t, func(t *testing.T, a *ads) {
 		broken := errors.New("the list broke off")
-		_, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{
-			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, Name: audienceName,
-		}, func(yield func(*v1.AdAudienceMember, error) bool) {
+		_, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), func(yield func(*v1.AdAudienceMember, error) bool) {
 			for _, member := range crowd(2000) {
-				yield(member, nil)
+				if !yield(member, nil) {
+					return
+				}
 			}
 			yield(nil, broken)
 		})
-		if !errors.Is(err, broken) || len(m.calls) != 0 {
-			t.Errorf("%v after %v", err, m.calls)
-		}
+		require.ErrorIs(t, err, broken)
+		assert.Empty(t, a.meta.calls)
 	})
 }
 
 func TestAListTooLongForOneCallIsNotSent(t *testing.T) {
-	defer metaads.LimitLists(3)()
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		// The remote caller may find the stream closed before it has sent everyone.
-		if long := replace(t, executor, "7", crowd(4)...); long.GetIssue().GetKind() != unsupported || long.GetExternalId() != "7" || len(m.calls) != 0 {
-			t.Errorf("answers %v after %v", long, m.calls)
-		}
-		made(t, executor, 3)
-	})
+	// It is enough to see the first request of a list that is taken.
+	throttle := graph(400, 80003, 2446079)
+	for name, tc := range map[string]struct {
+		count int
+		want  *v1.Issue
+		calls []string
+	}{
+		"the longest": {1_000_000, throttle.issue(throttled), []string{readCall, uploadCall}},
+		"one more":    {1_000_001, &v1.Issue{Kind: unsupported}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *ads) {
+				id := a.meta.add(audienceName)
+				a.meta.refusals[uploadCall] = throttle
+				response, err := a.executor.ReplaceAdAudience(t.Context(), a.target(id), func(yield func(*v1.AdAudienceMember, error) bool) {
+					member := &v1.AdAudienceMember{Email: "ann@example.com", Phone: "+14155550100"}
+					for range tc.count {
+						// The remote caller may find the stream closed before it has sent everyone.
+						if !yield(member, nil) {
+							return
+						}
+					}
+				})
+				require.NoError(t, err)
+				same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: tc.want}, response)
+				assert.Equal(t, tc.calls, a.meta.calls)
+			})
+		})
+	}
 }
 
 func TestADeletedAudienceIsMissing(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		for _, id := range []string{"999", "not-an-id", "1/usersreplace"} {
-			if response := replace(t, executor, id, crowd(1)...); response.GetExternalId() != id {
-				t.Errorf("%s is replaced under another ID: %v", id, response)
-			}
-			if reading := read(t, executor, id); reading.GetState() != missing || reading.GetIssue().GetKind() != unspecified {
-				t.Errorf("%s reads %v", id, reading)
-			}
-			if response := replace(t, executor, id, crowd(1)...); response.GetState() != missing || response.GetIssue().GetKind() != unspecified {
-				t.Errorf("%s is replaced: %v", id, response)
-			}
-			if issue := remove(t, executor, id); issue != unspecified {
-				t.Errorf("%s is deleted: %v", id, issue)
-			}
-			if short := replace(t, executor, id); short.GetState() != small || short.GetIssue().GetKind() != unspecified {
-				t.Errorf("%s is emptied: %v", id, short)
-			}
-		}
-		if m.count(createCall) != 0 {
-			t.Error("made another in its place")
-		}
+	for name, tc := range map[string]struct {
+		id string
+		// What is asked about an audience, and then about the others of the account.
+		read, deleted []string
+	}{
+		"deleted":                   {"999", []string{readCall, listCall}, []string{deleteCall, listCall}},
+		"of an ID that is none":     {"not-an-id", nil, nil},
+		"of an ID that is a path":   {"1/usersreplace", nil, nil},
+		"of an ID with a parameter": {"1?fields=name", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *ads) {
+				a.meta.add("Another")
+				asks := func(calls []string) {
+					t.Helper()
+					assert.Equal(t, calls, a.meta.calls)
+					a.meta.calls = nil
+				}
+				same(t, &v1.ReadAdAudienceResponse{State: missing}, a.read(tc.id))
+				asks(tc.read)
+				// No other is made in its place.
+				same(t, &v1.ReplaceAdAudienceResponse{ExternalId: tc.id, State: missing}, a.replace(tc.id, crowd(1)...))
+				asks(tc.read)
+				same(t, &v1.DeleteAdAudienceResponse{}, a.remove(tc.id))
+				asks(tc.deleted)
+				same(t, &v1.ReplaceAdAudienceResponse{State: small}, a.replace(tc.id))
+				asks(tc.deleted)
+			})
+		})
+	}
+}
 
-		// The same codes for an audience the account lists are a token that may not see it.
-		id := made(t, executor, 1)
-		m.refusals[readCall], m.refusals[deleteCall] = graph(400, 100, 33), graph(400, 100, 33)
-		if reading := read(t, executor, id); reading.GetIssue().GetKind() != denied || reading.GetState() != 0 {
-			t.Errorf("reads %v", reading)
-		}
-		if issue := remove(t, executor, id); issue != denied {
-			t.Errorf("a deletion answers %v", issue)
-		}
-		// And nothing says the audience is gone while the account's audiences cannot be listed.
-		m.refusals[listCall] = graph(400, 17, 0)
-		if reading := read(t, executor, "999"); reading.GetIssue().GetKind() != throttled || reading.GetState() != 0 {
-			t.Errorf("reads %v", reading)
-		}
-		m.refusals[deleteCall] = graph(400, 803, 0)
-		if issue := remove(t, executor, "999"); issue != throttled {
-			t.Errorf("a deletion answers %v", issue)
-		}
-	})
+func TestAnAudienceIsMissingOnlyWhenTheAccountDoesNotListIt(t *testing.T) {
+	for name, unseen := range map[string]answer{"100 with 33": graph(400, 100, 33), "803": graph(400, 803, 0)} {
+		t.Run(name, func(t *testing.T) {
+			eachOf(t, map[string]func(t *testing.T, a *ads){
+				// The same codes for an audience the account lists are a token that may not see it.
+				"listed": func(t *testing.T, a *ads) {
+					id := a.made(1)
+					a.meta.refusals = map[string]answer{readCall: unseen, deleteCall: unseen}
+					same(t, &v1.ReadAdAudienceResponse{Issue: unseen.issue(denied)}, a.read(id))
+					same(t, &v1.DeleteAdAudienceResponse{Issue: unseen.issue(denied)}, a.remove(id))
+				},
+				"not listed": func(t *testing.T, a *ads) {
+					a.meta.refusals = map[string]answer{readCall: unseen, deleteCall: unseen}
+					same(t, &v1.ReadAdAudienceResponse{State: missing}, a.read("999"))
+					same(t, &v1.DeleteAdAudienceResponse{}, a.remove("999"))
+				},
+				"not listed for a failure": func(t *testing.T, a *ads) {
+					limit := graph(400, 17, 0)
+					a.meta.refusals = map[string]answer{readCall: unseen, deleteCall: unseen, listCall: limit}
+					same(t, &v1.ReadAdAudienceResponse{Issue: limit.issue(throttled)}, a.read("999"))
+					same(t, &v1.DeleteAdAudienceResponse{Issue: limit.issue(throttled)}, a.remove("999"))
+				},
+			})
+		})
+	}
 }
 
 func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
@@ -338,11 +374,13 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		"no permission":          {graph(403, 200, 0), denied},
 		"no permission at all":   {graph(400, 10, 0), denied},
 		"the account not linked": {graph(400, 200, 1870050), denied},
+		"the last permission":    {graph(400, 299, 0), denied},
 		"permissions error":      {graph(400, 294, 0), denied},
 		"no write access":        {graph(400, 2654, 1713092), denied},
 		"forbidden":              {answer{status: 403, body: "<html>"}, denied},
 		"terms":                  {graph(400, 200, 1870090), setup},
 		"terms again":            {graph(400, 200, 1870034), setup},
+		"terms as a code":        {graph(400, 1870090, 0), setup},
 		"flagged":                {graph(400, 2650, 1713230), setup},
 		"in use":                 {graph(400, 100, 2656), setup},
 		"application limit":      {graph(400, 4, 0), throttled},
@@ -350,6 +388,8 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		"page limit":             {graph(400, 32, 0), throttled},
 		"reached limit":          {graph(400, 341, 0), throttled},
 		"blocked for a while":    {graph(400, 368, 0), down},
+		"an unknown error":       {graph(400, 1, 0), down},
+		"a service down":         {graph(400, 2, 0), down},
 		"custom limit":           {graph(400, 613, 0), throttled},
 		"business limit":         {graph(400, 80003, 2446079), throttled},
 		"too many":               {answer{status: 429}, throttled},
@@ -358,90 +398,105 @@ func TestARefusalOfAnAudienceIsNamed(t *testing.T) {
 		"session finished":       {graph(400, 2650, 1870159), down},
 		"too long":               {graph(400, 2650, 1870144), unsupported},
 		"an invalid request":     {graph(400, 100, 0), setup},
+		"a code of no meaning":   {graph(400, 300, 0), rejected},
+		"a code past the limits": {graph(400, 80100, 0), rejected},
 		"down":                   {answer{status: 502, body: "<html>"}, down},
 		"no answer":              {answer{}, down},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-				id := made(t, executor, 1)
-				for call, run := range map[string]func() v1.IssueKind{
-					uploadCall: func() v1.IssueKind { return replace(t, executor, id, crowd(1)...).GetIssue().GetKind() },
-					readCall:   func() v1.IssueKind { return read(t, executor, id).GetIssue().GetKind() },
-					deleteCall: func() v1.IssueKind { return remove(t, executor, id) },
-					listCall:   func() v1.IssueKind { return replace(t, executor, "", crowd(1)...).GetIssue().GetKind() },
-				} {
-					m.refusals = map[string]answer{call: tc.answer}
-					if got := run(); got != tc.want {
-						t.Errorf("%s answers %v", call, got)
-					}
+			issue := tc.answer.issue(tc.want)
+			// refused makes one call with an audience that stands, and refuses it.
+			refused := func(call string, run func(t *testing.T, a *ads, id string)) func(t *testing.T, a *ads) {
+				return func(t *testing.T, a *ads) {
+					id := a.made(1)
+					a.meta.refusals[call] = tc.answer
+					run(t, a, id)
 				}
-				clear(m.audiences)
-				m.refusals = map[string]answer{createCall: tc.answer}
-				if got := replace(t, executor, "", crowd(1)...); got.GetIssue().GetKind() != tc.want || got.GetExternalId() != "" {
-					t.Errorf("a making answers %v", got)
-				}
+			}
+			eachOf(t, map[string]func(t *testing.T, a *ads){
+				"an upload": refused(uploadCall, func(t *testing.T, a *ads, id string) {
+					same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issue}, a.replace(id, crowd(1)...))
+				}),
+				"a reading": refused(readCall, func(t *testing.T, a *ads, id string) {
+					same(t, &v1.ReadAdAudienceResponse{Issue: issue}, a.read(id))
+				}),
+				"a deletion": refused(deleteCall, func(t *testing.T, a *ads, id string) {
+					same(t, &v1.DeleteAdAudienceResponse{Issue: issue}, a.remove(id))
+				}),
+				"a listing": refused(listCall, func(t *testing.T, a *ads, _ string) {
+					same(t, &v1.ReplaceAdAudienceResponse{Issue: issue}, a.replace("", crowd(1)...))
+				}),
+				"a making": func(t *testing.T, a *ads) {
+					a.meta.refusals[createCall] = tc.answer
+					same(t, &v1.ReplaceAdAudienceResponse{Issue: issue}, a.replace("", crowd(1)...))
+					assert.Equal(t, []string{listCall, createCall}, a.meta.calls)
+				},
 			})
 		})
 	}
 }
 
 func TestTheStateIsWhatMetaSaysOfTheAudience(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		id := made(t, executor, 1)
-		for _, tc := range []struct {
-			operation, delivery int
-			want                v1.AdAudienceState
-		}{
-			{200, 200, ready}, {200, 300, small}, {200, 400, failed}, {200, 411, failed}, {200, 0, processing}, {200, 250, processing},
-			{411, 200, ready}, {412, 200, ready}, {411, 300, small},
-			{414, 200, processing}, {414, 300, processing}, {414, 400, processing},
-			{415, 200, failed}, {471, 200, failed}, {500, 200, failed},
-			{0, 200, processing}, {299, 200, processing}, {999, 400, processing},
-		} {
-			m.audiences[id].operation, m.audiences[id].delivery = tc.operation, tc.delivery
-			if reading := read(t, executor, id); reading.GetState() != tc.want || reading.GetIssue().GetKind() != unspecified {
-				t.Errorf("%d and %d read %v", tc.operation, tc.delivery, reading)
-			}
-		}
-		m.refusals[readCall] = answer{200, `{"id":"1"}`}
-		if reading := read(t, executor, id); reading.GetState() != processing {
-			t.Errorf("an audience of no status reads %v", reading)
-		}
-		// A failed replacement is repaired by the next.
-		clear(m.refusals)
-		m.audiences[id].operation = 415
-		if again := replace(t, executor, id, crowd(2)...); again.GetIssue().GetKind() != unspecified || len(m.only().rows) != 2 {
-			t.Errorf("answers %v", again)
-		}
+	for _, tc := range []struct {
+		operation, delivery int
+		want                v1.AdAudienceState
+	}{
+		{200, 200, ready}, {200, 300, small}, {200, 400, failed}, {200, 411, failed}, {200, 0, processing}, {200, 250, processing},
+		{411, 200, ready}, {412, 200, ready}, {411, 300, small},
+		{414, 200, processing}, {414, 300, processing}, {414, 400, processing},
+		{415, 200, failed}, {471, 200, failed}, {500, 200, failed},
+		{0, 200, processing}, {299, 200, processing}, {999, 400, processing},
+	} {
+		t.Run(fmt.Sprintf("%d and %d", tc.operation, tc.delivery), func(t *testing.T) {
+			each(t, func(t *testing.T, a *ads) {
+				id := a.meta.add(audienceName)
+				a.meta.only().operation, a.meta.only().delivery = tc.operation, tc.delivery
+				same(t, &v1.ReadAdAudienceResponse{State: tc.want}, a.read(id))
+			})
+		})
+	}
+	t.Run("none", func(t *testing.T) {
+		each(t, func(t *testing.T, a *ads) {
+			a.meta.refusals[readCall] = said(`{"id":"1"}`)
+			same(t, &v1.ReadAdAudienceResponse{State: processing}, a.read("1"))
+		})
+	})
+}
+
+func TestAFailedReplacementIsRepairedByTheNext(t *testing.T) {
+	each(t, func(t *testing.T, a *ads) {
+		id := a.made(1)
+		a.meta.only().operation = 415
+		same(t, replaced(id, 2), a.replace(id, crowd(2)...))
+		holds(t, a.meta.only(), 2)
 	})
 }
 
 func TestOnlyACustomAudienceOfExactlyTheNameIsTaken(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		others := []string{m.add("buyers fixture"), m.add(audienceName + " 2"), m.add("Buyers")}
-		website := m.add(audienceName)
-		m.audiences[website].subtype = "WEBSITE"
-		id := made(t, executor, 1)
-		if id == website || slices.Contains(others, id) || len(m.audiences) != 5 {
-			t.Errorf("took %s of %d audiences", id, len(m.audiences))
-		}
-		if short := replace(t, executor, ""); short.GetState() != small || len(m.audiences) != 4 || m.audiences[website] == nil {
-			t.Errorf("answers %v, %d audiences stand", short, len(m.audiences))
-		}
+	each(t, func(t *testing.T, a *ads) {
+		a.meta.add("buyers fixture")
+		a.meta.add(audienceName + " 2")
+		a.meta.add("Buyers")
+		website := a.meta.add(audienceName)
+		a.meta.audiences[website].subtype = "WEBSITE"
+		assert.Equal(t, "2005", a.made(1))
+		assert.Len(t, a.meta.audiences, 5)
+		same(t, &v1.ReplaceAdAudienceResponse{State: small}, a.replace(""))
+		assert.Len(t, a.meta.audiences, 4)
+		assert.NotContains(t, a.meta.audiences, "2005")
 	})
 }
 
 func TestAnAudienceDeletedSinceItWasListedIsMadeAgain(t *testing.T) {
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		gone := m.add(audienceName)
-		m.before = func(call string) {
+	each(t, func(t *testing.T, a *ads) {
+		gone := a.meta.add(audienceName)
+		a.meta.before = func(call string) {
 			if call == readCall {
-				delete(m.audiences, gone)
+				delete(a.meta.audiences, gone)
 			}
 		}
-		if id := made(t, executor, 1); id == gone || m.count(createCall) != 1 {
-			t.Errorf("made %s after %v", id, m.calls)
-		}
+		assert.NotEqual(t, gone, a.made(1))
+		assert.Equal(t, []string{listCall, readCall, listCall, createCall, uploadCall}, a.meta.calls)
 	})
 }
 
@@ -452,89 +507,83 @@ func TestAListOfAudiencesThatDoesNotEndIsNoAnswer(t *testing.T) {
 	}{
 		"a repeated cursor": {func(int) string { return "1" }, 2},
 		"no last page":      {strconv.Itoa, 100},
+		"a cursor that goes": {func(page int) string {
+			if page == 1 {
+				return "1"
+			}
+			return ""
+		}, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pages := 0
-			client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-				pages++
-				body := `{"data":[],"paging":{"cursors":{"after":"` + tc.cursor(pages) + `"},"next":"more"}}`
-				status := http.StatusOK
-				if req.URL.Path != "/v27.0/act_"+accountID+"/customaudiences" {
-					pages--
-					status, body = http.StatusBadRequest, `{"error":{"code":100,"error_subcode":33}}`
-				}
-				if pages > 200 {
-					return nil, errors.New("asked without end")
-				}
-				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-			})}
-			adapter := metaads.New(client)
-			if response, err := adapter.AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...)); err == nil || pages != tc.pages {
-				t.Errorf("answers %v after %d pages", response, pages)
-			}
-			pages = 0
-			if response, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: "7"}); err == nil || pages != tc.pages {
-				t.Errorf("reads %v after %d pages", response, pages)
-			}
+			eachOf(t, map[string]func(t *testing.T, a *ads){
+				"a replacement": func(t *testing.T, a *ads) {
+					a.meta.cursor = tc.cursor
+					_, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), listOf(crowd(1)...))
+					require.ErrorContains(t, err, "failed")
+					assert.Equal(t, tc.pages, a.meta.count(listCall))
+					assert.Len(t, a.meta.calls, tc.pages)
+				},
+				"a reading": func(t *testing.T, a *ads) {
+					a.meta.cursor = tc.cursor
+					_, err := a.executor.ReadAdAudience(t.Context(), a.readRequest("7"))
+					require.ErrorContains(t, err, "failed")
+					assert.Equal(t, tc.pages, a.meta.count(listCall))
+				},
+			})
 		})
 	}
 }
 
-type transport func(*http.Request) (*http.Response, error)
-
-func (f transport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestABatchWhoseAnswerDoesNotComeIsSentAgain(t *testing.T) {
-	unavailable := graph(500, 2, 0)
+	unavailable, throttle, refusal, session := graph(500, 2, 0), graph(400, 80003, 2446079), graph(400, 200, 0), graph(400, 2650, 1870158)
+	cut := said(`{"audience_id":`)
 	for name, tc := range map[string]struct {
 		reply *answer
 		lose  bool
 		times int
 		sent  int
-		want  v1.IssueKind
+		want  *v1.Issue
 	}{
-		"a lost answer":            {nil, true, 1, 2, unspecified},
-		"two lost answers":         {nil, true, 2, 3, unspecified},
-		"three lost answers":       {nil, true, 3, 3, down},
-		"unavailable twice":        {&unavailable, false, 2, 3, unspecified},
-		"a cut answer":             {&answer{200, `{"audience_id":`}, false, 1, 2, unspecified},
-		"a throttle":               {new(graph(400, 80003, 2446079)), false, 1, 1, throttled},
-		"a refusal":                {new(graph(400, 200, 0)), false, 1, 1, denied},
-		"a word about the session": {new(graph(400, 2650, 1870158)), false, 1, 1, down},
+		"a lost answer":            {nil, true, 1, 2, nil},
+		"two lost answers":         {nil, true, 2, 3, nil},
+		"three lost answers":       {nil, true, 3, 3, &v1.Issue{Kind: down}},
+		"unavailable twice":        {&unavailable, false, 2, 3, nil},
+		"a cut answer":             {&cut, false, 1, 2, nil},
+		"a throttle":               {&throttle, false, 1, 1, throttle.issue(throttled)},
+		"a refusal":                {&refusal, false, 1, 1, refusal.issue(denied)},
+		"a word about the session": {&session, false, 1, 1, session.issue(down)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-				id := made(t, executor, 1)
+			each(t, func(t *testing.T, a *ads) {
+				id := a.made(1)
 				sent := map[int]int{}
-				m.upload = func(batch int) (*answer, bool) {
+				a.meta.upload = func(batch int) (*answer, bool) {
 					sent[batch]++
 					if batch == 2 && sent[batch] <= tc.times {
 						return tc.reply, tc.lose
 					}
 					return nil, false
 				}
-				response := replace(t, executor, id, crowd(20_001)...)
-				last := 1
-				if tc.want != unspecified {
-					last = 0
+				response := a.replace(id, crowd(20_001)...)
+				if tc.want != nil {
+					same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: tc.want}, response)
+					assert.Equal(t, map[int]int{1: 1, 2: tc.sent}, sent)
+					return
 				}
-				if response.GetIssue().GetKind() != tc.want || sent[1] != 1 || sent[2] != tc.sent || sent[3] != last {
-					t.Fatalf("answers %v after %v", response, sent)
-				}
-				if tc.want == unspecified && len(m.only().rows) != 20_001 {
-					t.Errorf("holds %d rows", len(m.only().rows))
-				}
+				same(t, replaced(id, 20_001), response)
+				assert.Equal(t, map[int]int{1: 1, 2: tc.sent, 3: 1}, sent)
+				holds(t, a.meta.only(), 20_001)
 			})
 		})
 	}
 }
 
 func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
-	defer metaads.Hurry(time.Millisecond, 50*time.Millisecond)()
-	eachMeta(t, func(t *testing.T, executor adExecutor, m *meta) {
-		id := made(t, executor, 1)
+	t.Cleanup(metaads.Hurry(time.Millisecond, 50*time.Millisecond))
+	each(t, func(t *testing.T, a *ads) {
+		id := a.made(1)
 		stalled := 0
-		m.stall = func(call string) bool {
+		a.meta.stall = func(call string) bool {
 			if call == uploadCall {
 				stalled++
 			}
@@ -542,24 +591,39 @@ func TestARequestWithoutAnAnswerEndsOfItsOwn(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		response, err := executor.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{
-			Account: &v1.Account{ProviderId: metaads.ID, SettingsVersion: metaads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, ExternalId: id, Name: audienceName,
-		}, list(crowd(2)...))
-		if err != nil || response.GetIssue().GetKind() != unspecified || stalled != 2 {
-			t.Errorf("answers %v, %v after %d requests", response, err, stalled)
-		}
+		response, err := a.executor.ReplaceAdAudience(ctx, a.target(id), listOf(crowd(2)...))
+		require.NoError(t, err)
+		same(t, replaced(id, 2), response)
+		assert.Equal(t, 2, stalled)
 	})
 }
 
-func TestThePauseBeforeABatchIsSentAgainEndsWithTheCall(t *testing.T) {
-	defer metaads.Hurry(time.Hour, time.Minute)()
-	m := newMeta(t)
-	id := m.add(audienceName)
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	m.upload = func(int) (*answer, bool) { return &answer{status: http.StatusBadGateway}, false }
-	_, err := metaads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(ctx, &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, ExternalId: id}, list(crowd(1)...))
-	if !errors.Is(err, context.DeadlineExceeded) || m.count(uploadCall) != 1 {
-		t.Errorf("%v after %d requests", err, m.count(uploadCall))
-	}
+// Embedded only: synctest's clock does not run while a gRPC connection waits.
+func TestThePauseBeforeABatchIsSentAgain(t *testing.T) {
+	t.Cleanup(metaads.Hurry(time.Second, time.Minute))
+	t.Run("is twice as long the second time", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			a := embedded(t)
+			id := a.meta.add(audienceName)
+			a.meta.refusals[uploadCall] = answer{status: http.StatusBadGateway}
+			start := time.Now()
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: &v1.Issue{Kind: down}}, a.replace(id, crowd(1)...))
+			assert.Equal(t, 3*time.Second, time.Since(start))
+			assert.Equal(t, 3, a.meta.count(uploadCall))
+		})
+	})
+	t.Run("ends with the call", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			a := embedded(t)
+			id := a.meta.add(audienceName)
+			a.meta.refusals[uploadCall] = answer{status: http.StatusBadGateway}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err := a.executor.ReplaceAdAudience(ctx, a.target(id), listOf(crowd(1)...))
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, 2*time.Second, time.Since(start))
+			assert.Equal(t, 2, a.meta.count(uploadCall))
+		})
+	})
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,13 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/telegramads"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 const (
@@ -31,6 +38,7 @@ const (
 	down        = v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE
 	rejected    = v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED
 
+	unstated   = v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED
 	ready      = v1.AdAudienceState_AD_AUDIENCE_STATE_READY
 	processing = v1.AdAudienceState_AD_AUDIENCE_STATE_PROCESSING
 	small      = v1.AdAudienceState_AD_AUDIENCE_STATE_TOO_SMALL
@@ -48,6 +56,12 @@ const (
 	deleteCall = "deleteAudience"
 )
 
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
 type stored struct {
 	title  string
 	phones map[string]bool
@@ -62,11 +76,14 @@ type answer struct {
 }
 
 // code is a failure of Telegram's, with the status 200 it answers most of them with.
-func code(name string) answer { return answer{http.StatusOK, `{"ok":false,"error":"` + name + `"}`} }
+func code(name string) answer { return failure(http.StatusOK, name) }
+
+func failure(status int, code string) answer {
+	return answer{status, jsontest.Of(object{"ok": false, "error": code})}
+}
 
 func ok(result any) answer {
-	body, _ := json.Marshal(map[string]any{"ok": true, "result": result})
-	return answer{http.StatusOK, string(body)}
+	return answer{http.StatusOK, jsontest.Of(object{"ok": true, "result": result})}
 }
 
 type request struct {
@@ -118,7 +135,9 @@ func (m *telegram) RoundTrip(req *http.Request) (*http.Response, error) {
 	call, found := strings.CutPrefix(req.URL.String(), "https://promoteapi.telegram.org/")
 	if !found || req.Method != http.MethodPost || req.Header.Get("Authorization") != "Bearer "+token ||
 		req.Header.Get("Content-Type") != "application/json" || strings.Contains(req.URL.String(), token) {
-		m.t.Errorf("a request %s %s", req.Method, req.URL)
+		m.calls = append(m.calls, "unexpected "+req.Method+" "+req.URL.Host)
+		assert.Fail(m.t, "an unexpected request", "%s %s", req.Method, req.URL)
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
@@ -126,7 +145,8 @@ func (m *telegram) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	var params request
 	if err := json.Unmarshal(body, &params); err != nil {
-		m.t.Errorf("cannot read %.200s", body)
+		assert.Fail(m.t, "an unreadable body", "%v: %.200s", err, body)
+		return nil, err
 	}
 	m.calls = append(m.calls, call)
 	if call == deleteCall && m.deleting != nil {
@@ -169,14 +189,14 @@ func (m *telegram) RoundTrip(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-func (m *telegram) view(id int64) map[string]any {
+func (m *telegram) view(id int64) object {
 	held := m.audiences[id]
 	// Telegram counts few numbers as 50.
 	size := len(held.phones)
 	if size > 0 && size < 100 {
 		size = 50
 	}
-	view := map[string]any{"audience_id": id, "title": held.title, "size": size}
+	view := object{"audience_id": id, "title": held.title, "size": size}
 	if !held.noCount {
 		view["ads_count"] = held.ads
 	}
@@ -186,7 +206,7 @@ func (m *telegram) view(id int64) map[string]any {
 func (m *telegram) answer(call string, params request) answer {
 	switch call {
 	case checkCall:
-		return ok(map[string]any{"account_id": accountID, "title": "Example", "currency": "EUR"})
+		return ok(object{"account_id": accountID, "title": "Example", "currency": "EUR"})
 	case listCall:
 		ids := slices.Sorted(maps.Keys(m.audiences))
 		from, to := min(params.Offset, len(ids)), len(ids)
@@ -195,13 +215,13 @@ func (m *telegram) answer(call string, params request) answer {
 				to = min(to, from+size)
 			}
 		}
-		items := []any{}
+		items := list{}
 		for _, id := range ids[from:to] {
 			items = append(items, m.view(id))
 		}
-		return ok(map[string]any{"total_count": len(ids), "audiences": items})
+		return ok(object{"total_count": len(ids), "audiences": items})
 	case readCall:
-		items := []any{}
+		items := list{}
 		for _, id := range params.AudienceIDs {
 			if m.audiences[id] != nil {
 				items = append(items, m.view(id))
@@ -209,15 +229,21 @@ func (m *telegram) answer(call string, params request) answer {
 		}
 		return ok(items)
 	case createCall:
-		if params.Title == nil || *params.Title == "" || len(*params.Title) > 64 || !utf8.ValidString(*params.Title) ||
-			len(params.Add) == 0 || len(params.Add) > 10_000 || params.Key == "" || len(params.Key) > 128 {
-			m.t.Errorf("makes an audience of %+v", params)
-			return code("AUDIENCE_TITLE_INVALID")
+		title := ""
+		if params.Title != nil {
+			title = *params.Title
 		}
+		assert.NotEmpty(m.t, title)
+		assert.LessOrEqual(m.t, len(title), 64)
+		assert.True(m.t, utf8.ValidString(title), title)
+		assert.NotEmpty(m.t, params.Add)
+		assert.LessOrEqual(m.t, len(params.Add), 10_000)
+		assert.NotEmpty(m.t, params.Key)
+		assert.LessOrEqual(m.t, len(params.Key), 128)
 		m.keysSent = append(m.keysSent, params.Key)
 		id, seen := m.keys[params.Key]
 		if !seen {
-			id = m.add(*params.Title)
+			id = m.add(title)
 			m.created = append(m.created, len(params.Add))
 			for _, phone := range params.Add {
 				m.audiences[id].phones[phone] = true
@@ -230,9 +256,11 @@ func (m *telegram) answer(call string, params request) answer {
 		if held == nil {
 			return code("AUDIENCE_ID_INVALID")
 		}
-		if len(params.Add) > 10_000 || params.Title != nil {
-			m.t.Errorf("edits with %d numbers and the title %v", len(params.Add), params.Title)
+		assert.LessOrEqual(m.t, len(params.Add), 10_000)
+		if params.Add != nil {
+			assert.NotEmpty(m.t, params.Add)
 		}
+		assert.Nil(m.t, params.Title)
 		if params.Reset {
 			held.phones = map[string]bool{}
 			m.batches = nil
@@ -253,7 +281,7 @@ func (m *telegram) answer(call string, params request) answer {
 		delete(m.audiences, params.AudienceID)
 		return ok(true)
 	}
-	m.t.Errorf("an unknown method %s", call)
+	assert.Fail(m.t, "an unknown method", call)
 	return answer{status: http.StatusTeapot}
 }
 
@@ -265,15 +293,19 @@ func (m *telegram) add(title string) int64 {
 }
 
 // only is the one audience that stands.
-func (m *telegram) only() *stored {
-	m.t.Helper()
-	if len(m.audiences) != 1 {
-		m.t.Fatalf("%d audiences stand", len(m.audiences))
-	}
-	for _, held := range m.audiences {
-		return held
-	}
-	return nil
+func (m *telegram) only(t *testing.T) *stored {
+	t.Helper()
+	require.Len(t, m.audiences, 1)
+	return slices.Collect(maps.Values(m.audiences))[0]
+}
+
+// stored is the audience of an ID, which stands.
+func (m *telegram) stored(t *testing.T, id string) *stored {
+	t.Helper()
+	number, err := strconv.ParseInt(id, 10, 64)
+	require.NoError(t, err)
+	require.Contains(t, m.audiences, number)
+	return m.audiences[number]
 }
 
 func (m *telegram) count(call string) (count int) {
@@ -299,128 +331,165 @@ func TestMain(m *testing.M) {
 
 func eachTelegram(t *testing.T, run func(t *testing.T, executor adExecutor, m *telegram)) {
 	t.Helper()
-	for _, remote := range []bool{false, true} {
-		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
 			m := newTelegram(t)
 			registry := executor.NewRegistry()
-			if err := registry.Register(telegramads.New(&http.Client{Transport: m})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(telegramads.New(&http.Client{Transport: m})))
 			var called adExecutor = registry
-			if remote {
-				called = integrationstest.Remote(t, registry).(adExecutor)
+			if mode == "grpc" {
+				called = integrationstest.Remote(t, registry)
 			}
 			run(t, called, m)
 		})
 	}
 }
 
+func account(id string, settings map[string]string) *v1.Account {
+	return &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: id, Access: integrations.ByCredentials(settings)}
+}
+
 func credentials() map[string]string { return map[string]string{"accessToken": token} }
+
+// issueOf is an issue of a kind, nil for none, with the seconds it asks to wait, 0 when it names none.
+func issueOf(kind v1.IssueKind, wait int64) *v1.Issue {
+	if kind == unspecified {
+		return nil
+	}
+	issue := &v1.Issue{Kind: kind}
+	if wait != 0 {
+		issue.RetryAfter = &durationpb.Duration{Seconds: wait}
+	}
+	return issue
+}
 
 func check(t *testing.T, executor adExecutor, settings map[string]string, saved string) *v1.CheckConnectionResponse {
 	t.Helper()
-	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: saved, Access: integrations.ByCredentials(settings)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account(saved, settings)})
+	require.NoError(t, err)
 	return response
 }
 
 func TestTheCheckReadsTheAccountAndItsAudiences(t *testing.T) {
 	const available, unknown, refused = v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckState_CHECK_STATE_UNAVAILABLE
+	// Every answer asks to wait for 7 seconds in its header.
+	const header = 7
 	for name, tc := range map[string]struct {
 		call   string
 		answer *answer
 		saved  string
 		access v1.CheckState
 		issue  v1.IssueKind
+		wait   int64
 	}{
-		"a new connection":    {"", nil, "", available, unspecified},
-		"the saved account":   {"", nil, accountID, available, unspecified},
-		"another account":     {"", nil, "other", refused, invalid},
-		"a bad token":         {checkCall, new(code("ACCESS_TOKEN_INVALID")), "", refused, invalid},
-		"no token taken":      {checkCall, new(code("ACCESS_TOKEN_REQUIRED")), "", refused, invalid},
-		"unauthorized":        {checkCall, &answer{status: 401}, "", refused, invalid},
-		"no audiences":        {listCall, new(code("RETARGETING_DISABLED")), "", refused, setup},
-		"no access":           {listCall, new(code("ACCESS_DENIED")), "", refused, denied},
-		"a flood wait":        {checkCall, new(code("FLOOD_WAIT_3")), "", unknown, throttled},
-		"too many":            {listCall, &answer{status: 429}, "", unknown, throttled},
-		"down":                {listCall, &answer{502, "<html>"}, "", unknown, down},
-		"no answer":           {checkCall, &answer{}, "", unknown, down},
-		"not JSON":            {checkCall, &answer{200, "<html>"}, "", unknown, down},
-		"no account":          {checkCall, new(ok(map[string]any{})), "", unknown, down},
-		"no list":             {listCall, new(ok(map[string]any{})), "", unknown, down},
-		"an unknown code":     {checkCall, new(code("SOMETHING_ODD")), "", unknown, down},
-		"a code of a request": {listCall, new(code("LIMIT_INVALID")), "", unknown, rejected},
-		"a missing parameter": {listCall, new(code("LIMIT_REQUIRED")), "", unknown, rejected},
-		"too long":            {listCall, new(code("LIMIT_TOO_LONG")), "", unknown, rejected},
-		"too short":           {listCall, new(code("LIMIT_TOO_SHORT")), "", unknown, rejected},
-		"empty":               {listCall, new(code("LIMIT_EMPTY")), "", unknown, rejected},
-		"not a main account":  {checkCall, new(code("MAIN_ACCOUNT_REQUIRED")), "", refused, denied},
-		"forbidden":           {checkCall, &answer{status: 403}, "", refused, denied},
-		"no total":            {listCall, new(ok(map[string]any{"audiences": []any{}})), "", unknown, down},
+		"a new connection":    {"", nil, "", available, unspecified, 0},
+		"the saved account":   {"", nil, accountID, available, unspecified, 0},
+		"another account":     {"", nil, "other", refused, invalid, 0},
+		"a bad token":         {checkCall, new(code("ACCESS_TOKEN_INVALID")), "", refused, invalid, header},
+		"no token taken":      {checkCall, new(code("ACCESS_TOKEN_REQUIRED")), "", refused, invalid, header},
+		"unauthorized":        {checkCall, &answer{status: 401}, "", refused, invalid, header},
+		"no audiences":        {listCall, new(code("RETARGETING_DISABLED")), "", refused, setup, header},
+		"no access":           {listCall, new(code("ACCESS_DENIED")), "", refused, denied, header},
+		"access forbidden":    {listCall, new(code("ACCESS_FORBIDDEN")), "", refused, denied, header},
+		"a flood wait":        {checkCall, new(code("FLOOD_WAIT_3")), "", unknown, throttled, 3},
+		"a wait of no length": {checkCall, new(code("FLOOD_WAIT_soon")), "", unknown, throttled, header},
+		"a wait past numbers": {checkCall, new(code("FLOOD_WAIT_99999999999999999999")), "", unknown, throttled, header},
+		"a wait of zero":      {checkCall, new(code("FLOOD_WAIT_0")), "", unknown, throttled, header},
+		"too many":            {listCall, &answer{status: 429}, "", unknown, throttled, header},
+		"down":                {listCall, &answer{502, "<html>"}, "", unknown, down, header},
+		"down, a saved one":   {checkCall, &answer{502, "<html>"}, accountID, unknown, down, header},
+		"no answer":           {checkCall, &answer{}, "", unknown, down, 0},
+		"not JSON":            {checkCall, &answer{200, "<html>"}, "", unknown, down, header},
+		"a failure unnamed":   {checkCall, &answer{200, `{"ok":false}`}, "", unknown, down, header},
+		"no account":          {checkCall, new(ok(object{})), "", unknown, down, 0},
+		"an account too long": {checkCall, new(ok(object{"account_id": strings.Repeat("a", 129)})), "", unknown, down, 0},
+		"no list":             {listCall, new(ok(object{})), "", unknown, down, 0},
+		"a list of null":      {listCall, new(ok(object{"total_count": 1, "audiences": nil})), "", unknown, down, 0},
+		"an unknown code":     {checkCall, new(code("SOMETHING_ODD")), "", unknown, down, header},
+		"a code of a request": {listCall, new(code("LIMIT_INVALID")), "", unknown, rejected, header},
+		"a missing parameter": {listCall, new(code("LIMIT_REQUIRED")), "", unknown, rejected, header},
+		"too long":            {listCall, new(code("LIMIT_TOO_LONG")), "", unknown, rejected, header},
+		"too short":           {listCall, new(code("LIMIT_TOO_SHORT")), "", unknown, rejected, header},
+		"empty":               {listCall, new(code("LIMIT_EMPTY")), "", unknown, rejected, header},
+		"not a main account":  {checkCall, new(code("MAIN_ACCOUNT_REQUIRED")), "", refused, denied, header},
+		"forbidden":           {checkCall, &answer{status: 403}, "", refused, denied, header},
+		"no total":            {listCall, new(ok(object{"audiences": list{}})), "", unknown, down, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 				if tc.answer != nil {
 					m.refusals[tc.call] = *tc.answer
 				}
-				response := check(t, executor, credentials(), tc.saved)
-				if response.GetAccess() != tc.access || response.GetIssue().GetKind() != tc.issue {
-					t.Fatalf("answer = %v", response)
+				want := &v1.CheckConnectionResponse{Access: tc.access, Issue: issueOf(tc.issue, tc.wait)}
+				calls := []string{checkCall}
+				if tc.access == available {
+					want.AccountId = accountID
 				}
-				if tc.access == available && (response.GetAccountId() != accountID || m.count(listCall) != 1) {
-					t.Fatalf("account = %v after %v", response, m.calls)
+				if tc.access == available || tc.call == listCall {
+					calls = append(calls, listCall)
 				}
+				assert.Empty(t, cmp.Diff(want, check(t, executor, credentials(), tc.saved), protocmp.Transform()))
+				assert.Equal(t, calls, m.calls)
 			})
 		})
 	}
 }
 
 func TestOnlyAnEmptyListIsTooSmall(t *testing.T) {
-	if minimum := telegramads.New(nil).Manifest.GetAdAudiences().GetMinimumMembers(); minimum != 1 {
-		t.Errorf("minimum = %d", minimum)
-	}
+	assert.EqualValues(t, 1, telegramads.New(nil).Manifest.GetAdAudiences().GetMinimumMembers())
 }
 
 func TestSettingsWithoutATokenAskNothing(t *testing.T) {
-	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
-		if response := check(t, executor, nil, ""); response.GetIssue().GetKind() != invalid {
-			t.Errorf("answers %v", response)
-		}
-		if len(m.calls) != 0 {
-			t.Errorf("asked %v", m.calls)
-		}
-	})
+	refused := issueOf(invalid, 0)
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty token": {"accessToken": ""}} {
+		t.Run(name, func(t *testing.T) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
+				account := account(accountID, settings)
+				checked := check(t, executor, settings, "")
+				assert.Empty(t, cmp.Diff(&v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: refused}, checked, protocmp.Transform()))
+				replaced, err := executor.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: account, ExternalId: "7", Name: audienceName}, listOf(crowd(1)...))
+				require.NoError(t, err)
+				assert.Empty(t, cmp.Diff(&v1.ReplaceAdAudienceResponse{ExternalId: "7", Issue: refused}, replaced, protocmp.Transform()))
+				reading, err := executor.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: account, ExternalId: "7", Name: audienceName})
+				require.NoError(t, err)
+				assert.Empty(t, cmp.Diff(&v1.ReadAdAudienceResponse{Issue: refused}, reading, protocmp.Transform()))
+				deleted, err := executor.DeleteAdAudience(t.Context(), &v1.DeleteAdAudienceRequest{Account: account, ExternalId: "7", Name: audienceName})
+				require.NoError(t, err)
+				assert.Empty(t, cmp.Diff(&v1.DeleteAdAudienceResponse{Issue: refused}, deleted, protocmp.Transform()))
+				assert.Empty(t, m.calls)
+			})
+		})
+	}
 }
 
 func TestEverySettingsVersionReachesTheAccount(t *testing.T) {
 	registry := executor.NewRegistry()
-	m := newTelegram(t)
-	if err := registry.Register(telegramads.New(&http.Client{Transport: m})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(telegramads.New(&http.Client{Transport: newTelegram(t)})))
 	integrationstest.SettingsVersions(t, registry, telegramads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
-		})
-		if err != nil || response.GetAccountId() != accountID {
-			t.Errorf("answers %v, %v", response, err)
-		}
+		saved := account("", example.Account)
+		saved.SettingsVersion = version
+		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: saved})
+		require.NoError(t, err)
+		assert.Equal(t, accountID, response.GetAccountId())
 	})
 }
 
 func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
 	secret := token + " +14155550100 " + strings.Repeat("A", 1000)
-	for _, reply := range []answer{{200, `{"ok":true,"result":"` + secret + `"}`}, {200, `<html>` + secret}} {
-		m := newTelegram(t)
-		m.refusals[createCall] = reply
-		response, err := telegramads.New(&http.Client{Transport: m}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Access: integrations.ByCredentials(credentials())}, Name: audienceName}, list(crowd(1)...))
-		if said := response.String(); err != nil || response.GetIssue().GetKind() != down || strings.Contains(said, token) || strings.Contains(said, "4155550100") {
-			t.Errorf("answers %v, %v", response, err)
-		}
+	for name, reply := range map[string]answer{
+		"another form": ok(secret), "a page": {200, "<html>" + secret}, "a refusal": failure(400, secret),
+		// The error of the connection names the token.
+		"no answer": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
+				m.refusals[createCall] = reply
+				response := replace(t, executor, "", crowd(1)...)
+				assert.Equal(t, down, response.GetIssue().GetKind())
+				assert.NotContains(t, response.String(), token)
+				assert.NotContains(t, response.String(), "4155550100")
+			})
+		})
 	}
 }
 
@@ -428,10 +497,72 @@ func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
 	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			Account: &v1.Account{ProviderId: telegramads.ID, SettingsVersion: telegramads.SettingsVersion, Id: accountID, Access: integrations.ByCredentials(credentials())}, ExternalId: "1", Name: audienceName,
-		}); err == nil {
-			t.Error("has an answer")
-		}
+		_, err := executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{Account: account(accountID, credentials()), ExternalId: "1", Name: audienceName})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, m.calls)
+	})
+}
+
+// Over gRPC a caller that cancels waits for no answer, so the registry is called by itself. An error of the call is no
+// word of Telegram about the account or the audience.
+func TestACallThatIsCancelledIsAnError(t *testing.T) {
+	const id = "2001"
+	reading := func(ctx context.Context, executor adExecutor) error {
+		_, err := executor.ReadAdAudience(ctx, &v1.ReadAdAudienceRequest{Account: account(accountID, credentials()), ExternalId: id, Name: audienceName})
+		return err
+	}
+	deletion := func(ctx context.Context, executor adExecutor) error {
+		_, err := executor.DeleteAdAudience(ctx, &v1.DeleteAdAudienceRequest{Account: account(accountID, credentials()), ExternalId: id, Name: audienceName})
+		return err
+	}
+	checking := func(ctx context.Context, executor adExecutor) error {
+		_, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{Account: account(accountID, credentials())})
+		return err
+	}
+	making := func(ctx context.Context, executor adExecutor) error {
+		_, err := executor.ReplaceAdAudience(ctx, targetOf("", "Other"), listOf(crowd(1)...))
+		return err
+	}
+	for name, tc := range map[string]struct {
+		at    string
+		ask   func(context.Context, adExecutor) error
+		calls []string
+	}{
+		"a reading":              {readCall, reading, []string{readCall}},
+		"a reading to delete":    {readCall, deletion, []string{readCall}},
+		"a deletion":             {deleteCall, deletion, []string{readCall, deleteCall}},
+		"the account of a check": {checkCall, checking, []string{checkCall}},
+		"the list of a check":    {listCall, checking, []string{checkCall, listCall}},
+		"a search by title":      {listCall, making, []string{listCall}},
+		"a making":               {createCall, making, []string{listCall, createCall}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			m := newTelegram(t)
+			m.add(audienceName)
+			m.stall = func(call string) bool {
+				if call == tc.at {
+					cancel()
+				}
+				return call == tc.at
+			}
+			registry := executor.NewRegistry()
+			require.NoError(t, registry.Register(telegramads.New(&http.Client{Transport: m})))
+			require.ErrorIs(t, tc.ask(ctx, registry), context.Canceled)
+			assert.Equal(t, tc.calls, m.calls)
+			assert.Len(t, m.audiences, 1)
+		})
+	}
+}
+
+func TestTheLongestAccountIDIsTaken(t *testing.T) {
+	longest := strings.Repeat("a", 128)
+	eachTelegram(t, func(t *testing.T, executor adExecutor, m *telegram) {
+		m.refusals[checkCall] = ok(object{"account_id": longest})
+		response, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account("", credentials())})
+		require.NoError(t, err)
+		want := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: longest}
+		assert.Empty(t, cmp.Diff(want, response, protocmp.Transform()))
 	})
 }

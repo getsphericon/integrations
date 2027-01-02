@@ -8,10 +8,3 @@ func Hurry(pause, timeout time.Duration) (restore func()) {
 	repeatPause, requestTimeout = pause, timeout
 	return func() { repeatPause, requestTimeout = before, waited }
 }
-
-// LimitLists shortens the longest list until restore is called.
-func LimitLists(people int64) (restore func()) {
-	before := maxListPeople
-	maxListPeople = people
-	return func() { maxListPeople = before }
-}

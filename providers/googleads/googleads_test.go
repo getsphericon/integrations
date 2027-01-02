@@ -14,6 +14,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +27,14 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/googleads"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
@@ -38,7 +45,12 @@ const (
 	missing    = v1.AdAudienceState_AD_AUDIENCE_STATE_MISSING
 	noState    = v1.AdAudienceState_AD_AUDIENCE_STATE_UNSPECIFIED
 
+	available   = v1.CheckState_CHECK_STATE_AVAILABLE
+	unavailable = v1.CheckState_CHECK_STATE_UNAVAILABLE
+	unknown     = v1.CheckState_CHECK_STATE_UNKNOWN
+
 	unspecified = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+	unsupported = v1.IssueKind_ISSUE_KIND_UNSUPPORTED
 	invalid     = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
 	denied      = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
 	setup       = v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED
@@ -55,6 +67,7 @@ const (
 	customer     = "1234567890"
 	manager      = "9876543210"
 	email        = "sync@example-project.iam.gserviceaccount.com"
+	keyID        = "key-one"
 	// echo is what a refusal of the stand-in repeats, which no answer may carry further.
 	echo = "echo-of-the-request"
 
@@ -69,6 +82,12 @@ const (
 	status   = "GET status"
 )
 
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
 var privateKey = sync.OnceValues(func() (*rsa.PrivateKey, string) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -81,15 +100,14 @@ var privateKey = sync.OnceValues(func() (*rsa.PrivateKey, string) {
 	return key, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 })
 
-func keyFile(changes map[string]any) string {
+func keyFile(changes object) string {
 	_, private := privateKey()
-	file := map[string]any{
-		"type": "service_account", "client_email": email, "private_key": private, "private_key_id": "key-one",
+	file := object{
+		"type": "service_account", "client_email": email, "private_key": private, "private_key_id": keyID,
 		"token_uri": "https://attacker.example.com/token",
 	}
 	maps.Copy(file, changes)
-	body, _ := json.Marshal(file)
-	return string(body)
+	return jsontest.Of(file)
 }
 
 func settings() map[string]string {
@@ -101,13 +119,16 @@ type storedList struct {
 	readOnly bool
 	// members are when each was last added, by their identifiers.
 	members map[string]time.Time
-	fields  map[string]any
+	fields  object
 }
 
+// refused is a refusal by its status and the reason of its details, and by that of a field violation when it has one.
 type refused struct {
-	status int
-	reason string
+	status            int
+	reason, violation string
 }
+
+func refusal(status int, reason string) refused { return refused{status: status, reason: reason} }
 
 // google is the token address and the part of the Data Manager API the adapter calls. It takes a change of
 // members at once and says of its request what the test set.
@@ -116,14 +137,21 @@ type google struct {
 	// offset is how far Google's clock is from the one of this machine, and undated leaves it unsaid.
 	offset  time.Duration
 	undated bool
-	// page is the most lists of one page, and unfiltered answers lists whatever the filter says.
+	// page is the most lists of one page, unfiltered answers lists whatever the filter says, and endless names a page
+	// after each.
 	page       int
 	unfiltered bool
-	// request names the requests, and consent is the reason their errors give.
+	endless    bool
+	// newID is the ID of a list that is made, a number when empty. described is what is answered about a list, as it
+	// is, in place of what the stand-in holds.
+	newID     string
+	described string
+	// request names the requests, and reason is the one their errors give.
 	request func(int) string
 	reason  string
-	// before runs when a call comes in.
+	// before runs when a call comes in, and the call hang has no answer until its request ends.
 	before func(call string)
+	hang   string
 	made   int
 	lists  map[string]*storedList
 	// requests are the states of the requests by their ID; a new one is as fresh says.
@@ -135,26 +163,25 @@ type google struct {
 	after    map[string]int
 	lost     map[string]bool
 	calls    []string
-	ingests  []map[string]any
-	removals []map[string]any
+	// searches are the queries for the lists.
+	searches []url.Values
+	ingests  []object
+	removals []object
 	login    string
-	// ads is the Google Ads API, and scope is what the last token was asked for.
+	keyID    string
+	// ads is the Google Ads API.
 	ads adsAPI
 	// scope is what the token of the operation under way has to be asked for.
 	scope string
 }
 
 func (g *google) RoundTrip(req *http.Request) (*http.Response, error) {
-	answer := func(status int, body any) (*http.Response, error) {
-		encoded, _ := json.Marshal(body)
+	answer := func(status int, body string) (*http.Response, error) {
 		header := http.Header{"Location": {"https://elsewhere.example.com/"}}
 		if !g.undated {
 			header.Set("Date", g.now().UTC().Format(http.TimeFormat))
 		}
-		return &http.Response{
-			StatusCode: status, Header: header,
-			Body: io.NopCloser(strings.NewReader(string(encoded))), Request: req,
-		}, nil
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	}
 	if req.URL.Scheme == "https" && req.URL.Host == "googleads.googleapis.com" {
 		return g.report(req)
@@ -162,56 +189,73 @@ func (g *google) RoundTrip(req *http.Request) (*http.Response, error) {
 	var call string
 	switch path := req.URL.Path; {
 	case req.URL.String() == "https://oauth2.googleapis.com/token":
-		call = tokens
+		call = req.Method + " /token"
 	case req.URL.Scheme != "https" || req.URL.Host != "datamanager.googleapis.com":
-		g.t.Errorf("a request to %s", req.URL)
-		return answer(http.StatusTeapot, nil)
+		return g.unexpected(req)
 	case path == lists:
 		call = req.Method + " userLists"
 	case strings.HasPrefix(path, lists+"/"):
 		call = req.Method + " userLists/N"
 	case path == "/v1/requestStatus:retrieve":
-		call = status
+		call = req.Method + " status"
 	default:
 		call = req.Method + " " + strings.TrimPrefix(path, "/v1/audienceMembers:")
+	}
+	if call != tokens && !assert.Equal(g.t, "Bearer example-token", req.Header.Get("Authorization"), call) {
+		return g.unexpected(req)
+	}
+	// A call about the members names the manager in its body.
+	login := ""
+	if strings.HasPrefix(req.URL.Path, lists) {
+		login = g.login
+	}
+	if !assert.Equal(g.t, login, req.Header.Get("Login-Account"), call) {
+		return g.unexpected(req)
 	}
 	g.calls = append(g.calls, call)
 	if g.before != nil {
 		g.before(call)
 	}
+	if g.hang == call {
+		<-req.Context().Done()
+	}
 	if err := req.Context().Err(); err != nil {
 		return nil, err
-	}
-	if call != tokens {
-		if req.Header.Get("Authorization") != "Bearer example-token" {
-			g.t.Errorf("%s is sent with %q", call, req.Header.Get("Authorization"))
-		}
-		if strings.HasPrefix(call, req.Method+" userLists") && req.Header.Get("Login-Account") != g.login {
-			g.t.Errorf("%s logs in as %q", call, req.Header.Get("Login-Account"))
-		}
 	}
 	if refusal, ok := g.refusals[call]; ok && g.after[call] == 0 {
 		if refusal.status == 0 {
 			return nil, errors.New("connection reset " + echo)
 		}
-		return answer(refusal.status, map[string]any{"error": map[string]any{
-			"code": refusal.status, "message": echo, "details": []any{map[string]any{"reason": refusal.reason}},
-		}})
+		details := list{object{"reason": refusal.reason}}
+		if refusal.violation != "" {
+			details = append(details, object{"fieldViolations": list{object{"reason": refusal.violation}}})
+		}
+		return answer(refusal.status, jsontest.Of(object{"error": object{"code": refusal.status, "message": echo, "details": details}}))
 	} else if ok {
 		g.after[call]--
+	}
+	if g.described != "" && call == get {
+		return answer(http.StatusOK, g.described)
 	}
 	code, body := g.answer(call, req)
 	if g.lost[call] {
 		return nil, errors.New("connection reset")
 	}
-	return answer(code, body)
+	return answer(code, jsontest.Of(body))
+}
+
+// unexpected refuses a request that is not to be made, and fails the test.
+func (g *google) unexpected(req *http.Request) (*http.Response, error) {
+	g.calls = append(g.calls, "unexpected "+req.Method+" "+req.URL.Host)
+	assert.Fail(g.t, "an unexpected request", "%s %s with the headers %v", req.Method, req.URL, req.Header)
+	return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 }
 
 func (g *google) now() time.Time { return time.Now().Add(g.offset) }
 
 // notFound is how Google says that something is gone.
 func notFound() (int, any) {
-	return http.StatusNotFound, map[string]any{"error": map[string]any{"status": "NOT_FOUND"}}
+	return http.StatusNotFound, object{"error": object{"status": "NOT_FOUND"}}
 }
 
 func (g *google) answer(call string, req *http.Request) (int, any) {
@@ -219,33 +263,24 @@ func (g *google) answer(call string, req *http.Request) (int, any) {
 	switch call {
 	case tokens:
 		g.statement(req)
-		return http.StatusOK, map[string]any{"access_token": "example-token", "expires_in": 3599}
+		return http.StatusOK, object{"access_token": "example-token", "expires_in": 3599}
 	case find:
-		var found []any
-		for _, id := range slices.Sorted(maps.Keys(g.lists)) {
-			filter := req.URL.Query().Get("filter")
-			if g.unfiltered || filter == "" || filter == `display_name = "`+strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(g.lists[id].name)+`"` {
-				found = append(found, g.describe(id))
-			}
-		}
-		from, _ := strconv.Atoi(req.URL.Query().Get("pageToken"))
-		page := map[string]any{"userLists": found[min(from, len(found)):]}
-		if g.page != 0 && len(found) > from+g.page {
-			page["userLists"], page["nextPageToken"] = found[from:from+g.page], strconv.Itoa(from+g.page)
-		}
-		return http.StatusOK, page
+		return http.StatusOK, g.search(req.URL.Query())
 	case create:
 		fields := g.decode(req)
 		name, _ := fields["displayName"].(string)
-		for _, list := range g.lists {
-			if list.name == name {
-				return http.StatusBadRequest, map[string]any{"error": map[string]any{"details": []any{
-					map[string]any{"fieldViolations": []any{map[string]any{"reason": "DISPLAY_NAME_ALREADY_USED"}}},
+		for _, held := range g.lists {
+			if held.name == name {
+				return http.StatusBadRequest, object{"error": object{"details": list{
+					object{"fieldViolations": list{object{"reason": "DISPLAY_NAME_ALREADY_USED"}}},
 				}}}
 			}
 		}
 		g.made++
-		id := strconv.Itoa(g.made)
+		id := g.newID
+		if id == "" {
+			id = strconv.Itoa(g.made)
+		}
 		g.lists[id] = &storedList{name: name, fields: fields, members: map[string]time.Time{}}
 		return http.StatusOK, g.describe(id)
 	case get:
@@ -258,74 +293,129 @@ func (g *google) answer(call string, req *http.Request) (int, any) {
 			return notFound()
 		}
 		delete(g.lists, id)
-		return http.StatusOK, map[string]any{}
+		return http.StatusOK, object{}
 	case status:
 		state, ok := g.requests[req.URL.Query().Get("requestId")]
 		if !ok {
 			return notFound()
 		}
-		destination := map[string]any{"requestStatus": state}
+		if state == "" {
+			return http.StatusOK, object{}
+		}
+		destination := object{"requestStatus": state}
 		if g.reason != "" {
-			destination["errorInfo"] = map[string]any{"errorCounts": []any{map[string]any{"recordCount": "3", "reason": g.reason}}}
+			destination["errorInfo"] = object{"errorCounts": list{object{"recordCount": "3", "reason": g.reason}}}
 		}
-		return http.StatusOK, map[string]any{"requestStatusPerDestination": []any{destination}}
+		return http.StatusOK, object{"requestStatusPerDestination": list{destination}}
 	case ingest, removal:
-		body := g.decode(req)
-		to, _ := body["destinations"].([]any)
-		list := g.lists[to[0].(map[string]any)["productDestinationId"].(string)]
-		if list == nil {
-			return notFound()
-		}
-		if call == ingest {
-			g.ingests = append(g.ingests, body)
-			for _, sent := range body["audienceMembers"].([]any) {
-				identifiers, _ := json.Marshal(sent.(map[string]any)["compositeData"])
-				list.members[string(identifiers)] = g.now()
-			}
-		} else {
-			g.removals = append(g.removals, body)
-			before, err := time.Parse(time.RFC3339Nano, body["removeAsOfTime"].(string))
-			if err != nil || before.After(g.now()) || before.Location() != time.UTC {
-				g.t.Errorf("removes as of %v", body["removeAsOfTime"])
-			}
-			maps.DeleteFunc(list.members, func(_ string, added time.Time) bool { return added.Before(before) })
-		}
-		g.made++
-		request := "request-" + strconv.Itoa(g.made)
-		if g.request != nil {
-			request = g.request(g.made)
-		}
-		g.requests[request] = g.fresh
-		return http.StatusOK, map[string]any{"requestId": request}
+		return g.change(call, g.decode(req))
 	}
-	g.t.Errorf("an unknown request: %s %s", req.Method, req.URL.Path)
+	assert.Fail(g.t, "an unknown request", "%s %s", req.Method, req.URL.Path)
 	return http.StatusTeapot, nil
 }
 
+// search answers a page of the lists. Google leaves the field out when there are none.
+func (g *google) search(query url.Values) object {
+	g.searches = append(g.searches, query)
+	var found list
+	for _, id := range slices.Sorted(maps.Keys(g.lists)) {
+		filter := query.Get("filter")
+		if g.unfiltered || filter == "" || filter == `display_name = "`+strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(g.lists[id].name)+`"` {
+			found = append(found, g.describe(id))
+		}
+	}
+	from, _ := strconv.Atoi(query.Get("pageToken"))
+	from = min(from, len(found))
+	page, to := object{}, len(found)
+	if g.page != 0 && to > from+g.page {
+		to = from + g.page
+		page["nextPageToken"] = strconv.Itoa(to)
+	}
+	if g.endless {
+		page["nextPageToken"] = "more"
+	}
+	if from < to {
+		page["userLists"] = found[from:to]
+	}
+	return page
+}
+
+// change carries out a change of the members of a list.
+func (g *google) change(call string, body object) (int, any) {
+	held := g.lists[destinationOf(body)]
+	if held == nil {
+		return notFound()
+	}
+	if call == ingest {
+		g.ingests = append(g.ingests, body)
+		for _, sent := range membersOf(body) {
+			member, _ := sent.(object)
+			held.members[jsontest.Of(member)] = g.now()
+		}
+	} else {
+		g.removals = append(g.removals, body)
+		asOf, _ := body["removeAsOfTime"].(string)
+		before, err := time.Parse(time.RFC3339Nano, asOf)
+		if assert.NoError(g.t, err) {
+			assert.False(g.t, before.After(g.now()), "removes as of %s, which is to come", asOf)
+			assert.Equal(g.t, time.UTC, before.Location())
+		}
+		maps.DeleteFunc(held.members, func(_ string, added time.Time) bool { return added.Before(before) })
+	}
+	g.made++
+	request := "request-" + strconv.Itoa(g.made)
+	if g.request != nil {
+		request = g.request(g.made)
+	}
+	g.requests[request] = g.fresh
+	return http.StatusOK, object{"requestId": request}
+}
+
+// destinationOf is the list that a change of members names, empty when it names no list or several.
+func destinationOf(change object) string {
+	to, _ := change["destinations"].(list)
+	if len(to) != 1 {
+		return ""
+	}
+	destination, _ := to[0].(object)
+	id, _ := destination["productDestinationId"].(string)
+	return id
+}
+
+func membersOf(change object) list {
+	members, _ := change["audienceMembers"].(list)
+	return members
+}
+
 func (g *google) statement(req *http.Request) {
-	if err := req.ParseForm(); err != nil || req.PostForm.Get("grant_type") != "urn:ietf:params:oauth:grant-type:jwt-bearer" {
-		g.t.Errorf("asks for a token with %v", req.PostForm)
+	if assert.NoError(g.t, req.ParseForm()) {
+		assert.Equal(g.t, "urn:ietf:params:oauth:grant-type:jwt-bearer", req.PostForm.Get("grant_type"))
 	}
 	key, _ := privateKey()
-	claims := jwt.MapClaims{}
-	token, err := jwt.ParseWithClaims(req.PostForm.Get("assertion"), claims, func(*jwt.Token) (any, error) { return &key.PublicKey, nil },
+	claims := struct {
+		jwt.RegisteredClaims
+		Scope string `json:"scope"`
+	}{}
+	token, err := jwt.ParseWithClaims(req.PostForm.Get("assertion"), &claims, func(*jwt.Token) (any, error) { return &key.PublicKey, nil },
 		jwt.WithValidMethods([]string{"RS256"}), jwt.WithAudience("https://oauth2.googleapis.com/token"), jwt.WithIssuer(email),
 		jwt.WithExpirationRequired())
-	if err != nil || token.Header["kid"] != "key-one" || claims["scope"] != g.scope {
-		g.t.Errorf("a statement %v %v", claims, err)
+	if assert.NoError(g.t, err) && assert.NotNil(g.t, claims.IssuedAt) {
+		assert.Equal(g.t, g.keyID, token.Header["kid"])
+		assert.Equal(g.t, g.scope, claims.Scope)
+		// Google takes a statement of an hour at most.
+		assert.Equal(g.t, time.Hour, claims.ExpiresAt.Sub(claims.IssuedAt.Time))
 	}
 }
 
-func (g *google) decode(req *http.Request) map[string]any {
-	var body map[string]any
-	if req.Header.Get("Content-Type") != "application/json" || json.NewDecoder(req.Body).Decode(&body) != nil {
-		g.t.Errorf("a body that cannot be read: %s", req.Header.Get("Content-Type"))
-	}
+func (g *google) decode(req *http.Request) object {
+	assert.Equal(g.t, "application/json", req.Header.Get("Content-Type"))
+	var body object
+	assert.NoError(g.t, json.NewDecoder(req.Body).Decode(&body))
 	return body
 }
 
-func (g *google) describe(id string) map[string]any {
-	return map[string]any{"id": id, "displayName": g.lists[id].name, "readOnly": g.lists[id].readOnly, "membershipStatus": "OPEN"}
+func (g *google) describe(id string) object {
+	return object{"id": id, "displayName": g.lists[id].name, "readOnly": g.lists[id].readOnly, "membershipStatus": "OPEN"}
 }
 
 // asks makes the tokens asked for from now on have to be for scope, until the returned func is called.
@@ -344,9 +434,9 @@ func (g *google) finish(state string) {
 
 // age moves the members of every list an hour back, as if the next call came that much later.
 func (g *google) age() {
-	for _, list := range g.lists {
-		for identifiers, added := range list.members {
-			list.members[identifiers] = added.Add(-time.Hour)
+	for _, held := range g.lists {
+		for identifiers, added := range held.members {
+			held.members[identifiers] = added.Add(-time.Hour)
 		}
 	}
 }
@@ -360,38 +450,81 @@ func (g *google) count(call string) (count int) {
 	return count
 }
 
+// sizes are how many people each ingest had.
+func (g *google) sizes() (sizes []int) {
+	for _, sent := range g.ingests {
+		sizes = append(sizes, len(membersOf(sent)))
+	}
+	return sizes
+}
+
+// hold puts a list of the owner's beside those the adapter makes.
+func (g *google) hold(id string, held storedList) {
+	held.members = map[string]time.Time{}
+	g.lists[id] = &held
+}
+
 func newGoogle(t *testing.T) *google {
 	return &google{
-		t: t, lists: map[string]*storedList{}, requests: map[string]string{}, fresh: "PROCESSING",
+		t: t, lists: map[string]*storedList{}, requests: map[string]string{}, fresh: "PROCESSING", keyID: keyID,
 		refusals: map[string]refused{}, after: map[string]int{}, lost: map[string]bool{}, scope: audienceScope,
 	}
 }
 
-// audiences is an executor over a stand-in, with what the settings of its account are.
+// audiences is an executor over a stand-in, with what the settings of its account are and the account the caller has
+// saved.
 type audiences struct {
 	t        *testing.T
 	executor integrations.Executor
 	google   *google
 	settings map[string]string
+	version  uint32
+	saved    string
 }
 
+func registryOf(t *testing.T, g *google) *executor.Registry {
+	t.Helper()
+	registry := executor.NewRegistry()
+	require.NoError(t, registry.Register(googleads.New(&http.Client{Transport: g})))
+	return registry
+}
+
+// embedded is for a test that the clock or the end of a gRPC call keeps from running over one.
+func embedded(t *testing.T) *audiences {
+	t.Helper()
+	g := newGoogle(t)
+	return &audiences{t: t, executor: registryOf(t, g), google: g, settings: settings(), version: googleads.SettingsVersion, saved: customer}
+}
+
+// each runs a test against the adapter embedded and over gRPC, with an account of its own.
 func each(t *testing.T, run func(t *testing.T, a *audiences)) {
 	t.Helper()
-	for _, remote := range []bool{false, true} {
-		t.Run(map[bool]string{false: "embedded", true: "grpc"}[remote], func(t *testing.T) {
-			g := newGoogle(t)
-			registry := executor.NewRegistry()
-			if err := registry.Register(googleads.New(&http.Client{Transport: g})); err != nil {
-				t.Fatal(err)
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			a := embedded(t)
+			if mode == "grpc" {
+				a.executor = integrationstest.Remote(t, registryOf(t, a.google))
 			}
-			var executor integrations.Executor = registry
-			if remote {
-				executor = integrationstest.Remote(t, registry)
-			}
-			run(t, &audiences{t: t, executor: executor, google: g, settings: settings()})
+			run(t, a)
 		})
 	}
 }
+
+// eachOf runs every case as each does.
+func eachOf(t *testing.T, cases map[string]func(t *testing.T, a *audiences)) {
+	t.Helper()
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) { each(t, run) })
+	}
+}
+
+// same fails the test unless got is want in every field, so that got says nothing else either.
+func same(t *testing.T, want, got proto.Message) {
+	t.Helper()
+	assert.Empty(t, cmp.Diff(want, got, protocmp.Transform()))
+}
+
+func issueOf(kind v1.IssueKind) *v1.Issue { return &v1.Issue{Kind: kind} }
 
 func crowd(from, count int) []*v1.AdAudienceMember {
 	members := make([]*v1.AdAudienceMember, count)
@@ -401,7 +534,7 @@ func crowd(from, count int) []*v1.AdAudienceMember {
 	return members
 }
 
-func list(members []*v1.AdAudienceMember) integrations.AdAudienceList {
+func listOf(members []*v1.AdAudienceMember) integrations.AdAudienceList {
 	return func(yield func(*v1.AdAudienceMember, error) bool) {
 		for _, member := range members {
 			if !yield(member, nil) {
@@ -411,64 +544,64 @@ func list(members []*v1.AdAudienceMember) integrations.AdAudienceList {
 	}
 }
 
+func (a *audiences) account(saved string) *v1.Account {
+	return &v1.Account{ProviderId: googleads.ID, SettingsVersion: a.version, Id: saved, Access: integrations.ByCredentials(a.settings)}
+}
+
 func (a *audiences) target(external string) *v1.AdAudienceTarget {
-	return &v1.AdAudienceTarget{
-		Account:    &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)},
-		ExternalId: external, Name: audienceName,
-	}
+	return &v1.AdAudienceTarget{Account: a.account(a.saved), ExternalId: external, Name: audienceName}
 }
 
 func (a *audiences) replace(external string, members []*v1.AdAudienceMember) *v1.ReplaceAdAudienceResponse {
 	a.t.Helper()
-	response, err := a.executor.ReplaceAdAudience(a.t.Context(), a.target(external), list(members))
-	if err != nil {
-		a.t.Fatal(err)
-	}
+	response, err := a.executor.ReplaceAdAudience(a.t.Context(), a.target(external), listOf(members))
+	require.NoError(a.t, err)
 	return response
+}
+
+func (a *audiences) readRequest(external, progress string) *v1.ReadAdAudienceRequest {
+	return &v1.ReadAdAudienceRequest{Account: a.account(a.saved), ExternalId: external, Name: audienceName, Progress: progress}
 }
 
 func (a *audiences) read(external, progress string) *v1.ReadAdAudienceResponse {
 	a.t.Helper()
-	response, err := a.executor.ReadAdAudience(a.t.Context(), &v1.ReadAdAudienceRequest{
-		Account:    &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)},
-		ExternalId: external, Name: audienceName, Progress: progress,
-	})
-	if err != nil {
-		a.t.Fatal(err)
-	}
+	response, err := a.executor.ReadAdAudience(a.t.Context(), a.readRequest(external, progress))
+	require.NoError(a.t, err)
 	return response
 }
 
-func (a *audiences) remove(external string) v1.IssueKind {
+func (a *audiences) remove(external string) *v1.DeleteAdAudienceResponse {
 	a.t.Helper()
 	response, err := a.executor.DeleteAdAudience(a.t.Context(), &v1.DeleteAdAudienceRequest{
-		Account:    &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)},
-		ExternalId: external, Name: audienceName,
+		Account: a.account(a.saved), ExternalId: external, Name: audienceName,
 	})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	return response.GetIssue().GetKind()
+	require.NoError(a.t, err)
+	return response
 }
 
-func (a *audiences) check(account string) *v1.CheckConnectionResponse {
+func (a *audiences) check(saved string) *v1.CheckConnectionResponse {
 	a.t.Helper()
 	defer a.google.asks(checkScope)()
-	response, err := a.executor.CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{
-		Account: &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: account, Access: integrations.ByCredentials(a.settings)},
-	})
-	if err != nil {
-		a.t.Fatal(err)
-	}
+	response, err := a.executor.CheckConnection(a.t.Context(), &v1.CheckConnectionRequest{Account: a.account(saved)})
+	require.NoError(a.t, err)
 	return response
+}
+
+// connected is the answer of a check that reaches the account, and reads its spend or not.
+func connected(reads v1.CheckState) *v1.CheckConnectionResponse {
+	return &v1.CheckConnectionResponse{
+		Access: available, AccountId: customer,
+		Permissions: []*v1.PermissionCheck{{Permission: v1.Permission_PERMISSION_AD_SPEND_READ, Availability: reads}},
+	}
 }
 
 func (a *audiences) made(count int) *v1.ReplaceAdAudienceResponse {
 	a.t.Helper()
 	response := a.replace("", crowd(0, count))
-	if response.GetState() != processing || response.GetIssue().GetKind() != unspecified || response.GetExternalId() == "" || response.GetProgress() == "" {
-		a.t.Fatalf("made %v", response)
-	}
+	require.Nil(a.t, response.GetIssue())
+	require.Equal(a.t, processing, response.GetState())
+	require.NotEmpty(a.t, response.GetExternalId())
+	require.NotEmpty(a.t, response.GetProgress())
 	return response
 }
 
@@ -483,13 +616,52 @@ func (a *audiences) settle(external, progress string) *v1.ReadAdAudienceResponse
 		}
 		progress = response.GetProgress()
 	}
-	a.t.Fatal("a replacement does not end")
+	require.FailNow(a.t, "a replacement does not end")
 	return nil
 }
 
 func hashed(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+// sentAs is how a person of these identifiers is sent.
+func sentAs(identifiers ...any) object {
+	return object{"compositeData": object{"userData": object{"userIdentifiers": identifiers}}}
+}
+
+func byEmail(address string) object { return object{"emailAddress": hashed(address)} }
+
+func byPhone(number string) object { return object{"phoneNumber": hashed(number)} }
+
+// holds wants the list at Google to have these members and no others.
+func (a *audiences) holds(id string, members ...*v1.AdAudienceMember) {
+	a.t.Helper()
+	held := a.google.lists[id]
+	require.NotNil(a.t, held, "no list %s", id)
+	require.Len(a.t, members, len(held.members), "the people of the list %s", id)
+	for _, member := range members {
+		_, there := held.members[jsontest.Of(sentAs(byEmail(member.GetEmail())))]
+		require.True(a.t, there, "%s is not in the list %s", member.GetEmail(), id)
+	}
+}
+
+// progress is what a replacement under way is kept as.
+type progress struct {
+	Version  int       `json:"version"`
+	List     string    `json:"list"`
+	Since    time.Time `json:"since"`
+	Step     int       `json:"step"`
+	Requests []string  `json:"requests"`
+}
+
+func progressOf(t *testing.T, value string) progress {
+	t.Helper()
+	decoder := json.NewDecoder(strings.NewReader(value))
+	decoder.DisallowUnknownFields()
+	var held progress
+	require.NoError(t, decoder.Decode(&held))
+	return held
 }
 
 func TestAListBecomesACustomerMatchListOfHashes(t *testing.T) {
@@ -501,42 +673,36 @@ func TestAListBecomesACustomerMatchListOfHashes(t *testing.T) {
 			&v1.AdAudienceMember{Email: "no address", Phone: "12"}, &v1.AdAudienceMember{Email: "+x@gmail.com", Phone: "14155550100"},
 			&v1.AdAudienceMember{Email: "a@b@example.com"})
 		response := a.replace("", members)
-		if response.GetMembersSent() != 104 || response.GetState() != processing {
-			t.Fatalf("made %v", response)
+		require.Nil(t, response.GetIssue())
+		assert.Equal(t, processing, response.GetState())
+		assert.Equal(t, int64(104), response.GetMembersSent())
+		id := response.GetExternalId()
+		require.Contains(t, a.google.lists, id)
+		assert.Equal(t, object{
+			"displayName": audienceName, "description": "Kept in step with a list of people.", "membershipDuration": "46656000s",
+			"ingestedUserListInfo": object{
+				"uploadKeyTypes": list{"CONTACT_ID"}, "contactIdInfo": object{"dataSourceType": "DATA_SOURCE_TYPE_FIRST_PARTY"},
+			},
+		}, a.google.lists[id].fields)
+
+		people := list{}
+		for i := range 100 {
+			people = append(people, sentAs(byEmail(fmt.Sprintf("person-%d@example.com", i))))
 		}
-		held := a.google.lists[response.GetExternalId()]
-		if held.name != audienceName || held.fields["membershipDuration"] != "46656000s" {
-			t.Errorf("made %v", held.fields)
-		}
-		if got, _ := json.Marshal(held.fields["ingestedUserListInfo"]); string(got) !=
-			`{"contactIdInfo":{"dataSourceType":"DATA_SOURCE_TYPE_FIRST_PARTY"},"uploadKeyTypes":["CONTACT_ID"]}` {
-			t.Errorf("made a list of %s", got)
-		}
-		sent := a.google.ingests[0]
-		if got, _ := json.Marshal(sent["destinations"]); string(got) !=
-			`[{"operatingAccount":{"accountId":"1234567890","accountType":"GOOGLE_ADS"},"productDestinationId":"`+response.GetExternalId()+`"}]` {
-			t.Errorf("sent to %s", got)
-		}
-		if got, _ := json.Marshal(sent["termsOfService"]); string(got) != `{"customerMatchTermsOfServiceStatus":"ACCEPTED"}` || sent["encoding"] != "HEX" {
-			t.Errorf("sent %s as %v", got, sent["encoding"])
-		}
-		if _, stated := sent["consent"]; stated {
-			t.Error("states a consent nobody stated")
-		}
-		got, _ := json.Marshal(sent["audienceMembers"].([]any)[100:])
-		want := fmt.Sprintf(`[{"compositeData":{"userData":{"userIdentifiers":[{"emailAddress":%q},{"phoneNumber":%q}]}}},`+
-			`{"compositeData":{"userData":{"userIdentifiers":[{"emailAddress":%q}]}}},`+
-			`{"compositeData":{"userData":{"userIdentifiers":[{"emailAddress":%q}]}}},`+
-			`{"compositeData":{"userData":{"userIdentifiers":[{"phoneNumber":%q}]}}}]`,
-			hashed("annlee@gmail.com"), hashed("+14155550100"), hashed("bob@googlemail.com"), hashed("cy.d+x@example.com"), hashed("+14155550101"))
-		if string(got) != want {
-			t.Errorf("sent\n%s\nwant\n%s", got, want)
-		}
-		for _, secret := range []string{"example.com", "+1415", "PRIVATE"} {
-			if strings.Contains(response.GetProgress(), secret) {
-				t.Errorf("the progress holds %q", secret)
-			}
-		}
+		people = append(people,
+			sentAs(byEmail("annlee@gmail.com"), byPhone("+14155550100")), sentAs(byEmail("bob@googlemail.com")),
+			sentAs(byEmail("cy.d+x@example.com")), sentAs(byPhone("+14155550101")))
+		// It states no consent, since nobody stated one.
+		assert.Equal(t, []object{{
+			"destinations": list{object{
+				"operatingAccount": object{"accountType": "GOOGLE_ADS", "accountId": customer}, "productDestinationId": id,
+			}},
+			"audienceMembers": people, "encoding": "HEX", "termsOfService": object{"customerMatchTermsOfServiceStatus": "ACCEPTED"},
+		}}, a.google.ingests)
+
+		// The progress holds no person and no key.
+		held := progressOf(t, response.GetProgress())
+		assert.Equal(t, progress{Version: 1, List: id, Since: held.Since, Step: 1, Requests: []string{"request-2"}}, held)
 	})
 }
 
@@ -544,19 +710,23 @@ func TestConsentAndAManagerAccountAreSentWhenTheSettingsNameThem(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		a.settings["euConsent"], a.settings["managerId"] = "granted", "987-654-3210"
 		a.google.login = "accountTypes/GOOGLE_ADS/accounts/" + manager
-		a.made(100)
-		sent := a.google.ingests[0]
-		if got, _ := json.Marshal(sent["consent"]); string(got) != `{"adPersonalization":"CONSENT_GRANTED","adUserData":"CONSENT_GRANTED"}` {
-			t.Errorf("states %s", got)
-		}
-		if got, _ := json.Marshal(sent["destinations"].([]any)[0].(map[string]any)["loginAccount"]); string(got) != `{"accountId":"9876543210","accountType":"GOOGLE_ADS"}` {
-			t.Errorf("logs in as %s", got)
-		}
+		made := a.made(100)
+		require.Len(t, a.google.ingests, 1)
+		assert.Equal(t, object{"adUserData": "CONSENT_GRANTED", "adPersonalization": "CONSENT_GRANTED"}, a.google.ingests[0]["consent"])
+		destinations := list{object{
+			"operatingAccount":     object{"accountType": "GOOGLE_ADS", "accountId": customer},
+			"loginAccount":         object{"accountType": "GOOGLE_ADS", "accountId": manager},
+			"productDestinationId": made.GetExternalId(),
+		}}
+		assert.Equal(t, destinations, a.google.ingests[0]["destinations"])
+		a.settle(made.GetExternalId(), made.GetProgress())
+		require.Len(t, a.google.removals, 1)
+		assert.Equal(t, destinations, a.google.removals[0]["destinations"])
+
 		a.settings["euConsent"] = "notStated"
 		a.made(100)
-		if _, stated := a.google.ingests[1]["consent"]; stated {
-			t.Error("states a consent nobody stated")
-		}
+		require.Len(t, a.google.ingests, 2)
+		assert.NotContains(t, a.google.ingests[1], "consent")
 	})
 }
 
@@ -564,39 +734,34 @@ func TestAReplacementRemovesThoseWhoLeftInTwoSteps(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		first := a.made(25_000)
 		id := first.GetExternalId()
-		if len(a.google.ingests) != 3 || len(a.google.ingests[2]["audienceMembers"].([]any)) != 8333 {
-			t.Fatalf("%d requests", len(a.google.ingests))
-		}
-		if reading := a.settle(id, first.GetProgress()); reading.GetState() != ready || len(a.google.lists[id].members) != 25_000 {
-			t.Fatalf("reads %v", reading)
-		}
+		assert.Equal(t, []int{8334, 8333, 8333}, a.google.sizes())
+		same(t, &v1.ReadAdAudienceResponse{State: ready}, a.settle(id, first.GetProgress()))
+		a.holds(id, crowd(0, 25_000)...)
 		a.google.age()
 
 		second := a.replace(id, crowd(24_900, 200))
-		if second.GetState() != processing || second.GetMembersSent() != 200 || second.GetExternalId() != id {
-			t.Fatalf("replaced %v", second)
-		}
-		removals := len(a.google.removals)
-		waiting := a.read(id, second.GetProgress())
-		if waiting.GetState() != processing || waiting.GetProgress() != second.GetProgress() || len(a.google.removals) != removals {
-			t.Fatalf("reads %v while Google takes the list in", waiting)
-		}
+		require.Nil(t, second.GetIssue())
+		assert.Equal(t, processing, second.GetState())
+		assert.Equal(t, int64(200), second.GetMembersSent())
+		assert.Equal(t, id, second.GetExternalId())
+		require.Len(t, a.google.removals, 1)
+		// Google takes the list in.
+		waiting := &v1.ReadAdAudienceResponse{State: processing, Progress: second.GetProgress()}
+		same(t, waiting, a.read(id, second.GetProgress()))
+		assert.Len(t, a.google.removals, 1)
 		a.google.finish("SUCCESS")
-		removing := a.read(id, waiting.GetProgress())
-		if removing.GetState() != processing || removing.GetProgress() == "" || len(a.google.removals) != removals+1 || len(a.google.lists[id].members) != 200 {
-			t.Fatalf("reads %v and holds %d", removing, len(a.google.lists[id].members))
-		}
-		still := a.read(id, removing.GetProgress())
-		if still.GetState() != processing || still.GetProgress() != removing.GetProgress() {
-			t.Fatalf("reads %v while Google removes", still)
-		}
+		removing := a.read(id, second.GetProgress())
+		require.Nil(t, removing.GetIssue())
+		assert.Equal(t, processing, removing.GetState())
+		require.NotEmpty(t, removing.GetProgress())
+		assert.Len(t, a.google.removals, 2)
+		a.holds(id, crowd(24_900, 200)...)
+		// Google removes the others.
+		same(t, removing, a.read(id, removing.GetProgress()))
 		a.google.finish("SUCCESS")
-		if done := a.read(id, still.GetProgress()); done.GetState() != ready || done.GetProgress() != "" {
-			t.Fatalf("reads %v", done)
-		}
-		if reading := a.read(id, ""); reading.GetState() != ready {
-			t.Errorf("reads %v with nothing under way", reading)
-		}
+		same(t, &v1.ReadAdAudienceResponse{State: ready}, a.read(id, removing.GetProgress()))
+		same(t, &v1.ReadAdAudienceResponse{State: ready}, a.read(id, ""))
+		assert.Len(t, a.google.removals, 2)
 	})
 }
 
@@ -604,392 +769,434 @@ func TestAReadingAsksAboutSoManyRequestsAndCarriesOn(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		made := a.made(100)
 		id := made.GetExternalId()
-		var progress map[string]any
-		if err := json.Unmarshal([]byte(made.GetProgress()), &progress); err != nil {
-			t.Fatal(err)
-		}
 		// As a list of more than a million people leaves it, which is more than 32 KiB with long IDs.
 		requests := make([]string, 120)
 		for i := range requests {
 			requests[i] = fmt.Sprintf("%0400d", i)
 			a.google.requests[requests[i]] = "SUCCESS"
 		}
-		progress["requests"] = requests
-		long, _ := json.Marshal(progress)
-		next := a.read(id, string(long))
-		if next.GetState() != processing || a.google.count(status) != 50 || len(next.GetProgress()) >= len(long) {
-			t.Fatalf("asks %d times, reads %v", a.google.count(status), next.GetState())
+		next := a.read(id, jsontest.Edit(t, made.GetProgress(), jsontest.Replace("/requests", requests)))
+		for _, asked := range []int{50, 100} {
+			require.Nil(t, next.GetIssue())
+			assert.Equal(t, processing, next.GetState())
+			assert.Equal(t, asked, a.google.count(status))
+			assert.Equal(t, requests[asked:], progressOf(t, next.GetProgress()).Requests)
+			assert.Empty(t, a.google.removals)
+			next = a.read(id, next.GetProgress())
 		}
-		next = a.read(id, a.read(id, next.GetProgress()).GetProgress())
-		if a.google.count(status) != 120 || len(a.google.removals) != 1 || next.GetState() != processing {
-			t.Fatalf("asks %d times, reads %v", a.google.count(status), next)
-		}
+		require.Nil(t, next.GetIssue())
+		assert.Equal(t, processing, next.GetState())
+		assert.Equal(t, 120, a.google.count(status))
+		assert.Len(t, a.google.removals, 1)
 	})
 }
 
 func TestNothingIsRemovedAfterARequestFailed(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		id := a.made(20_100).GetExternalId()
-		for _, state := range []string{"FAILED", "gone"} {
-			next := a.replace(id, crowd(0, 20_100))
-			a.google.finish("SUCCESS")
-			var progress struct{ Requests []string }
-			if err := json.Unmarshal([]byte(next.GetProgress()), &progress); err != nil {
-				t.Fatal(err)
-			}
-			if state == "gone" {
-				delete(a.google.requests, progress.Requests[1])
-			} else {
-				a.google.requests[progress.Requests[1]] = state
-			}
-			if reading := a.read(id, next.GetProgress()); reading.GetState() != failed || reading.GetProgress() != "" || len(a.google.removals) != 0 {
-				t.Errorf("%s reads %v after %d removals", state, reading, len(a.google.removals))
-			}
-		}
-	})
+	for name, fail := range map[string]func(g *google, request string){
+		"failed": func(g *google, request string) { g.requests[request] = "FAILED" },
+		"gone":   func(g *google, request string) { delete(g.requests, request) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				id := a.made(20_100).GetExternalId()
+				next := a.replace(id, crowd(0, 20_100))
+				a.google.finish("SUCCESS")
+				requests := progressOf(t, next.GetProgress()).Requests
+				require.Len(t, requests, 3)
+				fail(a.google, requests[1])
+				same(t, &v1.ReadAdAudienceResponse{State: failed}, a.read(id, next.GetProgress()))
+				assert.Equal(t, 2, a.google.count(status))
+				assert.Empty(t, a.google.removals)
+			})
+		})
+	}
+}
+
+func TestARequestOfNoKnownStateIsUnderWay(t *testing.T) {
+	// An empty one is an answer that names no destination.
+	for _, state := range []string{"", "REQUEST_STATUS_UNKNOWN"} {
+		t.Run(state, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				made := a.made(100)
+				a.google.finish(state)
+				waiting := &v1.ReadAdAudienceResponse{State: processing, Progress: made.GetProgress()}
+				same(t, waiting, a.read(made.GetExternalId(), made.GetProgress()))
+				assert.Empty(t, a.google.removals)
+			})
+		})
+	}
 }
 
 func TestAPartialSuccessTakesThoseWhoLeftOut(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		made := a.made(100)
-		a.google.finish("PARTIAL_SUCCESS")
-		removing := a.read(made.GetExternalId(), made.GetProgress())
-		if removing.GetState() != processing || len(a.google.removals) != 1 {
-			t.Fatalf("reads %v", removing)
-		}
-		// A removal that leaves some behind is none.
-		for _, state := range []string{"PARTIAL_SUCCESS", "FAILED"} {
-			a.google.finish(state)
-			if reading := a.read(made.GetExternalId(), removing.GetProgress()); reading.GetState() != failed || reading.GetProgress() != "" {
-				t.Errorf("a removal that says %s reads %v", state, reading)
-			}
-		}
-	})
+	// A removal that leaves some behind is none.
+	for _, state := range []string{"PARTIAL_SUCCESS", "FAILED"} {
+		t.Run("a removal that says "+state, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				made := a.made(100)
+				a.google.finish("PARTIAL_SUCCESS")
+				removing := a.read(made.GetExternalId(), made.GetProgress())
+				require.Nil(t, removing.GetIssue())
+				assert.Equal(t, processing, removing.GetState())
+				require.NotEmpty(t, removing.GetProgress())
+				assert.Len(t, a.google.removals, 1)
+				a.google.finish(state)
+				same(t, &v1.ReadAdAudienceResponse{State: failed}, a.read(made.GetExternalId(), removing.GetProgress()))
+			})
+		})
+	}
 }
 
-func TestAnIngestThatFailsLeavesTheMembersBefore(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		made := a.made(20_100)
-		id := made.GetExternalId()
-		a.settle(id, made.GetProgress())
-		a.google.age()
-		a.google.refusals[ingest], a.google.after[ingest] = refused{http.StatusInternalServerError, ""}, 1
-		response := a.replace(id, crowd(50_000, 20_100))
-		if response.GetIssue().GetKind() != down || response.GetExternalId() != id || response.GetProgress() != "" || response.GetState() != noState {
-			t.Errorf("answers %v", response)
-		}
-		if len(a.google.lists[id].members) != 26_800 || a.google.count(deletion) != 0 {
-			t.Errorf("holds %d", len(a.google.lists[id].members))
-		}
-		// A list made for this call and not filled goes.
-		delete(a.google.lists, id)
-		a.google.after[ingest] = 1
-		response = a.replace("", crowd(0, 20_100))
-		if response.GetIssue().GetKind() != down || response.GetExternalId() != "" || len(a.google.lists) != 0 {
-			t.Errorf("answers %v, %d lists stand", response, len(a.google.lists))
-		}
-		// One that just was made and is not found yet is not missing.
-		a.google.refusals[ingest], a.google.after[ingest] = refused{http.StatusNotFound, "NOT_FOUND"}, 0
-		if response = a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetState() != noState || a.google.lists[response.GetExternalId()] == nil {
-			t.Errorf("answers %v, %d lists stand", response, len(a.google.lists))
-		}
-		// So is one that is forbidden and not listed yet.
-		clear(a.google.lists)
-		a.google.refusals[ingest] = refused{http.StatusForbidden, ""}
-		a.google.before = func(call string) {
-			if call == ingest {
-				clear(a.google.lists)
+func TestAnIngestThatFails(t *testing.T) {
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"leaves the members before": func(t *testing.T, a *audiences) {
+			made := a.made(20_100)
+			id := made.GetExternalId()
+			a.settle(id, made.GetProgress())
+			a.google.age()
+			a.google.refusals[ingest], a.google.after[ingest] = refusal(http.StatusInternalServerError, ""), 1
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(down)}, a.replace(id, crowd(50_000, 20_100)))
+			a.holds(id, append(crowd(0, 20_100), crowd(50_000, 6700)...)...)
+			assert.Zero(t, a.google.count(deletion))
+		},
+		"takes a list that was made for it along": func(t *testing.T, a *audiences) {
+			a.google.refusals[ingest], a.google.after[ingest] = refusal(http.StatusInternalServerError, ""), 1
+			same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, a.replace("", crowd(0, 20_100)))
+			assert.Empty(t, a.google.lists)
+			assert.Equal(t, []string{tokens, find, create, ingest, ingest, deletion}, a.google.calls)
+		},
+		"does not miss a list that just was made and is not found yet": func(t *testing.T, a *audiences) {
+			a.google.refusals[ingest] = refusal(http.StatusNotFound, "NOT_FOUND")
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: "1", Issue: issueOf(down)}, a.replace("", crowd(0, 100)))
+			assert.Contains(t, a.google.lists, "1")
+		},
+		"does not miss one that is forbidden and not listed yet": func(t *testing.T, a *audiences) {
+			a.google.refusals[ingest] = refusal(http.StatusForbidden, "")
+			a.google.before = func(call string) {
+				if call == ingest {
+					clear(a.google.lists)
+				}
 			}
-		}
-		if response = a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetExternalId() == "" || response.GetState() != noState {
-			t.Errorf("answers %v", response)
-		}
-		a.google.before, a.google.refusals[ingest] = nil, refused{http.StatusNotFound, "NOT_FOUND"}
-		a.google.lists["900"] = &storedList{name: audienceName, members: map[string]time.Time{}}
-		if response = a.replace("900", crowd(0, 100)); response.GetState() != missing {
-			t.Errorf("a list deleted during its ingest answers %v", response)
-		}
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: "1", Issue: issueOf(down)}, a.replace("", crowd(0, 100)))
+			assert.Equal(t, []string{tokens, find, create, ingest, find}, a.google.calls)
+		},
+		"finds a list that was deleted meanwhile missing": func(t *testing.T, a *audiences) {
+			a.google.refusals[ingest] = refusal(http.StatusNotFound, "NOT_FOUND")
+			a.google.hold("900", storedList{name: audienceName})
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: "900", State: missing}, a.replace("900", crowd(0, 100)))
+			assert.Equal(t, []string{tokens, get, ingest}, a.google.calls)
+		},
 	})
 }
 
 func TestALostAnswerIsTakenUp(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		a.google.lost[create] = true
-		if lost := a.replace("", crowd(0, 100)); lost.GetIssue().GetKind() != down || len(a.google.lists) != 1 {
-			t.Fatalf("answers %v", lost)
-		}
-		clear(a.google.lost)
-		made := a.made(100)
-		id := made.GetExternalId()
-		if len(a.google.lists) != 1 || a.google.count(create) != 1 {
-			t.Fatalf("%d lists", len(a.google.lists))
-		}
-
-		a.google.finish("SUCCESS")
-		a.google.lost[removal] = true
-		lost := a.read(id, made.GetProgress())
-		if lost.GetIssue().GetKind() != down || lost.GetState() != processing || lost.GetProgress() == "" {
-			t.Fatalf("answers %v", lost)
-		}
-		clear(a.google.lost)
-		if reading := a.settle(id, lost.GetProgress()); reading.GetState() != ready {
-			t.Fatalf("reads %v", reading)
-		}
-		if len(a.google.removals) != 2 || a.google.removals[0]["removeAsOfTime"] != a.google.removals[1]["removeAsOfTime"] {
-			t.Errorf("removed %v", a.google.removals)
-		}
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"of a making": func(t *testing.T, a *audiences) {
+			a.google.lost[create] = true
+			same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, a.replace("", crowd(0, 100)))
+			assert.Len(t, a.google.lists, 1)
+			clear(a.google.lost)
+			a.made(100)
+			assert.Len(t, a.google.lists, 1)
+			assert.Equal(t, 1, a.google.count(create))
+			query := url.Values{"pageSize": {"1000"}, "filter": {`display_name = "Buyers \"fixture\" \\ one"`}}
+			assert.Equal(t, []url.Values{query, query}, a.google.searches)
+		},
+		"of a removal": func(t *testing.T, a *audiences) {
+			made := a.made(100)
+			id := made.GetExternalId()
+			a.google.finish("SUCCESS")
+			a.google.lost[removal] = true
+			lost := a.read(id, made.GetProgress())
+			same(t, issueOf(down), lost.GetIssue())
+			assert.Equal(t, processing, lost.GetState())
+			require.NotEmpty(t, lost.GetProgress())
+			clear(a.google.lost)
+			same(t, &v1.ReadAdAudienceResponse{State: ready}, a.settle(id, lost.GetProgress()))
+			require.Len(t, a.google.removals, 2)
+			assert.Equal(t, a.google.removals[0], a.google.removals[1])
+		},
 	})
 }
 
 func TestAProgressThatCannotBeReadRemovesNothing(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		id := a.made(100).GetExternalId()
-		since := `"since":"2026-01-01T00:00:00Z"`
-		for _, progress := range []string{
-			"no", "{}", `{"version":2,"list":"1",` + since + `,"step":1,"requests":[]}`,
-			`{"version":1,"list":"2",` + since + `,"step":1,"requests":[]}`,
-			`{"version":1,"list":"1","step":1,"requests":[]}`,
-			`{"version":1,"list":"1","since":"2999-01-01T00:00:00Z","step":1,"requests":[]}`,
-			`{"version":1,"list":"1",` + since + `,"step":3,"requests":[]}`,
-			`{"version":1,"list":"1",` + since + `,"step":2,"requests":[]}`,
-			`{"version":1,"list":"1",` + since + `,"step":1,"requests":["a b"]}`,
-			`{"version":1,"list":"1",` + since + `,"step":1}`,
-		} {
-			if reading := a.read(id, progress); reading.GetState() != failed || reading.GetProgress() != "" {
-				t.Errorf("%s reads %v", progress, reading)
-			}
-		}
-		if len(a.google.removals) != 0 || a.google.count(status) != 0 {
-			t.Errorf("%d removals", len(a.google.removals))
-		}
-	})
+	sound := jsontest.Of(object{"version": 1, "list": "1", "since": "2026-01-01T00:00:00Z", "step": 1, "requests": list{"request-2"}})
+	edited := func(changes ...jsontest.Change) string { return jsontest.Edit(t, sound, changes...) }
+	for name, progress := range map[string]string{
+		"no JSON":                  "no",
+		"empty":                    "{}",
+		"another version":          edited(jsontest.Replace("/version", 2)),
+		"another list":             edited(jsontest.Replace("/list", "2")),
+		"no time":                  edited(jsontest.Remove("/since")),
+		"a time to come":           edited(jsontest.Replace("/since", "2999-01-01T00:00:00Z")),
+		"a step before the first":  edited(jsontest.Replace("/step", 0)),
+		"a step after the last":    edited(jsontest.Replace("/step", 4)),
+		"a removal of no request":  edited(jsontest.Replace("/step", 2), jsontest.Replace("/requests", list{})),
+		"a removal of two":         edited(jsontest.Replace("/step", 2), jsontest.Add("/requests/-", "request-2")),
+		"an emptying of none":      edited(jsontest.Replace("/step", 3), jsontest.Replace("/requests", list{})),
+		"a request of another ID":  edited(jsontest.Replace("/requests/0", "a b")),
+		"no list of its requests":  edited(jsontest.Remove("/requests")),
+		"nothing for its requests": edited(jsontest.Replace("/requests", nil)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				id := a.made(100).GetExternalId()
+				a.google.finish("SUCCESS")
+				a.google.calls = nil
+				same(t, &v1.ReadAdAudienceResponse{State: failed}, a.read(id, progress))
+				assert.Empty(t, a.google.calls)
+				// The one it differs from removes the members before.
+				read := a.read(id, sound)
+				assert.Equal(t, processing, read.GetState())
+				assert.Len(t, a.google.removals, 1)
+			})
+		})
+	}
 }
 
 func TestNobodyStaysInAListTooShortForAds(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		if short := a.replace("", crowd(0, 99)); short.GetState() != small || short.GetExternalId() != "" || a.google.made != 0 {
-			t.Errorf("made %v of 99 people", short)
-		}
-		id := a.made(100).GetExternalId()
-		for name, external := range map[string]string{"by its ID": id, "that is gone": id, "by no ID": ""} {
-			if short := a.replace(external, nil); short.GetState() != small || short.GetExternalId() != "" || short.GetIssue().GetKind() != unspecified || len(a.google.lists) != 0 {
-				t.Errorf("%s answers %v, %d lists stand", name, short, len(a.google.lists))
-			}
-		}
-		// A list of the name is found without its ID and goes too.
-		a.made(100)
-		if short := a.replace("", crowd(0, 1)); short.GetState() != small || len(a.google.lists) != 0 {
-			t.Errorf("answers %v", short)
-		}
+	gone := &v1.ReplaceAdAudienceResponse{State: small}
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"that was not made": func(t *testing.T, a *audiences) {
+			same(t, gone, a.replace("", crowd(0, 99)))
+			assert.Equal(t, []string{tokens, find}, a.google.calls)
+		},
+		"by its ID": func(t *testing.T, a *audiences) {
+			id := a.made(100).GetExternalId()
+			same(t, gone, a.replace(id, nil))
+			assert.Empty(t, a.google.lists)
+		},
+		"that is gone": func(t *testing.T, a *audiences) {
+			same(t, gone, a.replace("1", nil))
+			assert.Equal(t, []string{tokens, deletion}, a.google.calls)
+		},
+		"found by its name": func(t *testing.T, a *audiences) {
+			a.made(100)
+			same(t, gone, a.replace("", crowd(0, 1)))
+			assert.Empty(t, a.google.lists)
+		},
 	})
 }
 
 func TestAListDeletedAtGoogleIsMissing(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		made := a.made(100)
-		id := made.GetExternalId()
-		clear(a.google.lists)
-		if response := a.replace(id, crowd(0, 100)); response.GetState() != missing || len(a.google.lists) != 0 {
-			t.Errorf("replaces %v", response)
-		}
-		if reading := a.read(id, ""); reading.GetState() != missing {
-			t.Errorf("reads %v", reading)
-		}
-		a.google.finish("SUCCESS")
-		if reading := a.read(id, made.GetProgress()); reading.GetState() != missing || reading.GetProgress() != "" {
-			t.Errorf("reads %v during a replacement", reading)
-		}
-		if reading := a.read("no-id", ""); reading.GetState() != missing {
-			t.Errorf("an ID of nothing reads %v", reading)
-		}
-		if response := a.replace("no-id", crowd(0, 100)); response.GetState() != missing {
-			t.Errorf("an ID of nothing replaces %v", response)
-		}
-		for _, external := range []string{id, "no-id"} {
-			if issue := a.remove(external); issue != unspecified {
-				t.Errorf("a deletion of what is gone answers %v", issue)
-			}
-		}
-		id = a.made(100).GetExternalId()
-		if issue := a.remove(id); issue != unspecified || len(a.google.lists) != 0 {
-			t.Errorf("a deletion answers %v", issue)
-		}
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"to a replacement": func(t *testing.T, a *audiences) {
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: "1", State: missing}, a.replace("1", crowd(0, 100)))
+			assert.Equal(t, []string{tokens, get}, a.google.calls)
+		},
+		"to a reading": func(t *testing.T, a *audiences) {
+			same(t, &v1.ReadAdAudienceResponse{State: missing}, a.read("1", ""))
+			assert.Equal(t, []string{tokens, get}, a.google.calls)
+		},
+		"to a reading during a replacement": func(t *testing.T, a *audiences) {
+			made := a.made(100)
+			clear(a.google.lists)
+			a.google.finish("SUCCESS")
+			same(t, &v1.ReadAdAudienceResponse{State: missing}, a.read(made.GetExternalId(), made.GetProgress()))
+			assert.Equal(t, 1, a.google.count(removal))
+		},
+		"to a deletion, which is done": func(t *testing.T, a *audiences) {
+			same(t, &v1.DeleteAdAudienceResponse{}, a.remove("1"))
+			assert.Equal(t, []string{tokens, deletion}, a.google.calls)
+		},
+		"and so is one of an ID that Google never gave out": func(t *testing.T, a *audiences) {
+			same(t, &v1.ReadAdAudienceResponse{State: missing}, a.read("no-id", ""))
+			same(t, &v1.DeleteAdAudienceResponse{}, a.remove("no-id"))
+			assert.Empty(t, a.google.calls)
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: "no-id", State: missing}, a.replace("no-id", crowd(0, 100)))
+			assert.Equal(t, []string{tokens}, a.google.calls)
+		},
 	})
 }
 
-type describing struct {
-	http.RoundTripper
-	list string
-}
-
-func (d describing) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Path == lists+"/1" {
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(d.list))}, nil
-	}
-	return d.RoundTripper.RoundTrip(req)
+func TestAListIsDeleted(t *testing.T) {
+	each(t, func(t *testing.T, a *audiences) {
+		a.google.hold("7", storedList{name: "Another"})
+		id := a.made(100).GetExternalId()
+		same(t, &v1.DeleteAdAudienceResponse{}, a.remove(id))
+		assert.Equal(t, []string{"7"}, slices.Collect(maps.Keys(a.google.lists)))
+	})
 }
 
 func TestAListWithNothingUnderWayIsReadAsGoogleDescribesIt(t *testing.T) {
+	sized := func(counts object) object { return object{"id": "1", "sizeInfo": counts} }
 	for name, tc := range map[string]struct {
-		list string
-		want v1.AdAudienceState
+		described object
+		want      v1.AdAudienceState
 	}{
-		"closed":           {`{"id":"1","membershipStatus":"CLOSED"}`, failed},
-		"of no known size": {`{"id":"1","membershipStatus":"OPEN"}`, ready},
-		"of too few":       {`{"id":"1","sizeInfo":{"searchNetworkMembersCount":"0","youtubeMembersCount":"99"}}`, small},
-		"not counted yet":  {`{"id":"1","sizeInfo":{"searchNetworkMembersCount":"0","youtubeMembersCount":"0"}}`, ready},
-		"large in one":     {`{"id":"1","sizeInfo":{"searchNetworkMembersCount":"0","youtubeMembersCount":"1000"}}`, ready},
+		"closed":                {object{"id": "1", "membershipStatus": "CLOSED"}, failed},
+		"of no known size":      {object{"id": "1", "membershipStatus": "OPEN"}, ready},
+		"of too few of Search":  {sized(object{"searchNetworkMembersCount": "99"}), small},
+		"of too few of Display": {sized(object{"displayNetworkMembersCount": "99"}), small},
+		"of too few of YouTube": {sized(object{"searchNetworkMembersCount": "0", "youtubeMembersCount": "99"}), small},
+		"of too few of Gmail":   {sized(object{"gmailMembersCount": "1"}), small},
+		"just enough":           {sized(object{"gmailMembersCount": "100"}), ready},
+		"not counted yet":       {sized(object{"searchNetworkMembersCount": "0", "youtubeMembersCount": "0"}), ready},
+		"large in one":          {sized(object{"searchNetworkMembersCount": "50", "youtubeMembersCount": "1000", "gmailMembersCount": "0"}), ready},
 	} {
 		t.Run(name, func(t *testing.T) {
-			adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), tc.list}})
-			reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1"})
-			if err != nil || reading.GetState() != tc.want {
-				t.Errorf("reads %v, %v", reading, err)
-			}
+			each(t, func(t *testing.T, a *audiences) {
+				a.google.described = jsontest.Of(tc.described)
+				same(t, &v1.ReadAdAudienceResponse{State: tc.want}, a.read("1", ""))
+			})
 		})
 	}
 }
 
 func TestTheCheckListsAUserList(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		for _, account := range []string{"", customer} {
-			if report := a.check(account); report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != customer {
-				t.Errorf("answers %v", report)
-			}
-		}
-		if report := a.check("1111111111"); report.GetIssue().GetKind() != invalid {
-			t.Errorf("another account answers %v", report)
-		}
-	})
+	for name, tc := range map[string]struct{ typed, saved string }{
+		"a new account":      {"123-456-7890", ""},
+		"the saved account":  {"123-456-7890", customer},
+		"typed as digits":    {customer, customer},
+		"typed with a space": {" 123-456-7890 ", customer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				a.settings["customerId"] = tc.typed
+				same(t, connected(available), a.check(tc.saved))
+				assert.Equal(t, []string{tokens, find}, a.google.calls)
+				assert.Equal(t, []url.Values{{"pageSize": {"1"}}}, a.google.searches)
+			})
+		})
+	}
 }
 
 func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
-	const unknown, unavailable = v1.CheckState_CHECK_STATE_UNKNOWN, v1.CheckState_CHECK_STATE_UNAVAILABLE
 	for name, tc := range map[string]struct {
 		at      string
 		refusal refused
 		want    v1.IssueKind
 		access  v1.CheckState
 	}{
-		"a key Google does not know": {tokens, refused{400, ""}, invalid, unavailable},
-		"a token address closed":     {tokens, refused{403, ""}, denied, unavailable},
-		"too many tokens":            {tokens, refused{429, ""}, throttled, unknown},
-		"no token address":           {tokens, refused{503, ""}, down, unknown},
+		"a key Google does not know": {tokens, refusal(400, ""), invalid, unavailable},
+		"a token address closed":     {tokens, refusal(403, ""), denied, unavailable},
+		"too many tokens":            {tokens, refusal(429, ""), throttled, unknown},
+		"no token address":           {tokens, refusal(503, ""), down, unknown},
 		"no token answer":            {tokens, refused{}, down, unknown},
-		"a token that ended":         {find, refused{401, ""}, invalid, unavailable},
-		"a request of no known kind": {find, refused{400, ""}, setup, unknown},
-		"no access":                  {find, refused{403, "PERMISSION_DENIED"}, denied, unavailable},
-		"no such account":            {find, refused{404, "NOT_FOUND"}, denied, unavailable},
-		"a bare 404":                 {find, refused{404, ""}, rejected, unknown},
-		"the API not enabled":        {find, refused{403, "SERVICE_DISABLED"}, setup, unknown},
-		"a conflict":                 {find, refused{409, "ABORTED"}, down, unknown},
-		"terms not signed":           {find, refused{400, "TERMS_AND_CONDITIONS_NOT_SIGNED"}, setup, unknown},
-		"an account not eligible":    {find, refused{400, "ADVERTISER_NOT_ALLOWLISTED_FOR_UPLOADED_DATA"}, setup, unknown},
-		"throttled":                  {find, refused{429, "RESOURCE_EXHAUSTED"}, throttled, unknown},
-		"down":                       {find, refused{500, ""}, down, unknown},
+		"a token that ended":         {find, refusal(401, ""), invalid, unavailable},
+		"a request of no known kind": {find, refusal(400, ""), setup, unknown},
+		"no access":                  {find, refusal(403, "PERMISSION_DENIED"), denied, unavailable},
+		"no such account":            {find, refusal(404, "NOT_FOUND"), denied, unavailable},
+		"a bare 404":                 {find, refusal(404, ""), rejected, unknown},
+		"a conflict":                 {find, refusal(409, "ABORTED"), down, unknown},
+		"throttled":                  {find, refusal(429, "RESOURCE_EXHAUSTED"), throttled, unknown},
+		"down":                       {find, refusal(500, ""), down, unknown},
 		"no answer":                  {find, refused{}, down, unknown},
+		// Any 400 asks for a setup, so these reasons come with the status of another refusal.
+		"the API not enabled":     {find, refusal(403, "SERVICE_DISABLED"), setup, unknown},
+		"terms not signed":        {find, refusal(403, "TERMS_AND_CONDITIONS_NOT_SIGNED"), setup, unknown},
+		"an account not eligible": {find, refusal(403, "ADVERTISER_NOT_ALLOWLISTED_FOR_UPLOADED_DATA"), setup, unknown},
+		"a type not supported":    {find, refusal(403, "USER_LIST_TYPE_NOT_SUPPORTED_FOR_ACCOUNT"), setup, unknown},
+		"a name already used":     {find, refusal(403, "DISPLAY_NAME_ALREADY_USED"), setup, unknown},
+		// What is to be set up is not missing, wherever Google names it.
+		"a setup beside a 404": {find, refused{404, "NOT_FOUND", "TERMS_AND_CONDITIONS_NOT_SIGNED"}, setup, unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, a *audiences) {
 				made := a.made(100)
 				id := made.GetExternalId()
-				a.google.refusals[tc.at] = tc.refusal
-				report := a.check("")
-				if report.GetIssue().GetKind() != tc.want || report.GetAccess() != tc.access {
-					t.Errorf("a check answers %v", report)
-				}
-				if tc.at == find {
-					a.google.refusals = map[string]refused{ingest: tc.refusal}
-				}
-				replaced := a.replace(id, crowd(0, 100))
-				if replaced.GetIssue().GetKind() != tc.want && replaced.GetState() != missing && tc.refusal.reason != "NOT_FOUND" {
-					t.Errorf("a replacement answers %v", replaced)
-				}
-				if tc.at == find {
-					a.google.refusals = map[string]refused{status: tc.refusal}
-					a.google.finish("SUCCESS")
-				}
-				reading := a.read(id, made.GetProgress())
-				switch {
-				case tc.at == find && tc.refusal.reason == "NOT_FOUND":
-					// A request Google does not know.
-					if reading.GetState() != failed {
-						t.Errorf("a reading answers %v", reading)
+				a.google.finish("SUCCESS")
+				// at refuses the call that an operation makes, or the token of every one.
+				at := func(call string) {
+					if tc.at == tokens {
+						call = tokens
 					}
-				case reading.GetIssue().GetKind() != tc.want || reading.GetProgress() != made.GetProgress():
-					t.Errorf("a reading answers %v", reading)
+					a.google.refusals = map[string]refused{call: tc.refusal}
 				}
+				at(find)
+				same(t, &v1.CheckConnectionResponse{Access: tc.access, Issue: issueOf(tc.want)}, a.check(""))
+
+				replaced := &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(tc.want)}
+				reading := &v1.ReadAdAudienceResponse{Progress: made.GetProgress(), Issue: issueOf(tc.want)}
+				removed := &v1.DeleteAdAudienceResponse{Issue: issueOf(tc.want)}
 				if tc.at == find {
-					a.google.refusals = map[string]refused{deletion: tc.refusal}
+					reading.State = processing
 				}
-				if issue := a.remove(id); issue != tc.want && tc.refusal.reason != "NOT_FOUND" {
-					t.Errorf("a deletion answers %v", issue)
+				if tc.refusal == refusal(404, "NOT_FOUND") {
+					// A list that is gone is no refusal, and a request Google does not know has failed.
+					replaced = &v1.ReplaceAdAudienceResponse{ExternalId: id, State: missing}
+					reading = &v1.ReadAdAudienceResponse{State: failed}
+					removed = &v1.DeleteAdAudienceResponse{}
 				}
-				for _, answer := range []string{report.String(), replaced.String(), reading.String()} {
-					if strings.Contains(answer, echo) || strings.Contains(answer, "PRIVATE") {
-						t.Errorf("an answer says %s", answer)
-					}
-				}
+				at(ingest)
+				same(t, replaced, a.replace(id, crowd(0, 100)))
+				at(status)
+				same(t, reading, a.read(id, made.GetProgress()))
+				at(deletion)
+				same(t, removed, a.remove(id))
 			})
 		})
 	}
 }
 
 func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
-	adapter := googleads.New(&http.Client{Transport: describing{newGoogle(t), echo}})
-	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1"})
-	if err != nil || reading.GetIssue().GetKind() != down || strings.Contains(reading.String(), echo) {
-		t.Errorf("reads %v, %v", reading, err)
-	}
+	each(t, func(t *testing.T, a *audiences) {
+		a.google.described = echo
+		same(t, &v1.ReadAdAudienceResponse{Issue: issueOf(down)}, a.read("1", ""))
+	})
 }
 
 func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		ended, cancel := context.WithCancel(t.Context())
-		cancel()
-		if _, err := a.executor.ReadAdAudience(ended, &v1.ReadAdAudienceRequest{
-			Account: &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(a.settings)}, ExternalId: "1", Name: audienceName,
-		}); err == nil {
-			t.Error("has an answer")
-		}
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"before it is made": func(t *testing.T, a *audiences) {
+			ended, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := a.executor.ReadAdAudience(ended, a.readRequest("1", ""))
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Empty(t, a.google.calls)
+		},
+		"while Google is asked": func(t *testing.T, a *audiences) {
+			ctx, cancel := context.WithCancel(t.Context())
+			a.google.before, a.google.hang = func(string) { cancel() }, tokens
+			_, err := a.executor.ReadAdAudience(ctx, a.readRequest("1", ""))
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{tokens}, a.google.calls)
+		},
 	})
 }
 
-func TestAKeyThatIsNoServiceAccountKeyReachesNothing(t *testing.T) {
+// reachesNothing wants every operation to refuse the settings without a request, a check of the account checked too.
+func (a *audiences) reachesNothing(checked string) {
+	a.t.Helper()
+	refusal := issueOf(invalid)
+	same(a.t, &v1.CheckConnectionResponse{Access: unavailable, Issue: refusal}, a.check(checked))
+	same(a.t, &v1.ReplaceAdAudienceResponse{ExternalId: "1", Issue: refusal}, a.replace("1", crowd(0, 100)))
+	same(a.t, &v1.ReadAdAudienceResponse{Progress: "kept", Issue: refusal}, a.read("1", "kept"))
+	same(a.t, &v1.DeleteAdAudienceResponse{Issue: refusal}, a.remove("1"))
+	same(a.t, &v1.ReadAdSpendResponse{Issue: refusal}, a.spend("2026-11-02", "2026-11-03", nil))
+	assert.Empty(a.t, a.google.calls)
+	assert.Empty(a.t, a.google.ads.queries)
+}
+
+func TestSettingsThatCannotBeReadReachNothing(t *testing.T) {
+	for name, change := range map[string]map[string]string{
+		"no JSON":           {"serviceAccountKey": "key"},
+		"a user's key":      {"serviceAccountKey": keyFile(object{"type": "authorized_user"})},
+		"no address":        {"serviceAccountKey": keyFile(object{"client_email": ""})},
+		"no key ID":         {"serviceAccountKey": keyFile(object{"private_key_id": ""})},
+		"no private key":    {"serviceAccountKey": keyFile(object{"private_key": "PRIVATE"})},
+		"no key":            {"serviceAccountKey": ""},
+		"a short ID":        {"customerId": "123"},
+		"an ID with a path": {"customerId": "1234567890/x"},
+		"a manager of none": {"managerId": "manager"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				maps.Copy(a.settings, change)
+				// Only a check may name no saved account. Beside one, an ID that is none is that of another.
+				a.reachesNothing("")
+			})
+		})
+	}
+}
+
+func TestSettingsOfAnotherAccountThanTheSavedOneReachNothing(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
-		for name, change := range map[string]map[string]string{
-			"no JSON":           {"serviceAccountKey": "key"},
-			"a user's key":      {"serviceAccountKey": keyFile(map[string]any{"type": "authorized_user"})},
-			"no address":        {"serviceAccountKey": keyFile(map[string]any{"client_email": ""})},
-			"no key ID":         {"serviceAccountKey": keyFile(map[string]any{"private_key_id": ""})},
-			"no private key":    {"serviceAccountKey": keyFile(map[string]any{"private_key": "PRIVATE"})},
-			"no key":            {"serviceAccountKey": ""},
-			"a short ID":        {"customerId": "123"},
-			"an ID with a path": {"customerId": "1234567890/x"},
-			"a manager of none": {"managerId": "manager"},
-		} {
-			a.settings = settings()
-			maps.Copy(a.settings, change)
-			if got := a.check(""); got.GetIssue().GetKind() != invalid {
-				t.Errorf("%s: a check answers %v", name, got)
-			}
-			if got := a.replace("", crowd(0, 100)); got.GetIssue().GetKind() != invalid {
-				t.Errorf("%s: a replacement answers %v", name, got)
-			}
-			if got := a.read("1", "kept"); got.GetIssue().GetKind() != invalid || got.GetProgress() != "kept" {
-				t.Errorf("%s: a reading answers %v", name, got)
-			}
-			if got := a.remove("1"); got != invalid {
-				t.Errorf("%s: a deletion answers %v", name, got)
-			}
-		}
-		if len(a.google.calls) != 0 {
-			t.Errorf("called %v", a.google.calls)
-		}
+		a.saved = "1111111111"
+		a.reachesNothing(a.saved)
 	})
 }
 
-func TestAListThatBreaksOffOrIsTooLongChangesNothing(t *testing.T) {
+func TestAListThatBreaksOffChangesNothing(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		broken := errors.New("the list broke off")
 		_, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), func(yield func(*v1.AdAudienceMember, error) bool) {
@@ -997,172 +1204,188 @@ func TestAListThatBreaksOffOrIsTooLongChangesNothing(t *testing.T) {
 				yield(nil, broken)
 			}
 		})
-		if !errors.Is(err, broken) || len(a.google.calls) != 0 {
-			t.Errorf("%v after %v", err, a.google.calls)
-		}
+		require.ErrorIs(t, err, broken)
+		assert.Empty(t, a.google.calls)
 	})
 }
 
 func TestAListLongerThanTheProgressHoldsIsUnsupported(t *testing.T) {
-	g := newGoogle(t)
-	response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(), &v1.AdAudienceTarget{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}},
-		func(yield func(*v1.AdAudienceMember, error) bool) {
-			member := &v1.AdAudienceMember{Phone: "+14155550100"}
-			for range 1_000_001 {
-				if !yield(member, nil) {
-					return
-				}
-			}
+	for name, tc := range map[string]struct {
+		count int
+		want  v1.IssueKind
+		calls []string
+	}{
+		"the longest": {1_000_000, down, []string{tokens, find, create, ingest, deletion}},
+		"one more":    {1_000_001, unsupported, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				// It is enough to see the first request of a list that is taken.
+				a.google.refusals[ingest] = refusal(http.StatusInternalServerError, "")
+				response, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), func(yield func(*v1.AdAudienceMember, error) bool) {
+					member := &v1.AdAudienceMember{Phone: "+14155550100"}
+					for range tc.count {
+						if !yield(member, nil) {
+							return
+						}
+					}
+				})
+				require.NoError(t, err)
+				same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(tc.want)}, response)
+				assert.Equal(t, tc.calls, a.google.calls)
+			})
 		})
-	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED || len(g.calls) != 0 {
-		t.Errorf("%v, %v", response, err)
 	}
 }
 
 func TestTheSavedSettingsAreRead(t *testing.T) {
 	g := newGoogle(t)
-	g.scope = checkScope
-	g.login, g.ads.login = "accountTypes/GOOGLE_ADS/accounts/"+manager, manager
-	registry := executor.NewRegistry()
-	if err := registry.Register(googleads.New(&http.Client{Transport: g})); err != nil {
-		t.Fatal(err)
-	}
-	integrationstest.SettingsVersions(t, registry, googleads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+	g.login, g.ads.login, g.keyID = "accountTypes/GOOGLE_ADS/accounts/"+manager, manager, "example-key-id"
+	integrationstest.SettingsVersions(t, registryOf(t, g), googleads.ID, func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 		t.Helper()
 		// The saved key is no key, since none is committed.
-		var file map[string]any
-		if err := json.Unmarshal([]byte(example.Account["serviceAccountKey"]), &file); err != nil {
-			t.Fatal(err)
-		}
-		file["private_key_id"], file["private_key"] = "key-one", func() string { _, private := privateKey(); return private }()
-		key, _ := json.Marshal(file)
+		_, private := privateKey()
 		settings := maps.Clone(example.Account)
-		settings["serviceAccountKey"] = string(key)
-		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			Account: &v1.Account{ProviderId: googleads.ID, SettingsVersion: version, Access: integrations.ByCredentials(settings)},
-		})
-		if err != nil || report.GetAccountId() != customer {
-			t.Errorf("answers %v, %v", report, err)
-		}
+		settings["serviceAccountKey"] = jsontest.Edit(t, settings["serviceAccountKey"], jsontest.Replace("/private_key", private))
+		a := &audiences{t: t, executor: executor, google: g, settings: settings, version: version, saved: customer}
+		same(t, connected(available), a.check(""))
+		g.ingests = nil
+		a.made(100)
+		require.Len(t, g.ingests, 1)
+		assert.Equal(t, object{"adUserData": "CONSENT_GRANTED", "adPersonalization": "CONSENT_GRANTED"}, g.ingests[0]["consent"])
 	})
-}
-
-func (a *audiences) list(id string, list *storedList) {
-	if list.members == nil {
-		list.members = map[string]time.Time{}
-	}
-	a.google.lists[id] = list
 }
 
 func TestTheRequestsOfAListAreAsLargeAsEachOther(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
-		a.made(20_001)
-		var sizes []int
-		for _, request := range a.google.ingests {
-			sizes = append(sizes, len(request["audienceMembers"].([]any)))
-		}
-		if !slices.Equal(sizes, []int{6667, 6667, 6667}) || len(a.google.lists["1"].members) != 20_001 {
-			t.Errorf("sent %v, %d people", sizes, len(a.google.lists["1"].members))
-		}
+		id := a.made(20_001).GetExternalId()
+		assert.Equal(t, []int{6667, 6667, 6667}, a.google.sizes())
+		a.holds(id, crowd(0, 20_001)...)
 	})
 }
 
 func TestAFailureForWantOfConsentNamesTheSetup(t *testing.T) {
-	for reason, want := range map[string]v1.IssueKind{
-		"PROCESSING_ERROR_REASON_NO_CONSENT": setup, "PROCESSING_ERROR_REASON_DENIED_CONSENT": setup,
-		"PROCESSING_ERROR_REASON_INVALID_EMAIL": unspecified,
+	for reason, want := range map[string]*v1.Issue{
+		"PROCESSING_ERROR_REASON_NO_CONSENT": issueOf(setup), "PROCESSING_ERROR_REASON_DENIED_CONSENT": issueOf(setup),
+		"PROCESSING_ERROR_REASON_INVALID_EMAIL": nil,
 	} {
-		each(t, func(t *testing.T, a *audiences) {
-			made := a.made(100)
-			a.google.reason = reason
-			a.google.finish("FAILED")
-			if reading := a.read(made.GetExternalId(), made.GetProgress()); reading.GetState() != failed || reading.GetIssue().GetKind() != want || reading.GetProgress() != "" {
-				t.Errorf("%s reads %v", reason, reading)
-			}
+		t.Run(reason, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				made := a.made(100)
+				a.google.reason = reason
+				a.google.finish("FAILED")
+				same(t, &v1.ReadAdAudienceResponse{State: failed, Issue: want}, a.read(made.GetExternalId(), made.GetProgress()))
+				assert.Empty(t, a.google.removals)
+			})
 		})
 	}
 }
 
 func TestTheTimeOfARemovalIsGooglesLessAMinute(t *testing.T) {
-	// The clock of this machine is an hour ahead of Google's, or behind it.
-	for _, offset := range []time.Duration{-time.Hour, time.Hour} {
-		each(t, func(t *testing.T, a *audiences) {
-			a.google.offset = offset
-			made := a.made(100)
-			id := made.GetExternalId()
-			if reading := a.settle(id, made.GetProgress()); reading.GetState() != ready || len(a.google.lists[id].members) != 100 {
-				t.Fatalf("%v: reads %v and holds %d", offset, reading, len(a.google.lists[id].members))
-			}
-			since, err := time.Parse(time.RFC3339Nano, a.google.removals[0]["removeAsOfTime"].(string))
-			if age := a.google.now().Sub(since); err != nil || age < time.Minute || age > 2*time.Minute {
-				t.Errorf("%v: removes what is %v old", offset, age)
-			}
+	for name, offset := range map[string]time.Duration{"a clock an hour ahead of Google's": -time.Hour, "a clock an hour behind it": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				a.google.offset = offset
+				made := a.made(100)
+				id := made.GetExternalId()
+				same(t, &v1.ReadAdAudienceResponse{State: ready}, a.settle(id, made.GetProgress()))
+				a.holds(id, crowd(0, 100)...)
+				require.Len(t, a.google.removals, 1)
+				asOf, _ := a.google.removals[0]["removeAsOfTime"].(string)
+				since, err := time.Parse(time.RFC3339Nano, asOf)
+				require.NoError(t, err)
+				age := a.google.now().Sub(since)
+				assert.GreaterOrEqual(t, age, time.Minute)
+				assert.LessOrEqual(t, age, 2*time.Minute)
+			})
 		})
 	}
+}
+
+func TestATimeOfARemovalThatGoogleRefusesPasses(t *testing.T) {
+	each(t, func(t *testing.T, a *audiences) {
+		made := a.made(100)
+		a.google.finish("SUCCESS")
+		a.google.refusals[removal] = refusal(http.StatusBadRequest, "INVALID_REMOVE_AS_OF_TIME")
+		reading := a.read(made.GetExternalId(), made.GetProgress())
+		same(t, issueOf(down), reading.GetIssue())
+		assert.Equal(t, processing, reading.GetState())
+		clear(a.google.refusals)
+		same(t, &v1.ReadAdAudienceResponse{State: ready}, a.settle(made.GetExternalId(), reading.GetProgress()))
+	})
 }
 
 func TestAReplacementWithoutGooglesTimeSendsNothing(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		a.google.undated = true
-		if response := a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetState() != noState || !slices.Equal(a.google.calls, []string{tokens}) {
-			t.Errorf("answers %v after %v", response, a.google.calls)
-		}
-		if report := a.check(""); report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Errorf("a check answers %v", report)
-		}
+		same(t, &v1.ReplaceAdAudienceResponse{Issue: issueOf(down)}, a.replace("", crowd(0, 100)))
+		assert.Equal(t, []string{tokens}, a.google.calls)
+		same(t, connected(available), a.check(""))
 	})
 }
 
 func TestAListInUseIsEmptiedAndReadTooSmall(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
+	// inUse is a list of 100 people that cannot be deleted.
+	inUse := func(a *audiences) string {
 		a.google.offset = -time.Hour
 		id := a.made(100).GetExternalId()
 		a.google.age()
-		a.google.refusals[deletion] = refused{http.StatusBadRequest, "FAILED_PRECONDITION"}
-		// The ID of one found by its name is answered too.
-		for _, external := range []string{id, ""} {
-			a.google.fresh = "PROCESSING"
-			kept := a.replace(external, crowd(0, 10))
-			if kept.GetIssue().GetKind() != setup || kept.GetState() != processing || kept.GetExternalId() != id || kept.GetProgress() == "" || len(a.google.lists[id].members) != 0 {
-				t.Fatalf("answers %v, holds %d", kept, len(a.google.lists[id].members))
-			}
-			waiting := a.read(id, kept.GetProgress())
-			if waiting.GetState() != processing || waiting.GetIssue().GetKind() != setup || waiting.GetProgress() != kept.GetProgress() {
-				t.Errorf("reads %v", waiting)
-			}
-			a.google.finish("SUCCESS")
-			if done := a.read(id, waiting.GetProgress()); done.GetState() != small || done.GetIssue().GetKind() != setup || done.GetProgress() != "" {
-				t.Errorf("reads %v", done)
-			}
-			a.google.finish("FAILED")
-			if reading := a.read(id, kept.GetProgress()); reading.GetState() != failed || reading.GetIssue().GetKind() != setup {
-				t.Errorf("a removal that failed reads %v", reading)
+		a.google.refusals[deletion] = refusal(http.StatusBadRequest, "FAILED_PRECONDITION")
+		return id
+	}
+	emptied := func(external func(id string) string) func(t *testing.T, a *audiences) {
+		return func(t *testing.T, a *audiences) {
+			id := inUse(a)
+			kept := a.replace(external(id), crowd(0, 10))
+			same(t, issueOf(setup), kept.GetIssue())
+			assert.Equal(t, processing, kept.GetState())
+			assert.Equal(t, id, kept.GetExternalId())
+			assert.Zero(t, kept.GetMembersSent())
+			require.NotEmpty(t, kept.GetProgress())
+			a.holds(id)
+			waiting := &v1.ReadAdAudienceResponse{State: processing, Progress: kept.GetProgress(), Issue: issueOf(setup)}
+			same(t, waiting, a.read(id, kept.GetProgress()))
+			for state, want := range map[string]v1.AdAudienceState{"SUCCESS": small, "FAILED": failed, "PARTIAL_SUCCESS": failed} {
+				a.google.finish(state)
+				same(t, &v1.ReadAdAudienceResponse{State: want, Issue: issueOf(setup)}, a.read(id, kept.GetProgress()))
 			}
 		}
-		// The people stay when the removal is refused too.
-		a.google.refusals[removal] = refused{http.StatusTooManyRequests, ""}
-		if kept := a.replace("", crowd(0, 10)); kept.GetIssue().GetKind() != setup || kept.GetState() != noState || kept.GetExternalId() != id {
-			t.Errorf("answers %v", kept)
-		}
-		// Another refusal of a deletion removes nobody.
-		removals := len(a.google.removals)
-		a.google.refusals = map[string]refused{deletion: {http.StatusInternalServerError, ""}}
-		if kept := a.replace("", crowd(0, 10)); kept.GetIssue().GetKind() != down || kept.GetExternalId() != id || len(a.google.removals) != removals {
-			t.Errorf("answers %v", kept)
-		}
+	}
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"by its ID":         emptied(func(id string) string { return id }),
+		"found by its name": emptied(func(string) string { return "" }),
+		"unless its removal is refused too": func(t *testing.T, a *audiences) {
+			id := inUse(a)
+			a.google.refusals[removal] = refusal(http.StatusTooManyRequests, "")
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(setup)}, a.replace("", crowd(0, 10)))
+			a.holds(id, crowd(0, 100)...)
+		},
+		"unless it is gone by then": func(t *testing.T, a *audiences) {
+			id := inUse(a)
+			a.google.refusals[removal] = refusal(http.StatusNotFound, "NOT_FOUND")
+			same(t, &v1.ReplaceAdAudienceResponse{State: small}, a.replace(id, crowd(0, 10)))
+			assert.Equal(t, 1, a.google.count(removal))
+		},
+		"and not for another refusal of its deletion": func(t *testing.T, a *audiences) {
+			id := inUse(a)
+			a.google.refusals[deletion] = refusal(http.StatusInternalServerError, "")
+			same(t, &v1.ReplaceAdAudienceResponse{ExternalId: id, Issue: issueOf(down)}, a.replace("", crowd(0, 10)))
+			assert.Zero(t, a.google.count(removal))
+		},
 	})
 }
 
 func TestAFinishedReplacementReadsTheList(t *testing.T) {
 	for name, tc := range map[string]struct {
-		change func(a *audiences, id string)
+		change func(g *google, id string)
 		want   v1.AdAudienceState
-		issue  v1.IssueKind
+		issue  *v1.Issue
 		under  bool
 	}{
-		"deleted":   {func(a *audiences, id string) { delete(a.google.lists, id) }, missing, unspecified, false},
-		"not read":  {func(a *audiences, _ string) { a.google.refusals[get] = refused{http.StatusInternalServerError, ""} }, processing, down, true},
-		"untouched": {func(*audiences, string) {}, ready, unspecified, false},
+		"deleted":   {func(g *google, id string) { delete(g.lists, id) }, missing, nil, false},
+		"not read":  {func(g *google, _ string) { g.refusals[get] = refusal(http.StatusInternalServerError, "") }, processing, issueOf(down), true},
+		"closed":    {func(g *google, _ string) { g.described = `{"id":"1","membershipStatus":"CLOSED"}` }, failed, nil, false},
+		"untouched": {func(*google, string) {}, ready, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, a *audiences) {
@@ -1170,105 +1393,136 @@ func TestAFinishedReplacementReadsTheList(t *testing.T) {
 				id := made.GetExternalId()
 				a.google.finish("SUCCESS")
 				removing := a.read(id, made.GetProgress())
+				require.NotEmpty(t, removing.GetProgress())
 				a.google.finish("SUCCESS")
-				tc.change(a, id)
-				reading := a.read(id, removing.GetProgress())
-				if reading.GetState() != tc.want || reading.GetIssue().GetKind() != tc.issue || (reading.GetProgress() != "") != tc.under {
-					t.Errorf("reads %v", reading)
+				tc.change(a.google, id)
+				want := &v1.ReadAdAudienceResponse{State: tc.want, Issue: tc.issue}
+				if tc.under {
+					want.Progress = removing.GetProgress()
 				}
+				same(t, want, a.read(id, removing.GetProgress()))
+				assert.Equal(t, 1, a.google.count(get))
 			})
 		})
-	}
-	closed := newGoogle(t)
-	adapter := googleads.New(&http.Client{Transport: describing{closed, `{"id":"1","membershipStatus":"CLOSED"}`}})
-	closed.requests["r"] = "SUCCESS"
-	reading, err := adapter.AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-		Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1",
-		Progress: `{"version":1,"list":"1","since":"2026-01-01T00:00:00Z","step":2,"requests":["r"]}`,
-	})
-	if err != nil || reading.GetState() != failed {
-		t.Errorf("a closed list reads %v, %v", reading, err)
 	}
 }
 
 func TestAForbiddenListIsGoneOnlyWhenTheListingLacksIt(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		a.google.page = 1
-		a.list("0", &storedList{name: "Another"})
-		made := a.made(100)
-		id := made.GetExternalId()
-		a.google.finish("SUCCESS")
-		forbidden := refused{http.StatusForbidden, "PERMISSION_DENIED"}
-		calls := func() (answers []v1.IssueKind, states []v1.AdAudienceState) {
-			for _, call := range []string{get, ingest, deletion, removal} {
-				a.google.refusals = map[string]refused{call: forbidden}
-				switch call {
-				case get:
-					reading := a.read(id, "")
-					answers, states = append(answers, reading.GetIssue().GetKind()), append(states, reading.GetState())
-				case ingest:
-					replaced := a.replace(id, crowd(0, 100))
-					answers, states = append(answers, replaced.GetIssue().GetKind()), append(states, replaced.GetState())
-				case deletion:
-					answers = append(answers, a.remove(id))
-				case removal:
-					reading := a.read(id, made.GetProgress())
-					answers, states = append(answers, reading.GetIssue().GetKind()), append(states, reading.GetState())
+	type answer struct {
+		issue v1.IssueKind
+		state v1.AdAudienceState
+	}
+	for call, tc := range map[string]struct {
+		run          func(a *audiences, id, progress string) answer
+		denied, gone answer
+	}{
+		get: {func(a *audiences, id, _ string) answer {
+			reading := a.read(id, "")
+			return answer{reading.GetIssue().GetKind(), reading.GetState()}
+		}, answer{denied, noState}, answer{unspecified, missing}},
+		ingest: {func(a *audiences, id, _ string) answer {
+			replaced := a.replace(id, crowd(0, 100))
+			return answer{replaced.GetIssue().GetKind(), replaced.GetState()}
+		}, answer{denied, noState}, answer{unspecified, missing}},
+		deletion: {func(a *audiences, id, _ string) answer {
+			return answer{issue: a.remove(id).GetIssue().GetKind()}
+		}, answer{issue: denied}, answer{}},
+		removal: {func(a *audiences, id, progress string) answer {
+			reading := a.read(id, progress)
+			return answer{reading.GetIssue().GetKind(), reading.GetState()}
+		}, answer{denied, processing}, answer{unspecified, missing}},
+	} {
+		// forbidden makes the call, which Google forbids after it ran meanwhile.
+		forbidden := func(t *testing.T, a *audiences, meanwhile func(id string)) answer {
+			a.google.page = 1
+			a.google.hold("0", storedList{name: "Another"})
+			made := a.made(100)
+			id := made.GetExternalId()
+			a.google.finish("SUCCESS")
+			a.google.refusals[call], a.google.calls = refusal(http.StatusForbidden, "PERMISSION_DENIED"), nil
+			a.google.before = func(made string) {
+				if made == call {
+					meanwhile(id)
 				}
 			}
-			return answers, states
+			answered := tc.run(a, id, made.GetProgress())
+			assert.Equal(t, 1, a.google.count(call))
+			return answered
 		}
-		answers, states := calls()
-		if !slices.Equal(answers, []v1.IssueKind{denied, denied, denied, denied}) || !slices.Equal(states, []v1.AdAudienceState{noState, noState, processing}) {
-			t.Errorf("a list that is listed answers %v %v", answers, states)
-		}
-		held := a.google.lists[id]
-		delete(a.google.lists, id)
-		// The stand-in refuses the call before it looks for the list.
-		answers, states = calls()
-		if !slices.Equal(answers, []v1.IssueKind{unspecified, unspecified, unspecified, unspecified}) ||
-			!slices.Equal(states, []v1.AdAudienceState{missing, missing, missing}) {
-			t.Errorf("a list that is not listed answers %v %v", answers, states)
-		}
-		a.google.lists[id] = held
-		a.google.refusals = map[string]refused{get: forbidden, find: {http.StatusInternalServerError, ""}}
-		delete(a.google.lists, id)
-		if reading := a.read(id, ""); reading.GetIssue().GetKind() != denied || reading.GetState() != noState {
-			t.Errorf("a listing that fails reads %v", reading)
-		}
-	})
+		t.Run(call, func(t *testing.T) {
+			eachOf(t, map[string]func(t *testing.T, a *audiences){
+				"listed": func(t *testing.T, a *audiences) {
+					assert.Equal(t, tc.denied, forbidden(t, a, func(string) {}))
+					// It is on the second page.
+					assert.Equal(t, 2, a.google.count(find))
+				},
+				"not listed": func(t *testing.T, a *audiences) {
+					assert.Equal(t, tc.gone, forbidden(t, a, func(id string) { delete(a.google.lists, id) }))
+					assert.Equal(t, 1, a.google.count(find))
+				},
+				"not listed for a failure": func(t *testing.T, a *audiences) {
+					assert.Equal(t, tc.denied, forbidden(t, a, func(id string) {
+						delete(a.google.lists, id)
+						a.google.refusals[find] = refusal(http.StatusInternalServerError, "")
+					}))
+					assert.Equal(t, 1, a.google.count(find))
+				},
+			})
+		})
+	}
 }
 
 func TestOnlyAListOfThisNameThatCanBeChangedIsTakenUp(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		a.google.unfiltered, a.google.page = true, 1
-		a.list("100", &storedList{name: audienceName + " other"})
-		a.list("200", &storedList{name: audienceName, readOnly: true})
-		a.list("300", &storedList{name: audienceName})
-		if made := a.made(100); made.GetExternalId() != "300" || a.google.count(create) != 0 {
-			t.Errorf("made %v", made)
-		}
+		a.google.hold("100", storedList{name: audienceName + " other"})
+		a.google.hold("200", storedList{name: audienceName, readOnly: true})
+		a.google.hold("300", storedList{name: audienceName})
+		assert.Equal(t, "300", a.made(100).GetExternalId())
+		assert.Zero(t, a.google.count(create))
 		// The ID of one found by its name is answered when its ingest fails.
-		a.google.refusals[ingest] = refused{http.StatusInternalServerError, ""}
-		if response := a.replace("", crowd(0, 100)); response.GetIssue().GetKind() != down || response.GetExternalId() != "300" {
-			t.Errorf("answers %v", response)
-		}
+		a.google.refusals[ingest] = refusal(http.StatusInternalServerError, "")
+		same(t, &v1.ReplaceAdAudienceResponse{ExternalId: "300", Issue: issueOf(down)}, a.replace("", crowd(0, 100)))
+		assert.Contains(t, a.google.lists, "300")
 	})
 }
 
+func TestAListingOrAListIDThatCannotBeReadMakesNothing(t *testing.T) {
+	// One digit more than an ID has.
+	const long = "123456789012345678901"
+	for name, tc := range map[string]struct {
+		change func(g *google)
+		calls  []string
+	}{
+		"a listing without an end": {func(g *google) { g.endless = true }, append([]string{tokens}, slices.Repeat([]string{find}, 100)...)},
+		"a listed ID that is none": {func(g *google) { g.hold(long, storedList{name: audienceName}) }, []string{tokens, find}},
+		"a new ID that is none":    {func(g *google) { g.newID = long }, []string{tokens, find, create}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				tc.change(a.google)
+				_, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), listOf(crowd(0, 100)))
+				// The executor keeps the adapter's own error to itself.
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, tc.calls, a.google.calls)
+			})
+		})
+	}
+}
+
+// Embedded only: a remote caller has its answer before the list is deleted.
 func TestAListIsDiscardedPastTheDeadlineOfItsRequest(t *testing.T) {
+	a := embedded(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	g := newGoogle(t)
-	g.before = func(call string) {
+	a.google.before = func(call string) {
 		if call == ingest {
 			cancel()
 		}
 	}
-	_, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(ctx,
-		&v1.AdAudienceTarget{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, Name: audienceName}, list(crowd(0, 100)))
-	if !errors.Is(err, context.Canceled) || g.made != 1 || len(g.lists) != 0 {
-		t.Errorf("%v, %d lists stand", err, len(g.lists))
-	}
+	_, err := a.executor.ReplaceAdAudience(ctx, a.target(""), listOf(crowd(0, 100)))
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []string{tokens, find, create, ingest, deletion}, a.google.calls)
+	assert.Empty(t, a.google.lists)
 }
 
 func TestARequestIDThatDoesNotFitTheProgressIsRefused(t *testing.T) {
@@ -1280,68 +1534,67 @@ func TestARequestIDThatDoesNotFitTheProgressIsRefused(t *testing.T) {
 		"with a space": {"a b", false}, "one JSON escapes": {"<a>", false}, "none": {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := newGoogle(t)
-			g.request = func(int) string { return tc.id }
-			response, err := googleads.New(&http.Client{Transport: g}).AdAudiences.ReplaceAdAudience(t.Context(),
-				&v1.AdAudienceTarget{Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, Name: audienceName}, list(crowd(0, 100)))
-			if tc.taken != (err == nil && response.GetProgress() != "") || tc.taken != (len(g.lists) == 1) {
-				t.Errorf("answers %v, %v", response, err)
-			}
+			each(t, func(t *testing.T, a *audiences) {
+				a.google.request = func(int) string { return tc.id }
+				if tc.taken {
+					assert.Equal(t, []string{tc.id}, progressOf(t, a.made(100).GetProgress()).Requests)
+					assert.Len(t, a.google.lists, 1)
+					return
+				}
+				_, err := a.executor.ReplaceAdAudience(t.Context(), a.target(""), listOf(crowd(0, 100)))
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, []string{tokens, find, create, ingest, deletion}, a.google.calls)
+				assert.Empty(t, a.google.lists)
+			})
 		})
 	}
 }
 
 func TestARequestOrListThatGoogleNamesAsGoneIsOne(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		made := a.made(100)
-		id := made.GetExternalId()
-		a.google.refusals[status] = refused{http.StatusBadRequest, "REQUEST_TOO_OLD"}
-		if reading := a.read(id, made.GetProgress()); reading.GetState() != failed || reading.GetIssue().GetKind() != unspecified {
-			t.Errorf("a request too old reads %v", reading)
-		}
-		a.google.refusals[status] = refused{http.StatusNotFound, ""}
-		if reading := a.read(id, made.GetProgress()); reading.GetState() != processing || reading.GetIssue().GetKind() != rejected || reading.GetProgress() != made.GetProgress() {
-			t.Errorf("a bare 404 of a request reads %v", reading)
-		}
-		a.google.refusals = map[string]refused{get: {http.StatusNotFound, ""}}
-		if reading := a.read(id, ""); reading.GetState() != noState || reading.GetIssue().GetKind() != rejected {
-			t.Errorf("a bare 404 of a list reads %v", reading)
-		}
-		a.google.refusals[get] = refused{http.StatusBadRequest, "INVALID_USER_LIST_ID"}
-		if reading := a.read(id, ""); reading.GetState() != missing {
-			t.Errorf("an invalid list ID reads %v", reading)
-		}
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"a request too old": func(t *testing.T, a *audiences) {
+			made := a.made(100)
+			a.google.refusals[status] = refusal(http.StatusBadRequest, "REQUEST_TOO_OLD")
+			same(t, &v1.ReadAdAudienceResponse{State: failed}, a.read(made.GetExternalId(), made.GetProgress()))
+		},
+		"a bare 404 of a request": func(t *testing.T, a *audiences) {
+			made := a.made(100)
+			a.google.refusals[status] = refusal(http.StatusNotFound, "")
+			same(t, &v1.ReadAdAudienceResponse{State: processing, Progress: made.GetProgress(), Issue: issueOf(rejected)},
+				a.read(made.GetExternalId(), made.GetProgress()))
+		},
+		"a bare 404 of a list": func(t *testing.T, a *audiences) {
+			a.google.refusals[get] = refusal(http.StatusNotFound, "")
+			same(t, &v1.ReadAdAudienceResponse{Issue: issueOf(rejected)}, a.read("1", ""))
+		},
+		"an invalid list ID": func(t *testing.T, a *audiences) {
+			a.google.refusals[get] = refusal(http.StatusBadRequest, "INVALID_USER_LIST_ID")
+			same(t, &v1.ReadAdAudienceResponse{State: missing}, a.read("1", ""))
+		},
 	})
-}
-
-// slow answers a status after four seconds.
-type slow struct{ *google }
-
-func (s slow) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.HasSuffix(req.URL.Path, "requestStatus:retrieve") {
-		time.Sleep(4 * time.Second)
-	}
-	return s.google.RoundTrip(req)
 }
 
 // Embedded only: synctest's clock does not run while a gRPC connection waits.
 func TestAReadingStartsNoQuestionAfterItsBudget(t *testing.T) {
 	privateKey()
 	synctest.Test(t, func(t *testing.T) {
-		g := newGoogle(t)
+		a := embedded(t)
+		a.google.before = func(call string) {
+			if call == status {
+				time.Sleep(4 * time.Second)
+			}
+		}
 		requests := []string{}
 		for i := range 20 {
 			requests = append(requests, strconv.Itoa(i))
-			g.requests[requests[i]] = "SUCCESS"
+			a.google.requests[requests[i]] = "SUCCESS"
 		}
-		since, _ := json.Marshal(time.Now().Add(-time.Hour))
-		list, _ := json.Marshal(requests)
-		reading, err := googleads.New(&http.Client{Transport: slow{g}}).AdAudiences.ReadAdAudience(t.Context(), &v1.ReadAdAudienceRequest{
-			Account: &v1.Account{Id: customer, Access: integrations.ByCredentials(settings())}, ExternalId: "1",
-			Progress: fmt.Sprintf(`{"version":1,"list":"1","since":%s,"step":1,"requests":%s}`, since, list),
-		})
-		if err != nil || reading.GetState() != processing || g.count(status) != 4 || reading.GetProgress() == "" {
-			t.Errorf("asks %d times, reads %v, %v", g.count(status), reading, err)
-		}
+		under := progress{Version: 1, List: "1", Since: time.Now().Add(-time.Hour).UTC(), Step: 1, Requests: requests}
+		reading := a.read("1", jsontest.Of(under))
+		require.Nil(t, reading.GetIssue())
+		assert.Equal(t, processing, reading.GetState())
+		assert.Equal(t, 4, a.google.count(status))
+		under.Requests = requests[4:]
+		assert.Equal(t, under, progressOf(t, reading.GetProgress()))
 	})
 }

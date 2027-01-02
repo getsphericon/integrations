@@ -2,8 +2,6 @@ package googleads_test
 
 import (
 	"cmp"
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,23 +14,23 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/googleads"
 	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 const (
 	search = "/v26/customers/" + customer + "/googleAds:search"
-	// selected begins every query for the figures.
+	// selected begins every query for the figures, and probe is the query of a check.
 	selected = "SELECT campaign.id, campaign.name, customer.currency_code, segments.date, " +
 		"metrics.cost_micros, metrics.impressions, metrics.clicks FROM campaign WHERE "
-
-	available   = v1.CheckState_CHECK_STATE_AVAILABLE
-	unavailable = v1.CheckState_CHECK_STATE_UNAVAILABLE
-	unknown     = v1.CheckState_CHECK_STATE_UNKNOWN
+	probe = "SELECT metrics.cost_micros FROM campaign WHERE segments.date DURING TODAY LIMIT 1"
 )
 
 var (
@@ -60,15 +58,9 @@ func (g *google) report(req *http.Request) (*http.Response, error) {
 	answer := func(status int, body string) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	}
-	if req.Method != http.MethodPost || req.URL.Path != search {
-		g.t.Errorf("a request %s %s", req.Method, req.URL.Path)
-		return answer(http.StatusTeapot, "")
-	}
-	if req.Header.Get("Authorization") != "Bearer example-token" {
-		g.t.Errorf("a query with %q", req.Header.Get("Authorization"))
-	}
-	if req.Header.Get("login-customer-id") != g.ads.login || req.Header.Get("developer-token") != "" {
-		g.t.Errorf("a query with the headers %v", req.Header)
+	if req.Method != http.MethodPost || req.URL.Path != search || req.Header.Get("Authorization") != "Bearer example-token" ||
+		req.Header.Get("login-customer-id") != g.ads.login || req.Header.Get("developer-token") != "" {
+		return g.unexpected(req)
 	}
 	query, _ := g.decode(req)["query"].(string)
 	g.ads.queries = append(g.ads.queries, query)
@@ -83,36 +75,44 @@ func (g *google) report(req *http.Request) (*http.Response, error) {
 	case g.ads.raw != "":
 		return answer(http.StatusOK, g.ads.raw)
 	}
+	page := object{"fieldMask": "campaign.id,metrics.costMicros"}
+	// Google leaves the results out when there are none.
+	if found := g.found(query); len(found) != 0 {
+		page["results"] = found
+	}
+	return answer(http.StatusOK, jsontest.Of(page))
+}
+
+// found are the results of a query. The account spent nothing today.
+func (g *google) found(query string) (found list) {
+	if query == probe {
+		return nil
+	}
+	where, known := strings.CutPrefix(query, selected)
 	var keep func(*v1.AdSpendRow) bool
-	limit := 1
-	if _, where, found := strings.Cut(query, " FROM campaign WHERE "); found && where != "segments.date DURING TODAY LIMIT 1" {
-		if m := rangeQuery.FindStringSubmatch(where); m != nil && strings.HasPrefix(query, selected) {
-			keep = func(row *v1.AdSpendRow) bool { return row.GetDay() >= m[1] && row.GetDay() <= m[2] }
-			limit, _ = strconv.Atoi(m[3])
-		} else if m := dayQuery.FindStringSubmatch(where); m != nil && strings.HasPrefix(query, selected) {
-			after, _ := strconv.Atoi(m[2])
-			keep = func(row *v1.AdSpendRow) bool { return row.GetDay() == m[1] && number(row) > after }
-			limit, _ = strconv.Atoi(m[3])
-		} else {
-			g.t.Errorf("an unknown query: %s", query)
-		}
+	limit := 0
+	if m := rangeQuery.FindStringSubmatch(where); m != nil {
+		keep = func(row *v1.AdSpendRow) bool { return row.GetDay() >= m[1] && row.GetDay() <= m[2] }
+		limit, _ = strconv.Atoi(m[3])
+	} else if m := dayQuery.FindStringSubmatch(where); m != nil {
+		after, _ := strconv.Atoi(m[2])
+		keep = func(row *v1.AdSpendRow) bool { return row.GetDay() == m[1] && number(row) > after }
+		limit, _ = strconv.Atoi(m[3])
+	}
+	if !known || keep == nil {
+		assert.Fail(g.t, "an unknown query", query)
+		return nil
 	}
 	rows := slices.Clone(g.ads.rows)
 	slices.SortFunc(rows, func(a, b *v1.AdSpendRow) int {
 		return cmp.Or(cmp.Compare(a.GetDay(), b.GetDay()), cmp.Compare(number(a), number(b)))
 	})
-	var found []any
 	for _, row := range rows {
-		if keep != nil && keep(row) && len(found) < limit {
+		if keep(row) && len(found) < limit {
 			found = append(found, resultOf(row))
 		}
 	}
-	page := map[string]any{"fieldMask": "campaign.id,metrics.costMicros"}
-	if found != nil {
-		page["results"] = found
-	}
-	body, _ := json.Marshal(page)
-	return answer(http.StatusOK, string(body))
+	return found
 }
 
 func number(row *v1.AdSpendRow) int {
@@ -121,20 +121,20 @@ func number(row *v1.AdSpendRow) int {
 }
 
 // resultOf writes a row as the API does: 64-bit numbers as strings, the cost in millionths.
-func resultOf(row *v1.AdSpendRow) map[string]any {
-	metrics := map[string]any{"costMicros": decimal.RequireFromString(row.GetSpend()).Shift(6).String()}
+func resultOf(row *v1.AdSpendRow) object {
+	metrics := object{"costMicros": decimal.RequireFromString(row.GetSpend()).Shift(6).String()}
 	if row.Impressions != nil {
 		metrics["impressions"] = strconv.FormatInt(row.GetImpressions(), 10)
 	}
 	if row.Clicks != nil {
 		metrics["clicks"] = strconv.FormatInt(row.GetClicks(), 10)
 	}
-	return map[string]any{
-		"campaign": map[string]any{
+	return object{
+		"campaign": object{
 			"resourceName": "customers/" + customer + "/campaigns/" + row.GetCampaignId(), "id": row.GetCampaignId(), "name": row.GetCampaignName(),
 		},
-		"customer": map[string]any{"currencyCode": row.GetCurrency()},
-		"segments": map[string]any{"date": row.GetDay()},
+		"customer": object{"currencyCode": row.GetCurrency()},
+		"segments": object{"date": row.GetDay()},
 		"metrics":  metrics,
 	}
 }
@@ -146,36 +146,26 @@ func spent(campaign int, day, spend string) *v1.AdSpendRow {
 	}
 }
 
-func spendRequest(settings map[string]string, first, last string) *v1.ReadAdSpendRequest {
-	return &v1.ReadAdSpendRequest{
-		Account:  &v1.Account{ProviderId: googleads.ID, SettingsVersion: googleads.SettingsVersion, Id: customer, Access: integrations.ByCredentials(settings)},
-		FirstDay: first, LastDay: last,
-	}
-}
-
 func (a *audiences) spend(first, last string, checkpoint []byte) *v1.ReadAdSpendResponse {
 	a.t.Helper()
 	defer a.google.asks(spendScope)()
-	req := spendRequest(a.settings, first, last)
-	req.Checkpoint = checkpoint
-	response, err := a.executor.ReadAdSpend(a.t.Context(), req)
-	if err != nil {
-		a.t.Fatal(err)
-	}
+	response, err := a.executor.ReadAdSpend(a.t.Context(), &v1.ReadAdSpendRequest{
+		Account: a.account(a.saved), FirstDay: first, LastDay: last, Checkpoint: checkpoint,
+	})
+	require.NoError(a.t, err)
 	return response
 }
 
 func TestSpendKeepsTheContract(t *testing.T) {
 	integrationstest.AdSpend(t, func(t *testing.T, service integrationstest.AdSpendService) integrationstest.AdSpendAccount {
-		g := newGoogle(t)
-		g.scope, g.ads.rows = spendScope, service.Rows
-		if status, ok := map[v1.IssueKind]int{throttled: 429, denied: 403, down: 503}[service.Refuse]; ok {
-			g.ads.status = status
-		}
+		a := embedded(t)
+		a.google.scope, a.google.ads.rows = spendScope, service.Rows
+		// No status is no refusal.
+		a.google.ads.status = map[v1.IssueKind]int{throttled: 429, denied: 403, down: 503}[service.Refuse]
 		return integrationstest.AdSpendAccount{
-			Provider: googleads.New(&http.Client{Transport: g}),
-			Request:  spendRequest(settings(), "", ""),
-			Hold:     func(rows []*v1.AdSpendRow) { g.ads.rows = rows },
+			Provider: googleads.New(&http.Client{Transport: a.google}),
+			Request:  &v1.ReadAdSpendRequest{Account: a.account(customer)},
+			Hold:     func(rows []*v1.AdSpendRow) { a.google.ads.rows = rows },
 		}
 	})
 }
@@ -184,17 +174,17 @@ func TestADayLongerThanAPageIsReadCampaignByCampaign(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
 		const before, long, after = "2026-11-01", "2026-11-02", "2026-11-04"
 		a.google.ads.rows = []*v1.AdSpendRow{spent(1, before, "1"), spent(1, after, "1")}
+		want := map[string]int{before + " 1": 1, after + " 1": 1}
 		for campaign := 1; campaign <= 2500; campaign++ {
 			a.google.ads.rows = append(a.google.ads.rows, spent(campaign, long, "1"))
+			want[fmt.Sprintf("%s %d", long, campaign)] = 1
 		}
 		seen := map[string]int{}
 		var checkpoints []string
 		var checkpoint []byte
 		for len(checkpoints) < 10 {
 			page := a.spend(before, after, checkpoint)
-			if page.GetIssue() != nil {
-				t.Fatal(page.GetIssue())
-			}
+			require.Nil(t, page.GetIssue())
 			for _, row := range page.GetRows() {
 				seen[row.GetDay()+" "+row.GetCampaignId()]++
 			}
@@ -205,50 +195,53 @@ func TestADayLongerThanAPageIsReadCampaignByCampaign(t *testing.T) {
 			checkpoints = append(checkpoints, string(checkpoint))
 			// A campaign already read goes between two pages, and takes no other with it.
 			if strings.Contains(string(checkpoint), " ") {
+				require.NotEmpty(t, page.GetRows())
 				read := page.GetRows()[0]
 				a.google.ads.rows = slices.DeleteFunc(a.google.ads.rows, func(row *v1.AdSpendRow) bool {
 					return row.GetDay() == read.GetDay() && row.GetCampaignId() == read.GetCampaignId()
 				})
 			}
 		}
-		want := []string{long, long + " 1000", long + " 2000", "2026-11-03"}
-		if !slices.Equal(checkpoints, want) {
-			t.Errorf("went on from %q", checkpoints)
-		}
-		if len(seen) != 2502 {
-			t.Errorf("read %d rows", len(seen))
-		}
-		for row, times := range seen {
-			if times != 1 {
-				t.Errorf("read %s %d times", row, times)
-			}
-		}
+		assert.Equal(t, []string{long, long + " 1000", long + " 2000", "2026-11-03"}, checkpoints)
+		assert.Equal(t, want, seen)
+	})
+}
+
+func TestTheRestOfADayIsReadByItself(t *testing.T) {
+	const day = "2026-11-02"
+	eachOf(t, map[string]func(t *testing.T, a *audiences){
+		"and ends the read on the last day": func(t *testing.T, a *audiences) {
+			rest := spent(3, day, "1")
+			a.google.ads.rows = []*v1.AdSpendRow{spent(2, day, "1"), rest}
+			same(t, &v1.ReadAdSpendResponse{Rows: []*v1.AdSpendRow{rest}, Complete: true}, a.spend("2026-11-01", day, []byte(day+" 2")))
+		},
+		"so a row of the next day is no answer": func(t *testing.T, a *audiences) {
+			a.google.ads.raw = jsontest.Edit(t, result, jsontest.Replace("/results/0/segments/date", "2026-11-03"))
+			same(t, &v1.ReadAdSpendResponse{Issue: issueOf(down)}, a.spend(day, "2026-11-04", []byte(day+" 2")))
+		},
 	})
 }
 
 func TestTheQueryLeavesOutNoCampaignAndAsksOnlyTheNamedAccount(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		for _, login := range []string{"", manager} {
-			if login != "" {
-				a.settings["managerId"] = "987-654-3210"
-			}
-			a.google.ads.login, a.google.ads.queries = login, nil
-			if page := a.spend("2026-11-01", "2026-11-30", nil); !page.GetComplete() || page.GetIssue() != nil {
-				t.Errorf("answers %v", page)
-			}
-			// No status and no type of campaign is filtered, and no other account is asked for.
-			want := selected + "segments.date BETWEEN '2026-11-01' AND '2026-11-30' ORDER BY segments.date, campaign.id LIMIT 1000"
-			if !slices.Equal(a.google.ads.queries, []string{want}) {
-				t.Errorf("asks %q", a.google.ads.queries)
-			}
-		}
-	})
+	for name, tc := range map[string]struct{ typed, login string }{"an account": {"", ""}, "one of a manager": {"987-654-3210", manager}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				if tc.typed != "" {
+					a.settings["managerId"] = tc.typed
+				}
+				a.google.ads.login = tc.login
+				same(t, &v1.ReadAdSpendResponse{Complete: true}, a.spend("2026-11-01", "2026-11-30", nil))
+				// No status and no type of campaign is filtered, and no other account is asked for.
+				assert.Equal(t, []string{
+					selected + "segments.date BETWEEN '2026-11-01' AND '2026-11-30' ORDER BY segments.date, campaign.id LIMIT 1000",
+				}, a.google.ads.queries)
+			})
+		})
+	}
 }
 
-// result is one result of a query with the metrics and the currency given.
-func result(currency, metrics string) string {
-	return `{"fieldMask":"campaign.id","results":[{"campaign":{"id":"7"},"customer":{` + currency + `},"segments":{"date":"2026-11-02"},"metrics":{` + metrics + `}}]}`
-}
+// result is one result of a query, of a campaign without a name, impressions and clicks.
+const result = `{"fieldMask":"campaign.id","results":[{"campaign":{"id":"7"},"customer":{"currencyCode":"USD"},"segments":{"date":"2026-11-02"},"metrics":{"costMicros":"1"}}]}`
 
 func TestMicrosAreAnExactAmountOfAnyCurrency(t *testing.T) {
 	for _, tc := range []struct{ currency, micros, want string }{
@@ -263,49 +256,56 @@ func TestMicrosAreAnExactAmountOfAnyCurrency(t *testing.T) {
 		{"USD", "9007199254740993", "9007199254.740993"},
 		{"USD", "9223372036854775807", "9223372036854.775807"},
 	} {
-		g := newGoogle(t)
-		g.scope, g.ads.raw = spendScope, result(`"currencyCode":"`+tc.currency+`"`, `"costMicros":"`+tc.micros+`"`)
-		page, err := googleads.New(&http.Client{Transport: g}).AdSpend.ReadAdSpend(t.Context(), spendRequest(settings(), "2026-11-02", "2026-11-02"))
-		// Google told no name, no impressions and no clicks, which are not zero.
-		want := &v1.AdSpendRow{CampaignId: "7", Day: "2026-11-02", Currency: tc.currency, Spend: tc.want}
-		if err != nil || len(page.GetRows()) != 1 || !proto.Equal(page.GetRows()[0], want) {
-			t.Errorf("%s %s micros read %v, %v", tc.currency, tc.micros, page, err)
-		}
-	}
-}
-
-func TestAnAnswerThatCannotBeToldFailsThePage(t *testing.T) {
-	const usd, cost = `"currencyCode":"USD"`, `"costMicros":"1"`
-	for name, raw := range map[string]string{
-		"no spend":                result(usd, `"impressions":"1"`),
-		"no currency":             result("", cost),
-		"a negative spend":        result(usd, `"costMicros":"-1"`),
-		"a spend with a fraction": result(usd, `"costMicros":"1.5"`),
-		"a spend of no number":    result(usd, `"costMicros":"`+echo+`"`),
-		"negative clicks":         result(usd, cost+`,"clicks":"-1"`),
-		"a day not asked for":     strings.Replace(result(usd, cost), "2026-11-02", "2026-11-03", 1),
-		"no campaign":             strings.Replace(result(usd, cost), `"id":"7"`, `"name":"x"`, 1),
-		"a page to follow":        `{"fieldMask":"campaign.id","nextPageToken":"more"}`,
-		// Read as no rows, it would put every day to zero.
-		"an answer of nothing": `{}`,
-		"a page of a proxy":    "<html>" + echo,
-	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.currency+" "+tc.micros, func(t *testing.T) {
 			each(t, func(t *testing.T, a *audiences) {
-				a.google.ads.raw = raw
-				page := a.spend("2026-11-02", "2026-11-02", nil)
-				if page.GetIssue().GetKind() != down || page.GetComplete() || len(page.GetRows()) != 0 || strings.Contains(page.String(), echo) {
-					t.Errorf("answers %v", page)
-				}
+				a.google.ads.raw = jsontest.Edit(t, result,
+					jsontest.Replace("/results/0/customer/currencyCode", tc.currency), jsontest.Replace("/results/0/metrics/costMicros", tc.micros))
+				// Google told no name, no impressions and no clicks, which are not zero.
+				same(t, &v1.ReadAdSpendResponse{
+					Rows: []*v1.AdSpendRow{{CampaignId: "7", Day: "2026-11-02", Currency: tc.currency, Spend: tc.want}}, Complete: true,
+				}, a.spend("2026-11-02", "2026-11-02", nil))
 			})
 		})
 	}
 }
 
-// failure is a refusal as the Google Ads API words it.
-func failure(code, details string) string {
-	return `{"error":{"message":"` + echo + `","details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",` +
-		`"errors":[{"errorCode":{` + code + `},"message":"` + echo + `"` + details + `}]}]}}`
+func TestAnAnswerThatCannotBeToldFailsThePage(t *testing.T) {
+	edited := func(changes ...jsontest.Change) string { return jsontest.Edit(t, result, changes...) }
+	const row = "/results/0"
+	for name, raw := range map[string]string{
+		"no spend":                edited(jsontest.Remove(row + "/metrics/costMicros")),
+		"no currency":             edited(jsontest.Remove(row + "/customer/currencyCode")),
+		"a currency of no code":   edited(jsontest.Replace(row+"/customer/currencyCode", "usd")),
+		"a negative spend":        edited(jsontest.Replace(row+"/metrics/costMicros", "-1")),
+		"a spend with a fraction": edited(jsontest.Replace(row+"/metrics/costMicros", "1.5")),
+		"a spend of no number":    edited(jsontest.Replace(row+"/metrics/costMicros", echo)),
+		"negative clicks":         edited(jsontest.Add(row+"/metrics/clicks", "-1")),
+		"negative impressions":    edited(jsontest.Add(row+"/metrics/impressions", "-1")),
+		"a day after the last":    edited(jsontest.Replace(row+"/segments/date", "2026-11-03")),
+		"a day before the first":  edited(jsontest.Replace(row+"/segments/date", "2026-11-01")),
+		"no campaign":             edited(jsontest.Remove(row + "/campaign/id")),
+		"a campaign ID too long":  edited(jsontest.Replace(row+"/campaign/id", "12345678901234567890")),
+		"a page to follow":        edited(jsontest.Add("/nextPageToken", "more")),
+		// Read as no rows, these would put every day to zero.
+		"an answer of nothing": `{}`,
+		"a null":               `null`,
+		"a page of a proxy":    "<html>" + echo,
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				a.google.ads.raw = raw
+				same(t, &v1.ReadAdSpendResponse{Issue: issueOf(down)}, a.spend("2026-11-02", "2026-11-02", nil))
+			})
+		})
+	}
+}
+
+// failure is a refusal as the Google Ads API words it, with a code of one kind.
+func failure(kind, code string) string {
+	return jsontest.Of(object{"error": object{"message": echo, "details": list{object{
+		"@type":  "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+		"errors": list{object{"errorCode": object{kind: code}, "message": echo}},
+	}}}})
 }
 
 func TestARefusalOfSpendIsNamedAndLeavesTheAudiences(t *testing.T) {
@@ -317,11 +317,11 @@ func TestARefusalOfSpendIsNamedAndLeavesTheAudiences(t *testing.T) {
 		reads   v1.CheckState
 	}{
 		"no access to the account": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"USER_PERMISSION_DENIED"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "USER_PERMISSION_DENIED")},
 			want: denied, reads: unavailable,
 		},
 		"a project of test access": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION")},
 			want: setup, reads: unavailable,
 		},
 		"the API not enabled": {
@@ -329,64 +329,71 @@ func TestARefusalOfSpendIsNamedAndLeavesTheAudiences(t *testing.T) {
 			want: setup, reads: unavailable,
 		},
 		"an account that is closed": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"CUSTOMER_NOT_ENABLED"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "CUSTOMER_NOT_ENABLED")},
 			want: setup, reads: unavailable,
 		},
 		"a user of no account": {
-			api:  adsAPI{status: 401, body: failure(`"authenticationError":"NOT_ADS_USER"`, "")},
+			api:  adsAPI{status: 401, body: failure("authenticationError", "NOT_ADS_USER")},
 			want: setup, reads: unavailable,
 		},
 		"a manager account": {
-			api:  adsAPI{status: 400, body: failure(`"queryError":"REQUESTED_METRICS_FOR_MANAGER"`, "")},
+			api:  adsAPI{status: 400, body: failure("queryError", "REQUESTED_METRICS_FOR_MANAGER")},
 			want: setup, setting: "customerId", reads: unavailable,
 		},
 		"the API disabled for the project": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"PROJECT_DISABLED"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "PROJECT_DISABLED")},
 			want: setup, reads: unavailable,
 		},
 		"terms not signed": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"MISSING_TOS"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "MISSING_TOS")},
 			want: setup, reads: unavailable,
 		},
 		"a sign-up not finished": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"INCOMPLETE_SIGNUP"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "INCOMPLETE_SIGNUP")},
 			want: setup, reads: unavailable,
 		},
 		"an organization not approved": {
-			api:  adsAPI{status: 401, body: failure(`"authenticationError":"ORGANIZATION_NOT_APPROVED"`, "")},
+			api:  adsAPI{status: 401, body: failure("authenticationError", "ORGANIZATION_NOT_APPROVED")},
 			want: setup, reads: unavailable,
 		},
 		"an organization not recognized": {
-			api:  adsAPI{status: 401, body: failure(`"authenticationError":"ORGANIZATION_NOT_RECOGNIZED"`, "")},
+			api:  adsAPI{status: 401, body: failure("authenticationError", "ORGANIZATION_NOT_RECOGNIZED")},
 			want: setup, reads: unavailable,
 		},
 		"a manager ID of no account": {
-			api:  adsAPI{status: 400, body: failure(`"headerError":"INVALID_LOGIN_CUSTOMER_ID"`, "")},
+			api:  adsAPI{status: 400, body: failure("headerError", "INVALID_LOGIN_CUSTOMER_ID")},
 			want: setup, setting: "managerId", reads: unavailable,
 		},
 		"a manager that does not hold the account": {
-			api:  adsAPI{status: 403, body: failure(`"authorizationError":"INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION"`, "")},
+			api:  adsAPI{status: 403, body: failure("authorizationError", "INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION")},
 			want: setup, setting: "managerId", reads: unavailable,
 		},
 		"a customer ID of no account": {
-			api:  adsAPI{status: 401, body: failure(`"authenticationError":"CUSTOMER_NOT_FOUND"`, "")},
+			api:  adsAPI{status: 401, body: failure("authenticationError", "CUSTOMER_NOT_FOUND")},
 			want: setup, setting: "customerId", reads: unavailable,
 		},
 		"a token that ended": {api: adsAPI{status: 401}, want: invalid, reads: unavailable},
 		"another refusal": {
-			api:  adsAPI{status: 400, body: failure(`"queryError":"BAD_FIELD_NAME"`, "")},
+			api:  adsAPI{status: 400, body: failure("queryError", "BAD_FIELD_NAME")},
 			want: rejected, reads: unavailable,
 		},
 		"the quota of a day": {
-			api: adsAPI{status: 429, body: failure(`"quotaError":"RESOURCE_EXHAUSTED"`,
-				`,"details":{"quotaErrorDetails":{"retryDelay":"3600s"}}`)},
+			api: adsAPI{status: 429, body: jsontest.Edit(t, failure("quotaError", "RESOURCE_EXHAUSTED"),
+				jsontest.Add("/error/details/0/errors/0/details", object{"quotaErrorDetails": object{"retryDelay": "3600s"}}))},
 			want: throttled, wait: time.Hour, reads: unknown,
 		},
 		"too fast": {
-			api:  adsAPI{status: 429, body: failure(`"quotaError":"RESOURCE_TEMPORARILY_EXHAUSTED"`, "")},
+			api:  adsAPI{status: 429, body: failure("quotaError", "RESOURCE_TEMPORARILY_EXHAUSTED")},
 			want: throttled, reads: unknown,
 		},
-		"a transient error": {api: adsAPI{status: 400, body: failure(`"internalError":"TRANSIENT_ERROR"`, "")}, want: down, reads: unknown},
+		"a quota of no wait": {
+			api: adsAPI{status: 429, body: jsontest.Edit(t, failure("quotaError", "RESOURCE_EXHAUSTED"),
+				jsontest.Add("/error/details/0/errors/0/details", object{"quotaErrorDetails": object{"retryDelay": "0s"}}))},
+			want: throttled, reads: unknown,
+		},
+		"a transient error": {api: adsAPI{status: 400, body: failure("internalError", "TRANSIENT_ERROR")}, want: down, reads: unknown},
+		"an internal error": {api: adsAPI{status: 400, body: failure("internalError", "INTERNAL_ERROR")}, want: down, reads: unknown},
+		"a conflict":        {api: adsAPI{status: 409}, want: down, reads: unknown},
 		"a server error":    {api: adsAPI{status: 500}, want: down, reads: unknown},
 		"down":              {api: adsAPI{status: 503}, want: down, reads: unknown},
 		"past its deadline": {api: adsAPI{status: 504}, want: down, reads: unknown},
@@ -395,96 +402,59 @@ func TestARefusalOfSpendIsNamedAndLeavesTheAudiences(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, a *audiences) {
 				a.google.ads = tc.api
-				page := a.spend("2026-11-02", "2026-11-03", nil)
-				issue := page.GetIssue()
-				if issue.GetKind() != tc.want || issue.GetSetting() != tc.setting || issue.GetRetryAfter().AsDuration() != tc.wait || page.GetComplete() {
-					t.Errorf("answers %v", page)
+				issue := &v1.Issue{Kind: tc.want, Setting: tc.setting}
+				if tc.wait != 0 {
+					issue.RetryAfter = durationpb.New(tc.wait)
 				}
+				same(t, &v1.ReadAdSpendResponse{Issue: issue}, a.spend("2026-11-02", "2026-11-03", nil))
 				// The connection goes on for its audiences.
-				report := a.check("")
-				if report.GetAccess() != available || report.GetIssue() != nil || !reads(report, tc.reads) {
-					t.Errorf("a check answers %v", report)
-				}
-				if made := a.made(100); made.GetIssue() != nil {
-					t.Errorf("a replacement answers %v", made)
-				}
-				if strings.Contains(page.String()+report.String(), echo) {
-					t.Errorf("says %v %v", page, report)
-				}
+				same(t, connected(tc.reads), a.check(""))
+				a.made(100)
 			})
 		})
 	}
 }
 
-func reads(report *v1.CheckConnectionResponse, want v1.CheckState) bool {
-	return len(report.GetPermissions()) == 1 && report.GetPermissions()[0].GetPermission() == v1.Permission_PERMISSION_AD_SPEND_READ &&
-		report.GetPermissions()[0].GetAvailability() == want
-}
-
 func TestTheCheckSaysWhetherSpendIsRead(t *testing.T) {
 	each(t, func(t *testing.T, a *audiences) {
-		if report := a.check(""); !reads(report, available) {
-			t.Errorf("answers %v", report)
-		}
+		same(t, connected(available), a.check(""))
+		assert.Equal(t, []string{probe}, a.google.ads.queries)
 	})
 }
 
+// Embedded only, as every test of a clock: synctest's does not run while a gRPC connection waits.
 func TestASlowGoogleAdsDoesNotFailTheCheck(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		g := newGoogle(t)
-		g.scope, g.ads.hang = checkScope, true
-		provider := googleads.New(&http.Client{Transport: g})
-		report, err := provider.Connection.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: &v1.Account{Access: integrations.ByCredentials(settings())}})
-		if err != nil || report.GetAccess() != available || !reads(report, unknown) {
-			t.Errorf("answers %v, %v", report, err)
-		}
-	})
-}
-
-// delayed answers the token and the list after a while.
-type delayed struct {
-	*google
-	by time.Duration
-}
-
-func (d delayed) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != "googleads.googleapis.com" {
-		time.Sleep(d.by)
-	}
-	return d.google.RoundTrip(req)
-}
-
-func TestACheckNearItsDeadlineKeepsWhatItKnows(t *testing.T) {
-	// The executor gives a check 5 seconds. The token and the list take 3.5 of them, or nearly all.
-	for _, wait := range []time.Duration{1750 * time.Millisecond, 2400 * time.Millisecond} {
-		synctest.Test(t, func(t *testing.T) {
-			g := newGoogle(t)
-			g.scope, g.ads.hang = checkScope, true
-			provider := googleads.New(&http.Client{Transport: delayed{g, wait}})
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			report, err := provider.Connection.CheckConnection(ctx, &v1.CheckConnectionRequest{Account: &v1.Account{Access: integrations.ByCredentials(settings())}})
-			if err != nil || ctx.Err() != nil || report.GetAccess() != available || !reads(report, unknown) {
-				t.Errorf("after %v a request answers %v, %v", wait, report, err)
-			}
+	// The executor gives a check 5 seconds, and the adapter Google Ads 2 of them at most.
+	for name, tc := range map[string]struct{ call, took time.Duration }{
+		"from the start": {0, 2 * time.Second},
+		"after a token and a list of 3.5 seconds":  {1750 * time.Millisecond, 4500 * time.Millisecond},
+		"after a token and a list of nearly all 5": {2400 * time.Millisecond, 4800 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			privateKey()
+			synctest.Test(t, func(t *testing.T) {
+				a := embedded(t)
+				a.google.ads.hang = true
+				a.google.before = func(string) { time.Sleep(tc.call) }
+				start := time.Now()
+				same(t, connected(unknown), a.check(""))
+				assert.Equal(t, tc.took, time.Since(start))
+			})
 		})
 	}
 }
 
-func TestSpendOfSettingsOrACheckpointThatCannotBeReadAsksNothing(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		for _, checkpoint := range []string{"x", "2026-11-01", "2026-11-04", "2026-11-02 x", "2026-11-02 1 OR 1", "2026-11-02 "} {
-			if page := a.spend("2026-11-02", "2026-11-03", []byte(checkpoint)); page.GetIssue().GetKind() != rejected {
-				t.Errorf("%q answers %v", checkpoint, page)
-			}
-		}
-		a.google.calls, a.google.ads.queries = nil, nil
-		a.settings["serviceAccountKey"] = "key"
-		if page := a.spend("2026-11-02", "2026-11-03", nil); page.GetIssue().GetKind() != invalid {
-			t.Errorf("answers %v", page)
-		}
-		if len(a.google.calls) != 0 || len(a.google.ads.queries) != 0 {
-			t.Errorf("called %v %v", a.google.calls, a.google.ads.queries)
-		}
-	})
+func TestSpendOfACheckpointThatCannotBeReadAsksNothing(t *testing.T) {
+	for name, checkpoint := range map[string]string{
+		"no day": "x", "a day with a quote": "2026-11-02'", "a day before the first": "2026-11-01", "a day after the last": "2026-11-04", "a campaign of no number": "2026-11-02 x",
+		"a query": "2026-11-02 1 OR 1", "no campaign after the space": "2026-11-02 ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				same(t, &v1.ReadAdSpendResponse{Issue: issueOf(rejected)}, a.spend("2026-11-02", "2026-11-03", []byte(checkpoint)))
+				assert.Empty(t, a.google.calls)
+				assert.Empty(t, a.google.ads.queries)
+			})
+		})
+	}
 }
