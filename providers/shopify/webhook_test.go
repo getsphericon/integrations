@@ -46,6 +46,23 @@ func TestShopifyCallbackThatIsNotAuthentic(t *testing.T) {
 	}
 }
 
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	// Anyone can sign with an empty key.
+	noClient := deliverySignedWith("orders/paid", paidOrder, "")
+	noClient.Account.Access = nil
+	for name, req := range map[string]*v1.VerifyCallbackRequest{
+		"no client": noClient, "an empty secret": deliverySignedWith("orders/paid", paidOrder, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				response := verify(t, mode, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, response.GetOutcome())
+				assert.Nil(t, response.GetBusinessEvents())
+			})
+		})
+	}
+}
+
 // subscribe asks for the orders subscription at callbackAddress, or for none.
 func subscribe(t *testing.T, executor integrations.Executor, active bool) {
 	t.Helper()

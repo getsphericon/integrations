@@ -186,6 +186,21 @@ func TestCallbackOutcomes(t *testing.T) {
 	}
 }
 
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"signingKey": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return newService(t) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				// Anyone can sign with an empty key.
+				req := signed(url.Values{"action": {"scheduled"}, "id": {"54321"}}, "")
+				req.Settings = settings
+				reply := verify(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		})
+	}
+}
+
 func TestCallbackReferences(t *testing.T) {
 	each(t, func() *service { return newService(t) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		first := reference(t, executor, "scheduled")

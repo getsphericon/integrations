@@ -51,8 +51,10 @@ func with(query url.Values, key, value string) url.Values {
 }
 
 // signature is the hmac field of a callback whose other fields are text.
-func signature(text string) string {
-	mac := hmac.New(sha256.New, []byte(appSecret))
+func signature(text string) string { return signatureWith(text, appSecret) }
+
+func signatureWith(text, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(text))
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -176,6 +178,24 @@ func TestShopifyVerifiesACallbackWithoutExchangingIt(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAnAppWithoutASecretVerifiesNoCallback(t *testing.T) {
+	query := callbackQuery(nil)
+	// Anyone can sign with an empty key.
+	signed := with(query, "hmac", signatureWith(query.Encode(), "")).Encode()
+	account := &v1.Account{
+		ProviderId: shopify.ID, SettingsVersion: 1, Id: app.GetId(),
+		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id"}},
+	}
+	each(t, func(t *testing.T, mode string) {
+		response, err := executorFor(t, mode, nil).OAuth(t.Context(), &v1.OAuthRequest{Account: account, Operation: &v1.OAuthRequest_VerifyCallback{
+			VerifyCallback: &v1.OAuthVerifyCallback{State: oauthState, CallbackQuery: signed},
+		}})
+		require.NoError(t, err)
+		assert.False(t, response.GetCallbackVerified())
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, response.GetIssue().GetKind())
+	})
 }
 
 func TestShopifyRefusedCodeAndRefusedAccess(t *testing.T) {

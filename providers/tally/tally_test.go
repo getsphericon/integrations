@@ -175,8 +175,10 @@ func payload(questions ...object) string {
 	})
 }
 
-func signed(body string) *v1.VerifyCallbackRequest {
-	mac := hmac.New(sha256.New, []byte(secret))
+func signed(body string) *v1.VerifyCallbackRequest { return signedWith(body, secret) }
+
+func signedWith(body, with string) *v1.VerifyCallbackRequest {
+	mac := hmac.New(sha256.New, []byte(with))
 	mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
 		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
@@ -267,15 +269,12 @@ func TestACallbackIsRefused(t *testing.T) {
 	forged.Body = []byte(strings.Replace(body, "laura@", "other@", 1))
 	unsigned := signed(body)
 	unsigned.Headers = nil
-	unconfigured := signed(body)
-	unconfigured.Settings = nil
 	for name, tc := range map[string]struct {
 		request *v1.VerifyCallbackRequest
 		outcome v1.CallbackOutcome
 	}{
 		"forged":      {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"unsigned":    {unsigned, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"no secret":   {unconfigured, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"not JSON":    {signed("{"), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 		"no ids":      {signed(`{"eventType":"FORM_RESPONSE","data":{}}`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 		"other event": {signed(`{"eventType":"FORM_DELETED"}`), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
@@ -284,6 +283,21 @@ func TestACallbackIsRefused(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				reply := callback(t, executor, tc.request)
 				assert.Equal(t, tc.outcome, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookSecret": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				// Anyone can sign with an empty key.
+				req := signedWith(payload(emailQuestion), "")
+				req.Settings = settings
+				reply := callback(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
 				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})

@@ -134,6 +134,8 @@ func TestACallbackIsRefused(t *testing.T) {
 	unnumbered := url.Values{"Email": {"laura@example.com"}, "formid": {"form1"}, "webhookKey": {key}}.Encode()
 	unconfigured := request(keyless)
 	unconfigured.Settings = nil
+	emptied := request(keyless)
+	emptied.Settings = map[string]string{"webhookKey": ""}
 	get := request(submission)
 	get.Method = http.MethodGet
 	structured := request(`{"tranid":"1:2"}`)
@@ -142,16 +144,17 @@ func TestACallbackIsRefused(t *testing.T) {
 		request *v1.VerifyCallbackRequest
 		outcome v1.CallbackOutcome
 	}{
-		"another key":          {request(otherKey), unauthentic},
-		"no key sent":          {request(keyless), unauthentic},
-		"no key sent or set":   {unconfigured, unauthentic},
-		"a test with a lead":   {request("test=test&tranid=1%3A2"), unauthentic},
-		"a test, wrong key":    {request("test=test&webhookKey=another-webhook-key"), unauthentic},
-		"no lead number":       {request(unnumbered), malformed},
-		"a broken body":        {request("%zz"), malformed},
-		"an empty body":        {request(""), malformed},
-		"another content type": {structured, malformed},
-		"a GET":                {get, malformed},
+		"another key":                  {request(otherKey), unauthentic},
+		"no key sent":                  {request(keyless), unauthentic},
+		"no key sent or set":           {unconfigured, unauthentic},
+		"no key sent, one saved empty": {emptied, unauthentic},
+		"a test with a lead":           {request("test=test&tranid=1%3A2"), unauthentic},
+		"a test, wrong key":            {request("test=test&webhookKey=another-webhook-key"), unauthentic},
+		"no lead number":               {request(unnumbered), malformed},
+		"a broken body":                {request("%zz"), malformed},
+		"an empty body":                {request(""), malformed},
+		"another content type":         {structured, malformed},
+		"a GET":                        {get, malformed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, executor integrations.CallbackExecutor) {

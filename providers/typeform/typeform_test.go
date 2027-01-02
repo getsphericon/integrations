@@ -304,8 +304,10 @@ func payload(fields, answers []object) string {
 	})
 }
 
-func signed(body string) *v1.VerifyCallbackRequest {
-	mac := hmac.New(sha256.New, []byte(secret))
+func signed(body string) *v1.VerifyCallbackRequest { return signedWith(body, secret) }
+
+func signedWith(body, with string) *v1.VerifyCallbackRequest {
+	mac := hmac.New(sha256.New, []byte(with))
 	mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
 		Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
@@ -382,15 +384,12 @@ func TestACallbackIsRefused(t *testing.T) {
 	forged.Body = []byte(strings.Replace(body, "laura@", "other@", 1))
 	unsigned := signed(body)
 	unsigned.Headers = nil
-	unconfigured := signed(body)
-	unconfigured.Settings = nil
 	for name, tc := range map[string]struct {
 		request *v1.VerifyCallbackRequest
 		outcome v1.CallbackOutcome
 	}{
 		"forged":       {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"unsigned":     {unsigned, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"no secret":    {unconfigured, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"not JSON":     {signed("{"), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 		"no token":     {signed(`{"event_type":"form_response","form_response":{"form_id":"lT4Z3j"}}`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 		"partial form": {signed(`{"event_type":"form_response_partial"}`), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
@@ -413,6 +412,21 @@ const form = `{"id":"lT4Z3j","title":"Webhooks example","fields":[
 	{"id":"Group","title":"More","type":"group","properties":{"fields":[
 		{"id":"OU3E4w2zbpno","title":"Marketing","type":"checkbox","properties":{"choices":[{"label":"Email me offers"}]},"validations":{"required":false}}]}},
 	{"id":"Recall","title":"Do you agree, {{field:name}}?","type":"yes_no","validations":{"required":false}}]}`
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookSecret": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				// Anyone can sign with an empty key.
+				req := signedWith(payload(plainFields, plainAnswers), "")
+				req.Settings = settings
+				reply := callback(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		})
+	}
+}
 
 // reference is the one a response with the body is kept as.
 func reference(t *testing.T, executor integrations.Executor, body string) *v1.NotificationReference {

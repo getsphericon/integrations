@@ -211,6 +211,21 @@ func TestRefusedDeliveries(t *testing.T) {
 	}
 }
 
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookSecret": ""}} {
+		for kind, executor := range newService().executors(t) {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				// Anyone can sign with an empty key.
+				req := signed(fixture(t, "booked"), "")
+				req.Settings = settings
+				reply := verify(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		}
+	}
+}
+
 func TestABookingByPhone(t *testing.T) {
 	const phone = `{"triggerEvent":"BOOKING_CREATED","createdAt":"2026-12-20T10:00:00Z","payload":{"uid":"UID1","attendees":[{"email":"15550100@sms.cal.com","phoneNumber":"+15550100","name":"Jordan"}]}}`
 	for kind, executor := range newService().executors(t) {

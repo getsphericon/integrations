@@ -197,8 +197,6 @@ func TestDeliveries(t *testing.T) {
 
 func TestRefusedDeliveries(t *testing.T) {
 	body, now := fixture(t, "booked"), time.Now()
-	keyless := signed(body, key, now)
-	keyless.Settings = nil
 	for kind, executor := range newService(admin).executors(t) {
 		for name, want := range map[string]struct {
 			request *v1.VerifyCallbackRequest
@@ -207,12 +205,26 @@ func TestRefusedDeliveries(t *testing.T) {
 			"forged":        {signed(body, "another-signing-key", now), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 			"stale":         {signed(body, key, now.Add(-time.Hour)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 			"future":        {signed(body, key, now.Add(time.Hour)), v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"no key":        {keyless, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 			"another event": {signed(`{"event":"invitee_no_show.deleted","payload":{}}`, key, now), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 			"not JSON":      {signed(`not JSON`, key, now), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 		} {
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				assert.Equal(t, want.outcome, verify(t, executor, want.request).GetOutcome())
+			})
+		}
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"signingKey": ""}} {
+		for kind, executor := range newService(admin).executors(t) {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				// Anyone can sign with an empty key.
+				req := signed(fixture(t, "booked"), "", time.Now())
+				req.Settings = settings
+				reply := verify(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		}
 	}

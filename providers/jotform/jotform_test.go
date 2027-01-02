@@ -290,8 +290,6 @@ func TestACallbackIsChecked(t *testing.T) {
 	forged.Url = "https://app.example.com/hooks/example?source=a&token=wrong"
 	bare := sent()
 	bare.Url = address
-	unconfigured := sent()
-	unconfigured.Settings = nil
 	unnamed := sent()
 	unnamed.Headers = nil
 	encoded := sent()
@@ -301,17 +299,32 @@ func TestACallbackIsChecked(t *testing.T) {
 		request *v1.VerifyCallbackRequest
 		outcome v1.CallbackOutcome
 	}{
-		"wrong token":    {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"no token":       {bare, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"not configured": {unconfigured, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"no type":        {unnamed, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-		"no ids":         {posted(map[string]string{"formID": "251"}), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-		"a path":         {posted(map[string]string{"formID": "251", "submissionID": "../user"}), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-		"url encoded":    {encoded, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
+		"wrong token": {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no token":    {bare, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no type":     {unnamed, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"no ids":      {posted(map[string]string{"formID": "251"}), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"a path":      {posted(map[string]string{"formID": "251", "submissionID": "../user"}), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"url encoded": {encoded, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				assert.Equal(t, tc.outcome, callback(t, executor, tc.request).GetOutcome())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookToken": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				// The address carries the empty token, which is all that an empty secret asks of it.
+				req := sent()
+				req.Url = "https://app.example.com/hooks/example?source=a&token="
+				req.Settings = settings
+				reply := callback(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})
 	}
