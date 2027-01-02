@@ -161,6 +161,16 @@ func TestARefusedConnection(t *testing.T) {
 	}
 }
 
+func TestANullResultProvesNoAccess(t *testing.T) {
+	each(t, map[string]reply{listContacts: result(nil), listStages: stages()}, func(t *testing.T, executor integrations.Executor, p *portal) {
+		_, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			Account: &v1.Account{ProviderId: bitrix24.ID, SettingsVersion: bitrix24.SettingsVersion, Access: integrations.ByCredentials(credentials)},
+		})
+		require.ErrorContains(t, err, "failed")
+		assert.Equal(t, []string{listContacts}, p.sent)
+	})
+}
+
 func TestTheCheckSaysWhetherWonDealsCanBeTold(t *testing.T) {
 	for name, test := range map[string]struct {
 		history reply
@@ -772,7 +782,9 @@ func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
 		contacts, fields reply
 		sent             []string
 	}{
-		"null":                     {result(nil), result(object{}), []string{listContacts}},
+		"null": {result(nil), result(object{}), []string{listContacts}},
+		// The contact would be imported without its own fields.
+		"null fields":              {result(list{object{"ID": "1"}}), result(nil), []string{listContacts, contactFields}},
 		"fields of another shape":  {result(list{object{"ID": "1"}}), result("x"), []string{listContacts, contactFields}},
 		"a contact without its id": {result(list{object{"NAME": "Ada"}}), result(object{}), []string{listContacts, contactFields}},
 	} {
