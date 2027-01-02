@@ -38,7 +38,7 @@ func (c Combined) Verify(req *v1.VerifyCallbackRequest, secret string, now time.
 	if secret == "" {
 		return false
 	}
-	timestamp, signatures := c.parts(string(singleHeader(req, c.SignatureHeader)))
+	timestamp, signatures := c.parts(Header(req, c.SignatureHeader))
 	count, err := strconv.ParseInt(timestamp, 10, 64)
 	if err != nil {
 		return false

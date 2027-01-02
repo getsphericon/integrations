@@ -17,9 +17,9 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/samber/lo"
 )
 
@@ -167,13 +167,7 @@ func outcome(o v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 
 // fields reads the ids of the form and the submission from a posted form, multipart or not.
 func fields(req *v1.VerifyCallbackRequest) (form, id string) {
-	var contentType string
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), "Content-Type") && len(header.GetValues()) == 1 {
-			contentType = string(header.GetValues()[0])
-		}
-	}
-	kind, parameters, err := mime.ParseMediaType(contentType)
+	kind, parameters, err := mime.ParseMediaType(webhookhmac.Header(req, "Content-Type"))
 	if err != nil {
 		return "", ""
 	}

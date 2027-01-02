@@ -7,11 +7,11 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/sns"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 var (
@@ -95,15 +95,7 @@ func callback(outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
 }
 
 func authenticated(req *v1.VerifyCallbackRequest) bool {
-	header := make(http.Header)
-	for _, field := range req.GetHeaders() {
-		if strings.EqualFold(field.GetName(), "Authorization") {
-			for _, value := range field.GetValues() {
-				header.Add("Authorization", string(value))
-			}
-		}
-	}
-	user, password, ok := (&http.Request{Header: header}).BasicAuth()
+	user, password, ok := webhookhmac.BasicAuth(req)
 	if !ok || user == "" || password == "" {
 		return false
 	}

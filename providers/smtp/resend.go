@@ -67,7 +67,7 @@ func verifyResend(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	if err := json.Unmarshal(req.GetBody(), &webhook); err != nil {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
 	}
-	return verifiedFeedback(webhook.notices(callbackHeader(req, "svix-id"))...)
+	return verifiedFeedback(webhook.notices(webhookhmac.Header(req, "svix-id"))...)
 }
 
 // notices reports an event once for each recipient it names, under the id of the webhook message,

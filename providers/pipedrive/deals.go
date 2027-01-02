@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -189,19 +189,8 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 
 func authentic(req *v1.VerifyCallbackRequest) bool {
 	expected := req.GetSettings()[passwordSetting]
-	header := make(http.Header)
-	for _, field := range req.GetHeaders() {
-		if strings.EqualFold(field.GetName(), "Authorization") {
-			for _, value := range field.GetValues() {
-				header.Add("Authorization", string(value))
-			}
-		}
-	}
-	if expected == "" || len(header.Values("Authorization")) != 1 {
-		return false
-	}
-	user, password, ok := (&http.Request{Header: header}).BasicAuth()
-	return ok && subtle.ConstantTimeCompare([]byte(user), []byte(webhookUser))&
+	user, password, ok := webhookhmac.BasicAuth(req)
+	return ok && expected != "" && subtle.ConstantTimeCompare([]byte(user), []byte(webhookUser))&
 		subtle.ConstantTimeCompare([]byte(password), []byte(expected)) == 1
 }
 

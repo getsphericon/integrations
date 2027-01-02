@@ -208,6 +208,9 @@ remote client's `ListProviders`, refuse a malformed or repeated name, `Cookie`, 
 `True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP` and `X-Amzn-Oidc-*`. `Authorization` is allowed:
 some Providers authenticate their webhooks with it.
 
+An adapter reads a header with `webhookhmac.Header`, and the user and password of `Authorization` with
+`webhookhmac.BasicAuth`. Both take a header that is sent twice as absent.
+
 ### Why an operation was not carried out
 
 An operation that sends no message answers with an `issue` when it was not carried out, and without

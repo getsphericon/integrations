@@ -6,10 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/whatsappcloud"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 const signatureHeader = "x-360dialog-signature"
@@ -34,16 +34,10 @@ func (*Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackReques
 // https://docs.360dialog.com/partner/onboarding/webhook-events-and-setup/signature-validation
 func validSignature(req *v1.VerifyCallbackRequest) bool {
 	secret := req.GetAccount().GetCredentials().GetValues()["webhookSecret"]
-	var signatures [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), signatureHeader) {
-			signatures = append(signatures, header.GetValues()...)
-		}
-	}
-	if secret == "" || len(signatures) != 1 {
+	if secret == "" {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(req.GetBody())
-	return hmac.Equal(signatures[0], []byte(hex.EncodeToString(mac.Sum(nil))))
+	return hmac.Equal([]byte(webhookhmac.Header(req, signatureHeader)), []byte(hex.EncodeToString(mac.Sum(nil))))
 }

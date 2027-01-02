@@ -12,6 +12,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 // SendGrid retries a callback for up to 24 hours
@@ -78,8 +79,8 @@ func readSendGridEvent(raw json.RawMessage) (*v1.DeliveryNotice, bool) {
 // verifySendGridSignature checks the ECDSA signature over the timestamp and the raw body with the
 // public key of the webhook, a base64 DER key.
 func verifySendGridSignature(req *v1.VerifyCallbackRequest) bool {
-	timestamp := callbackHeader(req, sendgridTimestampHeader)
-	signature, err := base64.StdEncoding.DecodeString(callbackHeader(req, sendgridSignatureHeader))
+	timestamp := webhookhmac.Header(req, sendgridTimestampHeader)
+	signature, err := base64.StdEncoding.DecodeString(webhookhmac.Header(req, sendgridSignatureHeader))
 	if err != nil || !fresh(timestamp, sendgridMaxAge, sendgridMaxAhead) {
 		return false
 	}

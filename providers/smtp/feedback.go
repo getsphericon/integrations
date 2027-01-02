@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"github.com/getsphericon/integrations"
-	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/internal/publichttp"
 	"github.com/getsphericon/integrations/internal/sesfeedback"
 	"github.com/getsphericon/integrations/internal/sns"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/samber/lo"
 )
 
@@ -362,30 +362,12 @@ func addressed(notice *v1.DeliveryNotice) bool {
 
 // verifyBasicAuth holds a callback to the username and password set on its webhook.
 func verifyBasicAuth(req *v1.VerifyCallbackRequest) bool {
-	header := make(http.Header)
-	if value := callbackHeader(req, "Authorization"); value != "" {
-		header.Set("Authorization", value)
-	}
-	user, pass, ok := (&http.Request{Header: header}).BasicAuth()
+	user, pass, ok := webhookhmac.BasicAuth(req)
 	credentials := req.GetAccount().GetCredentials().GetValues()
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(credentials["user"]))
 	passOK := subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["password"])) |
 		subtle.ConstantTimeCompare([]byte(pass), []byte(credentials["previousPassword"]))
 	return ok && user != "" && pass != "" && userOK&passOK == 1
-}
-
-// callbackHeader returns the one value of a header, or nothing when it is absent or repeated.
-func callbackHeader(req *v1.VerifyCallbackRequest, name string) string {
-	var values [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), name) {
-			values = append(values, header.GetValues()...)
-		}
-	}
-	if len(values) != 1 {
-		return ""
-	}
-	return string(values[0])
 }
 
 // fresh reports whether a signed Unix time in seconds is within the bounds around now.

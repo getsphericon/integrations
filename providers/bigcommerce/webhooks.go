@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/samber/lo"
 )
 
@@ -41,7 +41,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return &v1.VerifyCallbackResponse{Outcome: outcome}, nil
 	}
 	secret := req.GetSettings()[webhookSecret]
-	if secret == "" || subtle.ConstantTimeCompare([]byte(header(req, secretHeader)), []byte(secret)) != 1 {
+	if secret == "" || subtle.ConstantTimeCompare([]byte(webhookhmac.Header(req, secretHeader)), []byte(secret)) != 1 {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
 	}
 	if req.GetMethod() != http.MethodPost {
@@ -72,20 +72,6 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 			}},
 		}},
 	}, nil
-}
-
-func header(req *v1.VerifyCallbackRequest, name string) string {
-	var value string
-	var found bool
-	for _, h := range req.GetHeaders() {
-		if strings.EqualFold(h.GetName(), name) {
-			if found || len(h.GetValues()) != 1 {
-				return ""
-			}
-			value, found = string(h.GetValues()[0]), true
-		}
-	}
-	return value
 }
 
 // ResolveNotification reads the order a webhook named, as the import reads it.

@@ -12,10 +12,10 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 	"github.com/samber/lo"
 )
 
@@ -93,28 +93,15 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	})
 }
 
-func header(req *v1.VerifyCallbackRequest, name string) string {
-	var values [][]byte
-	for _, h := range req.GetHeaders() {
-		if strings.EqualFold(h.GetName(), name) {
-			values = append(values, h.GetValues()...)
-		}
-	}
-	if len(values) != 1 {
-		return ""
-	}
-	return string(values[0])
-}
-
 // signed reports whether the request carries the hex HMAC-SHA256 of its time, a colon and its body,
 // made within the tolerance of now. The time is in milliseconds.
 func signed(req *v1.VerifyCallbackRequest, secret string, now time.Time) bool {
-	timestamp := header(req, timestampHeader)
+	timestamp := webhookhmac.Header(req, timestampHeader)
 	millis, err := strconv.ParseInt(timestamp, 10, 64)
 	if secret == "" || err != nil || now.Sub(time.UnixMilli(millis)).Abs() > tolerance {
 		return false
 	}
-	digest, err := hex.DecodeString(header(req, signatureHeader))
+	digest, err := hex.DecodeString(webhookhmac.Header(req, signatureHeader))
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp + ":"))
 	mac.Write(req.GetBody())

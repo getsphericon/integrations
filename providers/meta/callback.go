@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/whatsappcloud"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 const signatureHeader = "X-Hub-Signature-256"
@@ -55,16 +56,10 @@ func challenge(req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 
 func validSignature(req *v1.VerifyCallbackRequest) bool {
 	secret := req.GetAccount().GetCredentials().GetValues()["appSecret"]
-	var signatures [][]byte
-	for _, header := range req.GetHeaders() {
-		if strings.EqualFold(header.GetName(), signatureHeader) {
-			signatures = append(signatures, header.GetValues()...)
-		}
-	}
-	if secret == "" || len(signatures) != 1 {
+	if secret == "" {
 		return false
 	}
-	digest, ok := strings.CutPrefix(string(signatures[0]), "sha256=")
+	digest, ok := strings.CutPrefix(webhookhmac.Header(req, signatureHeader), "sha256=")
 	got, err := hex.DecodeString(digest)
 	if !ok || err != nil {
 		return false

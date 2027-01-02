@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/webhookhmac"
 )
 
 // https://developers.sinch.com/docs/conversation/callbacks#hmac
@@ -152,21 +153,9 @@ func international(number string) (string, bool) {
 // validSignature checks the base64 HMAC-SHA256 of the raw body, the nonce and the timestamp, joined
 // by dots.
 func validSignature(req *v1.VerifyCallbackRequest, now time.Time) bool {
-	header := func(name string) string {
-		var values [][]byte
-		for _, header := range req.GetHeaders() {
-			if strings.EqualFold(header.GetName(), name) {
-				values = append(values, header.GetValues()...)
-			}
-		}
-		if len(values) != 1 {
-			return ""
-		}
-		return string(values[0])
-	}
 	key := req.GetAccount().GetCredentials().GetValues()["webhookSecret"]
-	nonce, timestamp := header(nonceHeader), header(timestampHeader)
-	signature, err := base64.StdEncoding.DecodeString(header(signatureHeader))
+	nonce, timestamp := webhookhmac.Header(req, nonceHeader), webhookhmac.Header(req, timestampHeader)
+	signature, err := base64.StdEncoding.DecodeString(webhookhmac.Header(req, signatureHeader))
 	if key == "" || nonce == "" || err != nil {
 		return false
 	}
