@@ -286,8 +286,10 @@ func TestTheBoundIsExclusive(t *testing.T) {
 		})
 }
 
-func signed(body string) *v1.VerifyCallbackRequest {
-	mac := hmac.New(sha256.New, []byte(token))
+func signed(body string) *v1.VerifyCallbackRequest { return signedWith(body, token) }
+
+func signedWith(body, with string) *v1.VerifyCallbackRequest {
+	mac := hmac.New(sha256.New, []byte(with))
 	mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
 		Account: &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
@@ -403,8 +405,6 @@ func TestCallbacksThatAreNotTaken(t *testing.T) {
 	unsigned.Headers = nil
 	other := signed(body)
 	other.Settings = map[string]string{"signingKey": "another-token"}
-	unkeyed := signed(body)
-	unkeyed.Settings = nil
 	for name, tc := range map[string]struct {
 		req  *v1.VerifyCallbackRequest
 		want v1.CallbackOutcome
@@ -412,7 +412,6 @@ func TestCallbacksThatAreNotTaken(t *testing.T) {
 		"forged":      {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"unsigned":    {unsigned, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"other token": {other, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"no key":      {unkeyed, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
 		"updated":     {signed(`{"event":"review/updated","review":{"id":434}}`), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
 		"not JSON":    {signed(`private-value`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 		"no review":   {signed(`{"event":"review/created"}`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
@@ -421,6 +420,21 @@ func TestCallbacksThatAreNotTaken(t *testing.T) {
 			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 				reply := callback(t, executor, tc.req)
 				assert.Equal(t, tc.want, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"signingKey": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				// Anyone can sign with an empty key.
+				req := signedWith(`{"event":"review/created","shop_domain":"example.myshopify.com","review":{"id":434}}`, "")
+				req.Settings = settings
+				reply := callback(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
 				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})

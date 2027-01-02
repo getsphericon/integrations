@@ -230,6 +230,21 @@ func TestCallbackOutcomes(t *testing.T) {
 	}
 }
 
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookToken": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, newService, func(t *testing.T, executor integrations.Executor, _ *service) {
+				// The address carries the empty token, which is all that an empty secret asks of it.
+				req := delivery("order.placed", "orders/700/", "")
+				req.Settings = settings
+				reply := verify(t, executor, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		})
+	}
+}
+
 func TestCallbackReferences(t *testing.T) {
 	body, err := os.ReadFile("testdata/order_placed.json")
 	require.NoError(t, err)

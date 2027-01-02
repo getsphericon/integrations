@@ -638,17 +638,36 @@ func TestCallbacksThatAreNotTaken(t *testing.T) {
 		sent, body string
 		want       v1.CallbackOutcome
 	}{
-		"forged":        {"another-long-secret", sampleWebhook, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"no secret":     {"", sampleWebhook, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-		"another scope": {secret, `{"scope":"store/cart/created","data":{"id":"a"}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-		"no order":      {secret, `{"scope":"store/order/updated","data":{}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-		"not JSON":      {secret, `order`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"forged":         {"another-long-secret", sampleWebhook, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no secret sent": {"", sampleWebhook, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"another scope":  {secret, `{"scope":"store/cart/created","data":{"id":"a"}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"no order":       {secret, `{"scope":"store/order/updated","data":{}}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"not JSON":       {secret, `order`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, s *api) {
 				got := deliver(t, executor, test.sent, test.body)
 				assert.Equal(t, test.want, got.GetOutcome())
 				assert.Nil(t, got.GetBusinessEvents())
+				assert.Empty(t, s.calls)
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookSecret": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, s *api) {
+				// The delivery carries the empty secret, which is all that an empty one asks of it.
+				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+					Account: &v1.Account{ProviderId: bigcommerce.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address,
+					Headers: []*v1.CallbackHeader{{Name: "x-webhook-secret", Values: [][]byte{[]byte("")}}},
+					Body:    []byte(sampleWebhook), Settings: settings,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 				assert.Empty(t, s.calls)
 			})
 		})

@@ -469,18 +469,23 @@ func sample() *v1.Order {
 	}
 }
 
-func deliver(t *testing.T, executor integrations.Executor, key, topic, body string) *v1.VerifyCallbackResponse {
-	t.Helper()
+// delivery is a callback about an order, signed with a key.
+func delivery(key, topic, body string) *v1.VerifyCallbackRequest {
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write([]byte(body))
-	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	return &v1.VerifyCallbackRequest{
 		Account: &v1.Account{ProviderId: woocommerce.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"webhookSecret": secret},
 		Headers: []*v1.CallbackHeader{
 			{Name: "x-wc-webhook-signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
 			{Name: "x-wc-webhook-topic", Values: [][]byte{[]byte(topic)}},
 		},
-	})
+	}
+}
+
+func deliver(t *testing.T, executor integrations.Executor, key, topic, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executor.VerifyCallback(t.Context(), delivery(key, topic, body))
 	require.NoError(t, err)
 	return response
 }
@@ -528,6 +533,22 @@ func TestADeliveryThatReportsNoOrder(t *testing.T) {
 				response := deliver(t, executor, test.key, test.topic, test.body)
 				assert.Equal(t, test.want, response.GetOutcome())
 				assert.Nil(t, response.GetBusinessEvents())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookSecret": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+				// Anyone can sign with an empty key.
+				req := delivery("", "order.created", sampleOrder)
+				req.Settings = settings
+				reply, err := executor.VerifyCallback(t.Context(), req)
+				require.NoError(t, err)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
 			})
 		})
 	}

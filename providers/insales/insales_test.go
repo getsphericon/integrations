@@ -386,6 +386,24 @@ func TestACallbackIsRefused(t *testing.T) {
 	}
 }
 
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"webhookToken": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(reply{}), func(t *testing.T, executor integrations.Executor, s *api) {
+				// The address carries the empty token, which is all that an empty secret asks of it.
+				reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+					Account: &v1.Account{ProviderId: insales.ID, SettingsVersion: 1}, Method: http.MethodPost, Url: hooked(""),
+					Body: []byte(sampleOrder), Settings: settings,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+				assert.Empty(t, s.calls)
+			})
+		})
+	}
+}
+
 func resolve(t *testing.T, executor integrations.Executor) *v1.ResolveNotificationResponse {
 	t.Helper()
 	response, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{

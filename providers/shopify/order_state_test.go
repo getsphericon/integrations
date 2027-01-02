@@ -328,12 +328,17 @@ const (
 
 // delivery is a webhook of shop as Shopify signs it.
 func delivery(topic, body string) *v1.VerifyCallbackRequest {
-	mac := hmac.New(sha256.New, []byte(callbackSecret))
+	return deliverySignedWith(topic, body, callbackSecret)
+}
+
+// deliverySignedWith is a delivery of the app whose client secret signed it.
+func deliverySignedWith(topic, body, secret string) *v1.VerifyCallbackRequest {
+	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(body))
 	return &v1.VerifyCallbackRequest{
 		Account: &v1.Account{
 			ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
-			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: callbackSecret}},
+			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
 		},
 		ExpectedUrl: callbackAddress, Url: callbackAddress, Method: http.MethodPost, Body: []byte(body),
 		Headers: []*v1.CallbackHeader{
