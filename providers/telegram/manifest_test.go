@@ -6,47 +6,40 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/telegram"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestManifestTakesOneBotPerAccount(t *testing.T) {
 	manifest := telegram.New(nil, "").Manifest
-	if manifest.GetSendersPerAccount() != v1.SendersPerAccount_SENDERS_PER_ACCOUNT_ONE ||
-		manifest.GetAccountNoun() != "bot" || manifest.GetAccountNounPlural() != "bots" || manifest.GetBuiltIn() {
-		t.Fatalf("unexpected manifest: %v", manifest)
-	}
+	assert.Equal(t, v1.SendersPerAccount_SENDERS_PER_ACCOUNT_ONE, manifest.GetSendersPerAccount())
+	assert.Equal(t, "bot", manifest.GetAccountNoun())
+	assert.Equal(t, "bots", manifest.GetAccountNounPlural())
+	assert.False(t, manifest.GetBuiltIn())
 }
 
 func TestManifestListsItsInboundAdapter(t *testing.T) {
 	adapters := telegram.New(nil, "").Manifest.GetInboundAdapters()
-	if len(adapters) != 1 || adapters[0].GetName() != "telegram" || adapters[0].GetSecretSchemaJson() == "" {
-		t.Fatalf("unexpected inbound adapters: %v", adapters)
-	}
+	require.Len(t, adapters, 1)
+	assert.Equal(t, "telegram", adapters[0].GetName())
+	assert.NotEmpty(t, adapters[0].GetSecretSchemaJson())
 }
 
 func TestManifestDescribesItsUseAndTheIdentityOfABot(t *testing.T) {
 	manifest := telegram.New(nil, "").Manifest
-	if manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()] == "" || manifest.GetSendPerSecond() != 30 {
-		t.Fatalf("want a use schema and the bot's send rate: %v", manifest)
-	}
+	assert.NotEmpty(t, manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_TELEGRAM_BOT.String()])
+	assert.Equal(t, int32(30), manifest.GetSendPerSecond())
+	assert.Contains(t, manifest.GetCapabilities(), v1.Capability_CAPABILITY_HOOK_SETUP)
 	var account struct {
 		Identity   []string `json:"x-identity"`
 		Properties map[string]struct {
 			Until string `json:"x-identity-until"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal([]byte(manifest.GetAccountSchemaJson()), &account); err != nil {
-		t.Fatal(err)
-	}
-	if len(account.Identity) != 1 || account.Identity[0] != "token" || account.Properties["token"].Until != ":" {
-		t.Fatalf("want a bot identified by its token's id: %+v", account)
-	}
-	hasHook := false
-	for _, capability := range manifest.GetCapabilities() {
-		hasHook = hasHook || capability == v1.Capability_CAPABILITY_HOOK_SETUP
-	}
-	if !hasHook {
-		t.Fatal("want the hook setup capability")
-	}
+	require.NoError(t, json.Unmarshal([]byte(manifest.GetAccountSchemaJson()), &account))
+	// A bot is identified by its token's id.
+	assert.Equal(t, []string{"token"}, account.Identity)
+	assert.Equal(t, ":", account.Properties["token"].Until)
 }
 
 // The bot's username is what Telegram reports for its token, so its use schema never asks for it.
@@ -58,10 +51,7 @@ func TestManifestTakesTheBotUsernameFromTelegram(t *testing.T) {
 			ReadOnly bool `json:"readOnly"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
-		t.Fatal(err)
-	}
-	if len(schema.Identity) != 1 || !schema.Properties[schema.Identity[0]].ReadOnly {
-		t.Fatalf("the identity of a bot is typed: %s", raw)
-	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &schema))
+	assert.Equal(t, []string{"username"}, schema.Identity)
+	assert.True(t, schema.Properties["username"].ReadOnly)
 }

@@ -2,18 +2,17 @@ package meta_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"google.golang.org/protobuf/proto"
+	"github.com/getsphericon/integrations/internal/jsontest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -22,7 +21,6 @@ const (
 	endpointURL = "https://example.com/connections/meta"
 	foreignURL  = "https://other.example.com/whatsapp"
 	hookSecret  = "secret-ingest-verify-token"
-	appToken    = appID + "|" + appSecret
 )
 
 const (
@@ -30,173 +28,86 @@ const (
 	release  = v1.HookAction_HOOK_ACTION_RELEASE
 )
 
-// metaState is the callback configuration Meta keeps for one number and its app.
-type metaState struct {
+// callbacks is the callback configuration Meta keeps for one number and its app.
+type callbacks struct {
 	// number and account are the alternate callbacks of the number and its Messaging account.
 	number, account string
 	// app is the app's subscription to WhatsApp, none while its callback is empty.
 	app      string
 	fields   []string
 	inactive bool
-	// refuse answers a request, by its method and last path segment, with Meta's error.
-	refuse map[string]refusal
+	// refuse answers a call in place of Meta, which then changes nothing.
+	refuse map[string]reply
 }
 
-// metaHooks is a fake Meta holding that configuration.
-type metaHooks struct {
-	t  *testing.T
-	mu sync.Mutex
-	metaState
-	writes []string
-}
-
-type refusal struct{ status, code int }
-
-func (m *metaHooks) reset(state metaState) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.metaState, m.writes = state, nil
-}
-
-// wrote lists the writes Meta took or refused, in order.
-func (m *metaHooks) wrote() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return strings.Join(m.writes, "; ")
-}
-
-func (m *metaHooks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	id, edge, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v27.0/"), "/")
-	want := token
-	if edge == "subscriptions" {
-		want = appToken
+// answer does what Meta does with a request.
+func (c *callbacks) answer(req *http.Request) reply {
+	call := req.Method + " " + req.URL.Path
+	if refused, ok := c.refuse[call]; ok {
+		return refused
 	}
-	if r.Header.Get("Authorization") != "Bearer "+want {
-		m.t.Errorf("%s %s: wrong token %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
-	}
-	kind := edge
-	if kind == "" {
-		kind = "number"
-	}
-	body, _ := io.ReadAll(r.Body)
-	if r.Method != http.MethodGet {
-		m.writes = append(m.writes, m.write(r, kind, body))
-	}
-	if refused, ok := m.refuse[r.Method+" "+kind]; ok {
-		w.WriteHeader(refused.status)
-		_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"secret text of Meta's"}}`, refused.code)
-		return
-	}
-	switch {
-	case r.Method == http.MethodGet && id == numberID && edge == "":
-		if r.URL.Query().Get("fields") != "webhook_configuration" {
-			m.t.Errorf("unexpected fields %q", r.URL.RawQuery)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": numberID, "webhook_configuration": map[string]string{
-			"phone_number": m.number, "whatsapp_business_account": m.account, "application": m.app,
-		}})
-		return
-	case r.Method == http.MethodGet && id == appID && edge == "subscriptions":
-		data := []map[string]any{{"object": "page", "callback_url": foreignURL, "active": true, "fields": []any{"feed"}}}
-		if m.app != "" {
-			fields := []any{}
-			for _, field := range m.fields {
-				fields = append(fields, map[string]string{"name": field, "version": "v27.0"})
+	body, _ := io.ReadAll(req.Body)
+	switch call {
+	case getNumber:
+		return reply{body: jsontest.Of(object{"id": numberID, "webhook_configuration": object{
+			"phone_number": c.number, "whatsapp_business_account": c.account, "application": c.app,
+		}})}
+	case getApp:
+		data := list{object{"object": "page", "callback_url": foreignURL, "active": true, "fields": list{"feed"}}}
+		if c.app != "" {
+			fields := list{}
+			for _, field := range c.fields {
+				fields = append(fields, object{"name": field, "version": "v27.0"})
 			}
-			data = append(data, map[string]any{"object": "whatsapp_business_account", "callback_url": m.app, "active": !m.inactive, "fields": fields})
+			data = append(data, object{"object": "whatsapp_business_account", "callback_url": c.app, "active": !c.inactive, "fields": fields})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
-		return
-	case r.Method == http.MethodPost && id == numberID && edge == "":
+		return reply{body: jsontest.Of(object{"data": data})}
+	case setNumber:
 		var write struct {
 			Configuration struct {
 				URL string `json:"override_callback_uri"`
 			} `json:"webhook_configuration"`
 		}
 		if json.Unmarshal(body, &write) != nil {
-			m.t.Errorf("unreadable number write %q", body)
+			return refusal(400, 100)
 		}
-		m.number = write.Configuration.URL
-	case r.Method == http.MethodPost && id == messagingAccountID && edge == "subscribed_apps":
-		m.account = ""
-	case r.Method == http.MethodPost && id == appID && edge == "subscriptions":
+		c.number = write.Configuration.URL
+	case subscribeAccount:
+		c.account = ""
+	case setApp:
 		form, _ := url.ParseQuery(string(body))
-		m.app, m.fields, m.inactive = form.Get("callback_url"), strings.Split(form.Get("fields"), ","), false
-	case r.Method == http.MethodDelete && id == appID && edge == "subscriptions":
-		m.app, m.fields = "", nil
+		c.app, c.fields, c.inactive = form.Get("callback_url"), strings.Split(form.Get("fields"), ","), false
+	case removeApp:
+		c.app, c.fields = "", nil
 	default:
-		m.t.Errorf("unexpected request %s %s", r.Method, r.URL)
-		w.WriteHeader(http.StatusNotFound)
-		return
+		return reply{status: http.StatusNotFound}
 	}
-	_, _ = io.WriteString(w, `{"success":true}`)
+	return reply{body: `{"success":true}`}
 }
 
-func (m *metaHooks) write(r *http.Request, kind string, body []byte) string {
-	switch {
-	case kind == "number":
-		var write struct {
-			Configuration struct {
-				URL   string `json:"override_callback_uri"`
-				Token string `json:"verify_token"`
-			} `json:"webhook_configuration"`
-		}
-		_ = json.Unmarshal(body, &write)
-		return strings.TrimSpace("number " + write.Configuration.URL + " " + write.Configuration.Token)
-	case kind == "subscribed_apps":
-		return "subscribe account"
-	case r.Method == http.MethodDelete:
-		return "unsubscribe " + r.URL.Query().Get("object")
-	default:
-		form, _ := url.ParseQuery(string(body))
-		return strings.Join([]string{"app", form.Get("object"), form.Get("callback_url"), form.Get("verify_token"), form.Get("fields")}, " ")
-	}
-}
-
-// hooks runs a case embedded and through the gRPC executor, each against Meta in the given state.
-func hooks(t *testing.T, state metaState, run func(t *testing.T, executor integrations.Executor, fake *metaHooks)) {
+// hooks runs a case embedded and over gRPC, each against Meta in the given state.
+func hooks(t *testing.T, state callbacks, run func(t *testing.T, executor integrations.Executor, g *graph, held *callbacks)) {
 	t.Helper()
-	fake := &metaHooks{t: t}
-	each(t, fake, func(t *testing.T, executor integrations.Executor) {
-		fake.reset(state)
-		run(t, executor, fake)
+	each(t, nil, func(t *testing.T, executor integrations.Executor, g *graph) {
+		held := state
+		g.answer = held.answer
+		run(t, executor, g, &held)
 	})
 }
 
 // inspect reads the number's address with the sender's settings, the app's without them.
 func inspect(t *testing.T, executor integrations.Executor, use map[string]string) *v1.InspectHookResponse {
 	t.Helper()
-	response, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{
-		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, Settings: use,
-	})
-	if err != nil {
-		t.Fatalf("inspect: %v", err)
-	}
-	noSecrets(t, response.String())
+	response, err := executor.InspectHook(t.Context(), &v1.InspectHookRequest{Account: account(credentials), Settings: use})
+	require.NoError(t, err)
 	return response
 }
 
 func configure(t *testing.T, executor integrations.Executor, request *v1.ConfigureHookRequest) *v1.ConfigureHookResponse {
 	t.Helper()
 	response, err := executor.ConfigureHook(t.Context(), request)
-	if err != nil {
-		t.Fatalf("configure: %v", err)
-	}
-	noSecrets(t, response.String())
+	require.NoError(t, err)
 	return response
-}
-
-func noSecrets(t *testing.T, reply string) {
-	t.Helper()
-	if strings.Contains(reply, "secret") {
-		t.Fatalf("a credential or Meta's text reached the reply %v", reply)
-	}
-}
-
-func account(credentials map[string]string) *v1.Account {
-	return &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}
 }
 
 // number is a registration or release of the Integration's Ingest hook.
@@ -217,133 +128,161 @@ var (
 	held       = &v1.ConfigureHookResponse{HeldElsewhere: true}
 )
 
-func wantReply[T proto.Message](t *testing.T, got, want T) {
-	t.Helper()
-	if !proto.Equal(got, want) {
-		t.Errorf("want reply {%v}, got {%v}", want, got)
-	}
+func failed(kind v1.IssueKind, code int) *v1.ConfigureHookResponse {
+	return &v1.ConfigureHookResponse{Issue: issue(kind, code)}
 }
 
-func wantWrites(t *testing.T, fake *metaHooks, want ...string) {
-	t.Helper()
-	if got := fake.wrote(); got != strings.Join(want, "; ") {
-		t.Errorf("want writes %q, got %q", strings.Join(want, "; "), got)
-	}
-}
-
-const (
-	setNumber = "number " + ingestURL + " " + hookSecret
-	subscribe = "subscribe account"
-	setApp    = "app whatsapp_business_account " + endpointURL + " " + verify + " "
+// The requests about an address, each whole.
+var (
+	readNumber = request{call: getNumber, query: url.Values{"fields": {"webhook_configuration"}}}
+	readApp    = request{call: getApp, query: url.Values{}}
+	subscribe  = request{call: subscribeAccount, query: url.Values{}}
+	// pointNumber gives the number the caller's address, and freeNumber takes it away.
+	pointNumber = writeNumber(object{"override_callback_uri": ingestURL, "verify_token": hookSecret})
+	freeNumber  = writeNumber(object{"override_callback_uri": ""})
+	unsubscribe = request{call: removeApp, query: url.Values{"object": {"whatsapp_business_account"}}}
 )
 
-var bothFields = []string{"messages", "user_preferences"}
+func writeNumber(configuration object) request {
+	return request{
+		call: setNumber, query: url.Values{}, media: "application/json", body: jsontest.Of(object{"webhook_configuration": configuration}),
+	}
+}
+
+// pointApp gives the app the caller's address for these fields.
+func pointApp(fields string) request {
+	return request{call: setApp, query: url.Values{}, media: "application/x-www-form-urlencoded", body: url.Values{
+		"object": {"whatsapp_business_account"}, "callback_url": {endpointURL}, "verify_token": {verify}, "fields": {fields}, "include_values": {"true"},
+	}.Encode()}
+}
+
+// wantSent checks every request Meta was sent, in order.
+func wantSent(t *testing.T, g *graph, want ...request) {
+	t.Helper()
+	calls := []string{}
+	for _, request := range want {
+		calls = append(calls, request.call)
+	}
+	require.Equal(t, calls, g.calls())
+	for i, got := range g.sent() {
+		if want[i].media == "application/json" {
+			jsontest.Same(t, []byte(got.body), want[i].body)
+			got.body = want[i].body
+		}
+		assert.Equal(t, want[i], got)
+	}
+}
+
+const bothFields = "messages,user_preferences"
+
+func subscribed(fields string) []string { return strings.Split(fields, ",") }
 
 func TestInspectsTheNumbersAddress(t *testing.T) {
-	for name, tc := range map[string]struct {
-		state metaState
+	for name, test := range map[string]struct {
+		state callbacks
 		want  *v1.InspectHookResponse
 	}{
-		"free": {metaState{}, &v1.InspectHookResponse{}},
+		"free": {callbacks{}, &v1.InspectHookResponse{}},
 		// The app's address does not hold the number's: the number's own comes first.
-		"app set":                    {metaState{app: foreignURL}, &v1.InspectHookResponse{}},
-		"set":                        {metaState{number: ingestURL}, &v1.InspectHookResponse{Url: ingestURL}},
-		"foreign":                    {metaState{number: foreignURL}, &v1.InspectHookResponse{Url: foreignURL}},
-		"messaging account's":        {metaState{account: foreignURL}, &v1.InspectHookResponse{HeldElsewhere: true}},
-		"overrides messaging accnt.": {metaState{number: ingestURL, account: foreignURL}, &v1.InspectHookResponse{Url: ingestURL}},
+		"app set":                    {callbacks{app: foreignURL}, &v1.InspectHookResponse{}},
+		"set":                        {callbacks{number: ingestURL}, &v1.InspectHookResponse{Url: ingestURL}},
+		"foreign":                    {callbacks{number: foreignURL}, &v1.InspectHookResponse{Url: foreignURL}},
+		"messaging account's":        {callbacks{account: foreignURL}, &v1.InspectHookResponse{HeldElsewhere: true}},
+		"overrides messaging accnt.": {callbacks{number: ingestURL, account: foreignURL}, &v1.InspectHookResponse{Url: ingestURL}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hooks(t, tc.state, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-				wantReply(t, inspect(t, executor, settings), tc.want)
-				wantWrites(t, fake)
+			hooks(t, test.state, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, test.want, inspect(t, executor, settings))
+				wantSent(t, g, readNumber)
 			})
 		})
 	}
 }
 
 func TestSetsTheNumbersAddress(t *testing.T) {
-	for name, tc := range map[string]struct {
-		state   metaState
+	for name, test := range map[string]struct {
+		state   callbacks
 		request *v1.ConfigureHookRequest
 		want    *v1.ConfigureHookResponse
-		writes  []string
+		writes  []request
 	}{
-		"free":                      {metaState{}, number(register, ingestURL, ""), registered, []string{subscribe, setNumber}},
-		"matching":                  {metaState{number: ingestURL}, number(register, ingestURL, ""), registered, nil},
-		"foreign":                   {metaState{number: foreignURL}, number(register, ingestURL, ""), held, nil},
-		"rotation":                  {metaState{number: previousURL}, number(register, ingestURL, previousURL), registered, []string{subscribe, setNumber}},
-		"rotation of a foreign one": {metaState{number: foreignURL}, number(register, ingestURL, previousURL), held, nil},
+		"free":                      {callbacks{}, number(register, ingestURL, ""), registered, []request{subscribe, pointNumber}},
+		"matching":                  {callbacks{number: ingestURL}, number(register, ingestURL, ""), registered, nil},
+		"foreign":                   {callbacks{number: foreignURL}, number(register, ingestURL, ""), held, nil},
+		"rotation":                  {callbacks{number: previousURL}, number(register, ingestURL, previousURL), registered, []request{subscribe, pointNumber}},
+		"rotation of a foreign one": {callbacks{number: foreignURL}, number(register, ingestURL, previousURL), held, nil},
 		// Subscribing the app would remove the Messaging account's address.
-		"messaging account held":                      {metaState{account: foreignURL}, number(register, ingestURL, ""), held, nil},
-		"messaging account is ours":                   {metaState{account: ingestURL}, number(register, ingestURL, ""), registered, []string{subscribe, setNumber}},
-		"messaging account previous":                  {metaState{account: previousURL}, number(register, ingestURL, previousURL), registered, []string{subscribe, setNumber}},
-		"rotation beside a foreign messaging account": {metaState{number: previousURL, account: foreignURL}, number(register, ingestURL, previousURL), registered, []string{setNumber}},
-		"release":         {metaState{number: ingestURL}, number(release, ingestURL, ""), released, []string{"number"}},
-		"release free":    {metaState{}, number(release, ingestURL, ""), released, nil},
-		"release foreign": {metaState{number: foreignURL}, number(release, ingestURL, ""), held, nil},
-		"release beside a foreign messaging account": {metaState{number: ingestURL, account: foreignURL}, number(release, ingestURL, ""), released, []string{"number"}},
+		"messaging account held":                      {callbacks{account: foreignURL}, number(register, ingestURL, ""), held, nil},
+		"messaging account is ours":                   {callbacks{account: ingestURL}, number(register, ingestURL, ""), registered, []request{subscribe, pointNumber}},
+		"messaging account previous":                  {callbacks{account: previousURL}, number(register, ingestURL, previousURL), registered, []request{subscribe, pointNumber}},
+		"rotation beside a foreign messaging account": {callbacks{number: previousURL, account: foreignURL}, number(register, ingestURL, previousURL), registered, []request{pointNumber}},
+		"release":         {callbacks{number: ingestURL}, number(release, ingestURL, ""), released, []request{freeNumber}},
+		"release free":    {callbacks{}, number(release, ingestURL, ""), released, nil},
+		"release foreign": {callbacks{number: foreignURL}, number(release, ingestURL, ""), held, nil},
+		"release beside a foreign messaging account": {callbacks{number: ingestURL, account: foreignURL}, number(release, ingestURL, ""), released, []request{freeNumber}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hooks(t, tc.state, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-				wantReply(t, configure(t, executor, tc.request), tc.want)
-				wantWrites(t, fake, tc.writes...)
+			hooks(t, test.state, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, test.want, configure(t, executor, test.request))
+				wantSent(t, g, append([]request{readNumber}, test.writes...)...)
 			})
 		})
 	}
 }
 
 func TestInspectsTheAppsAddress(t *testing.T) {
-	for name, tc := range map[string]struct {
-		state metaState
+	for name, test := range map[string]struct {
+		state callbacks
 		want  *v1.InspectHookResponse
 	}{
-		// The fixture always holds a subscription to another webhook object.
-		"free":     {metaState{number: foreignURL, account: foreignURL}, &v1.InspectHookResponse{}},
-		"set":      {metaState{app: endpointURL, fields: bothFields}, &v1.InspectHookResponse{Url: endpointURL}},
-		"foreign":  {metaState{app: foreignURL, fields: bothFields}, &v1.InspectHookResponse{Url: foreignURL}},
-		"inactive": {metaState{app: foreignURL, inactive: true}, &v1.InspectHookResponse{Url: foreignURL}},
+		// Meta always holds a subscription to another webhook object.
+		"free":     {callbacks{number: foreignURL, account: foreignURL}, &v1.InspectHookResponse{}},
+		"set":      {callbacks{app: endpointURL, fields: subscribed(bothFields)}, &v1.InspectHookResponse{Url: endpointURL}},
+		"foreign":  {callbacks{app: foreignURL, fields: subscribed(bothFields)}, &v1.InspectHookResponse{Url: foreignURL}},
+		"inactive": {callbacks{app: foreignURL, inactive: true}, &v1.InspectHookResponse{Url: foreignURL}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hooks(t, tc.state, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-				wantReply(t, inspect(t, executor, nil), tc.want)
-				wantWrites(t, fake)
+			hooks(t, test.state, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, test.want, inspect(t, executor, nil))
+				wantSent(t, g, readApp)
 			})
 		})
 	}
 }
 
 func TestSetsTheAppsAddress(t *testing.T) {
-	ours := metaState{app: endpointURL, fields: bothFields}
-	for name, tc := range map[string]struct {
-		state   metaState
+	ours := callbacks{app: endpointURL, fields: subscribed(bothFields)}
+	for name, test := range map[string]struct {
+		state   callbacks
 		request *v1.ConfigureHookRequest
 		want    *v1.ConfigureHookResponse
-		writes  []string
+		writes  []request
 	}{
-		"free":     {metaState{}, app(register, endpointURL, ""), registered, []string{setApp + "messages,user_preferences"}},
+		"free":     {callbacks{}, app(register, endpointURL, ""), registered, []request{pointApp(bothFields)}},
 		"matching": {ours, app(register, endpointURL, ""), registered, nil},
 		"missing fields": {
-			metaState{app: endpointURL, fields: []string{"account_update", "messages"}}, app(register, endpointURL, ""), registered,
-			[]string{setApp + "account_update,messages,user_preferences"},
+			callbacks{app: endpointURL, fields: subscribed("account_update,messages")}, app(register, endpointURL, ""), registered,
+			[]request{pointApp("account_update,messages,user_preferences")},
 		},
-		"inactive": {metaState{app: endpointURL, fields: bothFields, inactive: true}, app(register, endpointURL, ""), registered, []string{setApp + "messages,user_preferences"}},
-		"foreign":  {metaState{app: foreignURL}, app(register, endpointURL, ""), held, nil},
+		"inactive": {
+			callbacks{app: endpointURL, fields: subscribed(bothFields), inactive: true}, app(register, endpointURL, ""), registered,
+			[]request{pointApp(bothFields)},
+		},
+		"foreign": {callbacks{app: foreignURL}, app(register, endpointURL, ""), held, nil},
 		"rotation": {
-			metaState{app: previousURL, fields: []string{"account_update"}}, app(register, endpointURL, previousURL), registered,
-			[]string{setApp + "account_update,messages,user_preferences"},
+			callbacks{app: previousURL, fields: subscribed("account_update")}, app(register, endpointURL, previousURL), registered,
+			[]request{pointApp("account_update,messages,user_preferences")},
 		},
-		"release":         {ours, app(release, endpointURL, ""), released, []string{"unsubscribe whatsapp_business_account"}},
-		"release free":    {metaState{}, app(release, endpointURL, ""), released, nil},
-		"release foreign": {metaState{app: foreignURL}, app(release, endpointURL, ""), held, nil},
+		"release":         {ours, app(release, endpointURL, ""), released, []request{unsubscribe}},
+		"release free":    {callbacks{}, app(release, endpointURL, ""), released, nil},
+		"release foreign": {callbacks{app: foreignURL}, app(release, endpointURL, ""), held, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tc.state.number = foreignURL
-			hooks(t, tc.state, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-				wantReply(t, configure(t, executor, tc.request), tc.want)
-				wantWrites(t, fake, tc.writes...)
-				if fake.number != foreignURL {
-					t.Errorf("the number's address changed to %q", fake.number)
-				}
+			test.state.number = foreignURL
+			hooks(t, test.state, func(t *testing.T, executor integrations.Executor, g *graph, held *callbacks) {
+				same(t, test.want, configure(t, executor, test.request))
+				wantSent(t, g, append([]request{readApp}, test.writes...)...)
+				assert.Equal(t, foreignURL, held.number)
 			})
 		})
 	}
@@ -352,110 +291,121 @@ func TestSetsTheAppsAddress(t *testing.T) {
 // A write Meta refuses leaves the caller to show the address and verify token to paste: the request
 // is refused, with Meta's code.
 func TestARefusedRegistrationIsManual(t *testing.T) {
-	for name, tc := range map[string]struct {
-		refused string
-		answer  refusal
+	for name, test := range map[string]struct {
+		call    string
+		answer  reply
 		request *v1.ConfigureHookRequest
 		want    *v1.ConfigureHookResponse
-		writes  []string
+		sent    []request
 	}{
-		"app":        {"POST subscriptions", refusal{400, 2200}, app(register, endpointURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 2200}}, []string{setApp + "messages,user_preferences"}},
-		"app denied": {"POST subscriptions", refusal{403, 200}, app(register, endpointURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 200}}, []string{setApp + "messages,user_preferences"}},
-		"number":     {"POST number", refusal{400, 100}, number(register, ingestURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 100}}, []string{subscribe, setNumber}},
+		"app":        {setApp, refusal(400, 2200), app(register, endpointURL, ""), failed(refused, 2200), []request{readApp, pointApp(bothFields)}},
+		"app denied": {setApp, refusal(403, 200), app(register, endpointURL, ""), failed(refused, 200), []request{readApp, pointApp(bothFields)}},
+		"number":     {setNumber, refusal(400, 100), number(register, ingestURL, ""), failed(refused, 100), []request{readNumber, subscribe, pointNumber}},
 		// The number's address is not set without the subscription.
-		"subscription": {"POST subscribed_apps", refusal{403, 10}, number(register, ingestURL, ""), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, ErrorCode: 10}}, []string{subscribe}},
-		"throttled": {
-			"POST subscriptions", refusal{400, 4}, app(register, endpointURL, ""),
-			&v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: 4}}, []string{setApp + "messages,user_preferences"},
-		},
-		"outage": {
-			"POST number", refusal{500, 1}, number(register, ingestURL, ""),
-			&v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, ErrorCode: 1}}, []string{subscribe, setNumber},
-		},
+		"subscription": {subscribeAccount, refusal(403, 10), number(register, ingestURL, ""), failed(refused, 10), []request{readNumber, subscribe}},
+		"throttled":    {setApp, refusal(400, 4), app(register, endpointURL, ""), failed(slowDown, 4), []request{readApp, pointApp(bothFields)}},
+		"outage":       {setNumber, refusal(500, 1), number(register, ingestURL, ""), failed(later, 1), []request{readNumber, subscribe, pointNumber}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hooks(t, metaState{refuse: map[string]refusal{tc.refused: tc.answer}}, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-				wantReply(t, configure(t, executor, tc.request), tc.want)
-				wantWrites(t, fake, tc.writes...)
+			hooks(t, callbacks{refuse: map[string]reply{test.call: test.answer}}, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, test.want, configure(t, executor, test.request))
+				wantSent(t, g, test.sent...)
 			})
 		})
 	}
 }
 
-// A release answering no issue means done, so a refused one reports an issue.
+// A release answering no issue means done, so one that did not happen reports an issue.
 func TestARefusedReleaseIsAnIssue(t *testing.T) {
-	state := metaState{app: endpointURL, refuse: map[string]refusal{"DELETE subscriptions": {403, 200}}}
-	hooks(t, state, func(t *testing.T, executor integrations.Executor, _ *metaHooks) {
-		wantReply(t, configure(t, executor, app(release, endpointURL, "")),
-			&v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 200}})
-	})
+	for name, test := range map[string]struct {
+		state   callbacks
+		call    string
+		answer  reply
+		request *v1.ConfigureHookRequest
+		want    *v1.ConfigureHookResponse
+		sent    []request
+	}{
+		"app":             {callbacks{app: endpointURL}, removeApp, refusal(403, 200), app(release, endpointURL, ""), failed(denied, 200), []request{readApp, unsubscribe}},
+		"app unconfirmed": {callbacks{app: endpointURL}, removeApp, reply{body: `{"success":false}`}, app(release, endpointURL, ""), failed(later, 0), []request{readApp, unsubscribe}},
+		"app, no answer":  {callbacks{app: endpointURL}, removeApp, reply{lost: true}, app(release, endpointURL, ""), failed(later, 0), []request{readApp, unsubscribe}},
+		"number":          {callbacks{number: ingestURL}, setNumber, refusal(403, 200), number(release, ingestURL, ""), failed(denied, 200), []request{readNumber, freeNumber}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			test.state.refuse = map[string]reply{test.call: test.answer}
+			hooks(t, test.state, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, test.want, configure(t, executor, test.request))
+				wantSent(t, g, test.sent...)
+			})
+		})
+	}
 }
 
 func TestAFailedReadWritesNothing(t *testing.T) {
-	for name, tc := range map[string]struct {
-		refused string
-		answer  refusal
-		use     map[string]string
-		issue   v1.IssueKind
+	for name, test := range map[string]struct {
+		read         request
+		status, code int
+		use          map[string]string
+		issue        v1.IssueKind
 	}{
-		"number, revoked token":  {"GET number", refusal{401, 190}, settings, badToken},
-		"number, unknown":        {"GET number", refusal{400, 100}, settings, setup},
-		"number, outage":         {"GET number", refusal{502, 1}, settings, later},
-		"app, wrong app secret":  {"GET subscriptions", refusal{401, 190}, nil, badToken},
-		"app, throttled":         {"GET subscriptions", refusal{429, 4}, nil, slowDown},
-		"app, permission denied": {"GET subscriptions", refusal{403, 200}, nil, denied},
+		"number, revoked token":  {readNumber, 401, 190, settings, badToken},
+		"number, unknown":        {readNumber, 400, 100, settings, setup},
+		"number, outage":         {readNumber, 502, 1, settings, later},
+		"app, wrong app secret":  {readApp, 401, 190, nil, badToken},
+		"app, throttled":         {readApp, 429, 4, nil, slowDown},
+		"app, permission denied": {readApp, 403, 200, nil, denied},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hooks(t, metaState{refuse: map[string]refusal{tc.refused: tc.answer}}, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-				code := int32(tc.answer.code)
-				wantReply(t, inspect(t, executor, tc.use), &v1.InspectHookResponse{Issue: &v1.Issue{Kind: tc.issue, ErrorCode: code}})
+			state := callbacks{refuse: map[string]reply{test.read.call: refusal(test.status, test.code)}}
+			hooks(t, state, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, &v1.InspectHookResponse{Issue: issue(test.issue, test.code)}, inspect(t, executor, test.use))
 				for _, action := range []v1.HookAction{register, release} {
 					request := app(action, endpointURL, "")
-					if tc.use != nil {
+					if test.use != nil {
 						request = number(action, ingestURL, "")
 					}
-					wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: tc.issue, ErrorCode: code}})
+					same(t, failed(test.issue, test.code), configure(t, executor, request))
 				}
-				wantWrites(t, fake)
+				wantSent(t, g, test.read, test.read, test.read)
 			})
 		})
 	}
 }
 
 func TestHookSetupNeedsItsValues(t *testing.T) {
-	hooks(t, metaState{}, func(t *testing.T, executor integrations.Executor, fake *metaHooks) {
-		noSecret := number(register, ingestURL, "")
-		noSecret.Secret = ""
-		wantReply(t, configure(t, executor, noSecret), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: setup}})
-		partial := number(register, ingestURL, "")
-		partial.Settings = map[string]string{"phoneNumberId": numberID}
-		wantReply(t, configure(t, executor, partial), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: setup}})
-		for field, request := range map[string]*v1.ConfigureHookRequest{
-			"accessToken": number(register, ingestURL, ""), "appId": app(register, endpointURL, ""),
-			"appSecret": app(register, endpointURL, ""), "verifyToken": app(register, endpointURL, ""),
-		} {
-			request.Account = account(without(credentials, field))
-			wantReply(t, configure(t, executor, request), &v1.ConfigureHookResponse{Issue: &v1.Issue{Kind: badToken}})
-		}
-		wantWrites(t, fake)
-	})
-}
-
-func without(values map[string]string, field string) map[string]string {
-	out := map[string]string{}
-	for key, value := range values {
-		if key != field {
-			out[key] = value
-		}
+	lacking := func(request *v1.ConfigureHookRequest, field string) *v1.ConfigureHookRequest {
+		request.Account = account(without(credentials, field))
+		return request
 	}
-	return out
+	noSecret := number(register, ingestURL, "")
+	noSecret.Secret = ""
+	partial := number(register, ingestURL, "")
+	partial.Settings = without(settings, "messagingAccountId")
+	for name, test := range map[string]struct {
+		request *v1.ConfigureHookRequest
+		want    *v1.ConfigureHookResponse
+		sent    []request
+	}{
+		"no secret":            {noSecret, failed(setup, 0), []request{readNumber}},
+		"no Messaging account": {partial, failed(setup, 0), nil},
+		"no access token":      {lacking(number(register, ingestURL, ""), "accessToken"), failed(badToken, 0), nil},
+		"no app id":            {lacking(app(register, endpointURL, ""), "appId"), failed(badToken, 0), nil},
+		"no app secret":        {lacking(app(register, endpointURL, ""), "appSecret"), failed(badToken, 0), nil},
+		"no verify token":      {lacking(app(register, endpointURL, ""), "verifyToken"), failed(badToken, 0), []request{readApp}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hooks(t, callbacks{}, func(t *testing.T, executor integrations.Executor, g *graph, _ *callbacks) {
+				same(t, test.want, configure(t, executor, test.request))
+				wantSent(t, g, test.sent...)
+			})
+		})
+	}
 }
 
 func TestDeclaresHookSetup(t *testing.T) {
-	each(t, http.NotFoundHandler(), func(t *testing.T, executor integrations.Executor) {
+	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *graph) {
 		providers, err := executor.ListProviders(t.Context())
-		if err != nil || len(providers) != 1 || !slices.Contains(providers[0].GetCapabilities(), v1.Capability_CAPABILITY_HOOK_SETUP) {
-			t.Fatalf("want hook setup declared, got %v, %v", providers, err)
-		}
+		require.NoError(t, err)
+		require.Len(t, providers, 1)
+		assert.Contains(t, providers[0].GetCapabilities(), v1.Capability_CAPABILITY_HOOK_SETUP)
 	})
 }

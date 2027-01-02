@@ -1,10 +1,10 @@
 package smsru_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,150 +14,224 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/smsru"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
 	apiID   = "00000000-0000-0000-0000-000000000000"
 	message = "000000-10000000"
+
+	sendCall    = "POST /sms/send"
+	statusCall  = "POST /sms/status"
+	balanceCall = "POST /my/balance"
 )
 
-// redirect sends the adapter's requests to the fixture in SMS.ru's place.
-type redirect struct{ fixture *url.URL }
+// object is a JSON object.
+type object = map[string]any
 
-func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" || req.URL.Host != "sms.ru" {
-		return nil, fmt.Errorf("unexpected address %s", req.URL.Host)
-	}
-	clone := req.Clone(req.Context())
-	clone.URL.Scheme, clone.URL.Host = r.fixture.Scheme, r.fixture.Host
-	return http.DefaultTransport.RoundTrip(clone)
+type reply struct {
+	status int
+	body   string
 }
 
-func registry(t *testing.T, handler http.HandlerFunc) *executor.Registry {
+// service answers in SMS.ru's place and keeps what it was asked: a call and its form have the same index.
+type service struct {
+	answer func(form url.Values) reply
+	calls  []string
+	forms  []url.Values
+}
+
+func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
+	form := req.Clone(req.Context())
+	err := form.ParseForm()
+	expected := err == nil && req.URL.Scheme == "https" && req.URL.Host == "sms.ru"
+	// A query is a part of the call, since the key must not get into one.
+	call := req.Method + " " + req.URL.RequestURI()
+	if !expected {
+		call = "unexpected " + req.Method + " " + req.URL.Host
+	}
+	s.calls = append(s.calls, call)
+	s.forms = append(s.forms, form.PostForm)
+	if !expected {
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	}
+	r := s.answer(form.PostForm)
+	return &http.Response{
+		StatusCode: r.status, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(r.body)), Request: req,
+	}, nil
+}
+
+func fixed(status int, body string) func(url.Values) reply {
+	return func(url.Values) reply { return reply{status, body} }
+}
+
+// verdict is the outcome of a request, or of one message in it.
+func verdict(status string, code int) object { return object{"status": status, "status_code": code} }
+
+// answered is the answer to a request that SMS.ru took, with what it says of each number or message.
+func answered(messages object) string {
+	return jsontest.Of(object{"status": "OK", "status_code": 100, "sms": messages, "balance": 10.5})
+}
+
+// accepted is the answer to a message that SMS.ru takes.
+var accepted = answered(object{"12025550101": object{"status": "OK", "status_code": 100, "sms_id": message}})
+
+func registry(t *testing.T, s *service) *executor.Registry {
 	t.Helper()
-	fixture := httptest.NewServer(handler)
-	t.Cleanup(fixture.Close)
-	address, err := url.Parse(fixture.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
 	registry := executor.NewRegistry()
-	if err := registry.Register(smsru.New(&http.Client{Transport: redirect{address}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(smsru.New(&http.Client{Transport: s})))
 	return registry
 }
 
-// executors are the adapter embedded and over gRPC, calling the handler in SMS.ru's place.
-func executors(t *testing.T, handler http.HandlerFunc) map[string]integrations.Executor {
+// each runs a test against the adapter embedded and over gRPC, with a service of its own.
+func each(t *testing.T, answer func(url.Values) reply, run func(t *testing.T, executor integrations.Executor, s *service)) {
 	t.Helper()
-	embedded := registry(t, handler)
-	return map[string]integrations.Executor{"embedded": embedded, "remote": integrationstest.Remote(t, embedded)}
-}
-
-func credentials() map[string]string { return map[string]string{"apiId": apiID} }
-
-func answer(status int, body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, body)
-	}
-}
-
-func number(code int) string {
-	return fmt.Sprintf(`{"status":"OK","status_code":100,"sms":{"12025550101":{"status":"ERROR","status_code":%d,"status_text":"12025550101"}}}`, code)
-}
-
-func TestSend(t *testing.T) {
-	const (
-		accepted    = v1.SendOutcome_SEND_OUTCOME_ACCEPTED
-		refused     = v1.SendOutcome_SEND_OUTCOME_REFUSED
-		unconfirmed = v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED
-		ambiguous   = v1.FailureKind_FAILURE_KIND_AMBIGUOUS
-	)
-	cases := []struct {
-		name    string
-		status  int
-		body    string
-		outcome v1.SendOutcome
-		kind    v1.FailureKind
-		code    int32
-	}{
-		{"accepted", 200, `{"status":"OK","status_code":100,"sms":{"12025550101":{"status":"OK","status_code":100,"sms_id":"` + message + `"}},"balance":10.5}`, accepted, 0, 0},
-		{"wrong key", 200, `{"status":"ERROR","status_code":200}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, 200},
-		{"funds", 200, number(201), refused, v1.FailureKind_FAILURE_KIND_QUOTA, 201},
-		{"number", 200, number(207), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 207},
-		{"own stop list", 200, number(209), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 209},
-		{"provider stop list", 200, number(215), refused, v1.FailureKind_FAILURE_KIND_OPTED_OUT, 215},
-		{"content", 200, number(216), refused, v1.FailureKind_FAILURE_KIND_CONTENT, 216},
-		{"unavailable", 200, number(220), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 220},
-		{"operator not connected", 200, number(204), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 204},
-		{"sender needed", 200, number(221), refused, v1.FailureKind_FAILURE_KIND_PERMISSION, 221},
-		{"account not confirmed", 200, number(302), refused, v1.FailureKind_FAILURE_KIND_PERMISSION, 302},
-		{"account daily limit", 200, number(206), refused, v1.FailureKind_FAILURE_KIND_QUOTA, 206},
-		{"number daily limit", 200, number(230), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 230},
-		{"same text a minute", 200, number(231), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 231},
-		{"code a short while", 200, number(233), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 233},
-		{"same text a day", 200, number(232), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 232},
-		{"unknown code", 200, number(999), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 999},
-		{"server error", 200, `{"status":"ERROR","status_code":500}`, unconfirmed, ambiguous, 0},
-		{"server error of the number", 200, number(500), unconfirmed, ambiguous, 0},
-		{"gateway", 502, `no`, unconfirmed, ambiguous, 0},
-		{"no id", 200, `{"status":"OK","status_code":100,"sms":{"12025550101":{"status":"OK","status_code":100}}}`, unconfirmed, ambiguous, 0},
-		{"no number", 200, `{"status":"OK","status_code":100}`, unconfirmed, ambiguous, 0},
-		{"too many requests", 429, ``, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-				if err := r.ParseForm(); err != nil || r.Method != http.MethodPost || r.URL.Path != "/sms/send" || r.URL.RawQuery != "" ||
-					r.PostForm.Get("api_id") != apiID || r.PostForm.Get("to") != "12025550101" || r.PostForm.Get("msg") != "Example" ||
-					r.PostForm.Get("from") != "Example" || r.PostForm.Get("json") != "1" || r.PostForm.Has("test") {
-					t.Error("unexpected send request")
-				}
-				answer(tc.status, tc.body)(w, r)
-			}) {
-				response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-					Account:  &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
-					Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example",
-					DeliveryCallbackUrl: "https://example.com/hooks/example",
-				})
-				wantID := ""
-				if tc.outcome == accepted {
-					wantID = message
-				}
-				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
-					response.GetResult().GetErrorCode() != tc.code || response.GetMessageId() != wantID {
-					t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
-				}
-				if strings.Contains(response.String(), "2025550101") || strings.Contains(response.String(), apiID) {
-					t.Fatalf("%s: the result repeats a secret or an address: %v", mode, response)
-				}
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			s := &service{answer: answer}
+			embedded := registry(t, s)
+			if mode == "grpc" {
+				run(t, integrationstest.Remote(t, embedded), s)
+				return
 			}
+			run(t, embedded, s)
 		})
 	}
 }
 
 func account(credentials map[string]string) *v1.Account {
-	return &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}
+	return &v1.Account{ProviderId: smsru.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}
+}
+
+func credentials() map[string]string { return map[string]string{"apiId": apiID} }
+
+func sendRequest() *v1.SendSMSRequest {
+	return &v1.SendSMSRequest{
+		Account: account(credentials()), Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example",
+		DeliveryCallbackUrl: "https://example.com/hooks/example",
+	}
+}
+
+func send(t *testing.T, executor integrations.Executor, request *v1.SendSMSRequest) *v1.SendSMSResponse {
+	t.Helper()
+	response, err := executor.SendSMS(t.Context(), request)
+	require.NoError(t, err)
+	return response
+}
+
+func TestSend(t *testing.T) {
+	const (
+		refused     = v1.SendOutcome_SEND_OUTCOME_REFUSED
+		unconfirmed = v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED
+		ambiguous   = v1.FailureKind_FAILURE_KIND_AMBIGUOUS
+	)
+	number := func(code int) string {
+		return answered(object{"12025550101": object{"status": "ERROR", "status_code": code, "status_text": "12025550101"}})
+	}
+	for name, test := range map[string]struct {
+		status  int
+		body    string
+		outcome v1.SendOutcome
+		kind    v1.FailureKind
+		code    int32
+		id      string
+	}{
+		"accepted":                   {200, accepted, v1.SendOutcome_SEND_OUTCOME_ACCEPTED, 0, 0, message},
+		"wrong key":                  {200, jsontest.Of(verdict("ERROR", 200)), refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, 200, ""},
+		"funds":                      {200, number(201), refused, v1.FailureKind_FAILURE_KIND_QUOTA, 201, ""},
+		"number":                     {200, number(207), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 207, ""},
+		"own stop list":              {200, number(209), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 209, ""},
+		"provider stop list":         {200, number(215), refused, v1.FailureKind_FAILURE_KIND_OPTED_OUT, 215, ""},
+		"content":                    {200, number(216), refused, v1.FailureKind_FAILURE_KIND_CONTENT, 216, ""},
+		"unavailable":                {200, number(220), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 220, ""},
+		"operator not connected":     {200, number(204), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 204, ""},
+		"sender needed":              {200, number(221), refused, v1.FailureKind_FAILURE_KIND_PERMISSION, 221, ""},
+		"account not confirmed":      {200, number(302), refused, v1.FailureKind_FAILURE_KIND_PERMISSION, 302, ""},
+		"account daily limit":        {200, number(206), refused, v1.FailureKind_FAILURE_KIND_QUOTA, 206, ""},
+		"number daily limit":         {200, number(230), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 230, ""},
+		"same text a minute":         {200, number(231), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 231, ""},
+		"code a short while":         {200, number(233), refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 233, ""},
+		"same text a day":            {200, number(232), refused, v1.FailureKind_FAILURE_KIND_DESTINATION, 232, ""},
+		"unknown code":               {200, number(999), refused, v1.FailureKind_FAILURE_KIND_UNSPECIFIED, 999, ""},
+		"server error":               {200, jsontest.Of(verdict("ERROR", 500)), unconfirmed, ambiguous, 0, ""},
+		"server error of the number": {200, number(500), unconfirmed, ambiguous, 0, ""},
+		"gateway":                    {502, `no`, unconfirmed, ambiguous, 0, ""},
+		"no id":                      {200, answered(object{"12025550101": verdict("OK", 100)}), unconfirmed, ambiguous, 0, ""},
+		"no number":                  {200, jsontest.Of(verdict("OK", 100)), unconfirmed, ambiguous, 0, ""},
+		"too many requests":          {429, ``, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(test.status, test.body), func(t *testing.T, executor integrations.Executor, s *service) {
+				response := send(t, executor, sendRequest())
+				assert.Equal(t, test.outcome, response.GetResult().GetOutcome())
+				assert.Equal(t, test.kind, response.GetResult().GetFailureKind())
+				assert.Equal(t, test.code, response.GetResult().GetErrorCode())
+				assert.Equal(t, test.id, response.GetMessageId())
+				// The result repeats neither the address nor the key.
+				assert.NotContains(t, response.String(), "2025550101")
+				assert.NotContains(t, response.String(), apiID)
+				assert.Equal(t, []string{sendCall}, s.calls)
+				// The form is whole: with the test parameter in it SMS.ru would send nothing.
+				assert.Equal(t, []url.Values{{
+					"api_id": {apiID}, "json": {"1"}, "to": {"12025550101"}, "msg": {"Example"}, "from": {"Example"},
+				}}, s.forms)
+			})
+		})
+	}
 }
 
 func TestSendRefusesBadInputWithoutARequest(t *testing.T) {
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		for name, req := range map[string]*v1.SendSMSRequest{
-			"no key":    {Account: account(nil), Settings: map[string]string{"from": "Example"}, To: "+12025550101", Body: "Example"},
-			"no sender": {Account: account(credentials()), To: "+12025550101", Body: "Example"},
-			"number":    {Account: account(credentials()), Settings: map[string]string{"from": "Example"}, To: "+1,+2", Body: "Example"},
-			"no text":   {Account: account(credentials()), Settings: map[string]string{"from": "Example"}, To: "+12025550101"},
-		} {
-			response, err := executor.SendSMS(t.Context(), req)
-			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
-				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
-			}
-		}
+	for name, test := range map[string]struct {
+		change func(*v1.SendSMSRequest)
+		want   v1.Diagnostic
+	}{
+		"no key":    {func(r *v1.SendSMSRequest) { r.Account = account(nil) }, v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+		"no sender": {func(r *v1.SendSMSRequest) { r.Settings = nil }, v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS},
+		"a sender of twelve characters": {
+			func(r *v1.SendSMSRequest) { r.Settings = map[string]string{"from": "TwelveLetter"} }, v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS,
+		},
+		"two numbers": {func(r *v1.SendSMSRequest) { r.To = "+12025550101,+12025550103" }, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST},
+		"no text":     {func(r *v1.SendSMSRequest) { r.Body = "" }, v1.Diagnostic_DIAGNOSTIC_INVALID_REQUEST},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(http.StatusOK, accepted), func(t *testing.T, executor integrations.Executor, s *service) {
+				request := sendRequest()
+				test.change(request)
+				response := send(t, executor, request)
+				assert.Equal(t, v1.SendOutcome_SEND_OUTCOME_REFUSED, response.GetResult().GetOutcome())
+				assert.Equal(t, v1.FailureKind_FAILURE_KIND_VALIDATION, response.GetResult().GetFailureKind())
+				assert.Equal(t, test.want, response.GetResult().GetDiagnostic())
+				assert.Empty(t, s.calls)
+			})
+		})
 	}
+}
+
+func TestTheFormTakesASenderOfAtMostElevenCharacters(t *testing.T) {
+	var schema struct {
+		Properties struct {
+			From struct {
+				Pattern   string `json:"pattern"`
+				MaxLength int    `json:"maxLength"`
+			} `json:"from"`
+		} `json:"properties"`
+	}
+	document := smsru.New(nil).Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_SMS_SEND.String()]
+	require.NoError(t, json.Unmarshal([]byte(document), &schema))
+	assert.Equal(t, 11, schema.Properties.From.MaxLength)
+	assert.Regexp(t, schema.Properties.From.Pattern, "ElevenChars")
+	assert.NotRegexp(t, schema.Properties.From.Pattern, "TwelveLetter")
+}
+
+// event is an entry of a callback: the kind of the event, the id of the message and its status code.
+func event(kind, id string, code int) string {
+	return strings.Join([]string{kind, id, strconv.Itoa(code)}, "\n")
 }
 
 func callback(entries ...string) *v1.VerifyCallbackRequest {
@@ -166,187 +240,208 @@ func callback(entries ...string) *v1.VerifyCallbackRequest {
 		form.Set("data["+strconv.Itoa(i)+"]", entry)
 	}
 	return &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())}, Method: http.MethodPost, Url: "https://example.com/hooks/example",
+		Account: account(credentials()), Method: http.MethodPost, Url: "https://example.com/hooks/example",
 		Body: []byte(form.Encode()),
 	}
 }
 
+func verify(t *testing.T, executor integrations.Executor, request *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executor.VerifyCallback(t.Context(), request)
+	require.NoError(t, err)
+	return response
+}
+
 func TestCallbackReadsTheStatusesBack(t *testing.T) {
-	for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil || r.URL.Path != "/sms/status" || r.PostForm.Get("api_id") != apiID ||
-			r.PostForm.Get("sms_id") != "1-1,1-2,1-3,1-4" {
-			t.Errorf("unexpected status request: %s", r.PostForm.Get("sms_id"))
-		}
+	statuses := answered(object{
+		"1-1": verdict("OK", 103), "1-2": verdict("OK", 150),
 		// 1-3 was claimed delivered and is not the account's; 1-4 is still on its way.
-		_, _ = io.WriteString(w, `{"status":"OK","status_code":100,"sms":{
-			"1-1":{"status":"OK","status_code":103},"1-2":{"status":"OK","status_code":150},
-			"1-3":{"status":"ERROR","status_code":-1},"1-4":{"status":"OK","status_code":102}}}`)
-	}) {
-		// The callback's own status of 1-2 is not what is reported.
-		response, err := executor.VerifyCallback(t.Context(), callback(
-			"sms_status\n1-1\n103\n1700000000", "sms_status\n1-2\n103", "sms_status\n1-3\n103", "sms_status\n1-4\n104",
-			"sms_status\n1-5\n102", "other_event\n1-6\n103", "sms_status\n1-1\n103",
+		"1-3": verdict("ERROR", -1), "1-4": verdict("OK", 102),
+	})
+	each(t, fixed(http.StatusOK, statuses), func(t *testing.T, executor integrations.Executor, s *service) {
+		response := verify(t, executor, callback(
+			event("sms_status", "1-1", 103)+"\n1700000000",
+			// The callback's own status of 1-2 is not what is reported.
+			event("sms_status", "1-2", 103), event("sms_status", "1-3", 103), event("sms_status", "1-4", 104),
+			event("sms_status", "1-5", 102), event("other_event", "1-6", 103), event("sms_status", "1-1", 103),
 		))
-		notices := response.GetSms().GetNotices()
-		if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED ||
-			response.GetAcknowledgement() != nil || len(notices) != 2 {
-			t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
-		}
-		if notices[0].GetMessageId() != "1-1" || notices[0].GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED ||
-			notices[0].GetEventId() != "1-1/103" || notices[1].GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED ||
-			notices[1].GetFailureKind() != v1.FailureKind_FAILURE_KIND_DESTINATION || notices[1].GetCode() != "150" {
-			t.Fatalf("%s: unexpected notices: %v", mode, notices)
-		}
-	}
+		assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+		assert.Nil(t, response.GetAcknowledgement())
+		assert.Empty(t, cmp.Diff(&v1.SMSEvents{Notices: []*v1.DeliveryNotice{
+			{EventId: "1-1/103", MessageId: "1-1", Code: "103", Status: v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED},
+			{
+				EventId: "1-2/150", MessageId: "1-2", Code: "150", Status: v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED,
+				FailureKind: v1.FailureKind_FAILURE_KIND_DESTINATION,
+			},
+		}}, response.GetSms(), protocmp.Transform()))
+		assert.Equal(t, []string{statusCall}, s.calls)
+		assert.Equal(t, []url.Values{{"api_id": {apiID}, "json": {"1"}, "sms_id": {"1-1,1-2,1-3,1-4"}}}, s.forms)
+	})
 }
 
 // A final report is not lost to an account that does not say it yet: without the acknowledgement the
 // callback stays unanswered, and what is final is reported all the same.
 func TestCallbackIsAcknowledgedOnlyWhenEveryMessageIsSettled(t *testing.T) {
-	for name, tc := range map[string]struct {
-		second       string
-		acknowledged bool
+	acknowledgement := &v1.CallbackChallenge{StatusCode: http.StatusOK, Body: []byte("100"), ContentType: "text/plain"}
+	for name, test := range map[string]struct {
+		id      string
+		verdict object
+		want    *v1.CallbackChallenge
+		notices []string
 	}{
-		"delivered":     {`"1-2":{"status":"OK","status_code":103}`, true},
-		"not found":     {`"1-2":{"status":"ERROR","status_code":-1}`, true},
-		"still sending": {`"1-2":{"status":"OK","status_code":102}`, false},
-		"its own error": {`"1-2":{"status":"ERROR","status_code":500}`, false},
-		"left out":      {`"1-3":{"status":"OK","status_code":103}`, false},
+		"delivered":     {"1-2", verdict("OK", 103), acknowledgement, []string{"1-1/103", "1-2/103"}},
+		"not found":     {"1-2", verdict("ERROR", -1), acknowledgement, []string{"1-1/103"}},
+		"still sending": {"1-2", verdict("OK", 102), nil, []string{"1-1/103"}},
+		"its own error": {"1-2", verdict("ERROR", 500), nil, []string{"1-1/103"}},
+		"left out":      {"1-3", verdict("OK", 103), nil, []string{"1-1/103"}},
 	} {
-		body := `{"status":"OK","status_code":100,"sms":{"1-1":{"status":"OK","status_code":103},` + tc.second + `}}`
-		for mode, executor := range executors(t, answer(200, body)) {
-			response, err := executor.VerifyCallback(t.Context(),
-				callback("sms_status\n1-1\n103", "sms_status\n1-2\n104"))
-			want := ""
-			if tc.acknowledged {
-				want = "100"
-			}
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED ||
-				string(response.GetAcknowledgement().GetBody()) != want || len(response.GetSms().GetNotices()) == 0 {
-				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
-			}
-		}
-	}
-}
-
-func TestSenderIsAtMostElevenCharacters(t *testing.T) {
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		response, err := executor.SendSMS(t.Context(), &v1.SendSMSRequest{
-			Account:  &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
-			Settings: map[string]string{"from": "TwelveLetter"}, To: "+12025550101", Body: "Example",
+		t.Run(name, func(t *testing.T) {
+			statuses := answered(object{"1-1": verdict("OK", 103), test.id: test.verdict})
+			each(t, fixed(http.StatusOK, statuses), func(t *testing.T, executor integrations.Executor, _ *service) {
+				response := verify(t, executor, callback(event("sms_status", "1-1", 103), event("sms_status", "1-2", 104)))
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+				assert.Empty(t, cmp.Diff(test.want, response.GetAcknowledgement(), protocmp.Transform()))
+				var notices []string
+				for _, notice := range response.GetSms().GetNotices() {
+					notices = append(notices, notice.GetEventId())
+				}
+				assert.Equal(t, test.notices, notices)
+			})
 		})
-		if err != nil || response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
-			t.Fatalf("%s: unexpected result: %v, %v", mode, response, err)
-		}
-	}
-	schema := smsru.New(nil).Manifest.GetUseSchemasJson()[v1.Capability_CAPABILITY_SMS_SEND.String()]
-	if strings.Contains(schema, "15") || !strings.Contains(schema, `"maxLength": 11`) {
-		t.Fatalf("the schema allows a longer sender: %s", schema)
 	}
 }
 
 func TestCallbackReadsMoreThanOneBatch(t *testing.T) {
 	var entries []string
+	want := map[string]bool{}
 	for i := range 250 {
-		entries = append(entries, fmt.Sprintf("sms_status\n1-%d\n103", i))
+		id := fmt.Sprintf("1-%d", i)
+		entries = append(entries, event("sms_status", id, 103))
+		want[id] = true
 	}
-	for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-		ids := strings.Split(r.PostFormValue("sms_id"), ",")
-		if len(ids) > 100 {
-			t.Errorf("%d ids in one request", len(ids))
+	delivered := func(form url.Values) reply {
+		messages := object{}
+		for id := range strings.SplitSeq(form.Get("sms_id"), ",") {
+			messages[id] = verdict("OK", 103)
 		}
-		for i, id := range ids {
-			ids[i] = `"` + id + `":{"status":"OK","status_code":103}`
-		}
-		_, _ = io.WriteString(w, `{"status":"OK","status_code":100,"sms":{`+strings.Join(ids, ",")+`}}`)
-	}) {
-		response, err := executor.VerifyCallback(t.Context(), callback(entries...))
-		if err != nil || len(response.GetSms().GetNotices()) != 250 {
-			t.Fatalf("%s: %d notices, %v", mode, len(response.GetSms().GetNotices()), err)
-		}
+		return reply{http.StatusOK, answered(messages)}
 	}
+	each(t, delivered, func(t *testing.T, executor integrations.Executor, s *service) {
+		notices := verify(t, executor, callback(entries...)).GetSms().GetNotices()
+		assert.Len(t, notices, 250)
+		got := map[string]bool{}
+		for _, notice := range notices {
+			got[notice.GetMessageId()] = true
+		}
+		assert.Equal(t, want, got)
+		assert.Equal(t, []string{statusCall, statusCall, statusCall}, s.calls)
+		for _, form := range s.forms {
+			assert.LessOrEqual(t, len(strings.Split(form.Get("sms_id"), ",")), 100)
+		}
+	})
 }
 
 func TestCallbackIsNotAcknowledgedWithoutTheStatuses(t *testing.T) {
-	for name, handler := range map[string]http.HandlerFunc{
-		"revoked key": answer(200, `{"status":"ERROR","status_code":200}`),
-		"rate limit":  answer(429, ``),
-		"malformed":   answer(200, `no`),
+	for name, answer := range map[string]func(url.Values) reply{
+		"revoked key": fixed(http.StatusOK, jsontest.Of(verdict("ERROR", 200))),
+		"rate limit":  fixed(http.StatusTooManyRequests, ``),
+		"malformed":   fixed(http.StatusOK, `no`),
+		"no statuses": fixed(http.StatusOK, jsontest.Of(verdict("OK", 100))),
 	} {
-		for mode, executor := range executors(t, handler) {
-			response, err := executor.VerifyCallback(t.Context(), callback("sms_status\n1-1\n103"))
-			if err == nil || response.GetAcknowledgement() != nil || strings.Contains(err.Error(), apiID) {
-				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
-			}
-		}
+		t.Run(name, func(t *testing.T) {
+			each(t, answer, func(t *testing.T, executor integrations.Executor, s *service) {
+				response, err := executor.VerifyCallback(t.Context(), callback(event("sms_status", "1-1", 103)))
+				require.ErrorContains(t, err, "failed")
+				assert.NotContains(t, err.Error(), apiID)
+				assert.Nil(t, response)
+				assert.Equal(t, []string{statusCall}, s.calls)
+			})
+		})
 	}
 }
 
-func TestCallbackRefusals(t *testing.T) {
-	noKey := callback("sms_status\n1-1\n103")
-	noKey.Account.Access = integrations.ByCredentials(nil)
-	empty := callback()
-	get := callback("sms_status\n1-1\n103")
+// SMS.ru signs no callback. The key of the account reads the statuses back, so an account without one takes none.
+func TestCallbackThatIsNotReadBack(t *testing.T) {
+	delivered := event("sms_status", "1-1", 103)
+	noKey, emptyKey, get := callback(delivered), callback(delivered), callback(delivered)
+	noKey.Account = account(nil)
+	emptyKey.Account = account(map[string]string{"apiId": ""})
 	get.Method = http.MethodGet
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		for name, tc := range map[string]struct {
-			req     *v1.VerifyCallbackRequest
-			outcome v1.CallbackOutcome
-		}{
-			"no key":   {noKey, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"no data":  {empty, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"get":      {get, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"progress": {callback("sms_status\n1-1\n101"), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
-		} {
-			response, err := executor.VerifyCallback(t.Context(), tc.req)
-			if err != nil || response.GetOutcome() != tc.outcome || response.GetSms() != nil {
-				t.Fatalf("%s %s: unexpected result: %v, %v", mode, name, response, err)
-			}
-		}
+	for name, test := range map[string]struct {
+		request *v1.VerifyCallbackRequest
+		want    v1.CallbackOutcome
+	}{
+		"no key":       {noKey, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"an empty key": {emptyKey, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no data":      {callback(), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"get":          {get, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"progress":     {callback(event("sms_status", "1-1", 101)), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			statuses := answered(object{"1-1": verdict("OK", 103)})
+			each(t, fixed(http.StatusOK, statuses), func(t *testing.T, executor integrations.Executor, s *service) {
+				response := verify(t, executor, test.request)
+				assert.Equal(t, test.want, response.GetOutcome())
+				assert.Nil(t, response.GetSms())
+				assert.Empty(t, s.calls)
+			})
+		})
 	}
+}
+
+func check(t *testing.T, executor integrations.Executor, account *v1.Account) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account})
+	require.NoError(t, err)
+	return report
 }
 
 func TestCheckConnection(t *testing.T) {
-	for name, tc := range map[string]struct {
-		status int
-		body   string
-		access v1.CheckState
-		issue  v1.IssueKind
+	for name, test := range map[string]struct {
+		status  int
+		body    string
+		access  v1.CheckState
+		issue   v1.IssueKind
+		balance *v1.AccountBalance
 	}{
-		"available":   {200, `{"status":"OK","status_code":100,"balance":4762.58}`, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		"wrong key":   {200, `{"status":"ERROR","status_code":301}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"unconfirmed": {200, `{"status":"ERROR","status_code":302}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"refused":     {200, `{"status":"ERROR","status_code":210}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
-		"rate limit":  {429, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"failure":     {200, `{"status":"ERROR","status_code":500}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"available": {
+			200, `{"status":"OK","status_code":100,"balance":4762.58}`, v1.CheckState_CHECK_STATE_AVAILABLE, 0,
+			&v1.AccountBalance{Amount: 4762.58, Currency: "RUB"},
+		},
+		"wrong key":   {200, jsontest.Of(verdict("ERROR", 301)), v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, nil},
+		"unconfirmed": {200, jsontest.Of(verdict("ERROR", 302)), v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, nil},
+		"refused":     {200, jsontest.Of(verdict("ERROR", 210)), v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, nil},
+		"rate limit":  {429, ``, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED, nil},
+		"failure":     {200, jsontest.Of(verdict("ERROR", 500)), v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, nil},
 	} {
-		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.URL.Path != "/my/balance" || r.PostFormValue("api_id") != apiID {
-				t.Error("unexpected check request")
-			}
-			answer(tc.status, tc.body)(w, r)
-		}) {
-			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				Account: &v1.Account{ProviderId: "smsru", SettingsVersion: 1, Access: integrations.ByCredentials(credentials())},
+		t.Run(name, func(t *testing.T) {
+			each(t, fixed(test.status, test.body), func(t *testing.T, executor integrations.Executor, s *service) {
+				report := check(t, executor, account(credentials()))
+				assert.Equal(t, test.access, report.GetAccess())
+				assert.Equal(t, test.issue, report.GetIssue().GetKind())
+				assert.Empty(t, cmp.Diff(test.balance, report.GetAccountBalance(), protocmp.Transform()))
+				assert.Equal(t, []string{balanceCall}, s.calls)
+				assert.Equal(t, []url.Values{{"api_id": {apiID}, "json": {"1"}}}, s.forms)
 			})
-			if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue ||
-				(tc.issue == 0 && report.GetAccountBalance().GetAmount() != 4762.58) {
-				t.Fatalf("%s %s: unexpected report: %v, %v", mode, name, report, err)
-			}
-		}
+		})
 	}
 }
 
-// An account saved in each settings version the adapter reads passes its check.
+// An account saved in each settings version the adapter reads passes its check and sends.
 func TestSavedSettingsVersions(t *testing.T) {
-	saved := registry(t, answer(200, `{"status":"OK","status_code":100,"balance":1}`))
-	integrationstest.SettingsVersions(t, saved, "smsru",
+	s := &service{answer: fixed(http.StatusOK, accepted)}
+	integrationstest.SettingsVersions(t, registry(t, s), smsru.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				Account: &v1.Account{ProviderId: "smsru", SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
-			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			s.calls, s.forms = nil, nil
+			saved := account(example.Account)
+			saved.SettingsVersion = version
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, check(t, executor, saved).GetAccess())
+			request := sendRequest()
+			request.Account, request.Settings = saved, example.Sender
+			assert.Equal(t, v1.SendOutcome_SEND_OUTCOME_ACCEPTED, send(t, executor, request).GetResult().GetOutcome())
+			require.Equal(t, []string{balanceCall, sendCall}, s.calls)
+			assert.Equal(t, example.Account["apiId"], s.forms[0].Get("api_id"))
+			assert.Equal(t, example.Account["apiId"], s.forms[1].Get("api_id"))
+			assert.Equal(t, example.Sender["from"], s.forms[1].Get("from"))
 		})
 }

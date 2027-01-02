@@ -3,24 +3,24 @@ package ses_test
 import (
 	"encoding/json"
 	"regexp"
-	"slices"
 	"testing"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/ses"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 func TestManifestListsItsInboundAdapters(t *testing.T) {
 	var names []string
 	for _, adapter := range ses.New(nil).Manifest.GetInboundAdapters() {
-		if adapter.GetSigningScheme() == "" || adapter.GetSecretSchemaJson() == "" {
-			t.Fatalf("incomplete inbound adapter: %v", adapter)
-		}
+		assert.NotEmpty(t, adapter.GetSigningScheme(), adapter.GetName())
+		assert.NotEmpty(t, adapter.GetSecretSchemaJson(), adapter.GetName())
 		names = append(names, adapter.GetName())
 	}
-	if len(names) != 2 || names[0] != "sns" || names[1] != "eventPublishing" {
-		t.Fatalf("unexpected inbound adapters: %v", names)
-	}
+	assert.Equal(t, []string{"sns", "eventPublishing"}, names)
 }
 
 func TestManifestShowsASenderByItsFromAddressAndName(t *testing.T) {
@@ -32,42 +32,31 @@ func TestManifestShowsASenderByItsFromAddressAndName(t *testing.T) {
 		Checked    []string                   `json:"x-checked"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(schema.Identity, []string{"from"}) || !slices.Equal(schema.Required, []string{"from"}) || schema.Name != "fromName" {
-		t.Fatalf("the email use schema is %s", raw)
-	}
-	if !slices.Equal(schema.Checked, []string{"configurationSet"}) {
-		t.Fatalf("the email use schema names no setting the account check reads: %s", raw)
-	}
-	if _, ok := schema.Properties["configurationSet"]; !ok {
-		t.Fatalf("the email use schema has no configuration set: %s", raw)
-	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &schema))
+	assert.Equal(t, []string{"from"}, schema.Identity)
+	assert.Equal(t, []string{"from"}, schema.Required)
+	assert.Equal(t, "fromName", schema.Name)
+	// The settings that the check of the account reads.
+	assert.Equal(t, []string{"configurationSet"}, schema.Checked)
+	assert.Contains(t, schema.Properties, "configurationSet")
 }
 
+// SES keeps the envelope of a Sending domain.
 func TestManifestReadsMailFrom(t *testing.T) {
-	if !ses.New(nil).Manifest.GetReadsMailFrom() {
-		t.Fatal("SES keeps the envelope of a Sending domain, and its manifest says so")
-	}
+	assert.True(t, ses.New(nil).Manifest.GetReadsMailFrom())
 }
 
 func TestManifestNamesTheSendQuotaPermission(t *testing.T) {
-	if permission := ses.New(nil).Manifest.GetSendQuotaPermission(); permission != "ses:GetAccount" {
-		t.Fatalf("the permission to read the send quota is %q", permission)
-	}
+	assert.Equal(t, "ses:GetAccount", ses.New(nil).Manifest.GetSendQuotaPermission())
 }
 
 func TestManifestNamesTheMailFromPermissionAndEchoesOrigin(t *testing.T) {
 	manifest := ses.New(nil).Manifest
-	if manifest.GetMailFromPermission() != "ses:GetEmailIdentity" {
-		t.Fatalf("the permission to read MAIL FROM is %q", manifest.GetMailFromPermission())
-	}
+	assert.Equal(t, "ses:GetEmailIdentity", manifest.GetMailFromPermission())
+	origin := []*v1.EchoHeader{{Name: "X-SES-MESSAGE-TAGS", Value: "sphericon-origin={origin}"}}
+	require.Len(t, manifest.GetInboundAdapters(), 2)
 	for _, adapter := range manifest.GetInboundAdapters() {
-		headers := adapter.GetOriginHeaders()
-		if len(headers) != 1 || headers[0].GetName() != "X-SES-MESSAGE-TAGS" || headers[0].GetValue() != "sphericon-origin={origin}" {
-			t.Fatalf("adapter %s echoes origin as %v", adapter.GetName(), headers)
-		}
+		assert.Empty(t, cmp.Diff(origin, adapter.GetOriginHeaders(), protocmp.Transform()), adapter.GetName())
 	}
 }
 
@@ -79,17 +68,24 @@ func TestAccountSchemaPatternMatchesValidEndpoint(t *testing.T) {
 			Pattern string `json:"pattern"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal([]byte(ses.New(nil).Manifest.GetAccountSchemaJson()), &schema); err != nil {
-		t.Fatal(err)
-	}
-	pattern := regexp.MustCompile(schema.Properties["endpoint"].Pattern)
-	for _, endpoint := range []string{
-		"https://email.example.com", "https://email.example.com/v2", "https://email.example.com:8443",
-		"http://email.example.com", "https://", "https://user@email.example.com", "https://email.example.com?x=1",
-		"https://email.example.com#frag", "ftp://email.example.com", "https://email example.com",
+	require.NoError(t, json.Unmarshal([]byte(ses.New(nil).Manifest.GetAccountSchemaJson()), &schema))
+	pattern, err := regexp.Compile(schema.Properties["endpoint"].Pattern)
+	require.NoError(t, err)
+	for endpoint, valid := range map[string]bool{
+		"https://email.example.com":      true,
+		"https://email.example.com/v2":   true,
+		"https://email.example.com:8443": true,
+		"http://email.example.com":       false,
+		"https://":                       false,
+		"https://user@email.example.com": false,
+		"https://email.example.com?x=1":  false,
+		"https://email.example.com#frag": false,
+		"ftp://email.example.com":        false,
+		"https://email example.com":      false,
 	} {
-		if got, want := pattern.MatchString(endpoint), ses.ValidEndpoint(endpoint); got != want {
-			t.Errorf("endpoint %q: the schema says %v, ValidEndpoint %v", endpoint, got, want)
-		}
+		t.Run(endpoint, func(t *testing.T) {
+			assert.Equal(t, valid, pattern.MatchString(endpoint), "the schema")
+			assert.Equal(t, valid, ses.ValidEndpoint(endpoint), "ValidEndpoint")
+		})
 	}
 }

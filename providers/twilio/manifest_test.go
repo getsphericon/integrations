@@ -2,11 +2,12 @@ package twilio_test
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/twilio"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestManifestShowsASenderByItsFromField(t *testing.T) {
@@ -14,10 +15,6 @@ func TestManifestShowsASenderByItsFromField(t *testing.T) {
 	var schema struct {
 		Identity []string `json:"x-identity"`
 	}
-	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(schema.Identity, []string{"from"}) {
-		t.Fatalf("the SMS use schema names no sender identity: %s", raw)
-	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &schema))
+	assert.Equal(t, []string{"from"}, schema.Identity)
 }

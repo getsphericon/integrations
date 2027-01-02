@@ -1,12 +1,10 @@
 package smtp_test
 
 import (
-	"net/http"
-	"strings"
 	"testing"
 
-	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
 
@@ -19,69 +17,46 @@ const (
 	mailjetUnsub   = `{"event":"unsub","time":1433334941,"MessageID":20547674933128000,"email":"member@example.com","mj_list_id":1}`
 )
 
-func basicCallback(provider, body string) *v1.VerifyCallbackRequest {
-	basic := &http.Request{Header: http.Header{}}
-	basic.SetBasicAuth("callback", "secret")
-	return callback(provider, map[string]string{"user": "callback", "password": "secret"}, body,
-		"Authorization", basic.Header.Get("Authorization"))
-}
-
 func TestMailjetCallbacks(t *testing.T) {
-	mailjet := func(body string) *v1.VerifyCallbackRequest { return basicCallback(smtp.MailjetID, body) }
-	eachExecutor(t, smtp.NewMailjet(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
-		one := func(body string) *v1.DeliveryNotice {
-			notices := verify(mailjet(body)).GetNotices().GetNotices()
-			if len(notices) != 1 {
-				t.Fatalf("%s reports %v", body, notices)
-			}
-			return notices[0]
-		}
-		soft := strings.Replace(mailjetBounce, `"hard_bounce":true`, `"hard_bounce":false`, 1)
-		sender := strings.Replace(mailjetBounce, `"error_related_to":"recipient","error":"user unknown"`, `"error_related_to":"spam","error":"sender blocked"`, 1)
-		for body, want := range map[string]reported{
-			mailjetBounce:  {status: bounced, hard: true},
-			sender:         {status: bounced},
-			soft:           {status: bounced},
-			mailjetSent:    {status: delivered},
-			mailjetBlocked: {status: dropped},
-			mailjetSpam:    {status: complained},
+	mailjet := func(body string) *v1.VerifyCallbackRequest { return basicCallback(smtp.MailjetID, webhookLogin, body) }
+	const reason = "Host or domain name not found"
+	soft := jsontest.Edit(t, mailjetBounce, jsontest.Replace("/hard_bounce", false))
+	sender := jsontest.Edit(t, mailjetBounce, jsontest.Replace("/error_related_to", "spam"), jsontest.Replace("/error", "sender blocked"))
+	eachExecutor(t, smtp.NewMailjet(smtp.Connection{}, false), func(t *testing.T, verify verifier) {
+		for name, tc := range map[string]struct {
+			body string
+			want []reported
+		}{
+			"a hard bounce":                {mailjetBounce, []reported{{status: bounced, hard: true, test: true, reason: reason}}},
+			"a hard bounce for the sender": {sender, []reported{{status: bounced, test: true, reason: reason}}},
+			"a soft bounce":                {soft, []reported{{status: bounced, test: true, reason: reason}}},
+			"a delivery":                   {mailjetSent, []reported{{status: delivered}}},
+			"a block":                      {mailjetBlocked, []reported{{status: dropped, reason: "user unknown"}}},
+			"a complaint":                  {mailjetSpam, []reported{{status: complained}}},
+			"an unsubscription":            {mailjetUnsub, nil},
+			"an open":                      {`{"event":"open","time":1,"email":"member@example.com"}`, nil},
 		} {
-			want.id = one(body).GetEventId()
-			assertNotices(t, verify(mailjet(body)), want)
+			t.Run(name, func(t *testing.T) { assertNotices(t, verify(t, mailjet(tc.body)), tc.want...) })
 		}
-		bounce := one(mailjetBounce)
-		if !bounce.GetEmail().GetTestSend() || bounce.GetDestination() != "member@example.com" || bounce.GetEmail().GetReason() != "Host or domain name not found" {
-			t.Errorf("a bounce reads as %v", bounce)
-		}
-		if one(mailjetSent).GetEmail().GetTestSend() {
-			t.Error("a send with no origin reads as a test")
-		}
-		later := strings.Replace(mailjetBounce, "1430812195", "1430812196", 1)
-		if one(later).GetEventId() == bounce.GetEventId() {
-			t.Error("an event id does not follow its event")
-		}
-
-		for _, bad := range []string{
-			strings.Replace(mailjetBounce, `"hard_bounce":true`, `"hard_bounce":"yes"`, 1),
-			`{"event":"sent","email":"member@example.com"}`,
-			`{"event":42}`,
+		// An event that cannot be read does not hold back the ones beside it.
+		for name, bad := range map[string]string{
+			"a flag that is a string": jsontest.Edit(t, mailjetBounce, jsontest.Replace("/hard_bounce", "yes")),
+			"no time":                 jsontest.Edit(t, mailjetSent, jsontest.Remove("/time")),
+			"no MessageID":            jsontest.Edit(t, mailjetSent, jsontest.Remove("/MessageID")),
+			"no address":              jsontest.Edit(t, mailjetSent, jsontest.Remove("/email")),
+			"a name that is a number": `{"event":42}`,
 		} {
-			if notice := one("[" + bad + "," + mailjetSpam + "," + mailjetUnsub + "]"); notice.GetStatus() != complained {
-				t.Errorf("beside %s the batch reports %v", bad, notice)
-			}
+			t.Run("beside "+name, func(t *testing.T) {
+				assertNotices(t, verify(t, mailjet(batch(bad, mailjetSpam, mailjetUnsub))), reported{status: complained})
+			})
 		}
-		assertNotices(t, verify(mailjet(mailjetUnsub)))
-		assertNotices(t, verify(mailjet(`{"event":"open","time":1,"email":"member@example.com"}`)))
-
-		forged := mailjet(mailjetBounce)
-		forged.Account.Access = integrations.ByCredentials(map[string]string{"user": "callback", "password": "other"})
-		unset := mailjet(mailjetBounce)
-		unset.Account.Access = integrations.ByCredentials(nil)
-		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
-			forged:                        unauthentic,
-			unset:                         unauthentic,
-			mailjet(`{`):                  malformed,
-			mailjet(`[{"event":"sent"}]`): v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE,
+		assertEventID(t, verify, mailjet, mailjetBounce, jsontest.Replace("/mj_contact_id", 1),
+			jsontest.Replace("/event", "spam"), jsontest.Replace("/time", 1430812196),
+			jsontest.Replace("/MessageID", 13792286917004337), jsontest.Replace("/email", "other@example.com"))
+		assertOutcomes(t, verify, map[string]outcome{
+			"another password":         {withPassword(mailjet(mailjetBounce), "other"), unauthentic},
+			"not JSON":                 {mailjet(`{`), malformed},
+			"nothing that can be read": {mailjet(`[{"event":"sent"}]`), unreadable},
 		})
 	})
 }

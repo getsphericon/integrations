@@ -1,23 +1,34 @@
 package infobip_test
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
-	"reflect"
 	"testing"
 	"time"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+const whatsAppCall = "POST https://example.api.infobip.com/whatsapp/1/message/template"
 
 func whatsAppRequest() *v1.SendWhatsAppRequest {
 	return &v1.SendWhatsAppRequest{
-		Account:  &v1.Account{ProviderId: "infobip", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"baseUrl": baseURL, "apiKey": apiKey})},
-		Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101",
+		Account: account(baseURL), Settings: map[string]string{"from": "+12025550102"}, To: "+12025550101",
 		Template: &v1.WhatsAppTemplate{Name: "order_update", Language: "en_GB"},
 	}
+}
+
+func sendWhatsApp(t *testing.T, executor integrations.Executor, request *v1.SendWhatsAppRequest) *v1.SendWhatsAppResponse {
+	t.Helper()
+	response, err := executor.SendWhatsApp(t.Context(), request)
+	require.NoError(t, err)
+	return response
 }
 
 func TestSendWhatsApp(t *testing.T) {
@@ -33,59 +44,52 @@ func TestSendWhatsApp(t *testing.T) {
 	named := whatsAppRequest()
 	named.Template.BodyParameters = []*v1.WhatsAppParameter{{Name: "first_name", Text: "Ann"}}
 	named.Template.Header = &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Name: "shop", Text: "Acme"}}
-	const body = `"body":{"type":"POSITIONAL_PARAMETERS","placeholders":[]}`
-	for _, tc := range []struct {
-		name string
-		req  *v1.SendWhatsAppRequest
-		data string
+	bare := object{"type": "POSITIONAL_PARAMETERS", "placeholders": list{}}
+	for name, test := range map[string]struct {
+		request *v1.SendWhatsAppRequest
+		data    object
 	}{
-		{"no parameters", whatsAppRequest(), `{` + body + `}`},
-		{"text header and buttons", full, `{"body":{"type":"POSITIONAL_PARAMETERS","placeholders":["Ann"]},` +
-			`"header":{"type":"TEXT","placeholder":"A-1"},` +
-			`"buttons":[{"type":"URL","parameter":"first"},{"type":"URL","parameter":"second"}]}`},
-		{"named parameters", named, `{"body":{"type":"NAMED_PARAMETERS","namedParameters":[{"parameterName":"first_name","text":"Ann"}]},` +
-			`"header":{"type":"TEXT_NAMED_PARAMETERS","parameterName":"shop","text":"Acme"}}`},
-		{"image", media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_IMAGE, "https://example.com/a.png"),
-			`{` + body + `,"header":{"type":"IMAGE","mediaUrl":"https://example.com/a.png"}}`},
-		{"video", media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_VIDEO, "https://example.com/a.mp4"),
-			`{` + body + `,"header":{"type":"VIDEO","mediaUrl":"https://example.com/a.mp4"}}`},
-		{"document", media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_DOCUMENT, "https://example.com/files/a.pdf?v=1"),
-			`{` + body + `,"header":{"type":"DOCUMENT","mediaUrl":"https://example.com/files/a.pdf?v=1","filename":"a.pdf"}}`},
-		{"unnamed document", media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_DOCUMENT, "https://example.com/"),
-			`{` + body + `,"header":{"type":"DOCUMENT","mediaUrl":"https://example.com/","filename":"document.pdf"}}`},
+		"no parameters": {whatsAppRequest(), object{"body": bare}},
+		"text header and buttons": {full, object{
+			"body":    object{"type": "POSITIONAL_PARAMETERS", "placeholders": list{"Ann"}},
+			"header":  object{"type": "TEXT", "placeholder": "A-1"},
+			"buttons": list{object{"type": "URL", "parameter": "first"}, object{"type": "URL", "parameter": "second"}},
+		}},
+		"named parameters": {named, object{
+			"body":   object{"type": "NAMED_PARAMETERS", "namedParameters": list{object{"parameterName": "first_name", "text": "Ann"}}},
+			"header": object{"type": "TEXT_NAMED_PARAMETERS", "parameterName": "shop", "text": "Acme"},
+		}},
+		"image": {media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_IMAGE, "https://example.com/a.png"), object{
+			"body": bare, "header": object{"type": "IMAGE", "mediaUrl": "https://example.com/a.png"},
+		}},
+		"video": {media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_VIDEO, "https://example.com/a.mp4"), object{
+			"body": bare, "header": object{"type": "VIDEO", "mediaUrl": "https://example.com/a.mp4"},
+		}},
+		"document": {media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_DOCUMENT, "https://example.com/files/a.pdf?v=1"), object{
+			"body": bare, "header": object{"type": "DOCUMENT", "mediaUrl": "https://example.com/files/a.pdf?v=1", "filename": "a.pdf"},
+		}},
+		"unnamed document": {media(v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_DOCUMENT, "https://example.com/"), object{
+			"body": bare, "header": object{"type": "DOCUMENT", "mediaUrl": "https://example.com/", "filename": "document.pdf"},
+		}},
 	} {
-		var want map[string]any
-		if err := json.Unmarshal([]byte(`{"messages":[{"from":"12025550102","to":"12025550101","content":`+
-			`{"templateName":"order_update","language":"en_GB","templateData":`+tc.data+`}}]}`), &want); err != nil {
-			t.Fatal(err)
-		}
-		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-			var got map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || r.Method != http.MethodPost || r.Host != baseURL ||
-				r.URL.Path != "/whatsapp/1/message/template" || r.Header.Get("Authorization") != "App "+apiKey ||
-				!reflect.DeepEqual(got, want) {
-				t.Errorf("unexpected send: %s %s%s %v", r.Method, r.Host, r.URL.Path, got)
-			}
-			_, _ = io.WriteString(w, `{"messages":[{"to":"12025550101","messageCount":1,"messageId":"`+message+`",`+
-				`"status":{"groupId":1,"groupName":"PENDING","id":7,"name":"PENDING_ENROUTE"}}]}`)
-		}) {
-			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				response, err := executor.SendWhatsApp(t.Context(), tc.req)
-				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
-					t.Fatalf("unexpected result: %v, %v", response, err)
-				}
+		t.Run(name, func(t *testing.T) {
+			each(t, accepted(), func(t *testing.T, executor integrations.Executor, s *service) {
+				want := &v1.SendWhatsAppResponse{Result: &v1.SendResult{Outcome: v1.SendOutcome_SEND_OUTCOME_ACCEPTED}, MessageId: message}
+				assert.Empty(t, cmp.Diff(want, sendWhatsApp(t, executor, test.request), protocmp.Transform()))
+				assert.Equal(t, []string{whatsAppCall}, s.calls)
+				require.Len(t, s.bodies, 1)
+				jsontest.Same(t, []byte(s.bodies[0]), jsontest.Of(object{"messages": list{object{
+					"from": "12025550102", "to": "12025550101",
+					"content": object{"templateName": "order_update", "language": "en_GB", "templateData": test.data},
+				}}}))
 			})
-		}
+		})
 	}
 }
 
 func TestSendWhatsAppRefusalsAndUnknownAcceptance(t *testing.T) {
-	refused, unconfirmed := v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED
-	rejected := func(id, name string) string {
-		return `{"messages":[{"messageId":"` + message + `","status":{"groupName":"REJECTED","id":` + id + `,"name":"` + name + `"}}]}`
-	}
-	for _, tc := range []struct {
-		name       string
+	const refused, unconfirmed = v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED
+	for name, test := range map[string]struct {
 		status     int
 		body       string
 		outcome    v1.SendOutcome
@@ -93,62 +97,86 @@ func TestSendWhatsAppRefusalsAndUnknownAcceptance(t *testing.T) {
 		diagnostic v1.Diagnostic
 		code       int32
 	}{
-		{"no credit", 200, rejected("12", "REJECTED_NOT_ENOUGH_CREDITS"), refused,
+		"no credit": {200, rejected(12, "REJECTED_NOT_ENOUGH_CREDITS"), refused,
 			v1.FailureKind_FAILURE_KIND_QUOTA, v1.Diagnostic_DIAGNOSTIC_QUOTA_EXCEEDED, 12},
-		{"destination", 200, rejected("52", "REJECTED_DESTINATION"), refused,
+		"destination": {200, rejected(52, "REJECTED_DESTINATION"), refused,
 			v1.FailureKind_FAILURE_KIND_DESTINATION, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_UNREACHABLE, 52},
-		{"flooding filter", 200, rejected("20", "REJECTED_FLOODING_FILTER"), refused,
+		"flooding filter": {200, rejected(20, "REJECTED_FLOODING_FILTER"), refused,
 			v1.FailureKind_FAILURE_KIND_DESTINATION, v1.Diagnostic_DIAGNOSTIC_RECIPIENT_LIMITED, 20},
-		{"unknown status", 200, rejected("999", "REJECTED_SOMETHING_NEW"), refused,
+		"unknown status": {200, rejected(999, "REJECTED_SOMETHING_NEW"), refused,
 			v1.FailureKind_FAILURE_KIND_UNSPECIFIED, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, 999},
-		{"invalid request", 400, `{"requestError":{"serviceException":{"messageId":"BAD_REQUEST","text":"Bad request"}}}`, refused,
+		"invalid request": {400, `{"requestError":{"serviceException":{"messageId":"BAD_REQUEST","text":"Bad request"}}}`, refused,
 			v1.FailureKind_FAILURE_KIND_VALIDATION, v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, 0},
-		{"refused key", 401, `{}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 0},
-		{"server failure", 500, `{}`, unconfirmed,
+		"refused key": {401, `{}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 0},
+		"server failure": {500, `{}`, unconfirmed,
 			v1.FailureKind_FAILURE_KIND_AMBIGUOUS, v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS, 0},
 	} {
-		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Location", "https://example.com/")
-			w.WriteHeader(tc.status)
-			_, _ = io.WriteString(w, tc.body)
-		}) {
-			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				response, err := executor.SendWhatsApp(t.Context(), whatsAppRequest())
-				if err != nil || response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
-					response.GetResult().GetDiagnostic() != tc.diagnostic || response.GetResult().GetErrorCode() != tc.code {
-					t.Fatalf("unexpected result: %v, %v", response, err)
-				}
+		t.Run(name, func(t *testing.T) {
+			each(t, reply{test.status, test.body}, func(t *testing.T, executor integrations.Executor, s *service) {
+				want := &v1.SendWhatsAppResponse{Result: &v1.SendResult{
+					Outcome: test.outcome, Diagnostic: test.diagnostic, FailureKind: test.kind, ErrorCode: test.code,
+				}}
+				assert.Empty(t, cmp.Diff(want, sendWhatsApp(t, executor, whatsAppRequest()), protocmp.Transform()))
+				assert.Equal(t, []string{whatsAppCall}, s.calls)
 			})
-		}
+		})
 	}
 }
 
-func TestSendWhatsAppBadSettings(t *testing.T) {
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		for name, change := range map[string]func(*v1.SendWhatsAppRequest){
-			"base URL":            func(r *v1.SendWhatsAppRequest) { r.Account.GetCredentials().GetValues()["baseUrl"] = "example.com" },
-			"no key":              func(r *v1.SendWhatsAppRequest) { r.Account.GetCredentials().GetValues()["apiKey"] = "" },
-			"no sender":           func(r *v1.SendWhatsAppRequest) { r.Settings = nil },
-			"alphanumeric sender": func(r *v1.SendWhatsAppRequest) { r.Settings["from"] = "Example" },
-		} {
-			t.Run(name+" "+mode, func(t *testing.T) {
-				req := whatsAppRequest()
-				change(req)
-				response, err := executor.SendWhatsApp(t.Context(), req)
-				if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-					response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
-					t.Fatalf("unexpected result: %v, %v", response, err)
-				}
+func TestSendWhatsAppIsRefusedBeforeAnyCall(t *testing.T) {
+	const settings = v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS
+	for name, test := range map[string]struct {
+		change     func(*v1.SendWhatsAppRequest)
+		diagnostic v1.Diagnostic
+	}{
+		"base URL":            {func(r *v1.SendWhatsAppRequest) { r.Account = account("example.com") }, settings},
+		"no key":              {func(r *v1.SendWhatsAppRequest) { r.Account.GetCredentials().GetValues()["apiKey"] = "" }, settings},
+		"no sender":           {func(r *v1.SendWhatsAppRequest) { r.Settings = nil }, settings},
+		"alphanumeric sender": {func(r *v1.SendWhatsAppRequest) { r.Settings["from"] = "Example" }, settings},
+		// Infobip's URL button takes a value and no name for it.
+		"named button parameter": {func(r *v1.SendWhatsAppRequest) {
+			r.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "ann", ParameterName: "code"}}
+		}, v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			silently(t, func(t *testing.T, executor integrations.Executor) {
+				request := whatsAppRequest()
+				test.change(request)
+				want := &v1.SendWhatsAppResponse{Result: &v1.SendResult{
+					Outcome: v1.SendOutcome_SEND_OUTCOME_REFUSED, Diagnostic: test.diagnostic, FailureKind: v1.FailureKind_FAILURE_KIND_VALIDATION,
+				}}
+				assert.Empty(t, cmp.Diff(want, sendWhatsApp(t, executor, request), protocmp.Transform()))
 			})
-		}
+		})
 	}
 }
+
+const (
+	scopedID = "US.1349120865530274191"
+	person   = "385919998888"
+	business = "41793026731"
+)
 
 // The payloads follow the webhooks of https://api.infobip.com/platform/1/openapi/whatsapp.
-func whatsAppReport(group, name, errorName, errorID string) string {
-	return `{"messageId":"` + message + `","to":"41793026731","status":{"groupName":"` + group + `","name":"` + name + `"},` +
-		`"error":{"id":` + errorID + `,"name":"` + errorName + `"},"contact":{"phoneNumber":"41793026731","userId":"US.1349120865530274191"}}`
+func whatsAppReport(group, name, errorName string, errorID int) object {
+	return object{
+		"messageId": message, "to": business, "status": object{"groupName": group, "name": name},
+		"error": object{"id": errorID, "name": errorName}, "contact": object{"phoneNumber": business, "userId": scopedID},
+	}
 }
+
+// marketing is the notice that a person stopped or resumed marketing messages.
+func marketing(from, status, at string) string {
+	return jsontest.Of(object{
+		"from": business, "createdAt": at,
+		"content": object{
+			"sender": business, "from": from, "notificationMessagesStatus": status,
+			"description": "User requested to stop marketing messages",
+		},
+	})
+}
+
+const marketingTime = "2024-01-01T01:00:00.000+0000"
 
 func whatsAppCallback(body string) *v1.VerifyCallbackRequest {
 	req := signed(body)
@@ -156,156 +184,182 @@ func whatsAppCallback(body string) *v1.VerifyCallbackRequest {
 	return req
 }
 
-func TestWhatsAppCallbacks(t *testing.T) {
-	const (
-		userID = "US.1349120865530274191"
-		seen   = `{"results":[{"messageId":"` + message + `","from":"385919998888","to":"41793026731",` +
-			`"sentAt":"2018-12-12T11:21:57.793+0000","seenAt":"2018-12-12T11:21:58.251+0000","contact":{"userId":"` + userID + `"}}]}`
-		text = `{"results":[{"from":"385919998888","to":"41793026731","integrationType":"WHATSAPP",` +
-			`"receivedAt":"2025-01-01T10:10:00.000+0000","messageId":"wamid.HBgL=","message":{"text":"STOP","type":"TEXT"},` +
-			`"contact":{"name":"Frank","phoneNumber":"385919998888","userId":"HR.123123123"}}],"messageCount":1,"pendingMessageCount":0}`
-		// A person with a username can be known by the business-scoped id alone.
-		button = `{"results":[{"from":"` + userID + `","to":"41793026731","messageId":"wamid.button=",` +
-			`"message":{"type":"BUTTON","text":"Yes","payload":"yes-payload","context":{"id":"` + message + `","from":"41793026731"}},` +
-			`"contact":{"userId":"` + userID + `"}}]}`
-	)
-	marketing := func(from, status string) string {
-		return `{"from":"41793026731","content":{"sender":"41793026731","from":"` + from + `","notificationMessagesStatus":"` + status +
-			`","description":"User requested to stop marketing messages"},"createdAt":"2024-01-01T01:00:00.000+0000"}`
+// told is the answer to an authentic callback of a WhatsApp subscription that tells these events.
+func told(events *v1.WhatsAppEvents) *v1.VerifyCallbackResponse {
+	return &v1.VerifyCallbackResponse{
+		Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, Result: &v1.VerifyCallbackResponse_Whatsapp{Whatsapp: events},
 	}
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
-			t.Helper()
-			response, err := executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != outcome {
-				t.Fatalf("unexpected outcome: %v, %v", response, err)
-			}
-			return response
-		}
-		read := func(t *testing.T, body string) *v1.WhatsAppEvents {
-			t.Helper()
-			return verify(t, whatsAppCallback(body), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED).GetWhatsapp()
-		}
-		t.Run("delivery reports "+mode, func(t *testing.T) {
-			undelivered := v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED
-			want := []struct {
-				errorName string
-				kind      v1.FailureKind
-			}{
-				{"EC_MARKETING_OPT_OUT", v1.FailureKind_FAILURE_KIND_OPTED_OUT},
-				{"EC_FREQUENCY_CAPPING", v1.FailureKind_FAILURE_KIND_THROTTLED},
-				{"EC_TEMPLATE_NOT_AVAILABLE", v1.FailureKind_FAILURE_KIND_CONTENT},
-				{"EC_TEMPLATE_BLOCKED_BY_USER", v1.FailureKind_FAILURE_KIND_DESTINATION},
-				{"EC_UNAUTHORIZED_ACCESS", v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
-				{"EC_SENDER_NOT_REGISTERED", v1.FailureKind_FAILURE_KIND_PERMISSION},
-				{"EC_PROVIDER_BILLING_ERROR", v1.FailureKind_FAILURE_KIND_UNSPECIFIED},
-			}
-			body := `{"results":[` + whatsAppReport("DELIVERED", "DELIVERED_TO_HANDSET", "NO_ERROR", "0")
-			for _, tc := range want {
-				body += `,` + whatsAppReport("REJECTED", "REJECTED", tc.errorName, "7000")
-			}
-			body += `,` + whatsAppReport("PENDING", "PENDING_ENROUTE", "NO_ERROR", "0") + `]}`
-			response := verify(t, whatsAppCallback(body), v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
-			notices := response.GetWhatsapp().GetNotices()
-			if response.GetSms() != nil || len(notices) != len(want)+1 {
-				t.Fatalf("unexpected response: %v", response)
-			}
-			if first := notices[0]; first.GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED ||
-				first.GetEventId() != message+"/DELIVERED_TO_HANDSET" || first.GetDestination() != "+41793026731" {
-				t.Fatalf("unexpected notice: %v", first)
-			}
-			for i, tc := range want {
-				if notice := notices[i+1]; notice.GetStatus() != undelivered || notice.GetFailureKind() != tc.kind || notice.GetCode() != "7000" {
-					t.Errorf("%s: %v", tc.errorName, notice)
-				}
-			}
+}
+
+func updated(update *v1.WhatsAppUpdate) *v1.VerifyCallbackResponse {
+	return told(&v1.WhatsAppEvents{Updates: []*v1.WhatsAppUpdate{update}})
+}
+
+func TestWhatsAppDeliveryReports(t *testing.T) {
+	failures := []struct {
+		errorName string
+		kind      v1.FailureKind
+	}{
+		{"EC_MARKETING_OPT_OUT", v1.FailureKind_FAILURE_KIND_OPTED_OUT},
+		{"EC_FREQUENCY_CAPPING", v1.FailureKind_FAILURE_KIND_THROTTLED},
+		{"EC_TEMPLATE_NOT_AVAILABLE", v1.FailureKind_FAILURE_KIND_CONTENT},
+		{"EC_TEMPLATE_BLOCKED_BY_USER", v1.FailureKind_FAILURE_KIND_DESTINATION},
+		{"EC_UNAUTHORIZED_ACCESS", v1.FailureKind_FAILURE_KIND_AUTHENTICATION},
+		{"EC_SENDER_NOT_REGISTERED", v1.FailureKind_FAILURE_KIND_PERMISSION},
+		{"EC_PROVIDER_BILLING_ERROR", v1.FailureKind_FAILURE_KIND_UNSPECIFIED},
+	}
+	entries := []object{whatsAppReport("DELIVERED", "DELIVERED_TO_HANDSET", "NO_ERROR", 0)}
+	notices := []*v1.DeliveryNotice{{
+		EventId: message + "/DELIVERED_TO_HANDSET", MessageId: message, Destination: "+41793026731",
+		Status: v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED,
+	}}
+	for _, failure := range failures {
+		entries = append(entries, whatsAppReport("REJECTED", "REJECTED", failure.errorName, 7000))
+		notices = append(notices, &v1.DeliveryNotice{
+			EventId: message + "/REJECTED", MessageId: message, Destination: "+41793026731",
+			Status: v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, FailureKind: failure.kind, Code: "7000",
 		})
-		// A delivery report names no Channel, so the use of the address decides.
-		t.Run("use "+mode, func(t *testing.T) {
-			body := `{"results":[` + whatsAppReport("DELIVERED", "DELIVERED_TO_HANDSET", "NO_ERROR", "0") + `]}`
-			for _, use := range []v1.Capability{v1.Capability_CAPABILITY_UNSPECIFIED, v1.Capability_CAPABILITY_SMS_SEND} {
-				req := signed(body)
-				req.Use = use
-				response := verify(t, req, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED)
-				if response.GetWhatsapp() != nil || len(response.GetSms().GetNotices()) != 1 {
-					t.Fatalf("%v: %v", use, response)
-				}
-			}
-		})
-		t.Run("seen "+mode, func(t *testing.T) {
-			notices := read(t, seen).GetNotices()
-			if len(notices) != 1 || notices[0].GetStatus() != v1.DeliveryStatus_DELIVERY_STATUS_READ ||
-				notices[0].GetMessageId() != message || notices[0].GetEventId() != message+"/SEEN" ||
-				notices[0].GetDestination() != "+385919998888" {
-				t.Fatalf("unexpected notices: %v", notices)
-			}
-		})
-		t.Run("inbound text "+mode, func(t *testing.T) {
-			updates := read(t, text).GetUpdates()
-			if len(updates) != 1 || updates[0].GetText() != "STOP" || updates[0].GetPhone() != "+385919998888" ||
-				updates[0].GetUserId() != "HR.123123123" || updates[0].GetEventId() != "wamid.HBgL=" ||
-				!updates[0].GetOccurredAt().AsTime().Equal(time.Date(2025, 1, 1, 10, 10, 0, 0, time.UTC)) {
-				t.Fatalf("unexpected updates: %v", updates)
-			}
-		})
-		t.Run("quick reply "+mode, func(t *testing.T) {
-			updates := read(t, button).GetUpdates()
-			if len(updates) != 1 || updates[0].GetPhone() != "" || updates[0].GetUserId() != userID ||
-				updates[0].GetButton().GetPayload() != "yes-payload" || updates[0].GetButton().GetText() != "Yes" ||
-				updates[0].GetButton().GetMessageId() != message {
-				t.Fatalf("unexpected updates: %v", updates)
-			}
-		})
-		t.Run("marketing "+mode, func(t *testing.T) {
-			stop := read(t, marketing("385919998888", "stop")).GetUpdates()
-			if len(stop) != 1 || stop[0].GetMarketing() != v1.WhatsAppMarketingPreference_WHATS_APP_MARKETING_PREFERENCE_STOP ||
-				stop[0].GetPhone() != "+385919998888" || stop[0].GetUserId() != "" || stop[0].GetOccurredAt() == nil {
-				t.Fatalf("unexpected updates: %v", stop)
-			}
-			if again := read(t, marketing("385919998888", "stop")).GetUpdates(); again[0].GetEventId() != stop[0].GetEventId() {
-				t.Fatalf("unstable event: %v", again)
-			}
-			resume := read(t, marketing(userID, "resume")).GetUpdates()
-			if len(resume) != 1 || resume[0].GetMarketing() != v1.WhatsAppMarketingPreference_WHATS_APP_MARKETING_PREFERENCE_RESUME ||
-				resume[0].GetPhone() != "" || resume[0].GetUserId() != userID || resume[0].GetEventId() == stop[0].GetEventId() {
-				t.Fatalf("unexpected updates: %v", resume)
-			}
-		})
-		t.Run("ignored "+mode, func(t *testing.T) {
-			for _, body := range []string{
-				`{}`, `{"results":[]}`, `{"results":[{}]}`, marketing("385919998888", "something"),
-				`{"results":[{"from":"385919998888","messageId":"1","message":{"type":"IMAGE"}}]}`,
-				`{"results":[{"from":"Example","messageId":"1","message":{"type":"TEXT","text":"Hello"}}]}`,
-			} {
-				if events := read(t, body); events != nil {
-					t.Errorf("%s: %v", body, events)
-				}
-			}
-		})
-		t.Run("refused "+mode, func(t *testing.T) {
-			verify(t, whatsAppCallback(`{"results":`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
-			verify(t, whatsAppCallback(marketing("Example", "stop")), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED)
-			forged := callback(text, "00")
-			forged.Use = v1.Capability_CAPABILITY_WHATSAPP_SEND
-			verify(t, forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC)
+	}
+	entries = append(entries, whatsAppReport("PENDING", "PENDING_ENROUTE", "NO_ERROR", 0))
+	silently(t, func(t *testing.T, executor integrations.Executor) {
+		got := verify(t, executor, whatsAppCallback(results(entries...)))
+		assert.Empty(t, cmp.Diff(told(&v1.WhatsAppEvents{Notices: notices}), got, protocmp.Transform()))
+	})
+}
+
+// A delivery report names no Channel, so the use of the address decides.
+func TestAReportToAnotherUseIsOfAnSMS(t *testing.T) {
+	body := results(whatsAppReport("DELIVERED", "DELIVERED_TO_HANDSET", "NO_ERROR", 0))
+	want := verified(&v1.SMSEvents{Notices: []*v1.DeliveryNotice{{
+		EventId: message + "/DELIVERED_TO_HANDSET", MessageId: message, Destination: "+41793026731",
+		Status: v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED,
+	}}})
+	for _, use := range []v1.Capability{v1.Capability_CAPABILITY_UNSPECIFIED, v1.Capability_CAPABILITY_SMS_SEND} {
+		t.Run(use.String(), func(t *testing.T) {
+			silently(t, func(t *testing.T, executor integrations.Executor) {
+				request := signed(body)
+				request.Use = use
+				assert.Empty(t, cmp.Diff(want, verify(t, executor, request), protocmp.Transform()))
+			})
 		})
 	}
 }
 
-// Infobip's URL button takes a value and no name for it.
-func TestSendWhatsAppRefusesANamedButtonParameterBeforeAnyCall(t *testing.T) {
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) {
-		t.Error("a refused request reached Infobip")
-	}) {
-		t.Run(mode, func(t *testing.T) {
-			request := whatsAppRequest()
-			request.Template.UrlButtons = []*v1.WhatsAppURLButton{{Suffix: "ann", ParameterName: "code"}}
-			response, err := executor.SendWhatsApp(t.Context(), request)
-			if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-				response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_MESSAGE ||
-				response.GetResult().GetFailureKind() != v1.FailureKind_FAILURE_KIND_VALIDATION {
-				t.Fatalf("want a refusal, got %v, %v", response, err)
-			}
+// text is an inbound message in a callback of its own.
+const text = `{"results":[{"from":"385919998888","to":"41793026731","integrationType":"WHATSAPP",
+	"receivedAt":"2025-01-01T10:10:00.000+0000","messageId":"wamid.HBgL=","message":{"text":"STOP","type":"TEXT"},
+	"contact":{"name":"Frank","phoneNumber":"385919998888","userId":"HR.123123123"}}],"messageCount":1,"pendingMessageCount":0}`
+
+func TestWhatsAppEvents(t *testing.T) {
+	for name, test := range map[string]struct {
+		body string
+		want *v1.VerifyCallbackResponse
+	}{
+		"seen": {results(object{
+			"messageId": message, "from": person, "to": business, "sentAt": "2018-12-12T11:21:57.793+0000",
+			"seenAt": "2018-12-12T11:21:58.251+0000", "contact": object{"userId": scopedID},
+		}), told(&v1.WhatsAppEvents{Notices: []*v1.DeliveryNotice{{
+			EventId: message + "/SEEN", MessageId: message, Destination: "+385919998888", Status: v1.DeliveryStatus_DELIVERY_STATUS_READ,
+		}}})},
+		"inbound text": {text, updated(&v1.WhatsAppUpdate{
+			EventId: "wamid.HBgL=", Phone: "+385919998888", UserId: "HR.123123123",
+			OccurredAt: timestamppb.New(time.Date(2025, 1, 1, 10, 10, 0, 0, time.UTC)), Kind: &v1.WhatsAppUpdate_Text{Text: "STOP"},
+		})},
+		// A person with a username can be known by the business-scoped id alone.
+		"quick reply": {results(object{
+			"from": scopedID, "to": business, "messageId": "wamid.button=", "contact": object{"userId": scopedID},
+			"message": object{"type": "BUTTON", "text": "Yes", "payload": "yes-payload", "context": object{"id": message, "from": business}},
+		}), updated(&v1.WhatsAppUpdate{
+			EventId: "wamid.button=", UserId: scopedID,
+			Kind: &v1.WhatsAppUpdate_Button{Button: &v1.WhatsAppButtonReply{Payload: "yes-payload", Text: "Yes", MessageId: message}},
+		})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			silently(t, func(t *testing.T, executor integrations.Executor) {
+				assert.Empty(t, cmp.Diff(test.want, verify(t, executor, whatsAppCallback(test.body)), protocmp.Transform()))
+			})
+		})
+	}
+}
+
+func TestWhatsAppMarketingPreference(t *testing.T) {
+	const stop, resume = v1.WhatsAppMarketingPreference_WHATS_APP_MARKETING_PREFERENCE_STOP, v1.WhatsAppMarketingPreference_WHATS_APP_MARKETING_PREFERENCE_RESUME
+	at := time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC)
+	silently(t, func(t *testing.T, executor integrations.Executor) {
+		seen := map[string]string{}
+		for _, test := range []struct {
+			name, body string
+			want       *v1.WhatsAppUpdate
+		}{
+			{"a stop", marketing(person, "stop", marketingTime), &v1.WhatsAppUpdate{
+				Phone: "+385919998888", OccurredAt: timestamppb.New(at), Kind: &v1.WhatsAppUpdate_Marketing{Marketing: stop},
+			}},
+			{"a resume", marketing(person, "resume", marketingTime), &v1.WhatsAppUpdate{
+				Phone: "+385919998888", OccurredAt: timestamppb.New(at), Kind: &v1.WhatsAppUpdate_Marketing{Marketing: resume},
+			}},
+			{"a resume of another person", marketing(scopedID, "resume", marketingTime), &v1.WhatsAppUpdate{
+				UserId: scopedID, OccurredAt: timestamppb.New(at), Kind: &v1.WhatsAppUpdate_Marketing{Marketing: resume},
+			}},
+			{"a later stop", marketing(person, "stop", "2024-01-02T01:00:00.000+0000"), &v1.WhatsAppUpdate{
+				Phone: "+385919998888", OccurredAt: timestamppb.New(at.AddDate(0, 0, 1)), Kind: &v1.WhatsAppUpdate_Marketing{Marketing: stop},
+			}},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				first := verify(t, executor, whatsAppCallback(test.body))
+				assert.Empty(t, cmp.Diff(updated(test.want), first, protocmp.Transform(), protocmp.IgnoreFields(&v1.WhatsAppUpdate{}, "event_id")))
+				// The notice has no id of its own, and a retry of it is the same event.
+				again := verify(t, executor, whatsAppCallback(test.body))
+				assert.Empty(t, cmp.Diff(first, again, protocmp.Transform()))
+				require.Len(t, first.GetWhatsapp().GetUpdates(), 1)
+				id := first.GetWhatsapp().GetUpdates()[0].GetEventId()
+				assert.NotEmpty(t, id)
+				assert.NotContains(t, seen, id, "taken for %s", seen[id])
+				seen[id] = test.name
+			})
+		}
+	})
+}
+
+func TestWhatsAppEventsThatTellNothing(t *testing.T) {
+	for name, body := range map[string]string{
+		"an empty document":    `{}`,
+		"no entry":             `{"results":[]}`,
+		"an empty entry":       `{"results":[{}]}`,
+		"another preference":   marketing(person, "something", marketingTime),
+		"another message":      `{"results":[{"from":"385919998888","messageId":"1","message":{"type":"IMAGE"}}]}`,
+		"a message of nobody":  `{"results":[{"from":"Example","messageId":"1","message":{"type":"TEXT","text":"Hello"}}]}`,
+		"a message without id": `{"results":[{"from":"385919998888","message":{"type":"TEXT","text":"Hello"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			silently(t, func(t *testing.T, executor integrations.Executor) {
+				want := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED}
+				assert.Empty(t, cmp.Diff(want, verify(t, executor, whatsAppCallback(body)), protocmp.Transform()))
+			})
+		})
+	}
+}
+
+func TestRefusedWhatsAppCallbacks(t *testing.T) {
+	forged := callback(text, "00")
+	forged.Use = v1.Capability_CAPABILITY_WHATSAPP_SEND
+	wrong := whatsAppCallback(text)
+	wrong.Headers = signed("other").GetHeaders()
+	read := whatsAppCallback(text)
+	read.Method = http.MethodGet
+	for name, test := range map[string]struct {
+		request *v1.VerifyCallbackRequest
+		want    *v1.VerifyCallbackResponse
+	}{
+		"cut off":                     {whatsAppCallback(`{"results":`), malformed()},
+		"a stop of nobody":            {whatsAppCallback(marketing("Example", "stop", marketingTime)), malformed()},
+		"not a POST":                  {read, malformed()},
+		"forged":                      {forged, unauthentic()},
+		"a signature of another body": {wrong, unauthentic()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			silently(t, func(t *testing.T, executor integrations.Executor) {
+				assert.Empty(t, cmp.Diff(test.want, verify(t, executor, test.request), protocmp.Transform()))
+			})
 		})
 	}
 }

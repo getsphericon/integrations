@@ -1,21 +1,17 @@
 package ses_test
 
 import (
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
-	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/integrationstest"
-	"github.com/getsphericon/integrations/providers/ses"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 )
-
-type accountTransport func(*http.Request) (*http.Response, error)
-
-func (f accountTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestSESCheckUsesOnlyConfiguredAccount(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-east-1")
@@ -26,37 +22,23 @@ func TestSESCheckUsesOnlyConfiguredAccount(t *testing.T) {
 	t.Setenv("AWS_PROFILE", "missing-profile")
 	t.Setenv("AWS_USE_FIPS_ENDPOINT", "not-a-bool")
 
-	transport := accountTransport(func(request *http.Request) (*http.Response, error) {
-		if got := request.URL.String(); got != "https://email.eu-west-1.amazonaws.com/v2/email/account" {
-			t.Error("the account check did not use the configured region endpoint")
-		}
-		if auth := request.Header.Get("Authorization"); !strings.Contains(auth, "Credential=fixture/") ||
-			!strings.Contains(auth, "/eu-west-1/ses/") || request.Header.Get("X-Amz-Security-Token") != "" {
-			t.Error("the account check did not use the configured static credentials")
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"SendingEnabled":true,"ProductionAccessEnabled":true,"SendQuota":{"Max24HourSend":50000,"MaxSendRate":14,"SentLast24Hours":0}}`)),
-		}, nil
+	each(t, answer(http.StatusOK, "", workingAccount), func(t *testing.T, executor integrations.Executor, s *service) {
+		report := check(t, executor, &v1.CheckConnectionRequest{Account: accountOf(map[string]string{
+			"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret",
+		})})
+		assert.Empty(t, cmp.Diff(&v1.CheckConnectionResponse{
+			Access:    v1.CheckState_CHECK_STATE_AVAILABLE,
+			SendQuota: &v1.SendQuota{PerSecond: proto.Int64(14), PerDay: proto.Int64(50000)},
+			Features: []*v1.FeatureCheck{{
+				Capability: v1.Capability_CAPABILITY_EMAIL_SEND, Availability: v1.CheckState_CHECK_STATE_AVAILABLE,
+			}},
+		}, report, protocmp.Transform()))
+		calls := s.calls()
+		require.Len(t, calls, 1)
+		assert.Equal(t, "GET email.eu-west-1.amazonaws.com/v2/email/account", calls[0].name)
+		authorization := calls[0].header.Get("Authorization")
+		assert.Contains(t, authorization, "Credential=fixture/")
+		assert.Contains(t, authorization, "/eu-west-1/ses/")
+		assert.NotContains(t, calls[0].header, "X-Amz-Security-Token")
 	})
-	registry := executor.NewRegistry()
-	if err := registry.Register(ses.New(&http.Client{Transport: transport})); err != nil {
-		t.Fatal(err)
-	}
-	for mode, checker := range map[string]integrations.ConnectionChecker{
-		"embedded": registry, "remote": integrationstest.Remote(t, registry),
-	} {
-		t.Run(mode, func(t *testing.T) {
-			report, err := checker.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				Account: &v1.Account{
-					ProviderId: ses.ID, SettingsVersion: 1,
-					Access: integrations.ByCredentials(map[string]string{"region": "eu-west-1", "accessKeyId": "fixture", "secretAccessKey": "fixture-secret"}),
-				},
-			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("account check returned %v, %v", report, err)
-			}
-		})
-	}
 }
