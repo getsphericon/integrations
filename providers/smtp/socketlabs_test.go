@@ -1,95 +1,97 @@
 package smtp_test
 
 import (
-	"strings"
+	"maps"
 	"testing"
 
-	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
 
 // The samples of SocketLabs' event reference, with an example.com person and the echoed headers.
-const (
-	socketlabsEcho    = `"SecretKey":"secret","ServerId":12345,"MailingId":"sphericon-origin-test","MessageId":"1209957964","Data":{"Meta":[],"Tags":["Transactional","sphericon-message-id:<om-7@example.com>"]}`
-	socketlabsFailed  = `{"Type":"Failed","DateTime":"2023-06-12T13:34:56.6194215Z","Address":"Member@example.com","FromAddress":"news@example.com","FailureCode":2001,"FailureType":"Permanent","Reason":"550-5.1.1 The email account that you tried to reach does not exist.","BounceStatus":"","DiagnosticCode":"",` + socketlabsEcho + `}`
-	socketlabsSent    = `{"Type":"Delivered","DateTime":"2023-06-09T13:55:53.7627979Z","Address":"member@example.com","Response":"250 2.0.0 Message accepted for delivery\r\n",` + socketlabsEcho + `}`
-	socketlabsWaiting = `{"Type":"Deferred","DateTime":"2023-06-12T13:34:56.6194215Z","Address":"member@example.com","DeferralCode":4999,"Reason":"450 4.3.2 Service currently unavailable",` + socketlabsEcho + `}`
-	// The reference's complaint carries no Data.
-	socketlabsComplaint = `{"Type":"Complaint","DateTime":"2023-06-10T23:56:23.7189637Z","MailingId":"sphericon-origin-test","MessageId":"129957964","Address":"member@example.com","SecretKey":"secret","FblType":"abuse","UserAgent":"ReturnPathFBL/2.0","From":"news@example.com","To":"member@example.com","Length":"35117","ServerId":12345}`
+var (
+	socketlabsFailed = socketlabsEcho(object{
+		"Type": "Failed", "DateTime": "2023-06-12T13:34:56.6194215Z", "Address": "Member@example.com", "FromAddress": "news@example.com",
+		"FailureCode": 2001, "FailureType": "Permanent", "Reason": "550-5.1.1 The email account that you tried to reach does not exist.",
+		"BounceStatus": "", "DiagnosticCode": "",
+	})
+	socketlabsSent = socketlabsEcho(object{
+		"Type": "Delivered", "DateTime": "2023-06-09T13:55:53.7627979Z", "Address": "member@example.com",
+		"Response": "250 2.0.0 Message accepted for delivery\r\n",
+	})
+	socketlabsWaiting = socketlabsEcho(object{
+		"Type": "Deferred", "DateTime": "2023-06-12T13:34:56.6194215Z", "Address": "member@example.com", "DeferralCode": 4999,
+		"Reason": "450 4.3.2 Service currently unavailable",
+	})
 )
+
+// The reference's complaint carries no Data.
+const socketlabsComplaint = `{"Type":"Complaint","DateTime":"2023-06-10T23:56:23.7189637Z","MailingId":"sphericon-origin-test","MessageId":"129957964","Address":"member@example.com","SecretKey":"secret","FblType":"abuse","UserAgent":"ReturnPathFBL/2.0","From":"news@example.com","To":"member@example.com","Length":"35117","ServerId":12345}`
+
+// socketlabsEcho is an event of a message that was sent with the headers of the relay.
+func socketlabsEcho(event object) string {
+	maps.Copy(event, object{
+		"SecretKey": "secret", "ServerId": 12345, "MailingId": "sphericon-origin-test", "MessageId": "1209957964",
+		"Data": object{"Meta": list{}, "Tags": list{"Transactional", "sphericon-message-id:<om-7@example.com>"}},
+	})
+	return jsontest.Of(event)
+}
 
 func TestSocketLabsCallbacks(t *testing.T) {
 	socketlabs := func(body string) *v1.VerifyCallbackRequest {
 		return callback(smtp.SocketLabsID, map[string]string{"secretKey": "secret"}, body)
 	}
-	eachExecutor(t, smtp.NewSocketLabs(smtp.Connection{}, false), func(t *testing.T, verify func(*v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse) {
-		one := func(body string) *v1.DeliveryNotice {
-			notices := verify(socketlabs(body)).GetNotices().GetNotices()
-			if len(notices) != 1 {
-				t.Fatalf("%s reports %v", body, notices)
-			}
-			return notices[0]
-		}
-		// failed is the sample with another code, type and reply.
-		failed := func(code, kind, status, reason string) string {
-			return strings.NewReplacer(`2001`, code, `"Permanent"`, `"`+kind+`"`, `"BounceStatus":""`, `"BounceStatus":"`+status+`"`,
-				"550-5.1.1 The email account that you tried to reach does not exist.", reason).Replace(socketlabsFailed)
-		}
-		for body, want := range map[string]reported{
-			socketlabsFailed:  {status: bounced, hard: true},
-			socketlabsSent:    {status: delivered},
-			socketlabsWaiting: {status: delayed},
+	// failed is the sample with another code, which is a number or a string, type, status and reply.
+	failed := func(code any, kind, status, reason string) string {
+		return jsontest.Edit(t, socketlabsFailed, jsontest.Replace("/FailureCode", code), jsontest.Replace("/FailureType", kind),
+			jsontest.Replace("/BounceStatus", status), jsontest.Replace("/Reason", reason))
+	}
+	failure := func(status v1.DeliveryStatus, hard bool, code, reason string) []reported {
+		return []reported{{status: status, hard: hard, test: true, code: code, reason: reason, domain: "example.com"}}
+	}
+	eachExecutor(t, smtp.NewSocketLabs(smtp.Connection{}, false), func(t *testing.T, verify verifier) {
+		for name, tc := range map[string]struct {
+			body string
+			want []reported
+		}{
+			"a failure": {
+				socketlabsFailed, failure(bounced, true, "5.1.1", "550-5.1.1 The email account that you tried to reach does not exist."),
+			},
+			"a delivery":  {socketlabsSent, []reported{{status: delivered, test: true, reason: "250 2.0.0 Message accepted for delivery"}}},
+			"a delay":     {socketlabsWaiting, []reported{{status: delayed, test: true, reason: "450 4.3.2 Service currently unavailable"}}},
+			"a complaint": {socketlabsComplaint, []reported{{status: complained, test: true, unnamed: true}}},
 			// The reference's asynchronous invalid address, "Temporary" with a code in a string.
-			failed(`"2001"`, "Temporary", "5.1.10", "550 5.1.10 RecipientNotFound"): {status: bounced, hard: true},
-			failed("2999", "Temporary", "", "451 4.7.1 try later"):                  {status: bounced},
-			failed("3001", "Temporary", "", "452-4.2.2 over quota"):                 {status: bounced},
-			failed(`"1004"`, "Temporary", "5.7.1", "550 5.7.1 rejected"):            {status: bounced},
-			failed("1002", "Permanent", "", "550 5.7.1 blocklisted"):                {status: bounced},
-			failed("9999", "Permanent", "", "550-5.1.1 no such user"):               {status: bounced, hard: true},
-			failed("9999", "Permanent", "", "550 refused"):                          {status: bounced},
-			failed("9999", "Suppressed", "", ""):                                    {status: dropped},
-		} {
-			want.id = one(body).GetEventId()
-			assertNotices(t, verify(socketlabs(body)), want)
-		}
-		bounce := one(socketlabsFailed)
-		if !bounce.GetEmail().GetTestSend() || bounce.GetDestination() != "member@example.com" ||
-			bounce.GetEmail().GetEnhancedStatusCode() != "5.1.1" || bounce.GetEmail().GetSendingDomain() != "example.com" {
-			t.Errorf("a bounce reads as %v", bounce)
-		}
-		complaint := one(socketlabsComplaint)
-		if complaint.GetStatus() != complained || complaint.GetMessageId() != "" || !complaint.GetEmail().GetTestSend() {
-			t.Errorf("a complaint reads as %v", complaint)
-		}
-		if one(socketlabsSent).GetEventId() == bounce.GetEventId() {
-			t.Error("an event id does not follow its event")
-		}
+			"an invalid address, asynchronously": {
+				failed("2001", "Temporary", "5.1.10", "550 5.1.10 RecipientNotFound"), failure(bounced, true, "5.1.10", "550 5.1.10 RecipientNotFound"),
+			},
+			"an invalid address, for now": {failed(2999, "Temporary", "", "451 4.7.1 try later"), failure(bounced, false, "4.7.1", "451 4.7.1 try later")},
+			"a full mailbox":              {failed(3001, "Temporary", "", "452-4.2.2 over quota"), failure(bounced, false, "4.2.2", "452-4.2.2 over quota")},
+			"a refused message":           {failed("1004", "Temporary", "5.7.1", "550 5.7.1 rejected"), failure(bounced, false, "5.7.1", "550 5.7.1 rejected")},
+			"a listed sender":             {failed(1002, "Permanent", "", "550 5.7.1 blocklisted"), failure(bounced, false, "5.7.1", "550 5.7.1 blocklisted")},
+			"no class, no such address":   {failed(9999, "Permanent", "", "550-5.1.1 no such user"), failure(bounced, true, "5.1.1", "550-5.1.1 no such user")},
+			"no class":                    {failed(9999, "Permanent", "", "550 refused"), failure(bounced, false, "", "550 refused")},
+			"no class, suppressed":        {failed(9999, "Suppressed", "", ""), failure(dropped, false, "", "")},
 
-		for _, body := range []string{
-			failed(`"5001"`, "Temporary", "", "I am currently out of the office"),
-			failed("5999", "Temporary", "", "informational"),
-			strings.Replace(socketlabsSent, "Delivered", "Queued", 1),
-			strings.Replace(socketlabsSent, "Delivered", "Tracking", 1),
-			`{"SecretKey":"secret","ServerId":12345}`,
+			"out of office": {failed("5001", "Temporary", "", "I am currently out of the office"), nil},
+			"informational": {failed(5999, "Temporary", "", "informational"), nil},
+			"Queued":        {jsontest.Edit(t, socketlabsSent, jsontest.Replace("/Type", "Queued")), nil},
+			"Tracking":      {jsontest.Edit(t, socketlabsSent, jsontest.Replace("/Type", "Tracking")), nil},
+			"a validation":  {`{"SecretKey":"secret","ServerId":12345}`, nil},
 		} {
-			assertNotices(t, verify(socketlabs(body)))
+			t.Run(name, func(t *testing.T) { assertNotices(t, verify(t, socketlabs(tc.body)), tc.want...) })
 		}
-
-		unset := socketlabs(socketlabsFailed)
-		unset.Account.Access = integrations.ByCredentials(nil)
-		rotated := socketlabs(socketlabsFailed)
-		rotated.Account.Access = integrations.ByCredentials(map[string]string{"secretKey": "new", "previousSecretKey": "secret"})
-		assertNotices(t, verify(rotated), reported{id: bounce.GetEventId(), status: bounced, hard: true})
-		const unreadable = v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE
-		assertOutcomes(t, verify, map[*v1.VerifyCallbackRequest]v1.CallbackOutcome{
-			unset: unauthentic,
-			socketlabs(strings.Replace(socketlabsFailed, `"secret"`, `"other"`, 1)):       unauthentic,
-			socketlabs(strings.Replace(socketlabsFailed, `"SecretKey":"secret",`, ``, 1)): unauthentic,
-			socketlabs(`{"Type":7,"SecretKey":"other"}`):                                  unauthentic,
-			socketlabs(`{`): malformed,
-			socketlabs(`{"SecretKey":"secret","Type":7}`):                                unreadable,
-			socketlabs(`{"SecretKey":"secret","Type":"Delivered","Address":"a@b.test"}`): unreadable,
+		assertEventID(t, verify, socketlabs, socketlabsFailed, jsontest.Replace("/ServerId", 1),
+			jsontest.Replace("/Type", "Delivered"), jsontest.Replace("/DateTime", "2023-06-12T13:34:57.6194215Z"),
+			jsontest.Replace("/MessageId", "1209957965"), jsontest.Replace("/Address", "other@example.com"))
+		assertOutcomes(t, verify, map[string]outcome{
+			"another secret":                  {socketlabs(jsontest.Edit(t, socketlabsFailed, jsontest.Replace("/SecretKey", "other"))), unauthentic},
+			"no secret":                       {socketlabs(jsontest.Edit(t, socketlabsFailed, jsontest.Remove("/SecretKey"))), unauthentic},
+			"unreadable, with another secret": {socketlabs(`{"Type":7,"SecretKey":"other"}`), unauthentic},
+			"not JSON":                        {socketlabs(`{`), malformed},
+			"a type that is a number":         {socketlabs(`{"SecretKey":"secret","Type":7}`), unreadable},
+			"no time":                         {socketlabs(jsontest.Edit(t, socketlabsSent, jsontest.Remove("/DateTime"))), unreadable},
+			"no address":                      {socketlabs(jsontest.Edit(t, socketlabsSent, jsontest.Remove("/Address"))), unreadable},
 		})
 	})
 }

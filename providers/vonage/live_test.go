@@ -12,6 +12,8 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/vonage"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLiveVonageSMS(t *testing.T) {
@@ -22,9 +24,7 @@ func TestLiveVonageSMS(t *testing.T) {
 	}
 
 	registry := executor.NewRegistry()
-	if err := registry.Register(vonage.New(nil, "")); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(vonage.New(nil, "")))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	result, err := registry.SendSMS(ctx, &integrationv1.SendSMSRequest{
@@ -33,7 +33,7 @@ func TestLiveVonageSMS(t *testing.T) {
 		To:       to,
 		Body:     "Sphericon SMS integration test",
 	})
-	if err != nil || result.GetResult().GetOutcome() != integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED || result.GetMessageId() == "" {
-		t.Fatalf("SMS acceptance failed with outcome %s and diagnostic %s: %v", result.GetResult().GetOutcome(), result.GetResult().GetDiagnostic(), err)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, integrationv1.SendOutcome_SEND_OUTCOME_ACCEPTED, result.GetResult().GetOutcome(), "the diagnostic is %s", result.GetResult().GetDiagnostic())
+	assert.NotEmpty(t, result.GetMessageId())
 }

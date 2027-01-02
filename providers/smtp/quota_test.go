@@ -1,16 +1,11 @@
 package smtp_test
 
 import (
-	"errors"
 	"io"
-	"net"
 	"testing"
 
 	gosmtp "github.com/emersion/go-smtp"
-	"github.com/getsphericon/integrations"
-	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/smtp"
 )
 
@@ -90,45 +85,17 @@ func TestSpentQuotaIsToldFromAPermanentRefusal(t *testing.T) {
 				v1.FailureKind_FAILURE_KIND_UNSPECIFIED: v1.Diagnostic_DIAGNOSTIC_TRANSPORT_FAILURE,
 			}[tc.kind]
 			t.Run(name+"/"+command, func(t *testing.T) {
-				listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				relay := gosmtp.NewServer(gosmtp.BackendFunc(func(*gosmtp.Conn) (gosmtp.Session, error) {
-					return &refusingSession{command: command, reply: &gosmtp.SMTPError{
-						Code: tc.code, EnhancedCode: gosmtp.NoEnhancedCode, Message: tc.text,
-					}}, nil
-				}))
-				done := make(chan error, 1)
-				go func() { done <- relay.Serve(listener) }()
-				t.Cleanup(func() {
-					_ = relay.Close()
-					_ = listener.Close()
-					if err := <-done; err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
-						t.Errorf("relay: %v", err)
-					}
-				})
-				host, port, err := net.SplitHostPort(listener.Addr().String())
-				if err != nil {
-					t.Fatal(err)
-				}
-				registry := executor.NewRegistry()
-				if err := registry.Register(smtp.New(smtp.Connection{}, true)); err != nil {
-					t.Fatal(err)
-				}
-				for mode, sender := range map[string]integrations.EmailExecutor{
-					"embedded": registry,
-					"remote":   integrationstest.Remote(t, registry),
-				} {
-					report, err := sender.SendEmail(t.Context(), &v1.SendEmailRequest{
-						Account:      &v1.Account{ProviderId: smtp.ID, SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"host": host, "port": port})},
-						EnvelopeFrom: "sender@example.com", EnvelopeTo: []string{"recipient@example.com"},
-						Mime: []byte("From: sender@example.com\r\nTo: recipient@example.com\r\n\r\nMessage\r\n"),
+				for _, mode := range []string{"embedded", "grpc"} {
+					t.Run(mode, func(t *testing.T) {
+						listener := listen(t)
+						serve(t, newRelay(func(*gosmtp.Conn) gosmtp.Session {
+							return &refusingSession{command: command, reply: &gosmtp.SMTPError{
+								Code: tc.code, EnhancedCode: gosmtp.NoEnhancedCode, Message: tc.text,
+							}}
+						}), listener)
+						executor := executorOf(t, mode, smtp.New(smtp.Connection{}, true))
+						assertResult(t, refused(diagnostic, tc.kind), send(t, executor, accountAt(t, listener), plainMessage))
 					})
-					if err != nil || report.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_REFUSED ||
-						report.GetResult().GetFailureKind() != tc.kind || report.GetResult().GetDiagnostic() != diagnostic {
-						t.Errorf("%s: send returned %v, %v, want a refusal with %v and %v", mode, report, err, tc.kind, diagnostic)
-					}
 				}
 			})
 		}

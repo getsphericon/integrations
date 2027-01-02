@@ -1,92 +1,92 @@
 package meta_test
 
 import (
+	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
+	"github.com/getsphericon/integrations/internal/jsontest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-const templatesPath = "/v27.0/" + messagingAccountID + "/message_templates"
-
 func templatesRequest() *v1.ListWhatsAppTemplatesRequest {
-	return &v1.ListWhatsAppTemplatesRequest{
-		Account: &v1.Account{ProviderId: "meta", SettingsVersion: 2, Access: integrations.ByCredentials(credentials)}, Settings: settings,
-	}
+	return &v1.ListWhatsAppTemplatesRequest{Account: account(credentials), Settings: settings}
 }
 
-func list(t *testing.T, executor integrations.Executor, request *v1.ListWhatsAppTemplatesRequest) *v1.ListWhatsAppTemplatesResponse {
+func templates(t *testing.T, executor integrations.Executor, request *v1.ListWhatsAppTemplatesRequest) *v1.ListWhatsAppTemplatesResponse {
 	t.Helper()
 	response, err := executor.ListWhatsAppTemplates(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return response
 }
 
-// pages answers Meta's template list, one fixture a page, with a cursor to the next.
-func pages(t *testing.T, fixtures ...string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != templatesPath || r.Header.Get("Authorization") != "Bearer "+token {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
+// pages answers Meta's template list page by page, with a cursor to the next.
+func pages(pages ...list) func(*http.Request) reply {
+	return func(req *http.Request) reply {
+		number := 0
+		if after := req.URL.Query().Get("after"); after != "" {
+			number, _ = strconv.Atoi(strings.TrimPrefix(after, "page"))
 		}
-		page := 0
-		if after := r.URL.Query().Get("after"); after != "" {
-			_, _ = fmt.Sscanf(after, "page%d", &page)
+		body := object{"data": pages[number]}
+		if number+1 < len(pages) {
+			body["paging"] = object{"cursors": object{"after": fmt.Sprintf("page%d", number+1)}, "next": "https://elsewhere.example.com/next"}
 		}
-		paging := ""
-		if page+1 < len(fixtures) {
-			paging = fmt.Sprintf(`,"paging":{"cursors":{"after":"page%d"},"next":"https://example.com/next"}`, page+1)
-		}
-		answer(t, w, http.StatusOK, `{"data":[`+fixtures[page]+`]`+paging+`}`)
+		return reply{body: jsontest.Of(body)}
 	}
 }
 
-// wantTemplates compares the listed templates with their protobuf JSON form.
-func wantTemplates(t *testing.T, got *v1.ListWhatsAppTemplatesResponse, want string) {
-	t.Helper()
-	var expected v1.ListWhatsAppTemplatesResponse
-	if err := protojson.Unmarshal([]byte(`{"templates":[`+want+`]}`), &expected); err != nil {
-		t.Fatal(err)
-	}
-	if !proto.Equal(got, &expected) {
-		t.Fatalf("want %v\ngot %v", protojson.Format(&expected), protojson.Format(got))
-	}
+func listed(definitions ...*v1.WhatsAppTemplateDefinition) *v1.ListWhatsAppTemplatesResponse {
+	return &v1.ListWhatsAppTemplatesResponse{Templates: definitions}
+}
+
+func variable(placeholder, name string) *v1.WhatsAppTemplateVariable {
+	return &v1.WhatsAppTemplateVariable{Placeholder: placeholder, ParameterName: name}
 }
 
 func TestListsEveryPageOfTemplatesOfEveryStatus(t *testing.T) {
-	template := func(name, language, category, status string) string {
-		return fmt.Sprintf(`{"name":%q,"language":%q,"category":%q,"status":%q,"parameter_format":"POSITIONAL",`+
-			`"components":[{"type":"BODY","text":"Hi"}]}`, name, language, category, status)
+	template := func(name, language, category, status string) object {
+		return object{
+			"name": name, "language": language, "category": category, "status": status, "parameter_format": "POSITIONAL",
+			"components": list{object{"type": "BODY", "text": "Hi"}},
+		}
 	}
-	listed := func(name, language, category, status string) string {
-		return fmt.Sprintf(`{"name":%q,"language":%q,"category":%q,"status":%q,`+
-			`"parameterFormat":"WHATS_APP_PARAMETER_FORMAT_POSITIONAL","body":{"text":"Hi"},"fillable":true}`,
-			name, language, category, status)
+	definition := func(name, language, category, status string) *v1.WhatsAppTemplateDefinition {
+		return &v1.WhatsAppTemplateDefinition{
+			Name: name, Language: language, Category: category, Status: status, Fillable: true,
+			ParameterFormat: v1.WhatsAppParameterFormat_WHATS_APP_PARAMETER_FORMAT_POSITIONAL, Body: &v1.WhatsAppTemplateBody{Text: "Hi"},
+		}
 	}
-	each(t, pages(t,
-		template("sale", "en_US", "MARKETING", "APPROVED")+","+template("sale", "es", "MARKETING", "PENDING"),
-		template("receipt", "en_US", "UTILITY", "REJECTED"),
-		template("old", "en_US", "MARKETING", "PAUSED")+","+template("new", "en_US", "MARKETING", "SOMETHING_NEW"),
-	), func(t *testing.T, executor integrations.Executor) {
-		wantTemplates(t, list(t, executor, templatesRequest()), strings.Join([]string{
-			listed("sale", "en_US", "MARKETING", "APPROVED"), listed("sale", "es", "MARKETING", "PENDING"),
-			listed("receipt", "en_US", "UTILITY", "REJECTED"), listed("old", "en_US", "MARKETING", "PAUSED"),
-			listed("new", "en_US", "MARKETING", "SOMETHING_NEW"),
-		}, ","))
+	answer := pages(
+		list{template("sale", "en_US", "MARKETING", "APPROVED"), template("sale", "es", "MARKETING", "PENDING")},
+		list{template("receipt", "en_US", "UTILITY", "REJECTED")},
+		list{template("old", "en_US", "MARKETING", "PAUSED"), template("new", "en_US", "MARKETING", "SOMETHING_NEW")},
+	)
+	each(t, answer, func(t *testing.T, executor integrations.Executor, g *graph) {
+		same(t, listed(
+			definition("sale", "en_US", "MARKETING", "APPROVED"), definition("sale", "es", "MARKETING", "PENDING"),
+			definition("receipt", "en_US", "UTILITY", "REJECTED"), definition("old", "en_US", "MARKETING", "PAUSED"),
+			definition("new", "en_US", "MARKETING", "SOMETHING_NEW"),
+		), templates(t, executor, templatesRequest()))
+		page := func(after ...string) request {
+			query := url.Values{"fields": {"name,language,category,status,components,parameter_format"}, "limit": {"100"}}
+			if len(after) != 0 {
+				query["after"] = after
+			}
+			return request{call: getTemplates, query: query}
+		}
+		wantSent(t, g, page(), page("page1"), page("page2"))
 	})
 }
 
 func TestReportsWhatAPositionalTemplateNeeds(t *testing.T) {
-	each(t, pages(t, `{"name":"promo","language":"en","category":"MARKETING","status":"APPROVED","components":[
+	template := json.RawMessage(`{"name":"promo","language":"en","category":"MARKETING","status":"APPROVED","components":[
 		{"type":"HEADER","format":"TEXT","text":"Sale for {{1}}"},
 		{"type":"BODY","text":"{{2}} off for {{1}}, {{1}}"},
 		{"type":"FOOTER","text":"Reply STOP to stop"},
@@ -94,192 +94,190 @@ func TestReportsWhatAPositionalTemplateNeeds(t *testing.T) {
 			{"type":"QUICK_REPLY","text":"Stop"},
 			{"type":"URL","text":"Shop","url":"https://example.com/{{1}}"},
 			{"type":"URL","text":"Home","url":"https://example.com"},
-			{"type":"PHONE_NUMBER","text":"Call","phone_number":"+12025550100"}]}]}`),
-		func(t *testing.T, executor integrations.Executor) {
-			wantTemplates(t, list(t, executor, templatesRequest()), `{
-				"name":"promo","language":"en","category":"MARKETING","status":"APPROVED","fillable":true,
-				"parameterFormat":"WHATS_APP_PARAMETER_FORMAT_POSITIONAL",
-				"header":{"text":"Sale for {{1}}","variables":[{"placeholder":"1"}]},
-				"body":{"text":"{{2}} off for {{1}}, {{1}}","variables":[{"placeholder":"1"},{"placeholder":"2"}]},
-				"footer":"Reply STOP to stop",
-				"buttons":[
-					{"kind":"WHATS_APP_BUTTON_KIND_QUICK_REPLY","text":"Stop"},
-					{"index":1,"kind":"WHATS_APP_BUTTON_KIND_URL","text":"Shop","url":"https://example.com/{{1}}","variables":[{"placeholder":"1"}]},
-					{"index":2,"kind":"WHATS_APP_BUTTON_KIND_URL","text":"Home","url":"https://example.com"},
-					{"index":3,"kind":"WHATS_APP_BUTTON_KIND_PHONE_NUMBER","text":"Call","phoneNumber":"+12025550100"}]}`)
-		})
+			{"type":"PHONE_NUMBER","text":"Call","phone_number":"+12025550100"}]}]}`)
+	want := &v1.WhatsAppTemplateDefinition{
+		Name: "promo", Language: "en", Category: "MARKETING", Status: "APPROVED", Fillable: true,
+		ParameterFormat: v1.WhatsAppParameterFormat_WHATS_APP_PARAMETER_FORMAT_POSITIONAL,
+		Header:          &v1.WhatsAppTemplateHeader{Text: "Sale for {{1}}", Variables: []*v1.WhatsAppTemplateVariable{variable("1", "")}},
+		Body: &v1.WhatsAppTemplateBody{
+			Text: "{{2}} off for {{1}}, {{1}}", Variables: []*v1.WhatsAppTemplateVariable{variable("1", ""), variable("2", "")},
+		},
+		Footer: "Reply STOP to stop",
+		Buttons: []*v1.WhatsAppTemplateButton{
+			{Kind: v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_QUICK_REPLY, Text: "Stop"},
+			{
+				Index: 1, Kind: v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_URL, Text: "Shop", Url: "https://example.com/{{1}}",
+				Variables: []*v1.WhatsAppTemplateVariable{variable("1", "")},
+			},
+			{Index: 2, Kind: v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_URL, Text: "Home", Url: "https://example.com"},
+			{Index: 3, Kind: v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_PHONE_NUMBER, Text: "Call", PhoneNumber: "+12025550100"},
+		},
+	}
+	each(t, pages(list{template}), func(t *testing.T, executor integrations.Executor, _ *graph) {
+		same(t, listed(want), templates(t, executor, templatesRequest()))
+	})
 }
 
 func TestReportsNamedParametersAndMediaHeaders(t *testing.T) {
-	fixture := func(format string) string {
-		return `{"name":"` + strings.ToLower(format) + `","language":"en","category":"MARKETING","status":"APPROVED",` +
-			`"parameter_format":"NAMED","components":[{"type":"HEADER","format":"` + format + `"},` +
-			`{"type":"BODY","text":"{{first_name}}, {{discount}} off"},` +
-			`{"type":"BUTTONS","buttons":[{"type":"URL","text":"Shop","url":"https://example.com/{{1}}"}]}]}`
-	}
-	want := func(format string) string {
-		return `{"name":"` + strings.ToLower(format) + `","language":"en","category":"MARKETING","status":"APPROVED",` +
-			`"fillable":true,"parameterFormat":"WHATS_APP_PARAMETER_FORMAT_NAMED",` +
-			`"header":{"mediaKind":"WHATS_APP_MEDIA_KIND_` + format + `"},` +
-			`"body":{"text":"{{first_name}}, {{discount}} off","variables":[` +
-			`{"placeholder":"first_name","parameterName":"first_name"},{"placeholder":"discount","parameterName":"discount"}]},` +
-			`"buttons":[{"kind":"WHATS_APP_BUTTON_KIND_URL","text":"Shop","url":"https://example.com/{{1}}",` +
-			`"variables":[{"placeholder":"1"}]}]}`
-	}
-	each(t, pages(t, fixture("IMAGE")+","+fixture("VIDEO")+","+fixture("DOCUMENT")),
-		func(t *testing.T, executor integrations.Executor) {
-			wantTemplates(t, list(t, executor, templatesRequest()),
-				want("IMAGE")+","+want("VIDEO")+","+want("DOCUMENT"))
+	for format, kind := range map[string]v1.WhatsAppMediaKind{
+		"IMAGE":    v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_IMAGE,
+		"VIDEO":    v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_VIDEO,
+		"DOCUMENT": v1.WhatsAppMediaKind_WHATS_APP_MEDIA_KIND_DOCUMENT,
+	} {
+		t.Run(format, func(t *testing.T) {
+			template := object{
+				"name": "promo", "language": "en", "category": "MARKETING", "status": "APPROVED", "parameter_format": "NAMED", "components": list{
+					object{"type": "HEADER", "format": format},
+					object{"type": "BODY", "text": "{{first_name}}, {{discount}} off"},
+					object{"type": "BUTTONS", "buttons": list{object{"type": "URL", "text": "Shop", "url": "https://example.com/{{1}}"}}},
+				},
+			}
+			want := &v1.WhatsAppTemplateDefinition{
+				Name: "promo", Language: "en", Category: "MARKETING", Status: "APPROVED", Fillable: true,
+				ParameterFormat: v1.WhatsAppParameterFormat_WHATS_APP_PARAMETER_FORMAT_NAMED,
+				Header:          &v1.WhatsAppTemplateHeader{MediaKind: kind},
+				Body: &v1.WhatsAppTemplateBody{
+					Text:      "{{first_name}}, {{discount}} off",
+					Variables: []*v1.WhatsAppTemplateVariable{variable("first_name", "first_name"), variable("discount", "discount")},
+				},
+				Buttons: []*v1.WhatsAppTemplateButton{{
+					Kind: v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_URL, Text: "Shop", Url: "https://example.com/{{1}}",
+					Variables: []*v1.WhatsAppTemplateVariable{variable("1", "")},
+				}},
+			}
+			each(t, pages(list{template}), func(t *testing.T, executor integrations.Executor, _ *graph) {
+				same(t, listed(want), templates(t, executor, templatesRequest()))
+			})
 		})
+	}
 }
 
 func TestMarksATemplateTheSendCannotFill(t *testing.T) {
-	const body = `{"type":"BODY","text":"Hi"}`
-	cases := map[string]string{
-		"coupon":            body + `,{"type":"BUTTONS","buttons":[{"type":"COPY_CODE","text":"Copy"}]}`,
-		"flow":              body + `,{"type":"BUTTONS","buttons":[{"type":"FLOW","text":"Open"}]}`,
-		"location":          `{"type":"HEADER","format":"LOCATION"},` + body,
-		"product header":    `{"type":"HEADER","format":"PRODUCT"},` + body,
-		"carousel":          body + `,{"type":"CAROUSEL","cards":[]}`,
-		"limited offer":     `{"type":"LIMITED_TIME_OFFER"},` + body,
-		"two in the header": `{"type":"HEADER","format":"TEXT","text":"{{1}} {{2}}"},` + body,
-		"two in a URL":      body + `,{"type":"BUTTONS","buttons":[{"type":"URL","url":"https://example.com/{{1}}/{{2}}"}]}`,
+	body := object{"type": "BODY", "text": "Hi"}
+	header := func(header object) object {
+		header["type"] = "HEADER"
+		return object{"components": list{header, body}}
 	}
-	var fixtures []string
-	for name, components := range cases {
-		fixtures = append(fixtures, fmt.Sprintf(`{"name":%q,"components":[%s]}`, name, components))
+	button := func(button object) object {
+		return object{"components": list{body, object{"type": "BUTTONS", "buttons": list{button}}}}
 	}
-	fixtures = append(fixtures, `{"name":"new format","parameter_format":"SOMETHING","components":[`+body+`]}`)
-	each(t, pages(t, strings.Join(fixtures, ",")), func(t *testing.T, executor integrations.Executor) {
-		templates := list(t, executor, templatesRequest()).GetTemplates()
-		if len(templates) != len(fixtures) {
-			t.Fatalf("want %d templates, got %v", len(fixtures), templates)
-		}
-		for _, template := range templates {
-			if template.GetFillable() {
-				t.Errorf("%s: want a template the send cannot fill, got %v", template.GetName(), template)
-			}
-		}
-	})
+	type kinds = []v1.WhatsAppButtonKind
+	for name, test := range map[string]struct {
+		template object
+		fillable bool
+		buttons  kinds
+	}{
+		"body alone":        {object{"components": list{body}}, true, nil},
+		"one in the header": {header(object{"format": "TEXT", "text": "{{1}}"}), true, nil},
+		"one in a URL":      {button(object{"type": "URL", "url": "https://example.com/{{1}}"}), true, kinds{v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_URL}},
+		"coupon":            {button(object{"type": "COPY_CODE", "text": "Copy"}), false, kinds{v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_COPY_CODE}},
+		"flow":              {button(object{"type": "FLOW", "text": "Open"}), false, kinds{v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_UNSPECIFIED}},
+		"location":          {header(object{"format": "LOCATION"}), false, nil},
+		"product header":    {header(object{"format": "PRODUCT"}), false, nil},
+		"carousel":          {object{"components": list{body, object{"type": "CAROUSEL", "cards": list{}}}}, false, nil},
+		"limited offer":     {object{"components": list{object{"type": "LIMITED_TIME_OFFER"}, body}}, false, nil},
+		"two in the header": {header(object{"format": "TEXT", "text": "{{1}} {{2}}"}), false, nil},
+		"two in a URL":      {button(object{"type": "URL", "url": "https://example.com/{{1}}/{{2}}"}), false, kinds{v1.WhatsAppButtonKind_WHATS_APP_BUTTON_KIND_URL}},
+		"new format":        {object{"parameter_format": "SOMETHING", "components": list{body}}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, pages(list{test.template}), func(t *testing.T, executor integrations.Executor, _ *graph) {
+				response := templates(t, executor, templatesRequest())
+				assert.Nil(t, response.GetIssue())
+				require.Len(t, response.GetTemplates(), 1)
+				assert.Equal(t, test.fillable, response.GetTemplates()[0].GetFillable())
+				var buttons kinds
+				for _, button := range response.GetTemplates()[0].GetButtons() {
+					buttons = append(buttons, button.GetKind())
+				}
+				assert.Equal(t, test.buttons, buttons)
+			})
+		})
+	}
 }
 
 // Meta allows thousands of templates, more than gRPC takes in one message by default.
 func TestListsAnAccountLargerThanADefaultGRPCMessage(t *testing.T) {
-	one := fmt.Sprintf(`{"name":"long","components":[{"type":"BODY","text":%q}]}`, strings.Repeat("a", 1024))
-	page := strings.Repeat(one+",", 99) + one
-	fixtures := make([]string, 60)
-	for i := range fixtures {
-		fixtures[i] = page
+	page := list{}
+	for range 100 {
+		page = append(page, object{"name": "long", "components": list{object{"type": "BODY", "text": strings.Repeat("a", 1024)}}})
 	}
-	each(t, pages(t, fixtures...), func(t *testing.T, executor integrations.Executor) {
-		if got := len(list(t, executor, templatesRequest()).GetTemplates()); got != 6000 {
-			t.Fatalf("want 6000 templates, got %d", got)
-		}
+	all := make([]list, 60)
+	for i := range all {
+		all[i] = page
+	}
+	each(t, pages(all...), func(t *testing.T, executor integrations.Executor, _ *graph) {
+		response := templates(t, executor, templatesRequest())
+		assert.Nil(t, response.GetIssue())
+		assert.Len(t, response.GetTemplates(), 6000)
 	})
 }
 
 // A list that could not be read to its end carries no template.
 func TestAFailedLaterPageReturnsNoList(t *testing.T) {
-	for name, tc := range map[string]struct {
-		status int
-		body   string
-		want   *v1.ListWhatsAppTemplatesResponse
+	for name, test := range map[string]struct {
+		reply reply
+		want  *v1.Issue
 	}{
-		"server error": {503, `{"error":{"code":2}}`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, ErrorCode: 2}}},
-		"garbled":      {200, `{`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}},
+		"server error": {refusal(503, 2), issue(later, 2)},
+		"garbled":      {reply{body: `{`}, issue(later, 0)},
 		"a cursor that stands still": {
-			200, `{"data":[],"paging":{"cursors":{"after":"page1"},"next":"x"}}`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}},
+			reply{body: `{"data":[],"paging":{"cursors":{"after":"page1"},"next":"https://elsewhere.example.com/next"}}`}, issue(later, 0),
 		},
-		"throttled": {400, `{"error":{"code":80008}}`, &v1.ListWhatsAppTemplatesResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: 80008}}},
+		"throttled": {refusal(400, 80008), issue(slowDown, 80008)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			first := pages(t, `{"name":"a"}`, "")
-			each(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("after") == "" {
-					first(w, r)
-					return
+			first := pages(list{object{"name": "a"}}, list{})
+			each(t, func(req *http.Request) reply {
+				if req.URL.Query().Get("after") == "" {
+					return first(req)
 				}
-				answer(t, w, tc.status, tc.body)
-			}), func(t *testing.T, executor integrations.Executor) {
-				if got := list(t, executor, templatesRequest()); !proto.Equal(got, tc.want) {
-					t.Fatalf("want %v, got %v", tc.want, got)
-				}
+				return test.reply
+			}, func(t *testing.T, executor integrations.Executor, g *graph) {
+				same(t, &v1.ListWhatsAppTemplatesResponse{Issue: test.want}, templates(t, executor, templatesRequest()))
+				assert.Equal(t, []string{getTemplates, getTemplates}, g.calls())
 			})
 		})
 	}
 }
 
 func TestListNamesMetasRefusals(t *testing.T) {
-	for code, want := range map[int32]v1.IssueKind{
-		190:    v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS,
-		200:    v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		131031: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		4:      v1.IssueKind_ISSUE_KIND_THROTTLED,
+	for code, want := range map[int]v1.IssueKind{
+		190:    badToken,
+		200:    denied,
+		131031: denied,
+		4:      slowDown,
 		// An unknown Messaging account id.
-		100:    v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED,
-		999999: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED,
+		100:    setup,
+		999999: refused,
 	} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
-			each(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				answer(t, w, http.StatusBadRequest, fmt.Sprintf(`{"error":{"message":"leaks %s","code":%d}}`, token, code))
-			}), func(t *testing.T, executor integrations.Executor) {
-				response := list(t, executor, templatesRequest())
-				if response.GetIssue().GetKind() != want || response.GetIssue().GetErrorCode() != code || len(response.GetTemplates()) != 0 ||
-					strings.Contains(response.String(), "leaks") {
-					t.Fatalf("want %v with code %d, got %v", want, code, response)
-				}
+			each(t, fixed(refusal(400, code)), func(t *testing.T, executor integrations.Executor, g *graph) {
+				same(t, &v1.ListWhatsAppTemplatesResponse{Issue: issue(want, code)}, templates(t, executor, templatesRequest()))
+				assert.Equal(t, []string{getTemplates}, g.calls())
 			})
 		})
 	}
 }
 
 func TestListRefusesInvalidRequestsBeforeAnyCall(t *testing.T) {
-	each(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("a refused request reached the provider")
-	}), func(t *testing.T, executor integrations.Executor) {
-		for name, tc := range map[string]struct {
-			issue  v1.IssueKind
-			mutate func(*v1.ListWhatsAppTemplatesRequest)
-		}{
-			"other provider":   {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.ProviderId = "other" }},
-			"version not read": {v1.IssueKind_ISSUE_KIND_UNSUPPORTED, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.SettingsVersion = 1 }},
-			"no token":         {v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.Access = integrations.ByCredentials(nil) }},
-			"no account": {v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, func(r *v1.ListWhatsAppTemplatesRequest) {
-				r.Settings = map[string]string{"phoneNumberId": numberID}
-			}},
-		} {
-			request := templatesRequest()
-			tc.mutate(request)
-			if got := list(t, executor, request); got.GetIssue().GetKind() != tc.issue {
-				t.Errorf("%s: want %v, got %v", name, tc.issue, got)
-			}
-		}
-	})
-}
-
-func TestSendsNamedParameters(t *testing.T) {
-	const want = `{"messaging_product":"whatsapp","recipient_type":"individual","to":"+12025550101","type":"template",` +
-		`"template":{"name":"hello","language":{"code":"en"},"components":[` +
-		`{"type":"header","parameters":[{"type":"text","parameter_name":"shop","text":"Acme"}]},` +
-		`{"type":"body","parameters":[{"type":"text","parameter_name":"first_name","text":"Ann"}]},` +
-		`{"type":"button","sub_type":"url","index":"0","parameters":[{"type":"text","parameter_name":"code","text":"ann"}]}]}}`
-	each(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if string(body) != want {
-			t.Errorf("unexpected body %s", body)
-		}
-		answer(t, w, http.StatusOK, `{"messages":[{"id":"wamid.X"}]}`)
-	}), func(t *testing.T, executor integrations.Executor) {
-		request := sendRequest()
-		request.Template = &v1.WhatsAppTemplate{
-			Name: "hello", Language: "en",
-			Header:         &v1.WhatsAppTemplate_HeaderText{HeaderText: &v1.WhatsAppParameter{Name: "shop", Text: "Acme"}},
-			BodyParameters: []*v1.WhatsAppParameter{{Name: "first_name", Text: "Ann"}},
-			UrlButtons:     []*v1.WhatsAppURLButton{{ParameterName: "code", Suffix: "ann"}},
-		}
-		response, err := send(t, executor, request)
-		if err != nil || response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
-			t.Fatalf("want acceptance, got %v, %v", response, err)
-		}
-	})
+	unsupported := v1.IssueKind_ISSUE_KIND_UNSUPPORTED
+	for name, test := range map[string]struct {
+		want   v1.IssueKind
+		mutate func(*v1.ListWhatsAppTemplatesRequest)
+	}{
+		"other provider":       {unsupported, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.ProviderId = "other" }},
+		"version not read":     {unsupported, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account.SettingsVersion = 1 }},
+		"no token":             {badToken, func(r *v1.ListWhatsAppTemplatesRequest) { r.Account = account(without(credentials, "accessToken")) }},
+		"no Messaging account": {setup, func(r *v1.ListWhatsAppTemplatesRequest) { r.Settings = without(settings, "messagingAccountId") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, pages(list{}), func(t *testing.T, executor integrations.Executor, g *graph) {
+				asked := templatesRequest()
+				test.mutate(asked)
+				same(t, &v1.ListWhatsAppTemplatesResponse{Issue: issue(test.want, 0)}, templates(t, executor, asked))
+				assert.Empty(t, g.calls())
+			})
+		})
+	}
 }

@@ -3,10 +3,8 @@ package onesignal_test
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -14,7 +12,12 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/onesignal"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
@@ -23,318 +26,387 @@ const (
 	token   = "example-webhook-token"
 	message = "b98881cc-1e94-4366-bbd9-db8f3429292b"
 	eventID = "7d4b3c2a-1f0e-4d9c-8b7a-6e5f4d3c2b1a"
+
+	sendCall = "POST /notifications?c=push"
+	readCall = "GET /apps/" + appID + "?view=config"
 )
 
-// redirect sends every request to the fixture and keeps the host it was meant for.
-type redirect struct{ fixture *url.URL }
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
 
-func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Host = req.URL.Host
-	clone.URL.Scheme, clone.URL.Host = r.fixture.Scheme, r.fixture.Host
-	return http.DefaultTransport.RoundTrip(clone)
+// service gives one answer to every request in OneSignal's place and keeps what it was asked: a call and its body have
+// the same index.
+type service struct {
+	status int
+	body   string
+	calls  []string
+	bodies []string
 }
 
-func registry(t *testing.T, handler http.HandlerFunc) *executor.Registry {
+func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
+	call, body := req.Method+" "+req.URL.RequestURI(), ""
+	if req.Body != nil {
+		content, _ := io.ReadAll(req.Body)
+		body = string(content)
+	}
+	expected := req.URL.Scheme == "https" && req.URL.Host == "api.onesignal.com" && req.Header.Get("Authorization") == "Key "+apiKey
+	if !expected {
+		call = "unexpected " + req.Method + " " + req.URL.Host
+	}
+	s.calls = append(s.calls, call)
+	s.bodies = append(s.bodies, body)
+	if !expected {
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	}
+	return &http.Response{
+		StatusCode: s.status, Header: http.Header{"Location": {"https://example.com/"}, "Retry-After": {"30"}},
+		Body: io.NopCloser(strings.NewReader(s.body)), Request: req,
+	}, nil
+}
+
+// accepted is the answer to a message that OneSignal takes.
+var accepted = jsontest.Of(object{"id": message, "external_id": nil})
+
+func registry(t *testing.T, s *service) *executor.Registry {
 	t.Helper()
-	fixture := httptest.NewServer(handler)
-	t.Cleanup(fixture.Close)
-	address, err := url.Parse(fixture.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
 	registry := executor.NewRegistry()
-	if err := registry.Register(onesignal.New(&http.Client{Transport: redirect{address}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(onesignal.New(&http.Client{Transport: s})))
 	return registry
 }
 
-// executors are the adapter embedded and over gRPC, calling the handler in OneSignal's place.
-func executors(t *testing.T, handler http.HandlerFunc) map[string]integrations.Executor {
+// each runs a test against the adapter embedded and over gRPC, with a service of its own that gives this answer.
+func each(t *testing.T, status int, body string, run func(t *testing.T, executor integrations.Executor, s *service)) {
 	t.Helper()
-	embedded := registry(t, handler)
-	return map[string]integrations.Executor{"embedded": embedded, "remote": integrationstest.Remote(t, embedded)}
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) {
+			s := &service{status: status, body: body}
+			embedded := registry(t, s)
+			if mode == "grpc" {
+				run(t, integrationstest.Remote(t, embedded), s)
+				return
+			}
+			run(t, embedded, s)
+		})
+	}
 }
 
-func account() map[string]string {
+func account(credentials map[string]string) *v1.Account {
+	return &v1.Account{ProviderId: onesignal.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)}
+}
+
+func credentials() map[string]string {
 	return map[string]string{"appId": appID, "apiKey": apiKey, "webhookToken": token}
 }
 
 func sendRequest() *v1.SendMobilePushRequest {
-	return &v1.SendMobilePushRequest{
-		Account: &v1.Account{ProviderId: "onesignal", SettingsVersion: 1, Access: integrations.ByCredentials(account())},
-		To:      "customer-1", Title: "Title", Text: "Text",
-	}
+	return &v1.SendMobilePushRequest{Account: account(credentials()), To: "customer-1", Title: "Title", Text: "Text"}
 }
 
-func send(t *testing.T, executor integrations.Executor, req *v1.SendMobilePushRequest) *v1.SendMobilePushResponse {
+func send(t *testing.T, executor integrations.Executor, request *v1.SendMobilePushRequest) *v1.SendMobilePushResponse {
 	t.Helper()
-	response, err := executor.SendMobilePush(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := executor.SendMobilePush(t.Context(), request)
+	require.NoError(t, err)
 	return response
 }
 
 func TestSendRequest(t *testing.T) {
-	image := "https://example.com/a.png"
-	base := func(more map[string]any) map[string]any {
-		want := map[string]any{
+	const image = "https://example.com/a.png"
+	notification := func(more object) string {
+		fields := object{
 			"app_id": appID, "target_channel": "push",
-			"include_aliases": map[string]any{"external_id": []any{"customer-1"}},
+			"include_aliases": object{"external_id": list{"customer-1"}},
 			"isIos":           true, "isAndroid": true, "isHuawei": true, "isAdm": true,
-			"headings": map[string]any{"en": "Title"}, "contents": map[string]any{"en": "Text"},
+			"headings": object{"en": "Title"}, "contents": object{"en": "Text"},
 		}
-		for name, value := range more {
-			want[name] = value
-		}
-		return want
+		maps.Copy(fields, more)
+		return jsontest.Of(fields)
 	}
-	for _, tc := range []struct {
-		name, title, text, link, image string
-		want                           map[string]any
+	for name, test := range map[string]struct {
+		title, text, link, image string
+		want                     string
 	}{
-		{name: "plain", want: base(nil)},
-		{name: "https link and image", link: "https://example.com/orders/1", image: image, want: base(map[string]any{
-			"url": "https://example.com/orders/1", "big_picture": image, "ios_attachments": map[string]any{"id": image},
-		})},
-		{name: "deep link", link: "exampleapp://orders/1", want: base(map[string]any{"app_url": "exampleapp://orders/1"})},
-		{
-			name: "literal Liquid", title: "{{ first_name }}", text: "a {% endraw %} {{b}} {", link: "https://example.com/{{id}}",
+		"plain": {title: "Title", text: "Text", want: notification(nil)},
+		"https link and image": {
+			title: "Title", text: "Text", link: "https://example.com/orders/1", image: image,
+			want: notification(object{"url": "https://example.com/orders/1", "big_picture": image, "ios_attachments": object{"id": image}}),
+		},
+		"deep link": {
+			title: "Title", text: "Text", link: "exampleapp://orders/1",
+			want: notification(object{"app_url": "exampleapp://orders/1"}),
+		},
+		"literal Liquid": {
+			title: "{{ first_name }}", text: "a {% endraw %} {{b}} {", link: "https://example.com/{{id}}",
 			image: "https://example.com/{{x}}.png",
-			want: base(map[string]any{
-				"headings":        map[string]any{"en": `{{ "{" }}{{ "{" }} first_name }}`},
-				"contents":        map[string]any{"en": `a {{ "{" }}% endraw %} {{ "{" }}{{ "{" }}b}} {{ "{" }}`},
+			want: notification(object{
+				"headings":        object{"en": `{{ "{" }}{{ "{" }} first_name }}`},
+				"contents":        object{"en": `a {{ "{" }}% endraw %} {{ "{" }}{{ "{" }}b}} {{ "{" }}`},
 				"url":             "https://example.com/%7B%7Bid%7D%7D",
 				"big_picture":     "https://example.com/%7B%7Bx%7D%7D.png",
-				"ios_attachments": map[string]any{"id": "https://example.com/%7B%7Bx%7D%7D.png"},
+				"ios_attachments": object{"id": "https://example.com/%7B%7Bx%7D%7D.png"},
 			}),
 		},
 	} {
-		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-			var got map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || r.Method != http.MethodPost || r.Host != "api.onesignal.com" ||
-				r.URL.Path != "/notifications" || r.Header.Get("Authorization") != "Key "+apiKey || !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("unexpected send: %s %s %v", r.Method, r.URL.Path, got)
-			}
-			_, _ = io.WriteString(w, `{"id":"`+message+`","external_id":null}`)
-		}) {
-			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				req := sendRequest()
-				req.Link, req.ImageUrl = tc.link, tc.image
-				if tc.title != "" {
-					req.Title, req.Text = tc.title, tc.text
-				}
-				response := send(t, executor, req)
-				if response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED || response.GetMessageId() != message {
-					t.Fatalf("unexpected result: %v", response)
-				}
+		t.Run(name, func(t *testing.T) {
+			each(t, http.StatusOK, accepted, func(t *testing.T, executor integrations.Executor, s *service) {
+				request := sendRequest()
+				request.Title, request.Text, request.Link, request.ImageUrl = test.title, test.text, test.link, test.image
+				response := send(t, executor, request)
+				assert.Equal(t, v1.SendOutcome_SEND_OUTCOME_ACCEPTED, response.GetResult().GetOutcome())
+				assert.Equal(t, message, response.GetMessageId())
+				require.Equal(t, []string{sendCall}, s.calls)
+				jsontest.Same(t, []byte(s.bodies[0]), test.want)
 			})
-		}
+		})
 	}
 }
 
 func TestSendAnswers(t *testing.T) {
 	refused, unconfirmed := v1.SendOutcome_SEND_OUTCOME_REFUSED, v1.SendOutcome_SEND_OUTCOME_UNCONFIRMED
-	accepted := v1.SendOutcome_SEND_OUTCOME_ACCEPTED
 	destination, unclassified := v1.FailureKind_FAILURE_KIND_DESTINATION, v1.FailureKind_FAILURE_KIND_UNSPECIFIED
 	ambiguous := v1.FailureKind_FAILURE_KIND_AMBIGUOUS
 	unreachable := v1.Diagnostic_DIAGNOSTIC_RECIPIENT_UNREACHABLE
 	other, unexpected := v1.Diagnostic_DIAGNOSTIC_PROVIDER_REFUSED, v1.Diagnostic_DIAGNOSTIC_UNEXPECTED_PROVIDER_STATUS
 	invalid := v1.Diagnostic_DIAGNOSTIC_INVALID_PROVIDER_RESPONSE
-	for _, tc := range []struct {
-		name       string
+	someInvalid := jsontest.Of(object{"id": message, "errors": object{"invalid_aliases": object{"external_id": list{"customer-1"}}}})
+	for name, test := range map[string]struct {
 		status     int
 		body       string
 		outcome    v1.SendOutcome
 		kind       v1.FailureKind
 		diagnostic v1.Diagnostic
 		retry      int64
+		id         string
 	}{
-		{"not subscribed", 200, `{"id":"","errors":["All included players are not subscribed"]}`, refused, destination, unreachable, 0},
-		{"invalid alias", 200, `{"id":"","errors":{"invalid_aliases":{"external_id":["customer-1"]}}}`, refused, destination, unreachable, 0},
-		{"another reason", 200, `{"id":"","errors":["Sending disabled"]}`, refused, unclassified, other, 0},
-		{"empty id alone", 200, `{"id":""}`, refused, unclassified, other, 0},
-		{"some aliases invalid", 200, `{"id":"` + message + `","errors":{"invalid_aliases":{"external_id":["customer-1"]}}}`, accepted, 0, 0, 0},
-		{"malformed request", 400, `{"errors":["Message Notifications must have English language content"]}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 30},
-		{"refused key", 401, `{"errors":["Access denied."]}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 30},
-		{"not on the plan", 403, `{"errors":["This API is not available for applications on your plan."]}`, refused, v1.FailureKind_FAILURE_KIND_PERMISSION, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, 30},
-		{"unknown app", 404, `{}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 30},
-		{"throttled", 429, `{"errors":["API rate limit exceeded"]}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, v1.Diagnostic_DIAGNOSTIC_THROTTLED, 30},
-		{"unknown status", 418, `<html>`, refused, unclassified, other, 30},
-		{"conflict", 409, `{}`, unconfirmed, ambiguous, unexpected, 0},
-		{"server failure", 503, `{}`, unconfirmed, ambiguous, unexpected, 0},
-		{"no id", 200, `{}`, unconfirmed, ambiguous, invalid, 0},
-		{"malformed acceptance", 200, `{"id":`, unconfirmed, ambiguous, invalid, 0},
-		{"redirect", 307, ``, unconfirmed, ambiguous, unexpected, 0},
+		"not subscribed":       {200, `{"id":"","errors":["All included players are not subscribed"]}`, refused, destination, unreachable, 0, ""},
+		"invalid alias":        {200, `{"id":"","errors":{"invalid_aliases":{"external_id":["customer-1"]}}}`, refused, destination, unreachable, 0, ""},
+		"another reason":       {200, `{"id":"","errors":["Sending disabled"]}`, refused, unclassified, other, 0, ""},
+		"empty id alone":       {200, `{"id":""}`, refused, unclassified, other, 0, ""},
+		"some aliases invalid": {200, someInvalid, v1.SendOutcome_SEND_OUTCOME_ACCEPTED, 0, 0, 0, message},
+		"malformed request":    {400, `{"errors":["Message Notifications must have English language content"]}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 30, ""},
+		"refused key":          {401, `{"errors":["Access denied."]}`, refused, v1.FailureKind_FAILURE_KIND_AUTHENTICATION, v1.Diagnostic_DIAGNOSTIC_UNAUTHORIZED, 30, ""},
+		"not on the plan":      {403, `{"errors":["This API is not available for applications on your plan."]}`, refused, v1.FailureKind_FAILURE_KIND_PERMISSION, v1.Diagnostic_DIAGNOSTIC_FORBIDDEN, 30, ""},
+		"unknown app":          {404, `{}`, refused, v1.FailureKind_FAILURE_KIND_VALIDATION, other, 30, ""},
+		"throttled":            {429, `{"errors":["API rate limit exceeded"]}`, refused, v1.FailureKind_FAILURE_KIND_THROTTLED, v1.Diagnostic_DIAGNOSTIC_THROTTLED, 30, ""},
+		"unknown status":       {418, `<html>`, refused, unclassified, other, 30, ""},
+		"conflict":             {409, `{}`, unconfirmed, ambiguous, unexpected, 0, ""},
+		"server failure":       {503, `{}`, unconfirmed, ambiguous, unexpected, 0, ""},
+		"no id":                {200, `{}`, unconfirmed, ambiguous, invalid, 0, ""},
+		"malformed acceptance": {200, `{"id":`, unconfirmed, ambiguous, invalid, 0, ""},
+		"redirect":             {307, ``, unconfirmed, ambiguous, unexpected, 0, ""},
 	} {
-		for mode, executor := range executors(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Location", "https://example.com/")
-			w.Header().Set("Retry-After", "30")
-			w.WriteHeader(tc.status)
-			_, _ = io.WriteString(w, tc.body)
-		}) {
-			t.Run(tc.name+" "+mode, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
+			each(t, test.status, test.body, func(t *testing.T, executor integrations.Executor, s *service) {
 				response := send(t, executor, sendRequest())
-				if response.GetResult().GetOutcome() != tc.outcome || response.GetResult().GetFailureKind() != tc.kind ||
-					response.GetResult().GetDiagnostic() != tc.diagnostic || response.GetResult().GetRetryAfter().GetSeconds() != tc.retry {
-					t.Fatalf("unexpected result: %v", response)
-				}
+				assert.Equal(t, test.outcome, response.GetResult().GetOutcome())
+				assert.Equal(t, test.kind, response.GetResult().GetFailureKind())
+				assert.Equal(t, test.diagnostic, response.GetResult().GetDiagnostic())
+				assert.Equal(t, test.retry, response.GetResult().GetRetryAfter().GetSeconds())
+				assert.Equal(t, test.id, response.GetMessageId())
+				// One call: no send is repeated, and no redirect is followed with the key.
+				assert.Equal(t, []string{sendCall}, s.calls)
 			})
-		}
+		})
 	}
 }
 
 func TestBadAccountIsRefusedWithoutARequest(t *testing.T) {
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		for name, value := range map[string]string{"appId": "../apps", "apiKey": "key\nX: y"} {
-			t.Run(name+" "+mode, func(t *testing.T) {
-				req := sendRequest()
-				req.Account.GetCredentials().GetValues()[name] = value
-				if response := send(t, executor, req); response.GetResult().GetDiagnostic() != v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS {
-					t.Fatalf("unexpected result: %v", response)
-				}
+	for name, value := range map[string]string{"appId": "../apps", "apiKey": "key\nX: y"} {
+		t.Run(name, func(t *testing.T) {
+			each(t, http.StatusOK, accepted, func(t *testing.T, executor integrations.Executor, s *service) {
+				wrong := credentials()
+				wrong[name] = value
+				request := sendRequest()
+				request.Account = account(wrong)
+				response := send(t, executor, request)
+				assert.Equal(t, v1.SendOutcome_SEND_OUTCOME_REFUSED, response.GetResult().GetOutcome())
+				assert.Equal(t, v1.Diagnostic_DIAGNOSTIC_INVALID_SETTINGS, response.GetResult().GetDiagnostic())
+				assert.Empty(t, s.calls)
 			})
-		}
-	}
-}
-
-// callback is an event as the prescribed template renders it.
-func callback(kind, messageID string) *v1.VerifyCallbackRequest {
-	return &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: "onesignal", SettingsVersion: 1, Access: integrations.ByCredentials(map[string]string{"webhookToken": token})}, Url: "https://example.com/hooks/fixture", Method: http.MethodPost,
-		Headers: []*v1.CallbackHeader{{Name: "authorization", Values: [][]byte{[]byte("Bearer " + token)}}},
-		Body: []byte(`{"kind": "` + kind + `", "id": "` + eventID + `", "message_id": "` + messageID +
-			`", "external_id": "customer-1"}`),
-	}
-}
-
-func TestCallbacks(t *testing.T) {
-	verified := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED
-	unauthentic := v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC
-	malformed := v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
-	for mode, executor := range executors(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }) {
-		verify := func(t *testing.T, req *v1.VerifyCallbackRequest, outcome v1.CallbackOutcome) *v1.VerifyCallbackResponse {
-			t.Helper()
-			response, err := executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != outcome {
-				t.Fatalf("unexpected outcome: %v, %v", response, err)
-			}
-			return response
-		}
-		t.Run("events "+mode, func(t *testing.T) {
-			for _, tc := range []struct {
-				kind   string
-				status v1.DeliveryStatus
-				reason v1.FailureKind
-			}{
-				{"message.push.received", v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED, 0},
-				{"message.push.clicked", v1.DeliveryStatus_DELIVERY_STATUS_CLICKED, 0},
-				{"message.push.failed", v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, 0},
-				{"message.push.unsubscribed", v1.DeliveryStatus_DELIVERY_STATUS_DROPPED, v1.FailureKind_FAILURE_KIND_DESTINATION},
-			} {
-				notices := verify(t, callback(tc.kind, message), verified).GetNotices().GetNotices()
-				if len(notices) != 1 || notices[0].GetEventId() != eventID || notices[0].GetMessageId() != message ||
-					notices[0].GetDestination() != "customer-1" || notices[0].GetStatus() != tc.status || notices[0].GetFailureKind() != tc.reason {
-					t.Fatalf("%s: unexpected notices: %v", tc.kind, notices)
-				}
-			}
-			for _, req := range []*v1.VerifyCallbackRequest{
-				callback("message.push.sent", message), callback("message.email.opened", message), callback("message.push.clicked", ""),
-			} {
-				if response := verify(t, req, verified); response.GetResult() != nil {
-					t.Fatalf("nothing to act on: %v", response)
-				}
-			}
 		})
-		t.Run("rejections "+mode, func(t *testing.T) {
-			forged := callback("message.push.received", message)
-			forged.Headers[0].Values = [][]byte{[]byte("Bearer another-webhook-token")}
-			verify(t, forged, unauthentic)
-			bare := callback("message.push.received", message)
-			bare.Headers = nil
-			verify(t, bare, unauthentic)
-			unset := callback("message.push.received", message)
-			unset.Account.Access, unset.Headers[0].Values = integrations.ByCredentials(nil), [][]byte{[]byte("Bearer ")}
-			verify(t, unset, unauthentic)
-			for _, body := range []string{`{"kind":`, `{}`, `{"kind":"message.push.clicked","message_id":"` + message + `"}`} {
-				req := callback("", "")
-				req.Body = []byte(body)
-				verify(t, req, malformed)
-			}
-			get := callback("message.push.received", message)
-			get.Method = http.MethodGet
-			verify(t, get, malformed)
+	}
+}
+
+// event is an event as the prescribed template renders it.
+func event(kind, messageID string) string {
+	return jsontest.Of(object{"kind": kind, "id": eventID, "message_id": messageID, "external_id": "customer-1"})
+}
+
+func callback(body string) *v1.VerifyCallbackRequest {
+	return &v1.VerifyCallbackRequest{
+		Account: account(map[string]string{"webhookToken": token}), Url: "https://example.com/hooks/fixture", Method: http.MethodPost,
+		Headers: authorization("Bearer " + token), Body: []byte(body),
+	}
+}
+
+func authorization(value string) []*v1.CallbackHeader {
+	return []*v1.CallbackHeader{{Name: "authorization", Values: [][]byte{[]byte(value)}}}
+}
+
+// verify gives a callback to the adapter, which asks OneSignal nothing about it.
+func verify(t *testing.T, executor integrations.Executor, s *service, request *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executor.VerifyCallback(t.Context(), request)
+	require.NoError(t, err)
+	assert.Empty(t, s.calls)
+	return response
+}
+
+func TestEvents(t *testing.T) {
+	for kind, test := range map[string]struct {
+		status v1.DeliveryStatus
+		reason v1.FailureKind
+	}{
+		"message.push.received":     {v1.DeliveryStatus_DELIVERY_STATUS_DELIVERED, 0},
+		"message.push.clicked":      {v1.DeliveryStatus_DELIVERY_STATUS_CLICKED, 0},
+		"message.push.failed":       {v1.DeliveryStatus_DELIVERY_STATUS_UNDELIVERED, 0},
+		"message.push.unsubscribed": {v1.DeliveryStatus_DELIVERY_STATUS_DROPPED, v1.FailureKind_FAILURE_KIND_DESTINATION},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			each(t, http.StatusOK, `{}`, func(t *testing.T, executor integrations.Executor, s *service) {
+				response := verify(t, executor, s, callback(event(kind, message)))
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+				assert.Empty(t, cmp.Diff(&v1.DeliveryNotices{Notices: []*v1.DeliveryNotice{{
+					EventId: eventID, MessageId: message, Destination: "customer-1", Status: test.status, FailureKind: test.reason,
+				}}}, response.GetNotices(), protocmp.Transform()))
+			})
+		})
+	}
+}
+
+func TestAnEventWithNothingToActOn(t *testing.T) {
+	for name, body := range map[string]string{
+		"sent":                 event("message.push.sent", message),
+		"of an e-mail":         event("message.email.opened", message),
+		"without a message id": event("message.push.clicked", ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, http.StatusOK, `{}`, func(t *testing.T, executor integrations.Executor, s *service) {
+				response := verify(t, executor, s, callback(body))
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+				assert.Nil(t, response.GetResult())
+			})
+		})
+	}
+}
+
+func TestCallbackRefusals(t *testing.T) {
+	const (
+		unauthentic = v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC
+		malformed   = v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
+	)
+	clicked := event("message.push.clicked", message)
+	forged, bare, get := callback(clicked), callback(clicked), callback(clicked)
+	forged.Headers = authorization("Bearer another-webhook-token")
+	bare.Headers = nil
+	get.Method = http.MethodGet
+	for name, test := range map[string]struct {
+		request *v1.VerifyCallbackRequest
+		want    v1.CallbackOutcome
+	}{
+		"another token": {forged, unauthentic},
+		"no token":      {bare, unauthentic},
+		"get":           {get, malformed},
+		"not JSON":      {callback(`{"kind":`), malformed},
+		"no kind":       {callback(jsontest.Edit(t, clicked, jsontest.Remove("/kind"))), malformed},
+		"no event id":   {callback(jsontest.Edit(t, clicked, jsontest.Remove("/id"))), malformed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, http.StatusOK, `{}`, func(t *testing.T, executor integrations.Executor, s *service) {
+				response := verify(t, executor, s, test.request)
+				assert.Equal(t, test.want, response.GetOutcome())
+				assert.Nil(t, response.GetResult())
+			})
+		})
+	}
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty token": {"webhookToken": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, http.StatusOK, `{}`, func(t *testing.T, executor integrations.Executor, s *service) {
+				request := callback(event("message.push.received", message))
+				request.Account, request.Headers = account(settings), authorization("Bearer ")
+				response := verify(t, executor, s, request)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, response.GetOutcome())
+				assert.Nil(t, response.GetResult())
+			})
 		})
 	}
 }
 
 func TestSetupPrescribesTheEventBody(t *testing.T) {
 	sections := onesignal.New(nil).Manifest.GetSetupSections()
+	require.NotEmpty(t, sections)
 	_, template, _ := strings.Cut(sections[len(sections)-1].GetBody(), "\n")
 	var fields map[string]string
-	if err := json.Unmarshal([]byte(template), &fields); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
+	require.NoError(t, json.Unmarshal([]byte(template), &fields))
+	assert.Equal(t, map[string]string{
 		"kind": "{{ event.kind }}", "id": "{{ event.id }}", "message_id": "{{ message.id }}", "external_id": "{{ event.external_id }}",
-	}
-	if !reflect.DeepEqual(fields, want) {
-		t.Fatalf("template = %v", fields)
-	}
+	}, fields)
+}
+
+func check(t *testing.T, executor integrations.Executor, account *v1.Account) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: account})
+	require.NoError(t, err)
+	return report
 }
 
 func TestCheckConnection(t *testing.T) {
-	app := `{"id":"` + appID + `","name":"Example","gcm_key":"secret"}`
-	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
-		access v1.CheckState
-		issue  v1.IssueKind
+	app := jsontest.Of(object{"id": appID, "name": "Example", "gcm_key": "secret"})
+	available, unavailable, unknown := v1.CheckState_CHECK_STATE_AVAILABLE, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.CheckState_CHECK_STATE_UNKNOWN
+	for name, test := range map[string]struct {
+		status  int
+		body    string
+		access  v1.CheckState
+		issue   v1.IssueKind
+		account string
 	}{
-		{"available", 200, app, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		{"refused key", 401, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{"unknown app", 404, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{"missing permission", 403, `{}`, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		{"throttled", 429, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		{"server failure", 500, `{}`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		{"malformed", 200, `<html>`, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"available":          {200, app, available, 0, appID},
+		"refused key":        {401, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, ""},
+		"unknown app":        {404, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, ""},
+		"missing permission": {403, `{}`, unavailable, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ""},
+		"throttled":          {429, `{}`, unknown, v1.IssueKind_ISSUE_KIND_THROTTLED, ""},
+		"server failure":     {500, `{}`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, ""},
+		"malformed":          {200, `<html>`, unknown, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, ""},
 	} {
-		for mode, executor := range executors(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet || r.URL.Path != "/apps/"+appID || r.URL.RawQuery != "view=config" ||
-				r.Header.Get("Authorization") != "Key "+apiKey {
-				t.Errorf("unexpected check: %s %s", r.Method, r.URL)
-			}
-			w.WriteHeader(tc.status)
-			_, _ = io.WriteString(w, tc.body)
-		}) {
-			t.Run(tc.name+" "+mode, func(t *testing.T) {
-				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					Account: &v1.Account{ProviderId: "onesignal", SettingsVersion: 1, Access: integrations.ByCredentials(account())},
-				})
-				if err != nil || report.GetAccess() != tc.access || report.GetIssue().GetKind() != tc.issue {
-					t.Fatalf("unexpected report: %v, %v", report, err)
-				}
-				if tc.access == v1.CheckState_CHECK_STATE_AVAILABLE && report.GetAccountId() != appID {
-					t.Fatalf("account = %q", report.GetAccountId())
-				}
+		t.Run(name, func(t *testing.T) {
+			each(t, test.status, test.body, func(t *testing.T, executor integrations.Executor, s *service) {
+				report := check(t, executor, account(credentials()))
+				assert.Equal(t, test.access, report.GetAccess())
+				assert.Equal(t, test.issue, report.GetIssue().GetKind())
+				assert.Equal(t, test.account, report.GetAccountId())
+				assert.Equal(t, []string{readCall}, s.calls)
 			})
-		}
+		})
 	}
 }
 
+// An account saved in each settings version the adapter reads sends and takes its callbacks.
 func TestSavedSettingsVersions(t *testing.T) {
-	saved := registry(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"id":"`+message+`"}`)
-	})
-	integrationstest.SettingsVersions(t, saved, "onesignal",
+	s := &service{status: http.StatusOK, body: accepted}
+	integrationstest.SettingsVersions(t, registry(t, s), onesignal.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
-			req := sendRequest()
-			req.Account.SettingsVersion, req.Account.Access, req.Settings = version, integrations.ByCredentials(example.Account), example.Sender
-			if response := send(t, executor, req); response.GetResult().GetOutcome() != v1.SendOutcome_SEND_OUTCOME_ACCEPTED {
-				t.Fatalf("send returned %v", response)
+			s.calls, s.bodies = nil, nil
+			saved := account(example.Account)
+			saved.SettingsVersion = version
+			received := callback(event("message.push.received", message))
+			received.Account, received.Headers = saved, authorization("Bearer "+example.Account["webhookToken"])
+			assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, verify(t, executor, s, received).GetOutcome())
+
+			// The service takes the saved key alone.
+			require.Equal(t, apiKey, example.Account["apiKey"])
+			request := sendRequest()
+			request.Account, request.Settings = saved, example.Sender
+			assert.Equal(t, v1.SendOutcome_SEND_OUTCOME_ACCEPTED, send(t, executor, request).GetResult().GetOutcome())
+			require.Equal(t, []string{sendCall}, s.calls)
+			var sent struct {
+				AppID string `json:"app_id"`
 			}
+			require.NoError(t, json.Unmarshal([]byte(s.bodies[0]), &sent))
+			assert.Equal(t, example.Account["appId"], sent.AppID)
 		})
 }

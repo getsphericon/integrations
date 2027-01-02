@@ -1,6 +1,10 @@
 package smtp
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 func TestRelayHost(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -36,11 +40,9 @@ func TestRelayHost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			relay, ok := (&Adapter{providerID: tc.providerID, allowPrivate: tc.private}).relay(tc.providerID, 1, tc.credentials)
-			if ok != (tc.want != "") {
-				t.Fatalf("accepted: %v", ok)
-			}
-			if ok && relay.host != tc.want {
-				t.Fatalf("host %q, want %q", relay.host, tc.want)
+			assert.Equal(t, tc.want != "", ok)
+			if ok {
+				assert.Equal(t, tc.want, relay.host)
 			}
 		})
 	}
@@ -53,11 +55,13 @@ func TestRelayUsername(t *testing.T) {
 		ResendID:   "resend",
 		BrevoID:    "login@smtp-brevo.com",
 	} {
-		relay, ok := (&Adapter{providerID: providerID}).relay(providerID, 1, map[string]string{
-			"region": "global", "port": "587", "username": "login@smtp-brevo.com", "password": "key",
+		t.Run(providerID, func(t *testing.T) {
+			relay, ok := (&Adapter{providerID: providerID}).relay(providerID, 1, map[string]string{
+				"region": "global", "port": "587", "username": "login@smtp-brevo.com", "password": "key",
+			})
+			assert.True(t, ok)
+			assert.Equal(t, want, relay.username)
+			assert.Equal(t, "key", relay.password)
 		})
-		if !ok || relay.username != want || relay.password != "key" {
-			t.Errorf("%s signs in as %q", providerID, relay.username)
-		}
 	}
 }
