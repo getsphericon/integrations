@@ -3,6 +3,7 @@ package salesforce_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,13 +13,20 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/salesforce"
-	"google.golang.org/protobuf/proto"
+	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// The calls of a read of opportunities.
 const (
-	opportunityPath  = "/services/data/v66.0/sobjects/Opportunity/describe"
-	organizationPath = "/services/data/v66.0/connect/organization"
+	describeOpportunity = "GET /services/data/v66.0/sobjects/Opportunity/describe"
+	getOrganization     = "GET /services/data/v66.0/connect/organization"
+	moreRecords         = "GET /services/data/v66.0/query/more-200"
 )
 
 // revision is a record of the stage history: the stage an opportunity had from a moment on.
@@ -62,15 +70,16 @@ func (o opportunity) added() time.Time {
 	}
 }
 
-// stageChanged is when the stage last changed, "" when it never did.
-func (o opportunity) stageChanged() string {
+// stageChanged is when the stage last changed, nil when it never did.
+func (o opportunity) stageChanged() any {
 	if !o.restaged.IsZero() {
 		return stamp(o.restaged)
 	}
-	name, changed := o.first, ""
+	name := o.first
 	if name == "" && len(o.history) != 0 {
 		name = o.history[0].stage
 	}
+	var changed any
 	for _, row := range o.history {
 		if row.stage != name {
 			changed = stamp(row.at)
@@ -81,124 +90,140 @@ func (o opportunity) stageChanged() string {
 }
 
 var (
-	wonStages    = map[string]bool{"Closed Won": true, "Booked": true}
-	closedStages = map[string]bool{"Closed Won": true, "Booked": true, "Closed Lost": true, "Dropped": true}
+	// stages are those the organization lists.
+	stages       = []string{"Prospecting", "Qualification", "Closed Won", "Booked", "Closed Lost", "Dropped"}
+	wonStages    = map[string]bool{"Closed Won": true, "Booked": true, "Retired Won": true}
+	closedStages = map[string]bool{"Closed Won": true, "Booked": true, "Retired Won": true, "Closed Lost": true, "Dropped": true}
 )
 
 func at(day int) time.Time { return time.Date(2026, time.December, day, 10, 0, 0, 0, time.UTC) }
 
-func stamp(t time.Time) string { return t.Format("2006-01-02T15:04:05.000-0700") }
+func dealID(n int) string { return fmt.Sprintf("006%015d", n) }
 
-func contactID(n int) string { return "003" + fmt.Sprintf("%015d", n) }
+func contactID(n int) string { return fmt.Sprintf("003%015d", 1000+n) }
+
+// amountOf is an amount as it is spelled, null for none.
+func amountOf(written string) any {
+	if written == "" {
+		return nil
+	}
+	return json.RawMessage(written)
+}
 
 // crm is an organization with the opportunities. single is its currency when it has only one.
-func crm(t *testing.T, single string, all ...opportunity) organization {
-	t.Helper()
-	currencyField := `,{"name":"CurrencyIsoCode","type":"picklist"}`
-	if single != "" {
-		currencyField = ""
+func crm(single string, all ...opportunity) routes {
+	fields := list{object{"name": "Id", "type": "id"}, object{"name": "Amount", "type": "currency"}, object{"name": "StageName", "type": "picklist"}}
+	if single == "" {
+		fields = append(fields, object{"name": "CurrencyIsoCode", "type": "picklist"})
 	}
 	// Records come in batches of 200, so a long history takes the adapter from one batch to the next.
-	var rest []string
-	batch := func(records []string) (int, string) {
-		next := ""
+	var rest list
+	batch := func(records list) reply {
+		page := object{"records": append(list{}, records[:min(len(records), 200)]...)}
 		if len(records) > 200 {
-			records, rest = records[:200], records[200:]
-			next = `,"nextRecordsUrl":"/services/data/v66.0/query/more-200"`
+			rest = records[200:]
+			page["nextRecordsUrl"] = strings.TrimPrefix(moreRecords, "GET ")
 		}
-		return 200, `{"records":[` + strings.Join(records, ",") + `]` + next + `}`
+		return reply{body: jsontest.Of(page)}
 	}
-	named := func(query string, n int) bool { return strings.Contains(query, "'"+id(n)+"'") }
-	return organization{
-		opportunityPath:                       says(200, `{"fields":[{"name":"Id","type":"id"},{"name":"Amount","type":"currency"},{"name":"StageName","type":"picklist"}`+currencyField+`]}`),
-		organizationPath:                      says(200, `{"name":"Example","features":{"multiCurrency":false,"defaultCurrencyIsoCode":"`+single+`"}}`),
-		"/services/data/v66.0/query/more-200": func(*http.Request, string) (int, string) { return batch(rest) },
-		queryPath: func(req *http.Request, _ string) (int, string) {
-			query := req.URL.Query().Get("q")
-			var records []string
+	return routes{
+		describeOpportunity: says(200, jsontest.Of(object{"fields": fields})),
+		getOrganization: says(200, jsontest.Of(object{
+			"name": "Example", "features": object{"multiCurrency": false, "defaultCurrencyIsoCode": single},
+		})),
+		moreRecords: func(string, string) reply { return batch(rest) },
+		runQuery: func(statement, _ string) reply {
+			named := func(id string) bool { return strings.Contains(statement, "'"+id+"'") }
+			var records list
 			switch {
-			case strings.HasSuffix(query, "LIMIT 1"):
+			case strings.HasSuffix(statement, "LIMIT 1"):
 				// What a check of a Connection reads.
-			case strings.Contains(query, "FROM OpportunityStage"):
-				for _, name := range []string{"Prospecting", "Qualification", "Closed Won", "Booked", "Closed Lost", "Dropped"} {
-					records = append(records, fmt.Sprintf(`{"ApiName":%q,"IsWon":%t,"IsClosed":%t}`, name, wonStages[name], closedStages[name]))
+			case strings.Contains(statement, "FROM OpportunityStage"):
+				for _, name := range stages {
+					records = append(records, object{"ApiName": name, "IsWon": wonStages[name], "IsClosed": closedStages[name]})
 				}
-			case strings.Contains(query, "FROM OpportunityHistory"):
+			case strings.Contains(statement, "FROM OpportunityHistory"):
 				for n, opportunity := range all {
-					if !named(query, n) {
+					if !named(dealID(n)) {
 						continue
 					}
 					// The order of the answer is not relied on.
-					for r := len(opportunity.history) - 1; r >= 0; r-- {
-						row := opportunity.history[r]
-						amount := row.amount
-						if amount == "" {
-							amount = "null"
-						}
-						records = append(records, fmt.Sprintf(`{"Id":"008%09d%06d","OpportunityId":%q,"StageName":%q,"Amount":%s,"CreatedDate":%q}`,
-							n, r, id(n), row.stage, amount, stamp(row.at)))
+					for r, row := range slices.Backward(opportunity.history) {
+						records = append(records, object{
+							"Id": fmt.Sprintf("008%09d%06d", n, r), "OpportunityId": dealID(n), "StageName": row.stage,
+							"Amount": amountOf(row.amount), "CreatedDate": stamp(row.at),
+						})
 					}
 				}
-			case strings.Contains(query, "FROM OpportunityContactRole"):
-				if !strings.Contains(query, "IsPrimary = true") {
-					t.Errorf("query = %s", query)
-				}
+			case strings.Contains(statement, "FROM OpportunityContactRole WHERE IsPrimary = true AND "):
 				for n, opportunity := range all {
-					if named(query, n) && !opportunity.noRole {
-						records = append(records, fmt.Sprintf(`{"OpportunityId":%q,"ContactId":%q}`, id(n), contactID(n)))
+					if named(dealID(n)) && !opportunity.noRole {
+						records = append(records, object{"OpportunityId": dealID(n), "ContactId": contactID(n)})
 					}
 				}
-			case strings.Contains(query, "FROM Contact"):
+			case strings.Contains(statement, "FROM Contact "):
 				for n, opportunity := range all {
-					if strings.Contains(query, "'"+contactID(n)+"'") && !opportunity.hidden {
-						records = append(records, fmt.Sprintf(`{"Id":%q,"Email":%q,"FirstName":"Ada","LastName":null}`, contactID(n), opportunity.email))
-					}
-				}
-			case strings.Contains(query, "FROM Opportunity "):
-				bound := map[string]time.Time{}
-				for _, match := range moment.FindAllStringSubmatch(query, -1) {
-					bound[match[1]], _ = time.Parse(time.RFC3339, match[2])
-				}
-				for n, opportunity := range all {
-					if (len(opportunity.history) == 0 && opportunity.now == nil) || strings.Contains(query, "Id > '"+id(n)) {
+					if !named(contactID(n)) || opportunity.hidden {
 						continue
 					}
+					contact := object{"Id": contactID(n), "Email": nil, "FirstName": "Ada", "LastName": nil}
+					if opportunity.email != "" {
+						contact["Email"] = opportunity.email
+					}
+					records = append(records, contact)
+				}
+			case strings.Contains(statement, "FROM Opportunity "):
+				bounds, err := bounds(statement)
+				if err != nil {
+					return refuses(400, "MALFORMED_QUERY")("", "")
+				}
+				after := ""
+				if match := idAfter.FindStringSubmatch(statement); match != nil {
+					after = match[1]
+				}
+				for n, opportunity := range all {
 					now := opportunity.present()
-					if now.at.Before(bound[">="]) {
+					if dealID(n) <= after || now.at.Before(bounds[">="]) {
 						continue
 					}
-					amount := now.amount
-					if amount == "" {
-						amount = "null"
-					}
-					records = append(records, fmt.Sprintf(`{"Id":%q,"SystemModstamp":%q,"CreatedDate":%q,"LastStageChangeDate":%q,"Amount":%s,"StageName":%q,"IsWon":%t,"IsClosed":%t,"CurrencyIsoCode":%q}`,
-						id(n), stamp(now.at), stamp(opportunity.added()), opportunity.stageChanged(), amount, now.stage, wonStages[now.stage], closedStages[now.stage], opportunity.currency))
+					records = append(records, object{
+						"Id": dealID(n), "SystemModstamp": stamp(now.at), "CreatedDate": stamp(opportunity.added()),
+						"LastStageChangeDate": opportunity.stageChanged(), "Amount": amountOf(now.amount), "StageName": now.stage,
+						"IsWon": wonStages[now.stage], "IsClosed": closedStages[now.stage], "CurrencyIsoCode": opportunity.currency,
+					})
 				}
 			default:
-				t.Errorf("query = %s", query)
+				return refuses(400, "MALFORMED_QUERY")("", "")
+			}
+			// An answer has the fields that were asked for.
+			names, _, _ := strings.Cut(strings.TrimPrefix(statement, "SELECT "), " FROM ")
+			for _, record := range records {
+				maps.DeleteFunc(record.(object), func(name string, _ any) bool { return !slices.Contains(strings.Split(names, ", "), name) })
 			}
 			return batch(records)
 		},
 	}
 }
 
-func ofOpportunities(req *v1.ReadImportPageRequest) {
-	req.StreamId, req.SyncMode = "opportunities", "backfill"
+// answering is the organization with another answer to the queries from an object.
+func answering(answers routes, object string, answer route) routes {
+	rest := answers[runQuery]
+	return with(answers, runQuery, func(statement, body string) reply {
+		if strings.Contains(statement+" ", " FROM "+object+" ") {
+			return answer(statement, body)
+		}
+		return rest(statement, body)
+	})
 }
 
 // events are the Events of a read of every page, without the Identify ones.
 func events(t *testing.T, executor integrations.Executor) []*v1.EventSourceResult {
 	t.Helper()
 	var out []*v1.EventSourceResult
-	var checkpoint []byte
+	req := request("opportunities")
 	for range 20 {
-		page := read(t, executor, func(req *v1.ReadImportPageRequest) {
-			ofOpportunities(req)
-			req.Checkpoint = checkpoint
-		})
-		if page.GetIssue() != nil {
-			t.Fatalf("issue = %v", page.GetIssue())
-		}
+		page := read(t, executor, req)
+		require.Nil(t, page.GetIssue())
 		for _, operation := range page.GetOperations() {
 			if event := operation.GetEvent(); event.GetIdentify() == nil {
 				out = append(out, event)
@@ -207,16 +232,41 @@ func events(t *testing.T, executor integrations.Executor) []*v1.EventSourceResul
 		if page.GetComplete() {
 			return out
 		}
-		checkpoint = page.GetCheckpoint()
+		req.Checkpoint = page.GetCheckpoint()
 	}
-	t.Fatal("the read does not end")
+	require.FailNow(t, "the read does not end")
 	return nil
+}
+
+// lines are what the Events say, one line each.
+func lines(told []*v1.EventSourceResult) []string {
+	var out []string
+	for _, event := range told {
+		track := event.GetTrack()
+		line := fmt.Sprintf("%d %s", event.GetOccurredAt().AsTime().Day(), track.GetAction())
+		if won := track.GetDealWon(); won != nil {
+			line += " won " + won.GetAmount() + " " + won.GetCurrency()
+		}
+		if track.GetDealLeftWon() != nil {
+			line += " left"
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func messages(told []*v1.EventSourceResult) []string {
+	var out []string
+	for _, event := range told {
+		out = append(out, event.GetMessageId())
+	}
+	return out
 }
 
 func TestWonDeals(t *testing.T) {
 	for name, limits := range map[string]integrationstest.DealCRM{"several currencies": {}, "one currency": {OneCurrency: true}} {
 		t.Run(name, func(t *testing.T) {
-			integrationstest.WonDeals(t, limits, func(t *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
+			integrationstest.WonDeals(t, limits, func(_ *testing.T, history integrationstest.DealHistory) integrationstest.DealReport {
 				deal := opportunity{currency: history.Currency, email: "ada@example.com", noRole: history.Nobody}
 				deal.history = []revision{{at: time.Date(2026, time.November, 30, 10, 0, 0, 0, time.UTC), stage: "Prospecting", amount: history.Amount}}
 				for _, move := range slices.Concat(history.Moves, history.Later) {
@@ -239,20 +289,12 @@ func TestWonDeals(t *testing.T) {
 				}
 				return integrationstest.DealReport{
 					// Two operations are those of one change, so each page holds one.
-					Provider: salesforce.WithPageOperations(salesforce.New(&http.Client{Transport: withToken(crm(t, single, deal))}), 2),
-					Read: &v1.ReadImportPageRequest{
-						Account:  &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Id: organizationID, Access: integrations.ByCredentials(app)},
-						StreamId: "opportunities", SyncMode: "backfill",
-					},
+					Provider: salesforce.WithPageOperations(salesforce.New(&http.Client{Transport: &organization{routes: crm(single, deal)}}), 2),
+					Read:     request("opportunities"),
 				}
 			})
 		})
 	}
-}
-
-func withToken(org organization) organization {
-	org[tokenPath] = says(200, tokenAnswer)
-	return org
 }
 
 // The history of one opportunity, through every kind of change.
@@ -272,94 +314,140 @@ func TestTheChangesOfAnOpportunityAreTold(t *testing.T) {
 		{at(11), "Closed Won", "5"},
 		{at(11), "Closed Lost", "5"},
 	}}
-	each(t, crm(t, "", deal), func(t *testing.T, executor integrations.Executor) {
+	each(t, crm("", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
 		told := events(t, executor)
-		var got []string
-		for _, event := range told {
-			track := event.GetTrack()
-			line := fmt.Sprintf("%d %s", event.GetOccurredAt().AsTime().Day(), track.GetAction())
-			if won := track.GetDealWon(); won != nil {
-				line += " won " + won.GetAmount() + " " + won.GetCurrency()
-			}
-			if track.GetDealLeftWon() != nil {
-				line += " left"
-			}
-			if event.GetEmail() != "ada@example.com" {
-				t.Errorf("email of %v", event)
-			}
-			got = append(got, line)
-		}
-		want := []string{
+		assert.Equal(t, []string{
 			"1 Deal Created", "2 Deal Stage Changed", "3 Deal Won won 15000000 USD", "5 Deal Stage Changed",
 			"6 Deal Stage Changed left", "7 Deal Lost", "8 Deal Stage Changed", "9 Deal Won won 0.1 USD", "10 Deal Lost left",
+		}, lines(told))
+		for _, event := range told {
+			assert.Equal(t, "ada@example.com", event.GetEmail())
 		}
-		if !slices.Equal(got, want) {
-			t.Errorf("told %q\nwant %q", got, want)
-		}
-		var properties map[string]any
-		if err := json.Unmarshal(told[2].GetTrack().GetPropertiesJson(), &properties); err != nil || properties["stage"] != "Closed Won" {
-			t.Errorf("properties = %v, %v", properties, err)
-		}
-		if !slices.EqualFunc(told, events(t, executor), func(a, b *v1.EventSourceResult) bool { return proto.Equal(a, b) }) {
-			t.Error("a second read tells something else")
-		}
+		assert.Empty(t, gocmp.Diff(told, events(t, executor), protocmp.Transform()), "a second read tells something else")
+	})
+}
+
+func TestAWonOpportunityIsAboutItsPrimaryContact(t *testing.T) {
+	deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Prospecting", "100"}, {at(2), "Closed Won", "1.5E7"}}}
+	each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+		page := read(t, executor, request("opportunities"))
+		assert.True(t, page.GetComplete())
+		require.Len(t, page.GetOperations(), 4)
+		identify, track := page.GetOperations()[2].GetEvent(), page.GetOperations()[3].GetEvent()
+		message, moment := dealID(0)+":008000000000000001", timestamppb.New(at(2))
+		assert.Empty(t, gocmp.Diff(&v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_IDENTIFY, MessageId: message, OccurredAt: moment, Email: "ada@example.com",
+			Operation: &v1.EventSourceResult_Identify{Identify: &v1.EventSourceIdentify{}},
+		}, identify, protocmp.Transform(), protocmp.IgnoreFields(&v1.EventSourceIdentify{}, "traits_json")))
+		jsontest.Same(t, identify.GetIdentify().GetTraitsJson(), `{"email":"ada@example.com","firstName":"Ada"}`)
+		assert.Empty(t, gocmp.Diff(&v1.EventSourceResult{
+			Call: v1.EventSourceCall_EVENT_SOURCE_CALL_TRACK, MessageId: message, OccurredAt: moment, Email: "ada@example.com",
+			Operation: &v1.EventSourceResult_Track{Track: &v1.EventSourceTrack{Action: "Deal Won", Deal: &v1.EventSourceTrack_DealWon{
+				DealWon: &v1.DealWon{ExternalId: dealID(0), WonAt: moment, Amount: "15000000", Currency: "USD"},
+			}}},
+		}, track, protocmp.Transform(), protocmp.IgnoreFields(&v1.EventSourceTrack{}, "properties_json")))
+		jsontest.Same(t, track.GetTrack().GetPropertiesJson(),
+			jsontest.Of(object{"dealId": dealID(0), "stage": "Closed Won", "value": 15000000, "currency": "USD"}))
 	})
 }
 
 // An amount is written as Salesforce holds it, whatever a float would make of it.
 func TestAnAmountStaysExact(t *testing.T) {
-	for written, want := range map[string]string{"12345678901234567.89": "12345678901234567.89", "1.234567890123456789E7": "12345678.90123456789", "0.0": "", "null": ""} {
-		deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Closed Won", written}}}
-		each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
-			won := events(t, executor)[0].GetTrack().GetDealWon()
-			if won.GetAmount() != want || won.GetCurrency() != "USD" {
-				t.Errorf("%s: won = %v", written, won)
-			}
+	for name, test := range map[string]struct {
+		written, want string
+		// value is what the Track says of it.
+		value object
+	}{
+		"more digits than a float": {"12345678901234567.89", "12345678901234567.89", object{"value": json.Number("12345678901234567.89")}},
+		"an exponent":              {"1.234567890123456789E7", "12345678.90123456789", object{"value": json.Number("12345678.90123456789")}},
+		"zero":                     {"0.0", "", object{"value": 0}},
+		"none":                     {"", "", object{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Closed Won", test.written}}}
+			each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				told := events(t, executor)
+				require.Len(t, told, 1)
+				won := told[0].GetTrack().GetDealWon()
+				require.NotNil(t, won)
+				assert.Equal(t, test.want, won.GetAmount())
+				assert.Equal(t, "USD", won.GetCurrency())
+				want := object{"dealId": dealID(0), "stage": "Closed Won", "currency": "USD"}
+				for name, value := range test.value {
+					want[name] = value
+				}
+				jsontest.Same(t, told[0].GetTrack().GetPropertiesJson(), jsontest.Of(want))
+			})
 		})
 	}
 }
 
+// An organization with several currencies whose user may not see that of an opportunity.
+func TestACurrencyIsNotGuessed(t *testing.T) {
+	deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Closed Won", "5"}}}
+	answers := with(crm("USD", deal), getOrganization, says(200, `{"features":{"multiCurrency":true,"defaultCurrencyIsoCode":"USD"}}`))
+	each(t, answers, func(t *testing.T, executor integrations.Executor, _ *organization) {
+		told := events(t, executor)
+		require.Len(t, told, 1)
+		assert.Equal(t, "5", told[0].GetTrack().GetDealWon().GetAmount())
+		assert.Empty(t, told[0].GetTrack().GetDealWon().GetCurrency())
+		jsontest.Same(t, told[0].GetTrack().GetPropertiesJson(), jsontest.Of(object{"dealId": dealID(0), "stage": "Closed Won", "value": 5}))
+	})
+}
+
 func TestAnOpportunityAboutNobodyIsIgnoredWithItsReason(t *testing.T) {
 	won := []revision{{at(1), "Closed Won", "5"}, {at(2), "Closed Lost", "5"}}
-	for reason, deal := range map[string]opportunity{
-		"the opportunity has no primary contact role":            {history: won, noRole: true},
-		"the opportunity's primary contact cannot be read":       {history: won, hidden: true},
-		"the opportunity's primary contact has no email address": {history: won},
+	for name, test := range map[string]struct {
+		deal   opportunity
+		reason string
+	}{
+		"no role":          {opportunity{history: won, noRole: true}, "the opportunity has no primary contact role"},
+		"a hidden one":     {opportunity{history: won, hidden: true}, "the opportunity's primary contact cannot be read"},
+		"without an email": {opportunity{history: won}, "the opportunity's primary contact has no email address"},
 	} {
-		each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
-			told := events(t, executor)
-			if len(told) != 2 || told[0].GetIgnore().GetReason() != reason {
-				t.Fatalf("%s: told %v", reason, told)
-			}
-			// That it left Won is told all the same, about nobody.
-			if left := told[1]; left.GetTrack().GetDealLeftWon().GetExternalId() != id(0) || left.GetEmail() != "" {
-				t.Errorf("%s: left = %v", reason, left)
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, crm("USD", test.deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				page := read(t, executor, request("opportunities"))
+				require.Len(t, page.GetOperations(), 2)
+				assert.Equal(t, test.reason, page.GetOperations()[0].GetEvent().GetIgnore().GetReason())
+				// That it left Won is told all the same, about nobody.
+				left := page.GetOperations()[1].GetEvent()
+				assert.Equal(t, dealID(0), left.GetTrack().GetDealLeftWon().GetExternalId())
+				assert.Empty(t, left.GetEmail())
+				jsontest.Same(t, left.GetTrack().GetPropertiesJson(), jsontest.Of(object{"dealId": dealID(0)}))
+			})
 		})
 	}
+}
+
+func TestARoleOfNoContactAsksForNone(t *testing.T) {
+	deal := opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"}
+	answers := answering(crm("USD", deal), "OpportunityContactRole", says(200, found(object{"OpportunityId": dealID(0), "ContactId": nil})))
+	each(t, answers, func(t *testing.T, executor integrations.Executor, org *organization) {
+		page := read(t, executor, request("opportunities"))
+		require.Len(t, page.GetOperations(), 1)
+		assert.Equal(t, "the opportunity's primary contact cannot be read", page.GetOperations()[0].GetEvent().GetIgnore().GetReason())
+		for _, statement := range org.statements {
+			assert.NotContains(t, statement, "FROM Contact")
+		}
+	})
 }
 
 // More changes than one page holds, in one opportunity and across several, are each told once.
 func TestALongHistoryIsSplitBetweenPages(t *testing.T) {
 	long := opportunity{email: "ada@example.com"}
 	for n := range 601 {
-		stage := "Qualification"
-		if n%2 == 1 {
-			stage = "Closed Won"
-		}
-		long.history = append(long.history, revision{at(1).Add(time.Duration(n) * time.Minute), stage, "1"})
+		long.history = append(long.history, revision{at(1).Add(time.Duration(n) * time.Minute), []string{"Qualification", "Closed Won"}[n%2], "1"})
 	}
 	short := opportunity{email: "ada@example.com", history: []revision{{at(1), "Prospecting", "1"}}}
 	for name, all := range map[string][]opportunity{"first": {long, short}, "second": {short, long}} {
-		each(t, crm(t, "USD", all...), func(t *testing.T, executor integrations.Executor) {
-			seen := map[string]bool{}
-			told := events(t, executor)
-			for _, event := range told {
-				seen[event.GetMessageId()] = true
-			}
-			if len(told) != 602 || len(seen) != 602 {
-				t.Errorf("%s: told %d, %d of them different, of 602", name, len(told), len(seen))
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, crm("USD", all...), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				told := messages(events(t, executor))
+				assert.Len(t, told, 602)
+				slices.Sort(told)
+				assert.Len(t, slices.Compact(told), 602, "a change is told twice")
+			})
 		})
 	}
 }
@@ -368,114 +456,109 @@ func TestALongHistoryIsSplitBetweenPages(t *testing.T) {
 func TestChangedOpportunitiesAreReadWithoutGaps(t *testing.T) {
 	from := at(1)
 	until := from.Add(time.Hour)
-	moments := slices.Repeat([]time.Time{from.Add(time.Minute)}, 120)
-	changed := people(t, moments)
-	all := make([]opportunity, len(moments))
+	all := make([]opportunity, 120)
+	want := map[string]bool{}
 	for n := range all {
 		all[n] = opportunity{email: "ada@example.com", history: []revision{{from, "Prospecting", "1"}}}
+		want[dealID(n)+":created"] = true
 	}
-	org := crm(t, "USD", all...)
-	rest := org[queryPath]
-	org[queryPath] = func(req *http.Request, body string) (int, string) {
-		if strings.Contains(req.URL.Query().Get("q"), "FROM Opportunity ") {
-			status, answer := changed[queryPath](req, body)
-			return status, strings.ReplaceAll(answer, `"SystemModstamp":`, `"CreatedDate":"`+stamp(from)+`","SystemModstamp":`)
-		}
-		return rest(req, body)
-	}
-	each(t, org, func(t *testing.T, executor integrations.Executor) {
-		original := slices.Clone(moments)
-		defer copy(moments, original)
+	each(t, nil, func(t *testing.T, executor integrations.Executor, org *organization) {
+		moments := slices.Repeat([]time.Time{from.Add(time.Minute)}, len(all))
+		org.routes = answering(crm("USD", all...), "Opportunity", changed(moments, dealID, object{"CreatedDate": stamp(from), "StageName": "Prospecting", "Amount": 1}))
 		seen := map[string]bool{}
-		var checkpoint []byte
+		req := request("opportunities")
+		req.Window = period(from, until)
 		for number := range 10 {
-			page := read(t, executor, func(req *v1.ReadImportPageRequest) {
-				ofOpportunities(req)
-				req.Checkpoint = checkpoint
-				req.Window = &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339), UpdatedUntil: until.Format(time.RFC3339)}
-			})
+			page := read(t, executor, req)
+			require.Nil(t, page.GetIssue())
 			for _, operation := range page.GetOperations() {
 				seen[operation.GetEvent().GetMessageId()] = true
 			}
 			if page.GetComplete() {
-				break
+				assert.Equal(t, want, seen)
+				return
 			}
-			checkpoint, moments[number] = page.GetCheckpoint(), until
+			req.Checkpoint, moments[number] = page.GetCheckpoint(), until
 		}
-		if len(seen) != 120 {
-			t.Errorf("read %d of 120", len(seen))
-		}
+		require.FailNow(t, "the read does not end")
 	})
 }
 
 func TestWhatStopsAReadOfOpportunities(t *testing.T) {
-	refusal := func(status int, code string) func(*http.Request, string) (int, string) {
-		return says(status, `[{"errorCode":"`+code+`"}]`)
+	deal := opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"}
+	// Every object is read after others, so a part of the page is there when it is refused.
+	queried := []string{"Opportunity", "OpportunityStage", "OpportunityHistory", "OpportunityContactRole", "Contact"}
+	for name, test := range map[string]struct {
+		answer route
+		want   v1.IssueKind
+	}{
+		"a hidden field":    {refuses(400, "INVALID_FIELD"), setup},
+		"a hidden object":   {refuses(400, "INVALID_TYPE"), denied},
+		"the daily limit":   {refuses(403, "REQUEST_LIMIT_EXCEEDED"), throttled},
+		"too many requests": {says(429, ``), throttled},
+		"a slow query":      {refuses(400, "QUERY_TIMEOUT"), temporarily},
+		"an outage":         {says(503, ``), temporarily},
+		"no records":        {says(200, `{}`), temporarily},
+		"null records":      {says(200, `{"records":null}`), temporarily},
+	} {
+		for _, object := range queried {
+			t.Run(name+" of "+object, func(t *testing.T) {
+				each(t, answering(crm("", deal), object, test.answer), func(t *testing.T, executor integrations.Executor, org *organization) {
+					assertRefused(t, test.want, read(t, executor, request("opportunities")))
+					assert.Contains(t, org.statements[len(org.statements)-1]+" ", " FROM "+object+" ")
+				})
+			})
+		}
 	}
 	for name, test := range map[string]struct {
-		describe, query func(*http.Request, string) (int, string)
-		want            v1.IssueKind
+		call   string
+		answer route
+		want   v1.IssueKind
 	}{
-		"no access to opportunities": {describe: refusal(404, "NOT_FOUND"), want: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"a hidden amount":            {describe: says(200, `{"fields":[{"name":"StageName","type":"picklist"}]}`), want: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"a hidden field":             {query: refusal(400, "INVALID_FIELD"), want: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"a hidden object":            {query: refusal(400, "INVALID_TYPE"), want: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"the daily limit":            {query: refusal(403, "REQUEST_LIMIT_EXCEEDED"), want: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"too many requests":          {query: says(429, ``), want: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"a slow query":               {query: refusal(400, "QUERY_TIMEOUT"), want: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"an outage":                  {query: says(503, ``), want: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"no access to opportunities":    {describeOpportunity, refuses(404, "NOT_FOUND"), denied},
+		"a hidden amount":               {describeOpportunity, says(200, `{"fields":[{"name":"StageName","type":"picklist"}]}`), setup},
+		"a hidden stage":                {describeOpportunity, says(200, `{"fields":[{"name":"Amount","type":"currency"}]}`), setup},
+		"no fields":                     {describeOpportunity, says(200, `{}`), temporarily},
+		"an organization of no feature": {getOrganization, says(200, `{}`), temporarily},
 	} {
-		org := crm(t, "", opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"})
-		if test.describe != nil {
-			org[opportunityPath] = test.describe
-		}
-		if test.query != nil {
-			// The history is refused after the opportunities were read.
-			rest := org[queryPath]
-			org[queryPath] = func(req *http.Request, body string) (int, string) {
-				if strings.Contains(req.URL.Query().Get("q"), "FROM OpportunityHistory") {
-					return test.query(req, body)
-				}
-				return rest(req, body)
-			}
-		}
-		each(t, org, func(t *testing.T, executor integrations.Executor) {
-			page := read(t, executor, ofOpportunities)
-			if page.GetIssue().GetKind() != test.want || len(page.GetOperations()) != 0 || page.GetComplete() {
-				t.Errorf("%s: page = %v", name, page)
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, with(crm("USD", deal), test.call, test.answer), func(t *testing.T, executor integrations.Executor, org *organization) {
+				assertRefused(t, test.want, read(t, executor, request("opportunities")))
+				assert.Equal(t, test.call, org.calls[len(org.calls)-1])
+			})
 		})
 	}
 }
 
-// lines are what the Events say, one line each.
-func lines(told []*v1.EventSourceResult) []string {
-	var out []string
-	for _, event := range told {
-		track := event.GetTrack()
-		line := fmt.Sprintf("%d %s", event.GetOccurredAt().AsTime().Day(), track.GetAction())
-		if won := track.GetDealWon(); won != nil {
-			line += " won " + won.GetAmount()
-		}
-		if track.GetDealLeftWon() != nil {
-			line += " left"
-		}
-		out = append(out, line)
+func TestAnAnswerAboutOpportunitiesThatCannotBeReadFails(t *testing.T) {
+	deal := opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"}
+	row := object{"Id": dealID(0), "SystemModstamp": stamp(at(1)), "CreatedDate": stamp(at(1)), "StageName": "Closed Won"}
+	entry := object{"Id": "008000000000000000", "OpportunityId": dealID(0), "StageName": "Closed Won", "CreatedDate": stamp(at(1))}
+	edited := func(record object, field string, value any) string {
+		return found(json.RawMessage(jsontest.Edit(t, jsontest.Of(record), jsontest.Add("/"+field, value))))
 	}
-	return out
-}
-
-// told is what a read of the opportunity says, with the message ids.
-func told(t *testing.T, deal opportunity) (said, messages []string) {
-	t.Helper()
-	each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
-		events := events(t, executor)
-		said, messages = lines(events), nil
-		for _, event := range events {
-			messages = append(messages, event.GetMessageId())
-		}
-	})
-	return said, messages
+	for name, test := range map[string]struct{ object, body string }{
+		"an opportunity of no id":                  {"Opportunity", edited(row, "Id", "' OR Id != '")},
+		"an opportunity added at no time":          {"Opportunity", edited(row, "CreatedDate", "yesterday")},
+		"a stage changed at no time":               {"Opportunity", edited(row, "LastStageChangeDate", "yesterday")},
+		"an opportunity changed at no time":        {"Opportunity", edited(row, "SystemModstamp", "yesterday")},
+		"a record of no id":                        {"OpportunityHistory", edited(entry, "Id", "")},
+		"a record of no time":                      {"OpportunityHistory", edited(entry, "CreatedDate", "yesterday")},
+		"a next batch at another address":          {"OpportunityStage", `{"records":[],"nextRecordsUrl":"https://elsewhere.example.com/query/more"}`},
+		"a next batch outside the data API":        {"OpportunityStage", `{"records":[],"nextRecordsUrl":"/query/more-200"}`},
+		"a next batch that is no batch of a query": {"OpportunityStage", `{"records":[],"nextRecordsUrl":"/services/data/v66.0/sobjects"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, answering(crm("USD", deal), test.object, says(200, test.body)), func(t *testing.T, executor integrations.Executor, org *organization) {
+				req := request("opportunities")
+				req.Window = period(at(1), at(2))
+				assertFails(t, executor, req)
+				for _, call := range org.calls {
+					assert.Contains(t, []string{getToken, describeOpportunity, getOrganization, runQuery}, call)
+				}
+			})
+		})
+	}
 }
 
 // After a stage the organization no longer has, nothing says whether the deal was won: a winning stage makes no
@@ -495,64 +578,99 @@ func TestAStageNoLongerKnownSaysNothingOfTheDeal(t *testing.T) {
 		},
 		"won before it": {
 			[]revision{{at(1), "Closed Won", "1"}, {at(2), "Removed", "1"}, {at(3), "Booked", "1"}},
-			[]string{"1 Deal Created won 1", "2 Deal Stage Changed", "3 Deal Stage Changed"},
+			[]string{"1 Deal Created won 1 USD", "2 Deal Stage Changed", "3 Deal Stage Changed"},
+		},
+		// The opportunity itself says what the stage it holds means.
+		"held still": {
+			[]revision{{at(1), "Prospecting", "1"}, {at(2), "Retired Won", "1"}},
+			[]string{"1 Deal Created", "2 Deal Won won 1 USD"},
 		},
 	} {
-		if got, _ := told(t, opportunity{email: "ada@example.com", history: test.history}); !slices.Equal(got, test.want) {
-			t.Errorf("%s: told %q, want %q", name, got, test.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			deal := opportunity{email: "ada@example.com", history: test.history}
+			each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				assert.Equal(t, test.want, lines(events(t, executor)))
+			})
+		})
 	}
 }
 
 // An opportunity that never changed has no history, and may gain one with or without a record of its adding.
 func TestAnOpportunityWithoutHistoryIsToldFromItself(t *testing.T) {
-	deal := func(history []revision, now revision) opportunity {
-		out := opportunity{email: "ada@example.com", created: at(1), history: history, first: now.stage}
-		if len(history) == 0 {
-			out.now = &now
-		}
-		return out
-	}
 	won, open := revision{at(1), "Closed Won", "5"}, revision{at(1), "Prospecting", "5"}
 	for name, test := range map[string]struct {
 		before revision
+		first  string
 		after  []revision
 		want   []string
 	}{
-		"added as won, its amount changed":  {won, []revision{{at(3), "Closed Won", "7"}}, []string{"1 Deal Created won 7"}},
-		"and the adding recorded":           {won, []revision{won, {at(3), "Closed Won", "7"}}, []string{"1 Deal Created won 5"}},
-		"added as won, then lost":           {won, []revision{{at(3), "Closed Won", "7"}, {at(4), "Closed Lost", "7"}}, []string{"1 Deal Created", "3 Deal Stage Changed", "4 Deal Lost left"}},
-		"added open, then won":              {open, []revision{{at(3), "Closed Won", "5"}}, []string{"1 Deal Created", "3 Deal Won won 5"}},
-		"added open, won after other stage": {open, []revision{{at(2), "Qualification", "5"}, {at(3), "Closed Won", "5"}}, []string{"1 Deal Created", "2 Deal Stage Changed left", "3 Deal Won won 5"}},
+		"added as won, its amount changed": {won, "1 Deal Created won 5 USD", []revision{{at(3), "Closed Won", "7"}}, []string{"1 Deal Created won 7 USD"}},
+		"and the adding recorded":          {won, "1 Deal Created won 5 USD", []revision{won, {at(3), "Closed Won", "7"}}, []string{"1 Deal Created won 5 USD"}},
+		"added as won, then lost": {won, "1 Deal Created won 5 USD", []revision{{at(3), "Closed Won", "7"}, {at(4), "Closed Lost", "7"}},
+			[]string{"1 Deal Created", "3 Deal Stage Changed", "4 Deal Lost left"}},
+		"added open, then won": {open, "1 Deal Created", []revision{{at(3), "Closed Won", "5"}}, []string{"1 Deal Created", "3 Deal Won won 5 USD"}},
+		"added open, won after other stage": {open, "1 Deal Created", []revision{{at(2), "Qualification", "5"}, {at(3), "Closed Won", "5"}},
+			[]string{"1 Deal Created", "2 Deal Stage Changed left", "3 Deal Won won 5 USD"}},
 	} {
-		first, ids := told(t, deal(nil, test.before))
-		wantFirst := "1 Deal Created"
-		if test.before == won {
-			wantFirst = "1 Deal Created won 5"
-		}
-		if !slices.Equal(first, []string{wantFirst}) {
-			t.Errorf("%s: at first told %q", name, first)
-		}
-		got, later := told(t, deal(test.after, test.before))
-		if !slices.Equal(got, test.want) {
-			t.Errorf("%s: told %q, want %q", name, got, test.want)
-		}
-		if len(later) == 0 || later[0] != ids[0] {
-			t.Errorf("%s: the adding is %q, and was %q", name, later, ids)
-		}
+		t.Run(name, func(t *testing.T) {
+			before := opportunity{email: "ada@example.com", created: at(1), now: &test.before}
+			after := opportunity{email: "ada@example.com", created: at(1), first: test.before.stage, history: test.after}
+			each(t, crm("USD", before), func(t *testing.T, executor integrations.Executor, org *organization) {
+				first := events(t, executor)
+				assert.Equal(t, []string{test.first}, lines(first))
+				org.routes = crm("USD", after)
+				later := events(t, executor)
+				assert.Equal(t, test.want, lines(later))
+				assert.Equal(t, []string{dealID(0) + ":created"}, messages(first))
+				require.NotEmpty(t, later)
+				assert.Equal(t, dealID(0)+":created", later[0].GetMessageId())
+			})
+		})
+	}
+}
+
+func TestAnOpportunityWithoutHistoryHoldsTheStageItIsToldIn(t *testing.T) {
+	deal := opportunity{email: "ada@example.com", created: at(1), now: &revision{at(2), "Closed Won", "5"}, restaged: at(2)}
+	each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+		assert.Equal(t, []string{"1 Deal Created won 5 USD"}, lines(events(t, executor)))
+	})
+}
+
+// An opportunity told in part may be gone by the next page, which then starts with another.
+func TestThePartToldIsThatOfItsOwnOpportunity(t *testing.T) {
+	deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Prospecting", "1"}, {at(2), "Closed Won", "1"}}}
+	for name, test := range map[string]struct {
+		partial string
+		want    int
+	}{"its own": {dealID(0), 2}, "another's": {dealID(7), 4}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				req := request("opportunities")
+				req.Checkpoint = []byte(jsontest.Of(object{"partial": test.partial, "told": 1}))
+				page := read(t, executor, req)
+				assert.True(t, page.GetComplete())
+				assert.Len(t, page.GetOperations(), test.want)
+			})
+		})
 	}
 }
 
 // Salesforce does not say that LastStageChangeDate is the time of the record of that change.
 func TestAWinningWithoutARecordOfTheAddingNeedsNoExactStageTime(t *testing.T) {
-	for _, apart := range []time.Duration{-time.Second, time.Second} {
-		got, _ := told(t, opportunity{
-			email: "ada@example.com", created: at(1), first: "Prospecting",
-			history: []revision{{at(3), "Closed Won", "5"}}, restaged: at(3).Add(apart),
+	for name, apart := range map[string]time.Duration{"a second before": -time.Second, "a second after": time.Second} {
+		t.Run(name, func(t *testing.T) {
+			deal := opportunity{
+				email: "ada@example.com", created: at(1), first: "Prospecting",
+				history: []revision{{at(3), "Closed Won", "5"}}, restaged: at(3).Add(apart),
+			}
+			each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				told := events(t, executor)
+				assert.Equal(t, []string{"1 Deal Created", "3 Deal Won won 5 USD"}, lines(told))
+				require.NotEmpty(t, told)
+				// Nothing tells the stage it was added in.
+				jsontest.Same(t, told[0].GetTrack().GetPropertiesJson(), jsontest.Of(object{"dealId": dealID(0), "value": 5, "currency": "USD"}))
+			})
 		})
-		if want := []string{"1 Deal Created", "3 Deal Won won 5"}; !slices.Equal(got, want) {
-			t.Errorf("%s apart: told %q, want %q", apart, got, want)
-		}
 	}
 }
 
@@ -560,100 +678,110 @@ func TestAWinningWithoutARecordOfTheAddingNeedsNoExactStageTime(t *testing.T) {
 // winning anew.
 func TestAMoveBetweenWonStagesAfterAnUnrecordedAddingIsWonAnew(t *testing.T) {
 	deal := opportunity{email: "ada@example.com", created: at(1), now: &revision{at(1), "Closed Won", "5"}}
-	before, _ := told(t, deal)
-	deal.first, deal.now, deal.history = "Closed Won", nil, []revision{{at(3), "Booked", "5"}}
-	after, _ := told(t, deal)
-	if !slices.Equal(before, []string{"1 Deal Created won 5"}) || !slices.Equal(after, []string{"1 Deal Created", "3 Deal Won won 5"}) {
-		t.Errorf("told %q, and later %q", before, after)
-	}
+	moved := opportunity{email: "ada@example.com", created: at(1), first: "Closed Won", history: []revision{{at(3), "Booked", "5"}}}
+	each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, org *organization) {
+		assert.Equal(t, []string{"1 Deal Created won 5 USD"}, lines(events(t, executor)))
+		org.routes = crm("USD", moved)
+		assert.Equal(t, []string{"1 Deal Created", "3 Deal Won won 5 USD"}, lines(events(t, executor)))
+	})
 }
 
 // The order of two records of one second is not told, so the choice between them does not follow the stage the
 // opportunity holds by the time of a read.
 func TestRecordsOfOneSecondAreReadAlikeEveryTime(t *testing.T) {
 	history := []revision{{at(1), "Prospecting", "1"}, {at(2), "Closed Won", "1"}, {at(2), "Qualification", "1"}}
-	first, ids := told(t, opportunity{email: "ada@example.com", history: history, now: &revision{at(2), "Closed Won", "1"}})
-	later, again := told(t, opportunity{email: "ada@example.com", history: append(slices.Clone(history), revision{at(3), "Closed Lost", "1"})})
-	if len(later) < len(first) || !slices.Equal(first, later[:len(first)]) || !slices.Equal(ids, again[:len(ids)]) {
-		t.Errorf("told %q (%q), and later %q (%q)", first, ids, later, again)
-	}
+	deal := opportunity{email: "ada@example.com", history: history, now: &revision{at(2), "Closed Won", "1"}}
+	moved := opportunity{email: "ada@example.com", history: append(slices.Clone(history), revision{at(3), "Closed Lost", "1"})}
+	each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, org *organization) {
+		first := events(t, executor)
+		assert.Equal(t, []string{"1 Deal Created", "2 Deal Stage Changed"}, lines(first))
+		org.routes = crm("USD", moved)
+		later := events(t, executor)
+		require.Len(t, later, 3)
+		assert.Empty(t, gocmp.Diff(first, later[:2], protocmp.Transform()))
+	})
 }
 
 // A backfill takes what happened before its bound.
 func TestABackfillStopsAtItsBound(t *testing.T) {
 	deal := opportunity{email: "ada@example.com", history: []revision{{at(1), "Prospecting", "1"}, {at(2), "Closed Won", "1"}, {at(3), "Closed Lost", "1"}}}
-	each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
-		page := read(t, executor, func(req *v1.ReadImportPageRequest) {
-			ofOpportunities(req)
-			req.Window = &v1.ImportReadWindow{OccurredBefore: at(3).Format(time.RFC3339)}
-		})
-		var got []*v1.EventSourceResult
-		for _, operation := range page.GetOperations() {
-			if event := operation.GetEvent(); event.GetTrack() != nil {
-				got = append(got, event)
-			}
-		}
-		if want := []string{"1 Deal Created", "2 Deal Won won 1"}; !page.GetComplete() || !slices.Equal(lines(got), want) {
-			t.Errorf("told %q, want %q", lines(got), want)
-		}
+	bounded := func(before string) *v1.ReadImportPageRequest {
+		req := request("opportunities")
+		req.Window = &v1.ImportReadWindow{OccurredBefore: before}
+		return req
+	}
+	each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, org *organization) {
+		page := read(t, executor, bounded(at(3).Format(time.RFC3339)))
+		assert.True(t, page.GetComplete())
+		require.Len(t, page.GetOperations(), 4)
+		got := []*v1.EventSourceResult{page.GetOperations()[1].GetEvent(), page.GetOperations()[3].GetEvent()}
+		assert.Equal(t, []string{"1 Deal Created", "2 Deal Won won 1 USD"}, lines(got))
+
+		org.calls = nil
+		assertRefused(t, v1.IssueKind_ISSUE_KIND_UNSUPPORTED, read(t, executor, bounded("yesterday")))
+		assert.Equal(t, []string{getToken}, org.calls)
 	})
 }
 
 // A transaction may commit long after it stamped its change.
 func TestOpportunitiesAreReadFromAQuarterOfAnHourBefore(t *testing.T) {
 	from := at(2)
-	for before, want := range map[time.Duration]int{14 * time.Minute: 1, 16 * time.Minute: 0} {
-		deal := opportunity{email: "ada@example.com", history: []revision{{from.Add(-before), "Prospecting", "1"}}}
-		each(t, crm(t, "USD", deal), func(t *testing.T, executor integrations.Executor) {
-			page := read(t, executor, func(req *v1.ReadImportPageRequest) {
-				ofOpportunities(req)
-				req.Window = &v1.ImportReadWindow{UpdatedFrom: from.Format(time.RFC3339), UpdatedUntil: from.Add(time.Hour).Format(time.RFC3339)}
+	for name, test := range map[string]struct {
+		before time.Duration
+		want   int
+	}{
+		"a quarter of an hour":           {15 * time.Minute, 2},
+		"more than a quarter of an hour": {15*time.Minute + time.Millisecond, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deal := opportunity{email: "ada@example.com", history: []revision{{from.Add(-test.before), "Prospecting", "1"}}}
+			each(t, crm("USD", deal), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				req := request("opportunities")
+				req.Window = period(from, from.Add(time.Hour))
+				page := read(t, executor, req)
+				assert.Nil(t, page.GetIssue())
+				assert.True(t, page.GetComplete())
+				assert.Len(t, page.GetOperations(), test.want)
 			})
-			if got := len(page.GetOperations()) / 2; got != want {
-				t.Errorf("%s before: read %d", before, got)
-			}
 		})
 	}
 }
 
 // The check asks for the currency as a read does, so that a refusal of it shows there.
 func TestARefusedCurrencyIsNamedByTheReadAndTheCheck(t *testing.T) {
-	org := crm(t, "USD", opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"})
-	org[organizationPath] = says(403, `[{"errorCode":"FUNCTIONALITY_NOT_ENABLED"}]`)
-	each(t, org, func(t *testing.T, executor integrations.Executor) {
-		page := read(t, executor, ofOpportunities)
-		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Access: integrations.ByCredentials(app)},
+	deal := opportunity{history: []revision{{at(1), "Closed Won", "5"}}, email: "ada@example.com"}
+	each(t, with(crm("USD", deal), getOrganization, refuses(403, "FUNCTIONALITY_NOT_ENABLED")),
+		func(t *testing.T, executor integrations.Executor, _ *organization) {
+			assertRefused(t, denied, read(t, executor, request("opportunities")))
+			assert.Empty(t, gocmp.Diff(connection(available, 0, unavailable, denied), check(t, executor, app), protocmp.Transform()))
 		})
-		denied := v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
-		if err != nil || page.GetIssue().GetKind() != denied || report.GetImportStreams()[2].GetIssue().GetKind() != denied ||
-			report.GetPermissions()[0].GetAvailability() != v1.CheckState_CHECK_STATE_UNAVAILABLE {
-			t.Errorf("page = %v, check = %v, %v", page, report, err)
-		}
-	})
 }
 
-// A Connection whose user may not read the history keeps its people.
+// A Connection whose user may not read what tells of a deal keeps its people.
 func TestTheCheckSaysWhetherWonDealsCanBeTold(t *testing.T) {
-	for code, want := range map[string]v1.CheckState{"": v1.CheckState_CHECK_STATE_AVAILABLE, "INVALID_TYPE": v1.CheckState_CHECK_STATE_UNAVAILABLE} {
-		org := organization{opportunityPath: says(200, `{"fields":[{"name":"Amount"},{"name":"StageName"},{"name":"CurrencyIsoCode"}]}`), queryPath: func(req *http.Request, _ string) (int, string) {
-			if code != "" && strings.Contains(req.URL.Query().Get("q"), "FROM OpportunityHistory") {
-				return 400, `[{"errorCode":"` + code + `"}]`
-			}
-			return 200, `{"records":[]}`
-		}}
-		each(t, org, func(t *testing.T, executor integrations.Executor) {
-			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-				Account: &v1.Account{ProviderId: salesforce.ID, SettingsVersion: salesforce.SettingsVersion, Access: integrations.ByCredentials(app)},
+	t.Run("available", func(t *testing.T) {
+		each(t, crm(""), func(t *testing.T, executor integrations.Executor, org *organization) {
+			assert.Empty(t, gocmp.Diff(connection(available, 0, available, 0), check(t, executor, app), protocmp.Transform()))
+			assert.Contains(t, org.statements, "SELECT Id, Amount, StageName, IsWon, IsClosed, CreatedDate, LastStageChangeDate, SystemModstamp, CurrencyIsoCode"+
+				" FROM Opportunity LIMIT 1")
+		})
+	})
+	for _, object := range []string{"Opportunity", "OpportunityHistory", "OpportunityContactRole", "OpportunityStage"} {
+		t.Run("without "+object, func(t *testing.T) {
+			each(t, answering(crm(""), object, refuses(400, "INVALID_TYPE")), func(t *testing.T, executor integrations.Executor, _ *organization) {
+				assert.Empty(t, gocmp.Diff(connection(available, 0, unavailable, denied), check(t, executor, app), protocmp.Transform()))
 			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(report.GetPermissions()) != 1 {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
-			permission := report.GetPermissions()[0]
-			if permission.GetPermission() != v1.Permission_PERMISSION_WON_DEALS_READ || permission.GetAvailability() != want ||
-				report.GetImportStreams()[2].GetAvailability() != want || report.GetImportStreams()[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Errorf("report = %v", report)
-			}
 		})
 	}
+	t.Run("without the name of a contact", func(t *testing.T) {
+		answers := answering(crm(""), "Contact", func(statement, _ string) reply {
+			if strings.Contains(statement, "FirstName") {
+				return refuses(400, "INVALID_FIELD")("", "")
+			}
+			return reply{body: found()}
+		})
+		each(t, answers, func(t *testing.T, executor integrations.Executor, _ *organization) {
+			assert.Empty(t, gocmp.Diff(connection(available, 0, unavailable, setup), check(t, executor, app), protocmp.Transform()))
+		})
+	})
 }

@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,35 +19,64 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/zendesk"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
-const secret = "example-signing-secret"
+const (
+	secret  = "example-signing-secret"
+	address = "https://example.com/hook"
+)
 
-const token = "POST /oauth/tokens"
+// The requests of the adapter.
+const (
+	token     = "POST /oauth/tokens"
+	me        = "GET /api/v2/users/me"
+	export    = "GET /api/v2/incremental/users/cursor"
+	requester = "GET /api/v2/users/8447388090494"
+)
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
 
 // desk answers "METHOD /path" and keeps the requests it was sent.
 type desk struct {
 	answers map[string]string
 	status  map[string]int
 	sent    []string
-	queries map[string]string
+	queries map[string]url.Values
 	bodies  []string
 }
 
+// unexpected answers a request that the fake does not take.
+func unexpected(req *http.Request) *http.Response {
+	return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}
+}
+
+// expected says whether the request goes to the account, with the token unless it asks for one.
+func expected(req *http.Request) bool {
+	return req.URL.Scheme == "https" && req.URL.Host == "example.zendesk.com" &&
+		(req.Method+" "+req.URL.Path == token || req.Header.Get("Authorization") == "Bearer example-token")
+}
+
 func (d *desk) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != "example.zendesk.com" {
-		return nil, fmt.Errorf("unexpected host %s", req.URL.Host)
+	if !expected(req) {
+		d.sent = append(d.sent, "unexpected "+req.Method+" "+req.URL.Host)
+		return unexpected(req), nil
 	}
 	call := req.Method + " " + req.URL.Path
-	if call != token && req.Header.Get("Authorization") != "Bearer example-token" {
-		return nil, fmt.Errorf("unexpected token")
-	}
 	d.sent = append(d.sent, call)
 	if d.queries == nil {
-		d.queries = map[string]string{}
+		d.queries = map[string]url.Values{}
 	}
-	d.queries[call] = req.URL.RawQuery
+	d.queries[call] = req.URL.Query()
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
 		d.bodies = append(d.bodies, string(body))
@@ -78,9 +108,7 @@ func each(t *testing.T, open func() *desk, run func(t *testing.T, executor integ
 func executorOf(t *testing.T, mode string, client *http.Client) integrations.Executor {
 	t.Helper()
 	registry := executor.NewRegistry()
-	if err := registry.Register(zendesk.New(client)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(zendesk.New(client)))
 	if mode == "grpc" {
 		return integrationstest.Remote(t, registry)
 	}
@@ -99,76 +127,102 @@ func checkWithin(ctx context.Context, t *testing.T, executor integrations.Execut
 	report, err := executor.CheckConnection(ctx, &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Access: integrations.ByCredentials(account)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return report
 }
 
-const me = "GET /api/v2/users/me"
+// grant is the request for a token of the scope.
+func grant(scope string) string {
+	return jsontest.Of(object{
+		"grant_type": "client_credentials", "client_id": "example-client", "client_secret": "example-secret", "scope": scope, "expires_in": 300,
+	})
+}
 
 func TestCheckConnection(t *testing.T) {
+	unavailable := func(kind v1.IssueKind) *v1.CheckConnectionResponse {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: kind}}
+	}
+	unknown := func(kind v1.IssueKind) *v1.CheckConnectionResponse {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: kind}}
+	}
+	const (
+		invalid = v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+		denied  = v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED
+	)
+	atToken, atUser := []string{token}, []string{token, me}
 	for name, test := range map[string]struct {
-		answer string
-		status map[string]int
-		token  string
-		issue  v1.IssueKind
+		answers map[string]string
+		status  map[string]int
+		want    *v1.CheckConnectionResponse
+		sent    []string
 	}{
-		"an administrator": {answer: `{"user":{"id":1,"role":"admin"}}`},
-		"an agent":         {answer: `{"user":{"id":1,"role":"agent"}}`, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"nobody":           {answer: `{"user":{"id":null,"role":"end-user"}}`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a wrong secret":   {status: map[string]int{token: 401}, token: `{"error":"invalid_client"}`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a wrong grant":    {status: map[string]int{token: 400}, token: `{"error":"invalid_grant"}`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a narrow client":  {status: map[string]int{token: 400}, token: `{"error":"invalid_scope"}`, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"no such account":  {status: map[string]int{token: 404}, token: `<html></html>`, issue: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"a narrow token":   {status: map[string]int{me: 403}, issue: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"throttled":        {status: map[string]int{me: 429}, issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"down":             {status: map[string]int{token: 503}, token: `{}`, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		"an administrator": {answers: map[string]string{me: `{"user":{"id":1,"role":"admin"}}`}, want: connected(v1.CheckState_CHECK_STATE_AVAILABLE, nil), sent: []string{token, me, token}},
+		"an agent":         {answers: map[string]string{me: `{"user":{"id":1,"role":"agent"}}`}, want: unavailable(denied), sent: atUser},
+		"nobody":           {answers: map[string]string{me: `{"user":{"id":null,"role":"end-user"}}`}, want: unavailable(invalid), sent: atUser},
+		"a wrong secret":   {answers: map[string]string{token: `{"error":"invalid_client"}`}, status: map[string]int{token: 401}, want: unavailable(invalid), sent: atToken},
+		"a wrong grant":    {answers: map[string]string{token: `{"error":"invalid_grant"}`}, status: map[string]int{token: 400}, want: unavailable(invalid), sent: atToken},
+		"a narrow client":  {answers: map[string]string{token: `{"error":"invalid_scope"}`}, status: map[string]int{token: 400}, want: unavailable(denied), sent: atToken},
+		"no such account":  {answers: map[string]string{token: `<html></html>`}, status: map[string]int{token: 404}, want: unavailable(invalid), sent: atToken},
+		"no token":         {answers: map[string]string{token: `{}`}, want: unknown(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE), sent: atToken},
+		"a narrow token":   {status: map[string]int{me: 403}, want: unavailable(denied), sent: atUser},
+		"throttled":        {status: map[string]int{me: 429}, want: unknown(v1.IssueKind_ISSUE_KIND_THROTTLED), sent: atUser},
+		"down":             {answers: map[string]string{token: `{}`}, status: map[string]int{token: 503}, want: unknown(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE), sent: atToken},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *desk {
-				answers := map[string]string{me: test.answer}
-				if test.token != "" {
-					answers[token] = test.token
-				}
-				return &desk{answers: answers, status: test.status}
-			}, func(t *testing.T, executor integrations.Executor, d *desk) {
-				report := check(t, executor, credentials)
-				if report.GetIssue().GetKind() != test.issue || (test.issue == 0) != (report.GetAccountId() == "example") {
-					t.Errorf("report = %v", report)
-				}
-				if !strings.Contains(d.bodies[0], `"grant_type":"client_credentials"`) || !strings.Contains(d.bodies[0], `"scope":"users:read"`) {
-					t.Errorf("token request = %s", d.bodies[0])
-				}
-			})
+			each(t, func() *desk { return &desk{answers: test.answers, status: test.status} },
+				func(t *testing.T, executor integrations.Executor, d *desk) {
+					assert.Empty(t, cmp.Diff(test.want, check(t, executor, credentials), protocmp.Transform()))
+					assert.Equal(t, test.sent, d.sent)
+					require.NotEmpty(t, d.bodies)
+					jsontest.Same(t, []byte(d.bodies[0]), grant("users:read"))
+				})
 		})
 	}
 }
 
 // A subdomain that could name another host is never sent the secret.
 func TestOnlyALabelUnderZendeskIsCalled(t *testing.T) {
-	for _, subdomain := range []string{"", "evil.example.com", "evil.example.com/", "a@b", "a#", "-a", "a-", "Example", strings.Repeat("a", 64)} {
-		each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, d *desk) {
-			report := check(t, executor, map[string]string{"subdomain": subdomain, "clientId": "id", "clientSecret": "secret"})
-			if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(d.sent) != 0 {
-				t.Errorf("%q: %v after %v", subdomain, report, d.sent)
-			}
+	for name, account := range map[string]map[string]string{
+		"no subdomain":     {"subdomain": "", "clientId": "id", "clientSecret": "secret"},
+		"another site":     {"subdomain": "evil.example.com", "clientId": "id", "clientSecret": "secret"},
+		"a path":           {"subdomain": "evil.example.com/", "clientId": "id", "clientSecret": "secret"},
+		"a user":           {"subdomain": "a@b", "clientId": "id", "clientSecret": "secret"},
+		"a fragment":       {"subdomain": "a#", "clientId": "id", "clientSecret": "secret"},
+		"a hyphen first":   {"subdomain": "-a", "clientId": "id", "clientSecret": "secret"},
+		"a hyphen last":    {"subdomain": "a-", "clientId": "id", "clientSecret": "secret"},
+		"a capital letter": {"subdomain": "Example", "clientId": "id", "clientSecret": "secret"},
+		"too long":         {"subdomain": strings.Repeat("a", 64), "clientId": "id", "clientSecret": "secret"},
+		"no client":        {"subdomain": "example", "clientId": "", "clientSecret": "secret"},
+		"no secret":        {"subdomain": "example", "clientId": "id", "clientSecret": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, d *desk) {
+				want := &v1.CheckConnectionResponse{
+					Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+				}
+				assert.Empty(t, cmp.Diff(want, check(t, executor, account), protocmp.Transform()))
+				assert.Empty(t, d.sent)
+			})
 		})
 	}
 }
 
-const export = "GET /api/v2/incremental/users/cursor"
+func importRequest(checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageRequest {
+	return &v1.ReadImportPageRequest{
+		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, StreamId: "users", SyncMode: "all",
+		Checkpoint: []byte(checkpoint), Window: window,
+	}
+}
 
 func read(t *testing.T, executor integrations.Executor, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
 	t.Helper()
-	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, StreamId: "users", SyncMode: "all",
-		Checkpoint: []byte(checkpoint), Window: window,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	page, err := executor.ReadImportPage(t.Context(), importRequest(checkpoint, window))
+	require.NoError(t, err)
 	return page
+}
+
+func imported(customer *v1.Customer) *v1.ImportOperation {
+	return &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: customer}}
 }
 
 func TestEndUsersAreRead(t *testing.T) {
@@ -178,27 +232,22 @@ func TestEndUsersAreRead(t *testing.T) {
 		{"id":9,"name":"Admin","email":"admin@example.com","role":"admin","active":true},
 		{"id":10,"name":"Deleted","email":"gone@example.com","role":"end-user","active":false},
 		{"id":11,"name":"Spam","email":"spam@example.com","role":"end-user","active":true,"suspended":true},
-		{"id":12,"name":"Nobody","role":"end-user","active":true}],
+		{"id":12,"name":"Nobody","role":"end-user","active":true},
+		{"id":13,"name":"Grace","phone":"+1 415 555 0100","role":"end-user","active":true}],
 		"after_cursor":"next-page","end_of_stream":false}`
 	each(t, func() *desk { return &desk{answers: map[string]string{export: users}} },
 		func(t *testing.T, executor integrations.Executor, d *desk) {
-			page := read(t, executor, "", nil)
-			if page.GetComplete() || string(page.GetCheckpoint()) != "next-page" || len(page.GetOperations()) != 2 || d.queries[export] != "per_page=500&start_time=0" {
-				t.Fatalf("page = %v after %q", page, d.queries[export])
-			}
-			// An end user with no way to reach them is named; staff, deleted and suspended users are not.
-			if skipped := page.GetOperations()[1].GetSkipped(); skipped.GetExternalId() != "12" || skipped.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID {
-				t.Errorf("skipped = %v", skipped)
-			}
-			person := page.GetOperations()[0].GetCustomer()
-			if person.GetExternalId() != "7" || person.GetEmail() != "ada@example.com" || person.GetPhone() != "+442079460958" || person.GetFirstName() != "Ada" ||
-				person.GetLastName() != "King Lovelace" || person.GetLocale() != "en-GB" || person.GetEmailSubscription() != nil || len(person.GetProperties()) != 0 {
-				t.Errorf("person = %v", person)
-			}
+			// An end user with no way to reach them is named; staff, deleted and suspended users are not. None has an
+			// email subscription: Zendesk records no consent.
+			want := &v1.ReadImportPageResponse{Checkpoint: []byte("next-page"), Operations: []*v1.ImportOperation{
+				imported(&v1.Customer{ExternalId: "7", Email: "ada@example.com", Phone: "+442079460958", FirstName: "Ada", LastName: "King Lovelace", Locale: "en-GB"}),
+				{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{ExternalId: "12", Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID}}},
+				imported(&v1.Customer{ExternalId: "13", Phone: "+14155550100", FirstName: "Grace"}),
+			}}
+			assert.Empty(t, cmp.Diff(want, read(t, executor, "", nil), protocmp.Transform()))
+			assert.Equal(t, url.Values{"per_page": {"500"}, "start_time": {"0"}}, d.queries[export])
 			read(t, executor, "next-page-2", nil)
-			if d.queries[export] != "cursor=next-page-2&per_page=500" {
-				t.Errorf("query = %s", d.queries[export])
-			}
+			assert.Equal(t, url.Values{"per_page": {"500"}, "cursor": {"next-page-2"}}, d.queries[export])
 		})
 }
 
@@ -210,69 +259,132 @@ func TestAWindowBoundsTheExport(t *testing.T) {
 	each(t, func() *desk { return &desk{answers: map[string]string{export: users}} },
 		func(t *testing.T, executor integrations.Executor, d *desk) {
 			page := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z", UpdatedUntil: "2026-12-01T11:00:00Z"})
-			if !page.GetComplete() || len(page.GetCheckpoint()) != 0 || len(page.GetOperations()) != 1 || page.GetOperations()[0].GetCustomer().GetExternalId() != "7" {
-				t.Errorf("page = %v", page)
-			}
-			if d.queries[export] != "per_page=500&start_time=1796119200" {
-				t.Errorf("query = %s", d.queries[export])
-			}
-			if issue := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00Z"}).GetIssue().GetKind(); issue != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
-				t.Errorf("issue = %v", issue)
-			}
+			want := &v1.ReadImportPageResponse{Complete: true, Operations: []*v1.ImportOperation{
+				imported(&v1.Customer{ExternalId: "7", Email: "ada@example.com"}),
+			}}
+			assert.Empty(t, cmp.Diff(want, page, protocmp.Transform()))
+			assert.Equal(t, url.Values{"per_page": {"500"}, "start_time": {"1796119200"}}, d.queries[export])
 		})
 }
 
-func TestARefusedReadIsAnIssue(t *testing.T) {
-	for status, want := range map[int]v1.IssueKind{
-		401: v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 403: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED,
-		429: v1.IssueKind_ISSUE_KIND_THROTTLED, 500: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+// The export takes no start within its latest stretch.
+func TestTheLatestChangesAreAskedForFromEarlier(t *testing.T) {
+	each(t, func() *desk { return &desk{answers: map[string]string{export: `{"users":[],"end_of_stream":true}`}} },
+		func(t *testing.T, executor integrations.Executor, d *desk) {
+			now := time.Now()
+			page := read(t, executor, "", &v1.ImportReadWindow{UpdatedFrom: now.Format(time.RFC3339), UpdatedUntil: now.Add(time.Hour).Format(time.RFC3339)})
+			assert.Nil(t, page.GetIssue())
+			start, err := strconv.ParseInt(d.queries[export].Get("start_time"), 10, 64)
+			require.NoError(t, err)
+			assert.InDelta(t, now.Add(-90*time.Second).Unix(), start, 30)
+		})
+}
+
+func TestAPeriodThatCannotBeReadIsUnsupported(t *testing.T) {
+	for name, window := range map[string]*v1.ImportReadWindow{
+		"no end":   {UpdatedFrom: "2026-12-01T10:00:00Z"},
+		"no start": {UpdatedUntil: "2026-12-01T10:00:00Z"},
+		"no time":  {UpdatedFrom: "2026-12-01T10:00:00Z", UpdatedUntil: "2026-12-01T10:00:00Z"},
 	} {
-		each(t, func() *desk { return &desk{status: map[string]int{export: status}} },
-			func(t *testing.T, executor integrations.Executor, _ *desk) {
-				if page := read(t, executor, "", nil); page.GetIssue().GetKind() != want || page.GetComplete() {
-					t.Errorf("%d: page = %v", status, page)
-				}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, d *desk) {
+				want := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
+				assert.Empty(t, cmp.Diff(want, read(t, executor, "", window), protocmp.Transform()))
+				assert.Empty(t, d.sent)
 			})
+		})
 	}
 }
 
-func deliver(t *testing.T, executor integrations.Executor, key string, at time.Time, body string) *v1.VerifyCallbackResponse {
-	t.Helper()
+func TestARefusedReadIsAnIssue(t *testing.T) {
+	both := []string{token, export}
+	for name, test := range map[string]struct {
+		status map[string]int
+		want   v1.IssueKind
+		sent   []string
+	}{
+		"a refused client": {map[string]int{token: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, []string{token}},
+		"a refused token":  {map[string]int{export: 401}, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, both},
+		"not allowed":      {map[string]int{export: 403}, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, both},
+		"throttled":        {map[string]int{export: 429}, v1.IssueKind_ISSUE_KIND_THROTTLED, both},
+		"down":             {map[string]int{export: 500}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, both},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{status: test.status} },
+				func(t *testing.T, executor integrations.Executor, d *desk) {
+					want := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: test.want}}
+					assert.Empty(t, cmp.Diff(want, read(t, executor, "", nil), protocmp.Transform()))
+					assert.Equal(t, test.sent, d.sent)
+				})
+		})
+	}
+}
+
+func TestAListThatCannotBeTrustedFailsThePage(t *testing.T) {
+	for name, body := range map[string]string{
+		"no next page":         `{"users":[],"after_cursor":null,"end_of_stream":false}`,
+		"the same page again":  `{"users":[],"after_cursor":"this-page","end_of_stream":false}`,
+		"a user without an id": `{"users":[{"email":"ada@example.com","role":"end-user","active":true}],"end_of_stream":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk { return &desk{answers: map[string]string{export: body}} },
+				func(t *testing.T, executor integrations.Executor, d *desk) {
+					_, err := executor.ReadImportPage(t.Context(), importRequest("this-page", nil))
+					// The executor keeps the adapter's own error to itself.
+					require.ErrorContains(t, err, "failed")
+					assert.Equal(t, []string{token, export}, d.sent)
+				})
+		})
+	}
+}
+
+// delivery is a callback signed with a key at a time.
+func delivery(key string, at time.Time, body string) *v1.VerifyCallbackRequest {
 	timestamp := at.UTC().Format(time.RFC3339)
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = io.WriteString(mac, timestamp+body)
-	reply, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook", Body: []byte(body),
+	return &v1.VerifyCallbackRequest{
+		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion}, Method: http.MethodPost, Url: address, Body: []byte(body),
 		Settings: map[string]string{"signingSecret": secret},
 		Headers: []*v1.CallbackHeader{
 			{Name: "X-Zendesk-Webhook-Signature", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
 			{Name: "X-Zendesk-Webhook-Signature-Timestamp", Values: [][]byte{[]byte(timestamp)}},
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+}
+
+func deliver(t *testing.T, executor integrations.Executor, key string, at time.Time, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	reply, err := executor.VerifyCallback(t.Context(), delivery(key, at, body))
+	require.NoError(t, err)
 	return reply
 }
 
+const eventID = "cbe4028c-7239-495d-b020-f22348516046"
+
 // ticket is Zendesk's documented sample of a ticket event.
-func ticket(kind, event string) string {
-	return fmt.Sprintf(`{"account_id":22129848,"detail":{"actor_id":"8447388090494","assignee_id":"8447388090494","brand_id":"8447346621310",
-		"created_at":"2025-01-08T10:12:07Z","description":"private description","id":"5158","is_public":true,"priority":"LOW",
-		"requester_id":"8447388090494","status":"OPEN","subject":"private subject","tags":["ticket-info-test-tag"],"type":"TASK",
-		"updated_at":"2025-01-08T10:12:07Z","via":{"channel":"web_service"}},"event":%s,
-		"id":"cbe4028c-7239-495d-b020-f22348516046","subject":"zen:ticket:5158","time":"2025-01-08T10:12:07.672717030Z",
-		"type":"zen:event-type:ticket.%s","zendesk_event_version":"2022-11-06"}`, event, kind)
+func ticket(kind string, event any) string {
+	return jsontest.Of(object{
+		"account_id": 22129848, "detail": object{
+			"actor_id": "8447388090494", "assignee_id": "8447388090494", "brand_id": "8447346621310",
+			"created_at": "2025-01-08T10:12:07Z", "description": "private description", "id": "5158", "is_public": true, "priority": "LOW",
+			"requester_id": "8447388090494", "status": "OPEN", "subject": "private subject", "tags": list{"ticket-info-test-tag"}, "type": "TASK",
+			"updated_at": "2025-01-08T10:12:07Z", "via": object{"channel": "web_service"},
+		},
+		"event": event, "id": eventID, "subject": "zen:ticket:5158", "time": "2025-01-08T10:12:07.672717030Z",
+		"type": "zen:event-type:ticket." + kind, "zendesk_event_version": "2022-11-06",
+	})
 }
 
 func status(previous, current string) string {
-	return ticket("status_changed", fmt.Sprintf(`{"previous":%q,"current":%q}`, previous, current))
+	return ticket("status_changed", object{"previous": previous, "current": current})
 }
 
 func TestWhichEventsAreReported(t *testing.T) {
 	verified, unsupported := v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED
 	unauthentic, malformed := v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
 	now := time.Now()
+	created := ticket("created", object{"meta": object{}})
 	for name, test := range map[string]struct {
 		key     string
 		at      time.Time
@@ -280,108 +392,152 @@ func TestWhichEventsAreReported(t *testing.T) {
 		outcome v1.CallbackOutcome
 		kind    string
 	}{
-		"created":          {secret, now, ticket("created", `{"meta":{}}`), verified, "opened"},
+		"created":          {secret, now, created, verified, "opened"},
 		"solved":           {secret, now, status("OPEN", "SOLVED"), verified, "closed"},
 		"closed outright":  {secret, now, status("OPEN", "CLOSED"), verified, "closed"},
 		"closed by itself": {secret, now, status("SOLVED", "CLOSED"), unsupported, ""},
 		"reopened":         {secret, now, status("SOLVED", "OPEN"), unsupported, ""},
-		"closed by merge":  {secret, now, strings.Replace(status("OPEN", "CLOSED"), `"ticket-info-test-tag"`, `"closed_by_merge"`, 1), unsupported, ""},
-		"tags":             {secret, now, ticket("tags_changed", `{"current":["a"],"previous":[]}`), unsupported, ""},
-		"forged":           {"guess", now, ticket("created", `{}`), unauthentic, ""},
-		"stale":            {secret, now.Add(-6 * time.Minute), ticket("created", `{}`), unauthentic, ""},
-		"from the future":  {secret, now.Add(6 * time.Minute), ticket("created", `{}`), unauthentic, ""},
+		"answered":         {secret, now, status("OPEN", "PENDING"), unsupported, ""},
+		"closed by merge":  {secret, now, jsontest.Edit(t, status("OPEN", "CLOSED"), jsontest.Replace("/detail/tags/0", "closed_by_merge")), unsupported, ""},
+		"tags":             {secret, now, ticket("tags_changed", object{"current": list{"a"}, "previous": list{}}), unsupported, ""},
+		"of nobody":        {secret, now, jsontest.Edit(t, created, jsontest.Remove("/detail/requester_id")), unsupported, ""},
+		"forged":           {"guess", now, created, unauthentic, ""},
+		"stale":            {secret, now.Add(-6 * time.Minute), created, unauthentic, ""},
+		"from the future":  {secret, now.Add(6 * time.Minute), created, unauthentic, ""},
 		"not JSON":         {secret, now, `ticket`, malformed, ""},
-		"a path as an id":  {secret, now, strings.Replace(ticket("created", `{}`), `"requester_id":"8447388090494"`, `"requester_id":"1/../me"`, 1), malformed, ""},
+		"no type":          {secret, now, jsontest.Edit(t, created, jsontest.Remove("/type")), malformed, ""},
+		"no id":            {secret, now, jsontest.Edit(t, created, jsontest.Remove("/id")), malformed, ""},
+		"no time":          {secret, now, jsontest.Edit(t, created, jsontest.Remove("/time")), malformed, ""},
+		"no ticket":        {secret, now, jsontest.Edit(t, created, jsontest.Remove("/detail/id")), malformed, ""},
+		"a path as an id":  {secret, now, jsontest.Edit(t, created, jsontest.Replace("/detail/requester_id", "1/../me")), malformed, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, _ *desk) {
+			each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, d *desk) {
 				reply := deliver(t, executor, test.key, test.at, test.body)
-				references := reply.GetBusinessEvents().GetNotificationReferences()
-				if reply.GetOutcome() != test.outcome || (test.kind != "") != (len(references) == 1) {
-					t.Fatalf("reply = %v", reply)
-				}
+				assert.Empty(t, d.sent)
 				if test.kind == "" {
+					assert.Empty(t, cmp.Diff(&v1.VerifyCallbackResponse{Outcome: test.outcome}, reply, protocmp.Transform()))
 					return
 				}
-				reference := references[0]
-				if reference.GetKind() != test.kind || reference.GetDeliveryId() != "cbe4028c-7239-495d-b020-f22348516046" || reference.GetId() != "5158" ||
-					strings.Contains(string(reference.GetFacts()), "private") || reference.GetPerson() != nil {
-					t.Errorf("reference = %v", reference)
+				want := &v1.VerifyCallbackResponse{
+					Outcome: test.outcome, Acknowledgement: &v1.CallbackChallenge{StatusCode: http.StatusOK},
+					Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
+						NotificationReferences: []*v1.NotificationReference{{Kind: test.kind, Id: "5158", DeliveryId: eventID}},
+					}},
 				}
+				assert.Empty(t, cmp.Diff(want, reply, protocmp.Transform(), protocmp.IgnoreFields(&v1.NotificationReference{}, "facts")))
+				references := reply.GetBusinessEvents().GetNotificationReferences()
+				require.Len(t, references, 1)
+				var facts object
+				require.NoError(t, json.Unmarshal(references[0].GetFacts(), &facts))
+				assert.NotContains(t, fmt.Sprint(facts), "private")
 			})
 		})
 	}
 }
 
+func TestADeliveryThatIsNotPostedIsMalformed(t *testing.T) {
+	each(t, func() *desk { return &desk{} }, func(t *testing.T, executor integrations.Executor, _ *desk) {
+		req := delivery(secret, time.Now(), ticket("created", object{}))
+		req.Method = http.MethodGet
+		response, err := executor.VerifyCallback(t.Context(), req)
+		require.NoError(t, err)
+		want := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED}
+		assert.Empty(t, cmp.Diff(want, response, protocmp.Transform()))
+	})
+}
+
+func resolve(t *testing.T, executor integrations.Executor, body string) *v1.ResolveNotificationResponse {
+	t.Helper()
+	references := deliver(t, executor, secret, time.Now(), body).GetBusinessEvents().GetNotificationReferences()
+	require.Len(t, references, 1)
+	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+		Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, Reference: references[0],
+	})
+	require.NoError(t, err)
+	return reply
+}
+
+func user(role string, active, suspended bool, email string) string {
+	return jsontest.Of(object{"user": object{
+		"id": 8447388090494, "name": "Ada Lovelace", "role": role, "active": active, "suspended": suspended, "email": email,
+	}})
+}
+
 func TestATicketEventIsAboutItsRequester(t *testing.T) {
-	const requester = "GET /api/v2/users/8447388090494"
-	items := func(t *testing.T, reply *v1.ResolveNotificationResponse) []*v1.EventSourceResult {
-		t.Helper()
-		if len(reply.GetOperations().GetItems()) == 0 {
-			t.Fatalf("reply = %v", reply)
-		}
-		return reply.GetOperations().GetItems()
+	for name, test := range map[string]struct{ body, action string }{
+		"opened": {ticket("created", object{}), "Ticket Opened"},
+		"closed": {status("PENDING", "SOLVED"), "Ticket Closed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *desk {
+				return &desk{answers: map[string]string{requester: user("end-user", true, false, "ada@example.com")}}
+			}, func(t *testing.T, executor integrations.Executor, d *desk) {
+				items := resolve(t, executor, test.body).GetOperations().GetItems()
+				require.Len(t, items, 2)
+				for _, item := range items {
+					assert.Empty(t, item.GetUserId())
+					assert.Equal(t, eventID, item.GetMessageId())
+					assert.Equal(t, "2025-01-08T10:12:07.67271703Z", item.GetOccurredAt().AsTime().Format(time.RFC3339Nano))
+				}
+				jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"ada@example.com","firstName":"Ada","lastName":"Lovelace"}`)
+				assert.Equal(t, test.action, items[1].GetTrack().GetAction())
+				jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), `{"channel":"web_service","ticketId":"5158"}`)
+				assert.Equal(t, []string{token, requester}, d.sent)
+			})
+		})
 	}
-	skipped := func(t *testing.T, reply *v1.ResolveNotificationResponse) {
-		if items(t, reply)[0].GetIgnore() == nil {
-			t.Errorf("reply = %v", reply)
-		}
+}
+
+func TestATicketWithoutSomeOfItsDetails(t *testing.T) {
+	each(t, func() *desk {
+		nameless := jsontest.Edit(t, user("end-user", true, false, "ada@example.com"), jsontest.Remove("/user/name"))
+		return &desk{answers: map[string]string{requester: nameless}}
+	}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+		body := jsontest.Edit(t, ticket("created", object{}), jsontest.Remove("/detail/via"))
+		items := resolve(t, executor, body).GetOperations().GetItems()
+		require.Len(t, items, 2)
+		jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"ada@example.com"}`)
+		jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), `{"ticketId":"5158"}`)
+	})
+}
+
+func TestATicketThatIsNotRecorded(t *testing.T) {
+	skipped := func(reason string) *v1.ResolveNotificationResponse {
+		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{Operations: &v1.NotificationOperations{
+			Items: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}}},
+		}}}
 	}
-	notFound := func(t *testing.T, reply *v1.ResolveNotificationResponse) {
-		if reply.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
-			t.Errorf("reply = %v", reply)
-		}
+	ignored := func(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
+		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
 	}
-	issue := func(want v1.IssueKind) func(*testing.T, *v1.ResolveNotificationResponse) {
-		return func(t *testing.T, reply *v1.ResolveNotificationResponse) {
-			if reply.GetIssue().GetKind() != want || reply.GetResult() != nil {
-				t.Errorf("reply = %v", reply)
-			}
-		}
+	issue := func(kind v1.IssueKind) *v1.ResolveNotificationResponse {
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: kind}}
 	}
-	user := func(role string, active, suspended bool, email string) string {
-		return fmt.Sprintf(`{"user":{"id":8447388090494,"name":"Ada Lovelace","role":%q,"active":%t,"suspended":%t,"email":%q}}`, role, active, suspended, email)
-	}
+	notFound := ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)
+	both := []string{token, requester}
 	for name, test := range map[string]struct {
 		user   string
 		status map[string]int
-		check  func(t *testing.T, reply *v1.ResolveNotificationResponse)
+		want   *v1.ResolveNotificationResponse
+		sent   []string
 	}{
-		"an end user": {user: user("end-user", true, false, "ada@example.com"), check: func(t *testing.T, reply *v1.ResolveNotificationResponse) {
-			got := items(t, reply)
-			if len(got) != 2 {
-				t.Fatalf("items = %v", got)
-			}
-			var traits, properties map[string]any
-			_ = json.Unmarshal(got[0].GetIdentify().GetTraitsJson(), &traits)
-			_ = json.Unmarshal(got[1].GetTrack().GetPropertiesJson(), &properties)
-			if fmt.Sprint(traits) != "map[email:ada@example.com firstName:Ada lastName:Lovelace]" || got[0].GetUserId() != "" ||
-				got[1].GetTrack().GetAction() != "Ticket Closed" || fmt.Sprint(properties) != "map[channel:web_service ticketId:5158]" ||
-				got[1].GetMessageId() != "cbe4028c-7239-495d-b020-f22348516046" ||
-				got[1].GetOccurredAt().AsTime().Format(time.RFC3339Nano) != "2025-01-08T10:12:07.67271703Z" {
-				t.Errorf("items = %v", got)
-			}
-		}},
-		"an agent":         {user: user("agent", true, false, "a@example.com"), check: skipped},
-		"a suspended user": {user: user("end-user", true, true, "a@example.com"), check: skipped},
-		"no email":         {user: user("end-user", true, false, ""), check: skipped},
-		"a deleted user":   {user: user("end-user", false, false, "a@example.com"), check: notFound},
-		"gone":             {status: map[string]int{requester: 404}, check: notFound},
-		"throttled":        {status: map[string]int{requester: 429}, check: issue(v1.IssueKind_ISSUE_KIND_THROTTLED)},
-		"a refused client": {status: map[string]int{token: 401}, check: issue(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
-		"while down":       {status: map[string]int{requester: 502}, check: issue(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
+		"an agent":         {user("agent", true, false, "a@example.com"), nil, skipped("the ticket's requester is not an end user"), both},
+		"a suspended user": {user("end-user", true, true, "a@example.com"), nil, skipped("the ticket's requester is suspended"), both},
+		"no email":         {user("end-user", true, false, ""), nil, skipped("the ticket's requester has no email address"), both},
+		"a deleted user":   {user("end-user", false, false, "a@example.com"), nil, notFound, both},
+		"no user in it":    {`{}`, nil, issue(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE), both},
+		"gone":             {"", map[string]int{requester: 404}, notFound, both},
+		"out of sight":     {"", map[string]int{requester: 403}, ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), both},
+		"throttled":        {"", map[string]int{requester: 429}, issue(v1.IssueKind_ISSUE_KIND_THROTTLED), both},
+		"a refused client": {"", map[string]int{token: 401}, issue(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS), []string{token}},
+		"while down":       {"", map[string]int{requester: 502}, issue(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE), both},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *desk { return &desk{answers: map[string]string{requester: test.user}, status: test.status} },
 				func(t *testing.T, executor integrations.Executor, d *desk) {
-					reference := deliver(t, executor, secret, time.Now(), status("PENDING", "SOLVED")).GetBusinessEvents().GetNotificationReferences()[0]
-					reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-						Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: zendesk.SettingsVersion, Id: "example", Access: integrations.ByCredentials(credentials)}, Reference: reference,
-					})
-					if err != nil || !slices.Contains(d.sent, token) {
-						t.Fatal(err, d.sent)
-					}
-					test.check(t, reply)
+					assert.Empty(t, cmp.Diff(test.want, resolve(t, executor, status("PENDING", "SOLVED")), protocmp.Transform()))
+					assert.Equal(t, test.sent, d.sent)
 				})
 		})
 	}
@@ -390,14 +546,15 @@ func TestATicketEventIsAboutItsRequester(t *testing.T) {
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(zendesk.New(&http.Client{Transport: &desk{answers: map[string]string{me: `{"user":{"id":1,"role":"admin"}}`}}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(zendesk.New(&http.Client{Transport: &desk{answers: map[string]string{me: `{"user":{"id":1,"role":"admin"}}`}}})))
 	integrationstest.SettingsVersions(t, registry, zendesk.ID,
-		func(t *testing.T, executor integrations.Executor, _ uint32, example integrationstest.SettingsExample) {
-			if report := check(t, executor, example.Account); report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Fatalf("check returned %v", report)
-			}
+		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+				Account: &v1.Account{ProviderId: zendesk.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+			assert.Equal(t, "example", report.GetAccountId())
 		})
 }
 
@@ -405,18 +562,15 @@ func TestSavedSettingsVersions(t *testing.T) {
 func TestAPageWithoutTheEndOfTheStreamIsNoEnd(t *testing.T) {
 	for name, test := range map[string]struct {
 		body string
-		want v1.IssueKind
+		want *v1.ReadImportPageResponse
 	}{
-		"missing": {`{}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"empty":   {`{"users":[],"after_cursor":null,"end_of_stream":true}`, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"missing": {`{}`, &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}},
+		"empty":   {`{"users":[],"after_cursor":null,"end_of_stream":true}`, &v1.ReadImportPageResponse{Complete: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *desk { return &desk{answers: map[string]string{export: test.body}} },
 				func(t *testing.T, executor integrations.Executor, _ *desk) {
-					page := read(t, executor, "", nil)
-					if page.GetIssue().GetKind() != test.want || page.GetComplete() != (test.want == v1.IssueKind_ISSUE_KIND_UNSPECIFIED) {
-						t.Errorf("page = %v", page)
-					}
+					assert.Empty(t, cmp.Diff(test.want, read(t, executor, "", nil), protocmp.Transform()))
 				})
 		})
 	}

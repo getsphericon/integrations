@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +17,12 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/usedesk"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 const (
@@ -26,37 +33,52 @@ const (
 
 var credentials = map[string]string{"apiToken": apiToken}
 
-func refused(code int) string { return fmt.Sprintf(`{"code":%d,"error":"refused"}`, code) }
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
+func refused(code int) string { return jsontest.Of(object{"code": code, "error": "refused"}) }
 
 // desk answers the methods of one account and keeps the forms it was sent.
 type desk struct {
 	replies map[string]string
-	forms   map[string]url.Values
-	down    bool
+	// status is that of every answer, 200 when zero.
+	status int
+	sent   []string
+	forms  map[string]url.Values
+	down   bool
 }
 
 func (d *desk) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != "api.usedesk.ru" || req.URL.RawQuery != "" || req.Method != http.MethodPost {
-		return nil, fmt.Errorf("unexpected request")
+	var form url.Values
+	if req.Body != nil {
+		body, _ := io.ReadAll(req.Body)
+		form, _ = url.ParseQuery(string(body))
 	}
-	if d.down {
-		return nil, errors.New("connection reset")
+	if req.URL.Scheme != "https" || req.URL.Host != "api.usedesk.ru" || req.URL.RawQuery != "" || req.Method != http.MethodPost || form.Get("api_token") != apiToken {
+		d.sent = append(d.sent, "unexpected "+req.Method+" "+req.URL.Host)
+		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	method := strings.TrimPrefix(req.URL.Path, "/")
-	body, _ := io.ReadAll(req.Body)
-	form, _ := url.ParseQuery(string(body))
+	d.sent = append(d.sent, method)
 	if d.forms == nil {
 		d.forms = map[string]url.Values{}
 	}
 	d.forms[method] = form
+	if d.down {
+		return nil, errors.New("connection reset")
+	}
 	answer, known := d.replies[method]
-	switch {
-	case form.Get("api_token") != apiToken:
-		answer = refused(112)
-	case !known:
+	if !known {
 		answer = refused(111)
 	}
-	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
+	status := http.StatusOK
+	if d.status != 0 {
+		status = d.status
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(answer)), Request: req}, nil
 }
 
 // each runs a test against the adapter embedded and over gRPC, with an account of its own.
@@ -66,9 +88,7 @@ func each(t *testing.T, replies map[string]string, run func(t *testing.T, execut
 		t.Run(mode, func(t *testing.T) {
 			d := &desk{replies: replies}
 			registry := executor.NewRegistry()
-			if err := registry.Register(usedesk.New(&http.Client{Transport: d})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(usedesk.New(&http.Client{Transport: d})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -84,63 +104,132 @@ const (
 		"emails":[{"email":""},{"email":"ada@example.com"}],"phones":[{"phone":"79254697403","type":"home"}]}}]`
 )
 
+func check(t *testing.T, executor integrations.Executor) *v1.CheckConnectionResponse {
+	t.Helper()
+	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(credentials)},
+	})
+	require.NoError(t, err)
+	return report
+}
+
 func TestConnectionCheck(t *testing.T) {
+	connected := &v1.CheckConnectionResponse{
+		Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: company,
+		ImportStreams: []*v1.ResourceAccess{{Id: "clients", Availability: v1.CheckState_CHECK_STATE_AVAILABLE}},
+	}
+	unavailable := func(kind v1.IssueKind, code int32) *v1.CheckConnectionResponse {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNAVAILABLE, Issue: &v1.Issue{Kind: kind, ErrorCode: code}}
+	}
+	unknown := func(kind v1.IssueKind, code int32) *v1.CheckConnectionResponse {
+		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: kind, ErrorCode: code}}
+	}
 	for name, test := range map[string]struct {
 		replies map[string]string
-		access  v1.CheckState
-		issue   v1.IssueKind
+		want    *v1.CheckConnectionResponse
+		sent    []string
 	}{
-		"by a client":     {map[string]string{"clients": listed, "client": ada}, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		"by a group":      {map[string]string{"clients": `[]`, "groups": `[{"id":354,"company_id":"153561"}]`}, v1.CheckState_CHECK_STATE_AVAILABLE, 0},
-		"an empty desk":   {map[string]string{"clients": `[]`, "groups": `[]`}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		"a wrong key":     {map[string]string{"clients": refused(112)}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		"without access":  {map[string]string{"clients": refused(115)}, v1.CheckState_CHECK_STATE_UNAVAILABLE, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED},
-		"too fast":        {map[string]string{"clients": refused(121)}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
-		"a server error":  {map[string]string{"clients": refused(111)}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
-		"a failed client": {map[string]string{"clients": listed, "client": refused(121)}, v1.CheckState_CHECK_STATE_UNKNOWN, v1.IssueKind_ISSUE_KIND_THROTTLED},
+		"by a client":     {map[string]string{"clients": listed, "client": ada}, connected, []string{"clients", "client"}},
+		"by a group":      {map[string]string{"clients": `[]`, "groups": `[{"id":354,"company_id":"153561"}]`}, connected, []string{"clients", "groups"}},
+		"an empty desk":   {map[string]string{"clients": `[]`, "groups": `[]`}, unavailable(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 0), []string{"clients", "groups"}},
+		"a wrong key":     {map[string]string{"clients": refused(112)}, unavailable(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 112), []string{"clients"}},
+		"without access":  {map[string]string{"clients": refused(115)}, unavailable(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 115), []string{"clients"}},
+		"too fast":        {map[string]string{"clients": refused(121)}, unknown(v1.IssueKind_ISSUE_KIND_THROTTLED, 121), []string{"clients"}},
+		"a server error":  {map[string]string{"clients": refused(111)}, unknown(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 111), []string{"clients"}},
+		"a failed client": {map[string]string{"clients": listed, "client": refused(121)}, unknown(v1.IssueKind_ISSUE_KIND_THROTTLED, 121), []string{"clients", "client"}},
+		"a failed group":  {map[string]string{"clients": `[]`, "groups": refused(121)}, unknown(v1.IssueKind_ISSUE_KIND_THROTTLED, 121), []string{"clients", "groups"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, test.replies, func(t *testing.T, executor integrations.Executor, _ *desk) {
-				report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-					Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(credentials)},
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if report.GetAccess() != test.access || report.GetIssue().GetKind() != test.issue || (test.issue == 0) != (report.GetAccountId() == company) {
-					t.Errorf("report = %v", report)
-				}
+			each(t, test.replies, func(t *testing.T, executor integrations.Executor, d *desk) {
+				assert.Empty(t, cmp.Diff(test.want, check(t, executor), protocmp.Transform()))
+				assert.Equal(t, test.sent, d.sent)
 			})
 		})
 	}
 }
 
+// Usedesk refuses with the status 200, so the code in the body of another is not read.
+func TestACodeCountsOnlyInASuccess(t *testing.T) {
+	each(t, map[string]string{"clients": refused(112)}, func(t *testing.T, executor integrations.Executor, d *desk) {
+		d.status = http.StatusServiceUnavailable
+		want := &v1.CheckConnectionResponse{
+			Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
+		}
+		assert.Empty(t, cmp.Diff(want, check(t, executor), protocmp.Transform()))
+	})
+}
+
+func TestADeskThatIsNotNamedFailsTheCheck(t *testing.T) {
+	for name, test := range map[string]struct {
+		replies map[string]string
+		sent    []string
+	}{
+		"a client without an id":     {map[string]string{"clients": `[{"name":"Ada"}]`}, []string{"clients"}},
+		"a client without a company": {map[string]string{"clients": listed, "client": `[{"client":{"id":2}}]`}, []string{"clients", "client"}},
+		"a group without a company":  {map[string]string{"clients": `[]`, "groups": `[{"id":354,"company_id":0}]`}, []string{"clients", "groups"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, test.replies, func(t *testing.T, executor integrations.Executor, d *desk) {
+				_, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+					Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(credentials)},
+				})
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, test.sent, d.sent)
+			})
+		})
+	}
+}
+
+func TestWithoutAKeyNothingIsCalled(t *testing.T) {
+	each(t, map[string]string{"clients": listed, "client": ada}, func(t *testing.T, executor integrations.Executor, d *desk) {
+		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
+			Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(map[string]string{"apiToken": ""})},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, v1.CheckState_CHECK_STATE_UNAVAILABLE, report.GetAccess())
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, report.GetIssue().GetKind())
+		assert.Empty(t, d.sent)
+	})
+}
+
 func TestARefusalCarriesItsCode(t *testing.T) {
 	each(t, map[string]string{"clients": refused(121)}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-		read, err := executor.ReadImportPage(t.Context(), page(""))
-		if err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || read.GetIssue().GetErrorCode() != 121 {
-			t.Errorf("page = %v, %v", read, err)
-		}
+		want := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_THROTTLED, ErrorCode: 121}}
+		assert.Empty(t, cmp.Diff(want, read(t, executor, ""), protocmp.Transform()))
 	})
 }
 
 func TestATransportErrorKeepsTheKey(t *testing.T) {
 	each(t, nil, func(t *testing.T, executor integrations.Executor, d *desk) {
 		d.down = true
-		report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-			Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Access: integrations.ByCredentials(credentials)},
-		})
-		if strings.Contains(fmt.Sprint(report, err), apiToken) || report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			t.Errorf("report = %v, %v", report, err)
-		}
+		report := check(t, executor)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, report.GetIssue().GetKind())
+		assert.NotContains(t, fmt.Sprint(report), apiToken)
+		assert.Equal(t, []string{"clients"}, d.sent)
 	})
 }
 
-func page(checkpoint string) *v1.ReadImportPageRequest {
+func importRequest(checkpoint string) *v1.ReadImportPageRequest {
 	return &v1.ReadImportPageRequest{
 		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Id: company, Access: integrations.ByCredentials(credentials)}, StreamId: "clients", SyncMode: "all",
 		Checkpoint: []byte(checkpoint),
 	}
+}
+
+func read(t *testing.T, executor integrations.Executor, checkpoint string) *v1.ReadImportPageResponse {
+	t.Helper()
+	page, err := executor.ReadImportPage(t.Context(), importRequest(checkpoint))
+	require.NoError(t, err)
+	return page
+}
+
+func imported(customer *v1.Customer) *v1.ImportOperation {
+	return &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: customer}}
+}
+
+// form is what a method is asked with: the key and one field.
+func form(name, value string) url.Values {
+	return url.Values{"api_token": {apiToken}, name: {value}}
 }
 
 func TestClientsAreRead(t *testing.T) {
@@ -149,67 +238,115 @@ func TestClientsAreRead(t *testing.T) {
 		{"id":3,"name":"Grace","emails":null,"phone":"442079460958"},
 		{"id":17,"name":"Nobody","emails":null,"phone":null,"tickets":[]}]`},
 		func(t *testing.T, executor integrations.Executor, d *desk) {
-			read, err := executor.ReadImportPage(t.Context(), page(""))
-			if err != nil || !read.GetComplete() || len(read.GetCheckpoint()) != 0 || len(read.GetOperations()) != 3 {
-				t.Fatalf("page = %v, %v", read, err)
-			}
-			first, second := read.GetOperations()[0].GetCustomer(), read.GetOperations()[1].GetCustomer()
-			if first.GetExternalId() != "2" || first.GetEmail() != "ada@example.com" || first.GetPhone() != "+79254697403" ||
-				first.GetFirstName() != "Ada" || first.GetLastName() != "King Lovelace" || first.GetEmailSubscription() != nil {
-				t.Errorf("first = %v", first)
-			}
-			if second.GetPhone() != "442079460958" || second.GetEmail() != "" || second.GetLastName() != "" {
-				t.Errorf("second = %v", second)
-			}
-			if read.GetOperations()[2].GetSkipped().GetExternalId() != "17" {
-				t.Errorf("third = %v", read.GetOperations()[2])
-			}
-			if d.forms["clients"].Get("offset") != "0" {
-				t.Errorf("form = %v", d.forms["clients"])
-			}
+			// Neither has an email subscription: Usedesk records no consent.
+			want := &v1.ReadImportPageResponse{Complete: true, Operations: []*v1.ImportOperation{
+				imported(&v1.Customer{ExternalId: "2", Email: "ada@example.com", Phone: "+79254697403", FirstName: "Ada", LastName: "King Lovelace"}),
+				imported(&v1.Customer{ExternalId: "3", Phone: "442079460958", FirstName: "Grace"}),
+				{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{ExternalId: "17", Reason: v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID}}},
+			}}
+			assert.Empty(t, cmp.Diff(want, read(t, executor, ""), protocmp.Transform()))
+			assert.Equal(t, form("offset", "0"), d.forms["clients"])
 		})
 }
 
 func TestAFullPageIsFollowedByTheNext(t *testing.T) {
-	rows := make([]string, 100)
-	for i := range rows {
-		rows[i] = fmt.Sprintf(`{"id":%d,"emails":"p%d@example.com"}`, i+101, i)
+	rows := list{}
+	var customers []*v1.ImportOperation
+	for id := 101; id <= 200; id++ {
+		email := fmt.Sprintf("p%d@example.com", id)
+		rows = append(rows, object{"id": id, "emails": email})
+		customers = append(customers, imported(&v1.Customer{ExternalId: strconv.Itoa(id), Email: email}))
 	}
-	each(t, map[string]string{"clients": "[" + strings.Join(rows, ",") + "]"}, func(t *testing.T, executor integrations.Executor, d *desk) {
-		read, err := executor.ReadImportPage(t.Context(), page(`{"p":1,"f":"1"}`))
-		if err != nil || read.GetComplete() || len(read.GetOperations()) != 100 || d.forms["clients"].Get("offset") != "1" {
-			t.Fatalf("page = %v, %v", read.GetCheckpoint(), err)
-		}
+	each(t, map[string]string{"clients": jsontest.Of(rows)}, func(t *testing.T, executor integrations.Executor, d *desk) {
+		page := read(t, executor, `{"p":1,"f":"1"}`)
+		assert.Nil(t, page.GetIssue())
+		assert.False(t, page.GetComplete())
+		assert.Empty(t, cmp.Diff(customers, page.GetOperations(), protocmp.Transform()))
+		assert.Equal(t, form("offset", "1"), d.forms["clients"])
 		// The same page again would be read for ever.
-		if _, err := executor.ReadImportPage(t.Context(), page(string(read.GetCheckpoint()))); err == nil {
-			t.Error("a list that does not move on was accepted")
-		}
-		if read, err := executor.ReadImportPage(t.Context(), page("x")); err != nil || read.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
-			t.Errorf("a wrong checkpoint: %v, %v", read.GetIssue(), err)
-		}
+		_, err := executor.ReadImportPage(t.Context(), importRequest(string(page.GetCheckpoint())))
+		// The executor keeps the adapter's own error to itself.
+		require.ErrorContains(t, err, "failed")
+		assert.Equal(t, form("offset", "2"), d.forms["clients"])
+		assert.Equal(t, []string{"clients", "clients"}, d.sent)
 	})
 }
 
-func created(secret, status string) string {
-	return fmt.Sprintf(`{"secret":%q,"ticket":{"id":12,"status_id":%s,"subject":"First msg","message":"Private text","email":"ada@example.com"},
-		"client":{"id":2,"emails":[{"email":"ada@example.com"}]},"custom_blocks":[{"secret_key":"block-secret"}]}`, secret, status)
+func TestACheckpointThatCannotBeReadIsUnsupported(t *testing.T) {
+	for name, checkpoint := range map[string]string{"of another shape": "x", "without a page": `{"f":"1"}`} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]string{"clients": listed}, func(t *testing.T, executor integrations.Executor, d *desk) {
+				want := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}
+				assert.Empty(t, cmp.Diff(want, read(t, executor, checkpoint), protocmp.Transform()))
+				assert.Empty(t, d.sent)
+			})
+		})
+	}
 }
 
-func changed(before, after string) string {
-	return fmt.Sprintf(`{"secret":%q,"trigger":{"id":204232,"trigger_id":null,"user_id":2,"ticket_id":12,
-		"data":[{"target":"status_id","value":"2"}],"changed_at":"2026-12-01 13:00:00","old_status":%s,"new_status":%s}}`, applicationID, before, after)
+func TestAPageWithoutItsListIsNoEnd(t *testing.T) {
+	lacking := &v1.ReadImportPageResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}
+	for name, test := range map[string]struct {
+		body string
+		want *v1.ReadImportPageResponse
+	}{
+		"missing": {`{}`, lacking},
+		"null":    {`null`, lacking},
+		"empty":   {`[]`, &v1.ReadImportPageResponse{Complete: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]string{"clients": test.body}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				assert.Empty(t, cmp.Diff(test.want, read(t, executor, ""), protocmp.Transform()))
+			})
+		})
+	}
+}
+
+func TestAClientWithoutAnIDFailsThePage(t *testing.T) {
+	each(t, map[string]string{"clients": `[{"id":0,"emails":"ada@example.com"}]`}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+		_, err := executor.ReadImportPage(t.Context(), importRequest(""))
+		require.ErrorContains(t, err, "failed")
+	})
+}
+
+func created(secret string, status int) string {
+	return jsontest.Of(object{
+		"secret": secret,
+		"ticket": object{"id": 12, "status_id": status, "subject": "First msg", "message": "Private text", "email": "ada@example.com"},
+		"client": object{"id": 2, "emails": list{object{"email": "ada@example.com"}}}, "custom_blocks": list{object{"secret_key": "block-secret"}},
+	})
+}
+
+// changed is a change of a ticket's status, which Usedesk gives as a number or as a string.
+func changed(before, after any) string {
+	return jsontest.Of(object{"secret": applicationID, "trigger": object{
+		"id": 204232, "trigger_id": nil, "user_id": 2, "ticket_id": 12, "data": list{object{"target": "status_id", "value": "2"}},
+		"changed_at": "2026-12-01 13:00:00", "old_status": before, "new_status": after,
+	}})
+}
+
+func callback(settings map[string]string, body string) *v1.VerifyCallbackRequest {
+	return &v1.VerifyCallbackRequest{
+		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook",
+		Body: []byte(body), Settings: settings,
+	}
+}
+
+func deliverTo(t *testing.T, executor integrations.Executor, settings map[string]string, body string) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executor.VerifyCallback(t.Context(), callback(settings, body))
+	require.NoError(t, err)
+	return response
 }
 
 func deliver(t *testing.T, executor integrations.Executor, setting, body string) *v1.VerifyCallbackResponse {
 	t.Helper()
-	response, err := executor.VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
-		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion}, Method: http.MethodPost, Url: "https://example.com/hook",
-		Body: []byte(body), Settings: map[string]string{"applicationId": setting},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response
+	return deliverTo(t, executor, map[string]string{"applicationId": setting}, body)
+}
+
+// taken is the answer Usedesk counts as a success.
+func taken() *v1.CallbackChallenge {
+	return &v1.CallbackChallenge{StatusCode: http.StatusOK, Body: []byte("ok"), ContentType: "text/plain"}
 }
 
 func TestADeliveryIsCheckedByTheApplicationID(t *testing.T) {
@@ -220,49 +357,79 @@ func TestADeliveryIsCheckedByTheApplicationID(t *testing.T) {
 		unsupported = v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED
 	)
 	for name, test := range map[string]struct {
-		setting, body string
-		outcome       v1.CallbackOutcome
-		delivery      string
+		setting, body  string
+		outcome        v1.CallbackOutcome
+		kind, delivery string
 	}{
-		"created":             {applicationID, created(applicationID, "8"), verified, "12:opened"},
-		"solved":              {applicationID, changed("1", `"2"`), verified, "12:closed:204232"},
-		"closed":              {applicationID, changed("6", "3"), verified, "12:closed:204232"},
-		"solved, then closed": {applicationID, changed("2", "3"), unsupported, ""},
-		"reopened":            {applicationID, changed("2", "1"), unsupported, ""},
-		"spam":                {applicationID, created(applicationID, "7"), unsupported, ""},
-		"a mailing":           {applicationID, created(applicationID, "9"), unsupported, ""},
-		"a comment":           {applicationID, `{"secret":"` + applicationID + `","comment":{"id":5,"ticket_id":12}}`, unsupported, ""},
-		"spam, then closed":   {applicationID, changed("7", "3"), unsupported, ""},
-		"merged, then closed": {applicationID, changed("10", "3"), unsupported, ""},
-		"a number for an id":  {"321", `{"secret":321,"ticket":{"id":12,"status_id":8}}`, verified, "12:opened"},
-		"a wrong number":      {"321", `{"secret":322,"ticket":{"id":12,"status_id":8}}`, unauthentic, ""},
-		"a list for an id":    {"321", `{"secret":[321],"ticket":{"id":12,"status_id":8}}`, unauthentic, ""},
-		"a wrong id":          {applicationID, created("guess", "8"), unauthentic, ""},
-		"no id set":           {"", created("", "8"), unauthentic, ""},
-		"a form":              {applicationID, `secret=` + applicationID, malformed, ""},
-		"no ticket id":        {applicationID, `{"secret":"` + applicationID + `","ticket":{"status_id":8}}`, malformed, ""},
-		"a ping with a ticket": {applicationID, `{"ping":1796119200,"ticket":{"id":12,"status_id":8}}`,
-			unauthentic, ""},
-		"a ping with a wrong id": {applicationID, `{"ping":1796119200,"secret":"guess"}`, unauthentic, ""},
+		"created":                {applicationID, created(applicationID, 8), verified, "opened", "12:opened"},
+		"solved":                 {applicationID, changed(1, "2"), verified, "closed", "12:closed:204232"},
+		"closed":                 {applicationID, changed(6, 3), verified, "closed", "12:closed:204232"},
+		"solved, then closed":    {applicationID, changed(2, 3), unsupported, "", ""},
+		"reopened":               {applicationID, changed(2, 1), unsupported, "", ""},
+		"spam":                   {applicationID, created(applicationID, 7), unsupported, "", ""},
+		"a mailing":              {applicationID, created(applicationID, 9), unsupported, "", ""},
+		"a comment":              {applicationID, jsontest.Of(object{"secret": applicationID, "comment": object{"id": 5, "ticket_id": 12}}), unsupported, "", ""},
+		"spam, then closed":      {applicationID, changed(7, 3), unsupported, "", ""},
+		"deleted, then closed":   {applicationID, changed(4, 3), unsupported, "", ""},
+		"merged, then closed":    {applicationID, changed(10, 3), unsupported, "", ""},
+		"a number for an id":     {"321", `{"secret":321,"ticket":{"id":12,"status_id":8}}`, verified, "opened", "12:opened"},
+		"a wrong number":         {"321", `{"secret":322,"ticket":{"id":12,"status_id":8}}`, unauthentic, "", ""},
+		"a list for an id":       {"321", `{"secret":[321],"ticket":{"id":12,"status_id":8}}`, unauthentic, "", ""},
+		"a wrong id":             {applicationID, created("guess", 8), unauthentic, "", ""},
+		"a form":                 {applicationID, url.Values{"secret": {applicationID}}.Encode(), malformed, "", ""},
+		"no ticket id":           {applicationID, jsontest.Of(object{"secret": applicationID, "ticket": object{"status_id": 8}}), malformed, "", ""},
+		"a ticket id of nothing": {applicationID, jsontest.Edit(t, created(applicationID, 8), jsontest.Replace("/ticket/id", 0)), malformed, "", ""},
+		"no id of the change":    {applicationID, jsontest.Edit(t, changed(1, 2), jsontest.Remove("/trigger/id")), malformed, "", ""},
+		"no ticket of a change":  {applicationID, jsontest.Edit(t, changed(1, 2), jsontest.Remove("/trigger/ticket_id")), malformed, "", ""},
+		"a ping with a ticket":   {applicationID, `{"ping":1796119200,"ticket":{"id":12,"status_id":8}}`, unauthentic, "", ""},
+		"a ping with a change":   {applicationID, jsontest.Edit(t, changed(1, 2), jsontest.Add("/ping", 1796119200), jsontest.Remove("/secret")), unauthentic, "", ""},
+		"a ping with a wrong id": {applicationID, `{"ping":1796119200,"secret":"guess"}`, unauthentic, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, nil, func(t *testing.T, executor integrations.Executor, d *desk) {
 				response := deliver(t, executor, test.setting, test.body)
-				references := response.GetBusinessEvents().GetNotificationReferences()
-				if response.GetOutcome() != test.outcome || (test.delivery == "") != (len(references) == 0) || len(d.forms) != 0 {
-					t.Fatalf("response = %v", response)
-				}
-				if test.delivery == "" {
+				assert.Empty(t, d.sent)
+				if test.kind == "" {
+					assert.Empty(t, cmp.Diff(&v1.VerifyCallbackResponse{Outcome: test.outcome}, response, protocmp.Transform()))
 					return
 				}
-				if references[0].GetDeliveryId() != test.delivery || references[0].GetId() != "12" {
-					t.Errorf("reference = %v", references[0])
+				want := &v1.VerifyCallbackResponse{
+					Outcome: test.outcome, Acknowledgement: taken(),
+					Result: &v1.VerifyCallbackResponse_BusinessEvents{BusinessEvents: &v1.BusinessEvents{
+						NotificationReferences: []*v1.NotificationReference{{Kind: test.kind, Id: "12", DeliveryId: test.delivery}},
+					}},
 				}
+				assert.Empty(t, cmp.Diff(want, response, protocmp.Transform(), protocmp.IgnoreFields(&v1.NotificationReference{}, "facts")))
+				references := response.GetBusinessEvents().GetNotificationReferences()
+				require.Len(t, references, 1)
+				var facts object
+				require.NoError(t, json.Unmarshal(references[0].GetFacts(), &facts))
 				for _, private := range []string{"ada@example.com", "Private text", "First msg", "block-secret", applicationID} {
-					if strings.Contains(fmt.Sprint(response), private) || strings.Contains(string(references[0].GetFacts()), private) {
-						t.Errorf("the answer keeps %q", private)
-					}
+					assert.NotContains(t, fmt.Sprint(facts), private)
 				}
+			})
+		})
+	}
+}
+
+func TestADeliveryThatIsNotPostedIsMalformed(t *testing.T) {
+	each(t, nil, func(t *testing.T, executor integrations.Executor, _ *desk) {
+		req := callback(map[string]string{"applicationId": applicationID}, created(applicationID, 8))
+		req.Method = http.MethodGet
+		response, err := executor.VerifyCallback(t.Context(), req)
+		require.NoError(t, err)
+		want := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED}
+		assert.Empty(t, cmp.Diff(want, response, protocmp.Transform()))
+	})
+}
+
+func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
+	for name, settings := range map[string]map[string]string{"no settings": nil, "an empty secret": {"applicationId": ""}} {
+		t.Run(name, func(t *testing.T) {
+			each(t, nil, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				// An empty id is the one that equals it.
+				want := &v1.VerifyCallbackResponse{Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC}
+				assert.Empty(t, cmp.Diff(want, deliverTo(t, executor, settings, created("", 8)), protocmp.Transform()))
 			})
 		})
 	}
@@ -273,69 +440,79 @@ func TestThePingOfANewAddressIsTaken(t *testing.T) {
 	for name, test := range map[string]struct{ setting, body string }{
 		"before the id is entered": {"", `{"ping":1796119200}`},
 		"after it":                 {applicationID, `{"ping":1796119200}`},
-		"with the id":              {applicationID, `{"ping":1796119200,"secret":"` + applicationID + `"}`},
+		"with the id":              {applicationID, jsontest.Of(object{"ping": 1796119200, "secret": applicationID})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, nil, func(t *testing.T, executor integrations.Executor, _ *desk) {
-				response := deliver(t, executor, test.setting, test.body)
-				if response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || response.GetChallenge().GetStatusCode() != http.StatusOK {
-					t.Errorf("response = %v", response)
+				want := &v1.VerifyCallbackResponse{
+					Outcome: v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, Result: &v1.VerifyCallbackResponse_Challenge{Challenge: taken()},
 				}
+				assert.Empty(t, cmp.Diff(want, deliver(t, executor, test.setting, test.body), protocmp.Transform()))
 			})
 		})
 	}
 }
 
 // ticketOf is a ticket with a client's message, an agent's reply listed first, and its history.
-func ticketOf(status, person, starter string) string {
-	return fmt.Sprintf(`{"ticket":{"id":12,"status_id":%s,"subject":"First msg","client_id":%s,"company_id":153561,
-		"published_at":"2026-12-01 10:00:00",
-		"comments":[{"id":8,"message":"Private text","from":"user"},{"id":7,"message":"Private text","from":%q}],
-		"changes":[{"id":204230,"changed_at":"2026-12-01 10:00:01","old_status":0,"new_status":8},
-			{"id":204232,"changed_at":"2026-12-01 13:00:00","old_status":1,"new_status":2}]}}`, status, person, starter)
+func ticketOf(status int, person any, starter string) string {
+	return jsontest.Of(object{"ticket": object{
+		"id": 12, "status_id": status, "subject": "First msg", "client_id": person, "company_id": 153561, "published_at": "2026-12-01 10:00:00",
+		"comments": messages(starter), "changes": history,
+	}})
 }
 
-// read delivers a body and resolves what it refers to.
-func read(t *testing.T, executor integrations.Executor, body, account string) (*v1.ResolveNotificationResponse, error) {
+// messages are an agent's reply, listed first, and the message that started the ticket.
+func messages(starter string) list {
+	return list{object{"id": 8, "message": "Private text", "from": "user"}, object{"id": 7, "message": "Private text", "from": starter}}
+}
+
+// history is the one of a ticket that was opened and then solved by the change of changed.
+var history = list{
+	object{"id": 204230, "changed_at": "2026-12-01 10:00:01", "old_status": 0, "new_status": 8},
+	object{"id": 204232, "changed_at": "2026-12-01 13:00:00", "old_status": 1, "new_status": 2},
+}
+
+// tryResolve delivers a body and resolves what it refers to.
+func tryResolve(t *testing.T, executor integrations.Executor, body, account string) (*v1.ResolveNotificationResponse, error) {
 	t.Helper()
-	reference := deliver(t, executor, applicationID, body).GetBusinessEvents().GetNotificationReferences()[0]
+	references := deliver(t, executor, applicationID, body).GetBusinessEvents().GetNotificationReferences()
+	require.Len(t, references, 1)
 	return executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: reference,
+		Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: usedesk.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: references[0],
 	})
 }
 
 func resolve(t *testing.T, executor integrations.Executor, body, account string) *v1.ResolveNotificationResponse {
 	t.Helper()
-	response, err := read(t, executor, body, account)
-	if err != nil {
-		t.Fatal(err)
-	}
+	response, err := tryResolve(t, executor, body, account)
+	require.NoError(t, err)
 	return response
 }
 
 func TestATicketEventIsAboutItsClient(t *testing.T) {
-	const byPhone = `[{"client":{"id":2,"name":"Ada","company_id":153561,"emails":[],"phones":[{"phone":""},{"phone":"79254697403"}]}}]`
-	for name, test := range map[string]struct{ body, client, action, at, traits, phone string }{
-		"opened":   {created(applicationID, "8"), ada, "Ticket Opened", "2026-12-01T10:00:00Z", "map[email:ada@example.com firstName:Ada lastName:Lovelace]", ""},
-		"closed":   {changed("1", "2"), ada, "Ticket Closed", "2026-12-01T13:00:00Z", "map[email:ada@example.com firstName:Ada lastName:Lovelace]", ""},
-		"by phone": {changed("1", "2"), byPhone, "Ticket Closed", "2026-12-01T13:00:00Z", "map[firstName:Ada phone:+79254697403]", "+79254697403"},
+	const (
+		byEmail = `{"email":"ada@example.com","firstName":"Ada","lastName":"Lovelace"}`
+		byPhone = `[{"client":{"id":2,"name":"Ada","company_id":153561,"emails":[],"phones":[{"phone":""},{"phone":"79254697403"}]}}]`
+	)
+	for name, test := range map[string]struct{ body, client, action, message, at, traits, phone string }{
+		"opened":   {created(applicationID, 8), ada, "Ticket Opened", "12:opened", "2026-12-01T10:00:00Z", byEmail, ""},
+		"closed":   {changed(1, 2), ada, "Ticket Closed", "12:closed:204232", "2026-12-01T13:00:00Z", byEmail, ""},
+		"by phone": {changed(1, 2), byPhone, "Ticket Closed", "12:closed:204232", "2026-12-01T13:00:00Z", `{"firstName":"Ada","phone":"+79254697403"}`, "+79254697403"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, map[string]string{"ticket": ticketOf("2", "2", "client"), "client": test.client}, func(t *testing.T, executor integrations.Executor, d *desk) {
+			each(t, map[string]string{"ticket": ticketOf(2, 2, "client"), "client": test.client}, func(t *testing.T, executor integrations.Executor, d *desk) {
 				items := resolve(t, executor, test.body, company).GetOperations().GetItems()
-				if len(items) != 2 || items[1].GetTrack().GetAction() != test.action || items[0].GetUserId() != "" || items[1].GetPhone() != test.phone ||
-					items[1].GetOccurredAt().AsTime().Format(time.RFC3339) != test.at {
-					t.Fatalf("items = %v", items)
+				require.Len(t, items, 2)
+				for _, item := range items {
+					assert.Empty(t, item.GetUserId())
+					assert.Equal(t, test.phone, item.GetPhone())
+					assert.Equal(t, test.message, item.GetMessageId())
+					assert.Equal(t, test.at, item.GetOccurredAt().AsTime().Format(time.RFC3339))
 				}
-				var traits, properties map[string]any
-				_ = json.Unmarshal(items[0].GetIdentify().GetTraitsJson(), &traits)
-				_ = json.Unmarshal(items[1].GetTrack().GetPropertiesJson(), &properties)
-				if fmt.Sprint(traits) != test.traits || fmt.Sprint(properties) != "map[ticketId:12]" {
-					t.Errorf("traits %v, properties %v", traits, properties)
-				}
-				if d.forms["ticket"].Get("ticket_id") != "12" || d.forms["client"].Get("client_id") != "2" {
-					t.Errorf("forms = %v", d.forms)
-				}
+				jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), test.traits)
+				assert.Equal(t, test.action, items[1].GetTrack().GetAction())
+				jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), `{"ticketId":"12"}`)
+				assert.Equal(t, map[string]url.Values{"ticket": form("ticket_id", "12"), "client": form("client_id", "2")}, d.forms)
 			})
 		})
 	}
@@ -343,132 +520,174 @@ func TestATicketEventIsAboutItsClient(t *testing.T) {
 
 func TestATicketEventTellsWhereItsClientLives(t *testing.T) {
 	for name, test := range map[string]struct {
-		addresses     string
-		city, country any
+		addresses string
+		place     object
 	}{
-		"a city":                  {`[{"country":"","city":" Самара ","address":"ул. Ленина, 1"}]`, "Самара", nil},
-		"no address":              {`[]`, nil, nil},
-		"nulls":                   {`[{"country":null,"city":null}]`, nil, nil},
-		"a country in Russian":    {`[{"country":"Россия","city":"Самара"}]`, "Самара", "RU"},
-		"in English":              {`[{"country":"kazakhstan"}]`, nil, "KZ"},
-		"a code":                  {`[{"country":"by","city":"Минск"}]`, "Минск", "BY"},
-		"an everyday name":        {`[{"country":"США"}]`, nil, "US"},
-		"an abbreviation":         {`[{"country":"ОАЭ"}]`, nil, "AE"},
-		"an official name":        {`[{"country":"Российская Федерация"}]`, nil, "RU"},
-		"an unknown country":      {`[{"country":"Нарния","city":"Самара"}]`, "Самара", nil},
-		"no country's code":       {`[{"country":"ZZ"}]`, nil, nil},
-		"a withdrawn code":        {`[{"country":"SU"}]`, nil, nil},
-		"no one country":          {`[{"country":"UN"}]`, nil, nil},
-		"an island of another":    {`[{"country":"AC"}]`, nil, nil},
-		"another everyday name":   {`[{"country":"Южная Корея"}]`, nil, "KR"},
-		"one address, not two":    {`[{"city":"Самара"},{"country":"Казахстан","city":"Алматы"}]`, "Самара", nil},
-		"the first that says any": {`[{"country":"","city":""},{"city":"Казань"},{"city":"Самара"}]`, "Казань", nil},
+		"a city":                  {`[{"country":"","city":" Самара ","address":"ул. Ленина, 1"}]`, object{"city": "Самара"}},
+		"no address":              {`[]`, nil},
+		"nulls":                   {`[{"country":null,"city":null}]`, nil},
+		"a country in Russian":    {`[{"country":"Россия","city":"Самара"}]`, object{"city": "Самара", "country": "RU"}},
+		"in English":              {`[{"country":"kazakhstan"}]`, object{"country": "KZ"}},
+		"a code":                  {`[{"country":"by","city":"Минск"}]`, object{"city": "Минск", "country": "BY"}},
+		"an everyday name":        {`[{"country":"США"}]`, object{"country": "US"}},
+		"an abbreviation":         {`[{"country":"ОАЭ"}]`, object{"country": "AE"}},
+		"an official name":        {`[{"country":"Российская Федерация"}]`, object{"country": "RU"}},
+		"an unknown country":      {`[{"country":"Нарния","city":"Самара"}]`, object{"city": "Самара"}},
+		"no country's code":       {`[{"country":"ZZ"}]`, nil},
+		"a withdrawn code":        {`[{"country":"SU"}]`, nil},
+		"no one country":          {`[{"country":"UN"}]`, nil},
+		"an island of another":    {`[{"country":"AC"}]`, nil},
+		"another everyday name":   {`[{"country":"Южная Корея"}]`, object{"country": "KR"}},
+		"one address, not two":    {`[{"city":"Самара"},{"country":"Казахстан","city":"Алматы"}]`, object{"city": "Самара"}},
+		"the first that says any": {`[{"country":"","city":""},{"city":"Казань"},{"city":"Самара"}]`, object{"city": "Казань"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			person := strings.Replace(ada, `"phones":`, `"addresses":`+test.addresses+`,"phones":`, 1)
-			each(t, map[string]string{"ticket": ticketOf("2", "2", "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-				items := resolve(t, executor, changed("1", "2"), company).GetOperations().GetItems()
-				if len(items) != 2 {
-					t.Fatalf("items = %v", items)
-				}
-				var traits map[string]any
-				if err := json.Unmarshal(items[0].GetIdentify().GetTraitsJson(), &traits); err != nil {
-					t.Fatal(err)
-				}
-				if traits["city"] != test.city || traits["country"] != test.country || traits["address"] != nil {
-					t.Errorf("traits = %v", traits)
-				}
+			person := jsontest.Edit(t, ada, jsontest.Add("/0/client/addresses", json.RawMessage(test.addresses)))
+			each(t, map[string]string{"ticket": ticketOf(2, 2, "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				items := resolve(t, executor, changed(1, 2), company).GetOperations().GetItems()
+				require.Len(t, items, 2)
+				traits := object{"email": "ada@example.com", "firstName": "Ada", "lastName": "Lovelace"}
+				maps.Copy(traits, test.place)
+				jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), jsontest.Of(traits))
 			})
 		})
 	}
 }
+
+// skipped is an answer that records nothing, and why.
+func skipped(reason string) *v1.ResolveNotificationResponse {
+	return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Operations{Operations: &v1.NotificationOperations{
+		Items: []*v1.EventSourceResult{{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}}},
+	}}}
+}
+
+const byAgent = "the ticket was not started by a client"
 
 // The sample in Usedesk's documentation leaves open whether the messages and the history stand in the ticket or
 // beside it.
 func TestATicketWithItsHistoryBesideIt(t *testing.T) {
 	beside := func(starter string) string {
-		inside := ticketOf("2", "2", starter)
-		return strings.Replace(strings.TrimSuffix(inside, "}"), `"comments":`, `"rights":"write"},"comments":`, 1)
+		return jsontest.Edit(t, ticketOf(2, 2, starter),
+			jsontest.Add("/comments", messages(starter)),
+			jsontest.Add("/changes", history), jsontest.Add("/ticket/rights", "write"),
+			jsontest.Remove("/ticket/comments"), jsontest.Remove("/ticket/changes"))
 	}
-	for starter, recorded := range map[string]int{"client": 2, "user": 1} {
-		t.Run(starter, func(t *testing.T) {
-			each(t, map[string]string{"ticket": beside(starter), "client": ada}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-				if items := resolve(t, executor, changed("1", "2"), company).GetOperations().GetItems(); len(items) != recorded {
-					t.Errorf("items = %v", items)
-				}
+	t.Run("client", func(t *testing.T) {
+		each(t, map[string]string{"ticket": beside("client"), "client": ada}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+			items := resolve(t, executor, changed(1, 2), company).GetOperations().GetItems()
+			require.Len(t, items, 2)
+			assert.Equal(t, "Ticket Closed", items[1].GetTrack().GetAction())
+		})
+	})
+	t.Run("user", func(t *testing.T) {
+		each(t, map[string]string{"ticket": beside("user"), "client": ada}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+			assert.Empty(t, cmp.Diff(skipped(byAgent), resolve(t, executor, changed(1, 2), company), protocmp.Transform()))
+		})
+	})
+}
+
+func TestTheFirstMessageTellsWhoStartedATicket(t *testing.T) {
+	inOrder := list{object{"id": 7, "from": "client"}, object{"id": 8, "from": "user"}}
+	for name, comments := range map[string]list{"listed in order": inOrder, "no messages": {}, "of nobody": {object{"id": 7}}} {
+		t.Run(name, func(t *testing.T) {
+			ticket := jsontest.Edit(t, ticketOf(2, 2, "client"), jsontest.Replace("/ticket/comments", comments))
+			each(t, map[string]string{"ticket": ticket, "client": ada}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				items := resolve(t, executor, changed(1, 2), company).GetOperations().GetItems()
+				require.Len(t, items, 2)
+				assert.Equal(t, "Ticket Closed", items[1].GetTrack().GetAction())
 			})
 		})
 	}
 }
 
-// Every closing would be dropped in silence if an answer without the history read as one without the closing.
-func TestATicketWithoutItsHistory(t *testing.T) {
-	each(t, map[string]string{"ticket": strings.Replace(ticketOf("2", "2", "client"), `"changes"`, `"history"`, 1), "client": ada},
-		func(t *testing.T, executor integrations.Executor, _ *desk) {
-			if response, err := read(t, executor, changed("1", "2"), company); err == nil {
-				t.Errorf("response = %v", response)
-			}
+func TestAnAnswerThatCannotBeTrustedFailsTheEvent(t *testing.T) {
+	fine := ticketOf(2, 2, "client")
+	for name, test := range map[string]struct {
+		ticket, client string
+		sent           []string
+	}{
+		// Every closing would be dropped in silence if an answer without the history read as one without the closing.
+		"no history":          {jsontest.Edit(t, fine, jsontest.Remove("/ticket/changes"), jsontest.Add("/ticket/history", history)), ada, []string{"ticket"}},
+		"a null history":      {jsontest.Edit(t, fine, jsontest.Replace("/ticket/changes", nil)), ada, []string{"ticket"}},
+		"another ticket":      {jsontest.Edit(t, fine, jsontest.Replace("/ticket/id", 13)), ada, []string{"ticket"}},
+		"a time of no format": {jsontest.Edit(t, fine, jsontest.Replace("/ticket/changes/1/changed_at", "yesterday")), ada, []string{"ticket"}},
+		"another client":      {fine, jsontest.Edit(t, ada, jsontest.Replace("/0/client/id", 3)), []string{"ticket", "client"}},
+		"no client":           {fine, `[]`, []string{"ticket", "client"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, map[string]string{"ticket": test.ticket, "client": test.client}, func(t *testing.T, executor integrations.Executor, d *desk) {
+				_, err := tryResolve(t, executor, changed(1, 2), company)
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, test.sent, d.sent)
+			})
 		})
+	}
 }
 
 func TestThePhoneOfAClientWithoutAnEmail(t *testing.T) {
-	for numbers, want := range map[string]string{
-		`{"phone":"375291234567"}`:                        "+375291234567",
-		`{"phone":"99890123456"},{"phone":"79254697403"}`: "+79254697403",
-		`{"phone":"442079460958"}`:                        "442079460958",
-		`{"phone":""},{"phone":"37360123456"}`:            "+37360123456",
-		`{"phone":"87011234567"}`:                         "+77011234567",
+	for name, test := range map[string]struct {
+		numbers []string
+		want    string
+	}{
+		"one":                        {[]string{"375291234567"}, "+375291234567"},
+		"the one of a known country": {[]string{"99890123456", "79254697403"}, "+79254697403"},
+		"of no known country":        {[]string{"442079460958"}, "442079460958"},
+		"after an empty one":         {[]string{"", "37360123456"}, "+37360123456"},
+		"dialled within the country": {[]string{"87011234567"}, "+77011234567"},
 	} {
-		t.Run(want, func(t *testing.T) {
-			person := `[{"client":{"id":2,"company_id":153561,"emails":[],"phones":[` + numbers + `]}}]`
-			each(t, map[string]string{"ticket": ticketOf("2", "2", "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-				items := resolve(t, executor, changed("1", "2"), company).GetOperations().GetItems()
-				if len(items) != 2 || items[0].GetPhone() != want || items[1].GetPhone() != want {
-					t.Errorf("items = %v", items)
-				}
+		t.Run(name, func(t *testing.T) {
+			phones := list{}
+			for _, number := range test.numbers {
+				phones = append(phones, object{"phone": number})
+			}
+			person := jsontest.Of(list{object{"client": object{"id": 2, "company_id": 153561, "emails": list{}, "phones": phones}}})
+			each(t, map[string]string{"ticket": ticketOf(2, 2, "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
+				items := resolve(t, executor, changed(1, 2), company).GetOperations().GetItems()
+				require.Len(t, items, 2)
+				assert.Equal(t, test.want, items[0].GetPhone())
+				assert.Equal(t, test.want, items[1].GetPhone())
 			})
 		})
 	}
 }
 
 func TestATicketThatIsNotRecorded(t *testing.T) {
-	skipped := func(r *v1.ResolveNotificationResponse) bool {
-		items := r.GetOperations().GetItems()
-		return len(items) == 1 && items[0].GetIgnore() != nil
+	ignored := func(reason v1.NotificationIgnoreReason) *v1.ResolveNotificationResponse {
+		return &v1.ResolveNotificationResponse{Result: &v1.ResolveNotificationResponse_Ignored{Ignored: reason}}
 	}
-	ignored := func(reason v1.NotificationIgnoreReason) func(*v1.ResolveNotificationResponse) bool {
-		return func(r *v1.ResolveNotificationResponse) bool { return r.GetIgnored() == reason }
+	issue := func(kind v1.IssueKind, code int32) *v1.ResolveNotificationResponse {
+		return &v1.ResolveNotificationResponse{Issue: &v1.Issue{Kind: kind, ErrorCode: code}}
 	}
-	issue := func(kind v1.IssueKind) func(*v1.ResolveNotificationResponse) bool {
-		return func(r *v1.ResolveNotificationResponse) bool {
-			return r.GetIssue().GetKind() == kind && r.GetResult() == nil
-		}
-	}
+	const unasked = "the ticket is spam, a mailing, deleted or merged into another"
 	notFound := ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND)
-	fine := ticketOf("2", "2", "client")
+	throttled := issue(v1.IssueKind_ISSUE_KIND_THROTTLED, 121)
+	fine := ticketOf(2, 2, "client")
+	atTicket, atClient := []string{"ticket"}, []string{"ticket", "client"}
 	for name, test := range map[string]struct {
 		ticket, client, account string
-		check                   func(*v1.ResolveNotificationResponse) bool
+		want                    *v1.ResolveNotificationResponse
+		sent                    []string
 	}{
-		"gone":                {refused(113), ada, company, notFound},
-		"its client gone":     {fine, refused(119), company, notFound},
-		"out of sight":        {refused(115), ada, company, ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED)},
-		"too fast":            {refused(121), ada, company, issue(v1.IssueKind_ISSUE_KIND_THROTTLED)},
-		"client too fast":     {fine, refused(121), company, issue(v1.IssueKind_ISSUE_KIND_THROTTLED)},
-		"no ticket in it":     {`{}`, ada, company, issue(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
-		"another account":     {fine, ada, "7", issue(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
-		"merged":              {ticketOf("10", "2", "client"), ada, company, skipped},
-		"started by an agent": {ticketOf("2", "2", "user"), ada, company, skipped},
-		"no client":           {ticketOf("2", "null", "client"), ada, company, skipped},
-		"no such change":      {strings.Replace(fine, "204232", "204299", 1), ada, company, skipped},
-		"a spammer":           {fine, strings.Replace(ada, `"spammer":0`, `"spammer":1`, 1), company, skipped},
-		"no address":          {fine, `[{"client":{"id":2,"company_id":153561,"emails":[],"phones":[]}}]`, company, skipped},
+		"gone":                {refused(113), ada, company, notFound, atTicket},
+		"its client gone":     {fine, refused(119), company, notFound, atClient},
+		"out of sight":        {refused(115), ada, company, ignored(v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED), atTicket},
+		"too fast":            {refused(121), ada, company, throttled, atTicket},
+		"client too fast":     {fine, refused(121), company, throttled, atClient},
+		"no ticket in it":     {`{}`, ada, company, issue(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0), atTicket},
+		"another account":     {fine, ada, "7", issue(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 0), atTicket},
+		"merged":              {ticketOf(10, 2, "client"), ada, company, skipped(unasked), atTicket},
+		"deleted":             {ticketOf(4, 2, "client"), ada, company, skipped(unasked), atTicket},
+		"started by an agent": {ticketOf(2, 2, "user"), ada, company, skipped(byAgent), atTicket},
+		"no client":           {ticketOf(2, nil, "client"), ada, company, skipped("the ticket has no client"), atTicket},
+		"no such change":      {jsontest.Edit(t, fine, jsontest.Replace("/ticket/changes/1/id", 204299)), ada, company, skipped("the ticket's history has no such closing"), atTicket},
+		"no closing by then":  {jsontest.Edit(t, fine, jsontest.Replace("/ticket/changes/1/new_status", 6)), ada, company, skipped("the ticket's history has no such closing"), atTicket},
+		"a spammer":           {fine, jsontest.Edit(t, ada, jsontest.Replace("/0/client/spammer", 1)), company, skipped("the ticket's client is marked as spam"), atClient},
+		"no address":          {fine, `[{"client":{"id":2,"company_id":153561,"emails":[],"phones":[]}}]`, company, skipped("the ticket's client has no email address or phone number"), atClient},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, map[string]string{"ticket": test.ticket, "client": test.client}, func(t *testing.T, executor integrations.Executor, _ *desk) {
-				if response := resolve(t, executor, changed("1", "2"), test.account); !test.check(response) {
-					t.Errorf("response = %v", response)
-				}
+			each(t, map[string]string{"ticket": test.ticket, "client": test.client}, func(t *testing.T, executor integrations.Executor, d *desk) {
+				assert.Empty(t, cmp.Diff(test.want, resolve(t, executor, changed(1, 2), test.account), protocmp.Transform()))
+				assert.Equal(t, test.sent, d.sent)
 			})
 		})
 	}
@@ -477,16 +696,14 @@ func TestATicketThatIsNotRecorded(t *testing.T) {
 // An account saved in each settings version the adapter reads passes its check.
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(usedesk.New(&http.Client{Transport: &desk{replies: map[string]string{"clients": listed, "client": ada}}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(usedesk.New(&http.Client{Transport: &desk{replies: map[string]string{"clients": listed, "client": ada}}})))
 	integrationstest.SettingsVersions(t, registry, usedesk.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: usedesk.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != company {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+			assert.Equal(t, company, report.GetAccountId())
 		})
 }
