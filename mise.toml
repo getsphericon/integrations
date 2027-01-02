@@ -1,5 +1,6 @@
 [tools]
 arbitre = "3.3.0"
+ast-grep = "0.51.4"
 buf = "1.76.0"
 go = "1.27.5"
 golangci-lint = "2"
@@ -24,17 +25,22 @@ run = "heavy -- golangci-lint run ./..."
 description = "The boundaries between the packages (easement.yml)"
 run = "heavy -- easement check --suggest"
 
+[tasks."check:ast"]
+description = "The rules of this repository over the syntax (ast-grep/): their tests, then a scan"
+run = ["ast-grep test", "ast-grep scan --error=unused-suppression"]
+
 [tasks.test]
 description = "go test"
 run = "heavy -- go test ./..."
 
 [tasks.check]
-description = "go vet (compiles the tests), golangci-lint, easement, buf lint, a check that gen/ matches proto/ and arbitre over the workflows"
+description = "go vet (compiles the tests), golangci-lint, easement, ast-grep, buf lint, a check that gen/ matches proto/ and arbitre over the workflows"
 run = [
   "arbitre",
   "heavy -- go vet ./...",
   "mise run check:go",
   "mise run check:arch",
+  "mise run check:ast",
   "buf lint proto",
   "mise run generate",
   "git diff --exit-code gen/",

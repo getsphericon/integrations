@@ -3,7 +3,7 @@ package examplecdp_test
 import (
 	"context"
 	"fmt"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -11,6 +11,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 )
 
 func Example() {
@@ -85,7 +86,9 @@ func TestDeliveryRefusalsCarryACode(t *testing.T) {
 	if err := registry.Register(examplecdp.New()); err != nil {
 		t.Fatal(err)
 	}
-	overLimit := `{"records":[` + strings.Repeat("{},", integrations.MaxEventSourceOperations) + "{}]}"
+	overLimit := jsontest.Of(map[string]any{
+		"records": slices.Repeat([]any{map[string]any{}}, integrations.MaxEventSourceOperations+1),
+	})
 	for mode, executor := range map[string]integrations.Executor{
 		"embedded": registry, "grpc": integrationstest.Remote(t, registry),
 	} {

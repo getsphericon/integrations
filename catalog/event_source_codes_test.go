@@ -1,13 +1,14 @@
 package catalog_test
 
 import (
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/catalog"
 	"github.com/getsphericon/integrations/examples/examplecdp"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/rudderstack"
 	"github.com/getsphericon/integrations/providers/segment"
 )
@@ -15,9 +16,9 @@ import (
 // eventSourceBodies are deliveries that reach every refusal and ignored call of each
 // EventSourceNormalizer, by provider. A new adapter adds its own.
 func eventSourceBodies() map[string][]string {
-	over := strings.Repeat("{},", integrations.MaxEventSourceOperations) + "{}"
+	over := slices.Repeat([]any{map[string]any{}}, integrations.MaxEventSourceOperations+1)
 	segmentFormat := []string{
-		`{`, `7`, `[]`, "[" + over + "]", `[7]`, `[{"batch":[]}]`, `{}`, `{"type":"track"}`,
+		`{`, `7`, `[]`, jsontest.Of(over), `[7]`, `[{"batch":[]}]`, `{}`, `{"type":"track"}`,
 		`{"type":"track","userId":"u","timestamp":"yesterday"}`,
 		`{"type":"identify","userId":"u"}`,
 		`{"type":"track","userId":"u","messageId":"m"}`,
@@ -27,7 +28,7 @@ func eventSourceBodies() map[string][]string {
 		segment.ID:     segmentFormat,
 		rudderstack.ID: segmentFormat,
 		examplecdp.ID: {
-			`{`, `[]`, `{"records":[]}`, `{"records":[` + over + `]}`, `{"records":[7]}`,
+			`{`, `[]`, `{"records":[]}`, jsontest.Of(map[string]any{"records": over}), `{"records":[7]}`,
 			`{}`, `{"operation":"merge"}`, `{"operation":"track"}`, `{"at":"yesterday"}`, `{"id":7}`,
 		},
 	}

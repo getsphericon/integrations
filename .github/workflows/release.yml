@@ -54,6 +54,8 @@ jobs:
       - run: go vet ./...
       - run: golangci-lint run ./...
       - run: easement check
+      - run: ast-grep test
+      - run: ast-grep scan --error=unused-suppression
       - name: Wait for ClickHouse
         run: curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8123/ping
       # Go cannot tell from a cached test result which database image served the test.

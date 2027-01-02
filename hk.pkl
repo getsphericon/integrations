@@ -16,6 +16,11 @@ local linters = new Mapping {
         check = "heavy -- golangci-lint run --allow-serial-runners ./..."
         exclusive = true
     }
+    // The rules of this repository (ast-grep/rules).
+    ["ast_grep"] {
+        glob = List("**/*.go")
+        check = "ast-grep scan --error=unused-suppression {{files}}"
+    }
 }
 
 hooks {

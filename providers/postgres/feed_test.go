@@ -517,6 +517,8 @@ func TestRefusesWhatHasOneOfItsNames(t *testing.T) {
 
 // A value that PostgreSQL refuses would fail the load, and the feed would stand still.
 func TestTakesEveryValue(t *testing.T) {
+	// Nested as deep as a value may be: written out, its brackets can be counted.
+	// ast-grep-ignore: no-json-as-text-in-tests
 	deep := strings.Repeat(`{"a":[`, 4999) + "1" + strings.Repeat(`]}`, 4999)
 	long := json.Number("0." + strings.Repeat("1", 20_000))
 	for name, c := range map[string]struct{ given, want string }{
