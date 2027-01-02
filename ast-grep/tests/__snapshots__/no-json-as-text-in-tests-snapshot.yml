@@ -210,6 +210,24 @@ snapshots:
       style: secondary
       start: 20
       end: 44
+  "body := fmt.Sprintf(/* format */ `{\"id\":%d}`, id)":
+    labels:
+    - source: fmt.Sprintf(/* format */ `{"id":%d}`, id)
+      style: primary
+      start: 8
+      end: 49
+    - source: fmt.Sprintf
+      style: secondary
+      start: 8
+      end: 19
+    - source: "`{\"id\":%d}`"
+      style: secondary
+      start: 33
+      end: 44
+    - source: "`{\"id\":%d}`"
+      style: secondary
+      start: 33
+      end: 44
   "body := fmt.Sprintf(`[%d,%d]`, first, second)":
     labels:
     - source: fmt.Sprintf(`[%d,%d]`, first, second)
@@ -382,6 +400,36 @@ snapshots:
       style: secondary
       start: 35
       end: 43
+  "fmt.Fprintf(w, /* format */ `{\"id\":%d}`, id)":
+    labels:
+    - source: fmt.Fprintf(w, /* format */ `{"id":%d}`, id)
+      style: primary
+      start: 0
+      end: 44
+    - source: fmt.Fprintf
+      style: secondary
+      start: 0
+      end: 11
+    - source: fmt.Fprintf
+      style: secondary
+      start: 0
+      end: 11
+    - source: fmt.Fprintf(w, /* format */ `{"id":%d}`, id)
+      style: secondary
+      start: 0
+      end: 44
+    - source: (w, /* format */ `{"id":%d}`, id)
+      style: secondary
+      start: 11
+      end: 44
+    - source: "`{\"id\":%d}`"
+      style: secondary
+      start: 28
+      end: 39
+    - source: "`{\"id\":%d}`"
+      style: secondary
+      start: 28
+      end: 39
   "fmt.Fprintf(w, `{\"id\":%q}`, id)":
     labels:
     - source: fmt.Fprintf(w, `{"id":%q}`, id)

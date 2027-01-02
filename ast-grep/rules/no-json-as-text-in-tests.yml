@@ -60,8 +60,8 @@ rule:
             has:
               # The format comes first, or after what it is written to. JSON among the other arguments is only shown.
               any:
-                - nthChild: 1
-                - nthChild: 2
+                - nthChild: {position: 1, ofRule: {not: {kind: comment}}}
+                - nthChild: {position: 2, ofRule: {not: {kind: comment}}}
                   inside:
                     kind: argument_list
                     inside:

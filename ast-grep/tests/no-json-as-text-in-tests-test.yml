@@ -15,6 +15,7 @@ valid:
   - 'address := fmt.Sprintf("[%s]:%d", host, port)'
   - 'message := fmt.Sprintf("unexpected %s", `{"url":"/a%20b"}`)'
   - 'fmt.Fprintf(w, "unexpected %s", `{"url":"/a%20b"}`)'
+  - 'message := fmt.Sprintf(/* format */ "unexpected %s", `{"url":"/a%20b"}`)'
   - 'escaped := strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(name)'
 invalid:
   - 'body := `{"id":"` + id + `"}`'
@@ -32,6 +33,8 @@ invalid:
   - 'body := fmt.Sprintf("{\"id\":%d}", id)'
   - 'fmt.Fprintf(w, `{"id":%q}`, id)'
   - 'body := fmt.Appendf(nil, `{"id":%q}`, id)'
+  - 'body := fmt.Sprintf(/* format */ `{"id":%d}`, id)'
+  - 'fmt.Fprintf(w, /* format */ `{"id":%d}`, id)'
   - 'body := fmt.Sprintf("{\"id\":\"prefix-%s\"}", id)'
   - 'body := fmt.Sprintf("[%q]", id)'
   - 'body := fmt.Sprintf(`[%d,%d]`, first, second)'
