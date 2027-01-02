@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 )
 
 //go:embed jotform.png
@@ -233,11 +233,8 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 }
 
 func formIDs(parameter string) []string {
-	var ids []string
-	for part := range strings.SplitSeq(parameter, ",") {
-		if id := strings.TrimSpace(part); objectID.MatchString(id) && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return lo.Uniq(lo.FilterMap(strings.Split(parameter, ","), func(part string, _ int) (string, bool) {
+		id := strings.TrimSpace(part)
+		return id, objectID.MatchString(id)
+	}))
 }

@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 const (
@@ -110,14 +111,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && len(named) == 0 {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
-	var dropped []string
-	for _, earlier := range req.GetPreviousParameters() {
-		for _, id := range formIDs(earlier.GetValues()[formsParameter]) {
-			if !slices.Contains(named, id) && !slices.Contains(dropped, id) {
-				dropped = append(dropped, id)
-			}
-		}
-	}
+	earlier := lo.FlatMap(req.GetPreviousParameters(), func(parameters *v1.TopicParameters, _ int) []string {
+		return formIDs(parameters.GetValues()[formsParameter])
+	})
+	dropped := lo.Without(lo.Uniq(earlier), named...)
 	if !req.GetActive() {
 		dropped, named = append(dropped, named...), nil
 	}
