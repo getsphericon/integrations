@@ -32,7 +32,7 @@ type checkbox struct {
 }
 
 type form struct {
-	ID        string
+	ID        string `exchange:"required"`
 	Name      string
 	Status    string
 	Questions []struct{ Key, Type string }

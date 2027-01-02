@@ -658,13 +658,14 @@ func TestAnEventWhoseContactCannotBeNamed(t *testing.T) {
 		status  int
 		want    *v1.ResolveNotificationResponse
 	}{
-		"without an email":       {`{"id":"5ba682d2","role":"user"}`, 0, skipped(noEmail)},
-		"no user and no lead":    {`{"id":"5ba682d2","role":"visitor","email":"ada@example.com"}`, 0, skipped(noEmail)},
-		"merged":                 {`{}`, 410, ignored(notFound)},
-		"deleted":                {`{}`, 404, ignored(notFound)},
-		"out of the app's sight": {`{}`, 403, ignored(denied)},
-		"throttled":              {`{}`, 429, refused(v1.IssueKind_ISSUE_KIND_THROTTLED)},
-		"a refused token":        {`{}`, 401, refused(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
+		"without an email":        {`{"id":"5ba682d2","role":"user"}`, 0, skipped(noEmail)},
+		"no user and no lead":     {`{"id":"5ba682d2","role":"visitor","email":"ada@example.com"}`, 0, skipped(noEmail)},
+		"an answer of no contact": {`{}`, 0, refused(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE)},
+		"merged":                  {`{}`, 410, ignored(notFound)},
+		"deleted":                 {`{}`, 404, ignored(notFound)},
+		"out of the app's sight":  {`{}`, 403, ignored(denied)},
+		"throttled":               {`{}`, 429, refused(v1.IssueKind_ISSUE_KIND_THROTTLED)},
+		"a refused token":         {`{}`, 401, refused(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *api {

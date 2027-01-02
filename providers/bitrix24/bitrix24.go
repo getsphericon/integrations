@@ -136,12 +136,12 @@ func explain(answer exchange.Answer) *v1.Issue {
 	return nil
 }
 
-// call runs one method of the REST API and decodes the result of a successful one into output. The
-// webhook's address carries the secret, and no error names it.
+// call runs one method of the REST API and decodes the result of a successful one into output. A null is
+// no result: an empty list is there. The webhook's address carries the secret, and no error names it.
 func (a *Adapter) call(ctx context.Context, acc account, method string, input, output any) (exchange.Answer, error) {
 	var reply envelope
 	answer, err := a.service.Do(a.service.Request(ctx).SetBody(input), http.MethodPost, acc.base+method+".json", &reply)
-	if err == nil && answer.Issue == nil && json.Unmarshal(reply.Result, output) != nil {
+	if err == nil && answer.Issue == nil && (string(reply.Result) == "null" || json.Unmarshal(reply.Result, output) != nil) {
 		return answer, errResponse
 	}
 	return answer, err

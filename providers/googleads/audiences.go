@@ -38,7 +38,7 @@ const (
 )
 
 type userList struct {
-	ID          json.Number `json:"id"`
+	ID          json.Number `json:"id" exchange:"required"`
 	DisplayName string      `json:"displayName"`
 	ReadOnly    bool        `json:"readOnly"`
 	Status      string      `json:"membershipStatus"`

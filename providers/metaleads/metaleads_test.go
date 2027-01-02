@@ -831,9 +831,11 @@ func TestALeadThatCannotBeReadInFull(t *testing.T) {
 		},
 		"of a form not loaded for now": {refusedWith(getForm, "100"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, 100), withForm},
 		"of a form withheld":           {refusedWith(getForm, "10"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, 10), withForm},
-		"an expired token":             {refusedWith(getPage, "190"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 190), once[:1]},
-		"a limit":                      {refusedWith(getLead, "80005"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED, 80005), once},
-		"an outage":                    {refusedWith(getLead, "down"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0), once},
+		// Without its questions the form would leave the lead no email address and no consent.
+		"of a form that says nothing": {answering(getForm, `{}`)(), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0), withForm},
+		"an expired token":            {refusedWith(getPage, "190"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, 190), once[:1]},
+		"a limit":                     {refusedWith(getLead, "80005"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_THROTTLED, 80005), once},
+		"an outage":                   {refusedWith(getLead, "down"), "1001", retriedFor(v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, 0), once},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func() *graph { return &graph{answers: test.graph.answers, refusals: test.graph.refusals} },

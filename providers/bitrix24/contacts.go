@@ -90,10 +90,6 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 	if err != nil || said.Issue != nil {
 		return &v1.ReadImportPageResponse{Issue: said.Issue}, err
 	}
-	// A null list is not an empty one.
-	if rows == nil {
-		return nil, errResponse
-	}
 	out := &v1.ReadImportPageResponse{Complete: len(rows) < pageSize}
 	if len(rows) == 0 {
 		return out, nil

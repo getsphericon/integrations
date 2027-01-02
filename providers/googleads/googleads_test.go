@@ -1129,10 +1129,14 @@ func TestARefusalIsNamedAndSaysNothingOfTheRequest(t *testing.T) {
 }
 
 func TestAnAnswerThatCannotBeReadSaysNothingOfTheRequest(t *testing.T) {
-	each(t, func(t *testing.T, a *audiences) {
-		a.google.described = echo
-		same(t, &v1.ReadAdAudienceResponse{Issue: issueOf(down)}, a.read("1", ""))
-	})
+	for name, body := range map[string]string{"no JSON": echo, "of no list": `{}`, "null": `null`} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, a *audiences) {
+				a.google.described = body
+				same(t, &v1.ReadAdAudienceResponse{Issue: issueOf(down)}, a.read("1", ""))
+			})
+		})
+	}
 }
 
 func TestACallPastItsDeadlineHasNoAnswer(t *testing.T) {
