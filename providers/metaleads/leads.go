@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -200,14 +202,10 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	if len(l.Organic) != 0 {
 		properties["organic"] = set(l.Organic)
 	}
-	for name, value := range map[string]string{
+	maps.Copy(properties, lo.OmitByValues(map[string]any{
 		"formId": l.Form, "formName": f.Name, "adId": l.AdID, "adName": l.AdName,
 		"campaignId": l.CampaignID, "campaignName": l.CampaignName, "platform": l.Platform,
-	} {
-		if value != "" {
-			properties[name] = value
-		}
-	}
+	}, []any{""}))
 	if len(answers) != 0 {
 		properties["answers"] = answers
 	}
@@ -275,12 +273,12 @@ func (l lead) consent(f form, brand string) *v1.ConsentSubmission {
 		ticked[response.Key] = set(response.Checked)
 	}
 	submission := &v1.ConsentSubmission{FormId: f.ID, FormName: f.name()}
-	for _, question := range f.consentQuestions() {
-		submission.Answers = append(submission.Answers, &v1.ConsentAnswer{
+	submission.Answers = lo.Map(f.consentQuestions(), func(question *v1.ConsentQuestion, _ int) *v1.ConsentAnswer {
+		return &v1.ConsentAnswer{
 			QuestionId: question.GetId(), Ticked: ticked[question.GetId()], Wording: question.GetWording(),
 			Required: question.GetRequired(), Brand: brand,
-		})
-	}
+		}
+	})
 	if len(submission.Answers) == 0 {
 		return nil
 	}

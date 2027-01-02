@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/bitrix24"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -322,19 +323,15 @@ func TestALongValueIsLeftOut(t *testing.T) {
 
 // fullPage is a page of the contacts from 101 to 150.
 func fullPage() map[string]reply {
-	rows := list{}
-	for id := 101; id <= 150; id++ {
-		rows = append(rows, object{"ID": strconv.Itoa(id)})
-	}
+	rows := lo.Times(50, func(i int) object { return object{"ID": strconv.Itoa(101 + i)} })
 	return map[string]reply{contactFields: result(object{}), listContacts: result(rows)}
 }
 
 func TestAFullPageGoesOnFromItsLastContact(t *testing.T) {
 	each(t, fullPage(), func(t *testing.T, executor integrations.Executor, p *portal) {
-		want := &v1.ReadImportPageResponse{Checkpoint: []byte("150")}
-		for id := 101; id <= 150; id++ {
-			want.Operations = append(want.Operations, imported(&v1.Customer{ExternalId: strconv.Itoa(id)}))
-		}
+		want := &v1.ReadImportPageResponse{Checkpoint: []byte("150"), Operations: lo.Times(50, func(i int) *v1.ImportOperation {
+			return imported(&v1.Customer{ExternalId: strconv.Itoa(101 + i)})
+		})}
 		page := read(t, executor, host, "100", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00.7Z", UpdatedUntil: "2026-12-01T11:00:00.2Z"})
 		assert.Empty(t, cmp.Diff(want, page, protocmp.Transform()))
 		jsontest.Same(t, []byte(p.bodies[listContacts]), listing(object{

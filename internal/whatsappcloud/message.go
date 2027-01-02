@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 type parameter struct {
@@ -70,11 +71,9 @@ func components(t *v1.WhatsAppTemplate) []component {
 		out = append(out, component{Type: "header", Parameters: []parameter{p}})
 	}
 	if len(t.GetBodyParameters()) > 0 {
-		body := component{Type: "body"}
-		for _, p := range t.GetBodyParameters() {
-			body.Parameters = append(body.Parameters, textParameter(p.GetName(), p.GetText()))
-		}
-		out = append(out, body)
+		out = append(out, component{Type: "body", Parameters: lo.Map(t.GetBodyParameters(), func(p *v1.WhatsAppParameter, _ int) parameter {
+			return textParameter(p.GetName(), p.GetText())
+		})})
 	}
 	for _, button := range t.GetUrlButtons() {
 		out = append(out, component{

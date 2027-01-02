@@ -12,6 +12,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -177,13 +178,9 @@ func (p attendee) track(kind, action string, at time.Time) (*v1.EventSourceResul
 // operations are the claim of who the person is and what happened.
 func (p attendee) operations(kind, action string, at time.Time) ([]*v1.EventSourceResult, error) {
 	who := p.names()
-	traits := map[string]string{"email": p.address()}
-	for name, value := range map[string]string{"firstName": who.First, "lastName": who.Last} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": p.address(), "firstName": who.First, "lastName": who.Last,
+	}, []string{""}))
 	track, trackErr := p.track(kind, action, at)
 	if cmp.Or(claimErr, trackErr) != nil || at.IsZero() {
 		return nil, errResponse

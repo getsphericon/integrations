@@ -11,6 +11,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -62,10 +63,7 @@ func (p *AdPlatform) Refuse(issue *v1.Issue) {
 func (p *AdPlatform) SetSpend(rows ...*v1.AdSpendRow) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.spend = make([]*v1.AdSpendRow, len(rows))
-	for i, row := range rows {
-		p.spend[i] = proto.CloneOf(row)
-	}
+	p.spend = lo.Map(rows, func(row *v1.AdSpendRow, _ int) *v1.AdSpendRow { return proto.CloneOf(row) })
 	slices.SortFunc(p.spend, spendOrder)
 }
 
@@ -85,11 +83,9 @@ func (p *AdPlatform) RefuseSpend(issue *v1.Issue) {
 func (p *AdPlatform) Audiences() map[string]AdAudience {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	standing := make(map[string]AdAudience, len(p.audiences))
-	for id, audience := range p.audiences {
-		standing[id] = AdAudience{Name: audience.Name, Members: slices.Clone(audience.Members), State: audience.State}
-	}
-	return standing
+	return lo.MapValues(p.audiences, func(audience *AdAudience, _ string) AdAudience {
+		return AdAudience{Name: audience.Name, Members: slices.Clone(audience.Members), State: audience.State}
+	})
 }
 
 // SetState changes what the platform says of an audience.
@@ -255,12 +251,12 @@ func (p *AdPlatform) ReadAdSpend(_ context.Context, req *v1.ReadAdSpendRequest) 
 		return &v1.ReadAdSpendResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED}}, nil
 	}
 	last := &v1.AdSpendRow{Day: day, CampaignId: campaign}
-	var rows []*v1.AdSpendRow
-	for _, row := range p.spend {
-		if row.GetDay() >= req.GetFirstDay() && row.GetDay() <= req.GetLastDay() && spendOrder(row, last) > 0 {
-			rows = append(rows, proto.CloneOf(row))
+	rows := lo.FilterMap(p.spend, func(row *v1.AdSpendRow, _ int) (*v1.AdSpendRow, bool) {
+		if row.GetDay() < req.GetFirstDay() || row.GetDay() > req.GetLastDay() || spendOrder(row, last) <= 0 {
+			return nil, false
 		}
-	}
+		return proto.CloneOf(row), true
+	})
 	if len(rows) <= adSpendPage {
 		return &v1.ReadAdSpendResponse{Rows: rows, Complete: true}, nil
 	}

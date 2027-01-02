@@ -23,6 +23,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/typeform"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -461,11 +462,9 @@ func resolved(t *testing.T, executor integrations.Executor, body string) *v1.Eve
 }
 
 func answered(submission *v1.ConsentSubmission) []string {
-	var all []string
-	for _, a := range submission.GetAnswers() {
-		all = append(all, fmt.Sprintf("%s ticked=%t required=%t %q", a.GetQuestionId(), a.GetTicked(), a.GetRequired(), a.GetWording()))
-	}
-	return all
+	return lo.Map(submission.GetAnswers(), func(a *v1.ConsentAnswer, _ int) string {
+		return fmt.Sprintf("%s ticked=%t required=%t %q", a.GetQuestionId(), a.GetTicked(), a.GetRequired(), a.GetWording())
+	})
 }
 
 // updated is the list of forms with the form last updated at the given time.
@@ -501,10 +500,7 @@ func TestARewordedQuestionIsNoEvidence(t *testing.T) {
 	reworded := jsontest.Edit(t, form, jsontest.Replace("/fields/1/title", "Send me everything"))
 	each(t, func() *service { return readable(reworded) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		track := resolved(t, executor, payload(consentFields, consentAnswers))
-		var reported []string
-		for _, a := range track.GetConsentSubmission().GetAnswers() {
-			reported = append(reported, a.GetQuestionId())
-		}
+		reported := lo.Map(track.GetConsentSubmission().GetAnswers(), func(a *v1.ConsentAnswer, _ int) string { return a.GetQuestionId() })
 		assert.Equal(t, []string{"RUqkXSeXBXSd", "OU3E4w2zbpno"}, reported)
 	})
 }
@@ -524,16 +520,12 @@ func TestTheDescriptionIsPartOfTheWording(t *testing.T) {
 		jsontest.Add("/fields/3/properties/fields/0/properties/description", "Once a week."))
 	want := []string{"Send me the newsletter\nWe share your data with partners.", "May we call you?", "Marketing\nOnce a week.\nEmail me offers"}
 	each(t, func() *service { return readable(described) }, func(t *testing.T, executor integrations.Executor, _ *service) {
-		var reported, listed []string
-		for _, a := range resolved(t, executor, payload(consentFields, consentAnswers)).GetConsentSubmission().GetAnswers() {
-			reported = append(reported, a.GetWording())
-		}
+		answers := resolved(t, executor, payload(consentFields, consentAnswers)).GetConsentSubmission().GetAnswers()
+		reported := lo.Map(answers, func(a *v1.ConsentAnswer, _ int) string { return a.GetWording() })
 		assert.Equal(t, want, reported)
 		forms := consentForms(t, executor).GetForms()
 		require.Len(t, forms, 1)
-		for _, q := range forms[0].GetQuestions() {
-			listed = append(listed, q.GetWording())
-		}
+		listed := lo.Map(forms[0].GetQuestions(), func(q *v1.ConsentQuestion, _ int) string { return q.GetWording() })
 		assert.Equal(t, want, listed)
 	})
 }
@@ -662,10 +654,9 @@ func TestAFormThatCannotBeReadSettlesOrWaits(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string, earlier ...string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	var previous []*v1.TopicParameters
-	for _, ids := range earlier {
-		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
-	}
+	previous := lo.Map(earlier, func(ids string, _ int) *v1.TopicParameters {
+		return &v1.TopicParameters{Values: map[string]string{"formIds": ids}}
+	})
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		Account: &v1.Account{ProviderId: typeform.ID, SettingsVersion: typeform.SettingsVersion, Id: "01HZ000000000000000000000A", Access: integrations.ByCredentials(credentials)}, TopicId: "responses",
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms},
@@ -848,10 +839,9 @@ func TestFormsThatAskAYesOrANoAreListed(t *testing.T) {
 		assert.False(t, reply.GetIncomplete())
 		require.Len(t, reply.GetForms(), 1)
 		assert.Equal(t, "lT4Z3j", reply.GetForms()[0].GetId())
-		var questions []string
-		for _, q := range reply.GetForms()[0].GetQuestions() {
-			questions = append(questions, fmt.Sprintf("%s %t", q.GetId(), q.GetRequired()))
-		}
+		questions := lo.Map(reply.GetForms()[0].GetQuestions(), func(q *v1.ConsentQuestion, _ int) string {
+			return fmt.Sprintf("%s %t", q.GetId(), q.GetRequired())
+		})
 		assert.Equal(t, []string{"gFFf3xAkJKsr false", "RUqkXSeXBXSd true", "OU3E4w2zbpno false"}, questions)
 	})
 }
@@ -882,9 +872,9 @@ func plain(fields ...object) string {
 
 func TestPastResponsesAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 	items := []object{item(token, "2018-01-18T18:17:02Z", consentAnswers...), item("later", "2018-01-19T00:00:00Z", consentAnswers...)}
-	for i := range 98 {
-		items = append(items, item("older"+strconv.Itoa(i), "2017-09-14T22:38:22Z", consentAnswers...))
-	}
+	items = append(items, lo.Times(98, func(i int) object {
+		return item("older"+strconv.Itoa(i), "2017-09-14T22:38:22Z", consentAnswers...)
+	})...)
 	each(t, func() *service {
 		return open(map[string]string{
 			"GET /forms/lT4Z3j": form, "GET /forms/lT4Z3j/responses": responses(items...),

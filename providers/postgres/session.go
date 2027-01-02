@@ -11,6 +11,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 )
 
 const (
@@ -102,10 +103,7 @@ func (s *session) transact(ctx context.Context, options transactionOptions, work
 		// Names mean what the server has for them, and a text what is written.
 		"search_path": "pg_catalog", "standard_conforming_strings": "on", "client_encoding": "UTF8", "TimeZone": "UTC", "DateStyle": "ISO",
 	}
-	values := make([]string, 0, len(settings))
-	for name, value := range settings {
-		values = append(values, "("+literal(name)+", "+literal(value)+")")
-	}
+	values := lo.MapToSlice(settings, func(name, value string) string { return "(" + literal(name) + ", " + literal(value) + ")" })
 	// The other levels of isolation would fail a transaction whose rows another one changed, and a user may have one
 	// by default.
 	began, err := s.conn.BeginTx(ctx, pgx.TxOptions{BeginQuery: fmt.Sprintf(beginWith, strings.Join(values, ", "))})

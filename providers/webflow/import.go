@@ -10,6 +10,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 // maxQueued bounds the forms a checkpoint names ahead, within its size.
@@ -32,9 +33,7 @@ func following(forms []form, id string) (position, form, bool) {
 		return position{}, form{}, false
 	}
 	at, rest := position{Form: forms[i].ID}, forms[i+1:]
-	for _, f := range rest[:min(len(rest), maxQueued)] {
-		at.Queue = append(at.Queue, f.ID)
-	}
+	at.Queue = lo.Map(rest[:min(len(rest), maxQueued)], func(f form, _ int) string { return f.ID })
 	at.More = len(rest) > maxQueued
 	return at, forms[i], true
 }

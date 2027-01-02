@@ -6,6 +6,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -47,11 +48,8 @@ func TestShopifyReadsTheCustomersChangedInAPeriod(t *testing.T) {
 }
 
 func TestShopifyStreamsDeclareHowOftenTheyAreReadAgain(t *testing.T) {
-	intervals := map[string]time.Duration{}
-	for _, stream := range shopify.New(nil).Manifest.GetDataSource().GetImportStreams() {
-		if stream.GetReadsChanges() {
-			intervals[stream.GetId()] = stream.GetReconcileInterval().AsDuration()
-		}
-	}
+	intervals := lo.FilterSliceToMap(shopify.New(nil).Manifest.GetDataSource().GetImportStreams(), func(stream *v1.ImportStream) (string, time.Duration, bool) {
+		return stream.GetId(), stream.GetReconcileInterval().AsDuration(), stream.GetReadsChanges()
+	})
 	assert.Equal(t, map[string]time.Duration{"customers": time.Hour, "orders": 5 * time.Minute}, intervals)
 }

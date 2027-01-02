@@ -10,6 +10,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 const (
@@ -60,7 +61,7 @@ type books struct {
 }
 
 func (r reader) books(ctx context.Context, orders []orderRecord) (books, *v1.Issue, error) {
-	b := books{groups: map[string]string{}, currencies: map[string]string{}}
+	var b books
 	var statuses struct {
 		Statuses map[string]struct{ Group string } `exchange:"required"`
 	}
@@ -68,9 +69,7 @@ func (r reader) books(ctx context.Context, orders []orderRecord) (books, *v1.Iss
 	if err != nil || issue != nil {
 		return b, issue, err
 	}
-	for code, status := range statuses.Statuses {
-		b.groups[code] = status.Group
-	}
+	b.groups = lo.MapValues(statuses.Statuses, func(status struct{ Group string }, _ string) string { return status.Group })
 	// An order usually names its currency.
 	if !slices.ContainsFunc(orders, func(o orderRecord) bool { return o.Currency == "" }) {
 		return b, issue, nil
@@ -82,9 +81,7 @@ func (r reader) books(ctx context.Context, orders []orderRecord) (books, *v1.Iss
 	if err != nil || issue != nil {
 		return b, issue, err
 	}
-	for code, site := range sites.Sites {
-		b.currencies[code] = site.Currency
-	}
+	b.currencies = lo.MapValues(sites.Sites, func(site struct{ Currency string }, _ string) string { return site.Currency })
 	return b, issue, nil
 }
 

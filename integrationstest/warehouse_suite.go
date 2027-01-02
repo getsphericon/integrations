@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -204,12 +205,9 @@ func (f feedOf) holds(t testing.TB, table *v1.WarehouseTable, want ...map[string
 // shows wants a view to show rows of these values and no other, each with the columns of the view alone.
 func (f feedOf) shows(t testing.TB, table *v1.WarehouseTable, view *v1.WarehouseView, want ...map[string]any) {
 	t.Helper()
-	shown := &v1.WarehouseTable{Name: view.GetName()}
-	for _, column := range table.GetColumns() {
-		if slices.Contains(view.GetColumns(), column.GetName()) {
-			shown.Columns = append(shown.Columns, column)
-		}
-	}
+	shown := &v1.WarehouseTable{Name: view.GetName(), Columns: lo.Filter(table.GetColumns(), func(column *v1.WarehouseColumn, _ int) bool {
+		return slices.Contains(view.GetColumns(), column.GetName())
+	})}
 	for _, property := range view.GetProperties() {
 		shown.Columns = append(shown.Columns, &v1.WarehouseColumn{Name: property.GetName(), Type: property.GetType()})
 	}
@@ -724,10 +722,9 @@ func checkViewColumns(t testing.TB, feed feedOf) {
 			property("nested", v1.WarehouseType_WAREHOUSE_TYPE_TEXT, "anObject", "device", "type"),
 		},
 	}
-	read := map[v1.WarehouseType]bool{}
-	for _, property := range view.GetProperties() {
-		read[property.GetType()] = true
-	}
+	read := lo.SliceToMap(view.GetProperties(), func(property *v1.WarehouseViewProperty) (v1.WarehouseType, bool) {
+		return property.GetType(), true
+	})
 	for number, name := range v1.WarehouseType_name {
 		if number != 0 && !read[v1.WarehouseType(number)] {
 			t.Errorf("the suite has no property of the type %s", name)
@@ -931,10 +928,7 @@ func checkViewReadByAnother(t testing.TB, feed feedOf) {
 	feed.database.MakeView("own_clicks", "message_clicked")
 	reads := func(want ...int64) {
 		t.Helper()
-		var got []int64
-		for _, row := range feed.database.Rows("own_clicks") {
-			got = append(got, row["id"].(int64))
-		}
+		got := lo.Map(feed.database.Rows("own_clicks"), func(row map[string]any, _ int) int64 { return row["id"].(int64) })
 		if !slices.Equal(got, want) {
 			t.Errorf("the customer's view shows %v, want %v", got, want)
 		}
@@ -1018,10 +1012,7 @@ func checkReload(t testing.TB, feed feedOf) {
 	before := feed.database.Tables()
 	reads := func(ids ...int64) {
 		t.Helper()
-		var want []map[string]any
-		for _, id := range ids {
-			want = append(want, map[string]any{"id": id})
-		}
+		want := lo.Map(ids, func(id int64, _ int) map[string]any { return map[string]any{"id": id} })
 		feed.holds(t, events, want...)
 		feed.shows(t, events, view, want...)
 		feed.shows(t, events, unnamed, want...)

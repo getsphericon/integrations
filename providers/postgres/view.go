@@ -9,6 +9,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 )
 
 const (
@@ -38,10 +39,7 @@ func (v view) query(present []string) string {
 		return len(present)
 	}
 	columns := slices.SortedStableFunc(slices.Values(v.columns), func(a, b viewColumn) int { return place(a) - place(b) })
-	written := make([]string, len(columns))
-	for i, column := range columns {
-		written[i] = column.value + " AS " + identifier(column.name)
-	}
+	written := lo.Map(columns, func(column viewColumn, _ int) string { return column.value + " AS " + identifier(column.name) })
 	return "SELECT " + strings.Join(written, ", ") + " FROM " + v.over + v.joined + v.where
 }
 
@@ -63,10 +61,7 @@ func (t *transaction) make(ctx context.Context, made view, feed string, present 
 	if codeOf(err) != invalidDefinition {
 		return err
 	}
-	columns := make([]string, len(made.columns))
-	for i, column := range made.columns {
-		columns[i] = column.name
-	}
+	columns := lo.Map(made.columns, func(column viewColumn, _ int) string { return column.name })
 	err = t.attempt(ctx, func(t *transaction) error {
 		grants, err := t.grants(ctx, made.name, made.name, columns)
 		if err != nil {
@@ -89,20 +84,17 @@ func optionsOf(present standing) string {
 	if len(present.options) == 0 {
 		return ""
 	}
-	options := make([]string, len(present.options))
-	for i, option := range present.options {
+	options := lo.Map(present.options, func(option string, _ int) string {
 		name, value, _ := strings.Cut(option, "=")
-		options[i] = identifier(name) + " = " + literal(value)
-	}
+		return identifier(name) + " = " + literal(value)
+	})
 	return " WITH (" + strings.Join(options, ", ") + ")"
 }
 
 // plainView is what readers have in front of the rows of a table.
 func (n namespace) plainView(at place, over string, columns []field) view {
 	made := view{name: at.plain, over: n.name(over), text: "One row for each " + strings.ReplaceAll(strings.TrimSuffix(at.plain, "s"), "_", " ") + "."}
-	for _, column := range columns {
-		made.columns = append(made.columns, viewColumn{column.name, identifier(column.name)})
-	}
+	made.columns = lo.Map(columns, func(column field, _ int) viewColumn { return viewColumn{column.name, identifier(column.name)} })
 	return made
 }
 
@@ -125,9 +117,7 @@ func (n namespace) subjectView(table string, described *v1.WarehouseView) view {
 		joined: " LEFT JOIN (SELECT " + name + " AS name, min(" + id + ") AS id FROM " + n.name(table) +
 			" WHERE " + id + " IS NOT NULL GROUP BY " + name + " HAVING min(" + id + ") = max(" + id + ")) AS named ON r." + id + " IS NULL AND named.name = r." + name,
 	}
-	for _, column := range described.GetColumns() {
-		made.columns = append(made.columns, viewColumn{column, "r." + identifier(column)})
-	}
+	made.columns = lo.Map(described.GetColumns(), func(column string, _ int) viewColumn { return viewColumn{column, "r." + identifier(column)} })
 	made.columns = append(made.columns,
 		viewColumn{subject.GetName(), "coalesce(r." + id + ", named.id, r." + name + ")"},
 		viewColumn{subject.GetKnownById(), "(r." + id + " IS NOT NULL OR named.id IS NOT NULL)"})
@@ -137,9 +127,7 @@ func (n namespace) subjectView(table string, described *v1.WarehouseView) view {
 // eventView shows the Events of one action. It reads the view of the Events, and so follows it to a new table.
 func (n namespace) eventView(events string, described *v1.WarehouseView) view {
 	made := view{name: described.GetName(), over: n.name(events) + " AS e", text: "The events of one action, with their properties as columns."}
-	for _, column := range described.GetColumns() {
-		made.columns = append(made.columns, viewColumn{column, "e." + identifier(column)})
-	}
+	made.columns = lo.Map(described.GetColumns(), func(column string, _ int) viewColumn { return viewColumn{column, "e." + identifier(column)} })
 	for _, property := range described.GetProperties() {
 		value := propertyValue(property)
 		if property.GetWithoutPlaceholder() {
@@ -167,10 +155,7 @@ const (
 // propertyValue reads a property as its type. A CASE keeps a cast from a value it would fail on:
 // https://www.postgresql.org/docs/current/functions-conditional.html#FUNCTIONS-CASE
 func propertyValue(property *v1.WarehouseViewProperty) string {
-	steps := make([]string, len(property.GetPath()))
-	for i, step := range property.GetPath() {
-		steps[i] = literal(step)
-	}
+	steps := lo.Map(property.GetPath(), func(step string, _ int) string { return literal(step) })
 	path := "ARRAY[" + strings.Join(steps, ", ") + "]"
 	value, text := "(e.properties #> "+path+")", "(e.properties #>> "+path+")"
 	is := func(kind string) string { return "jsonb_typeof(" + value + ") = '" + kind + "'" }

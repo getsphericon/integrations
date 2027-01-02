@@ -2,6 +2,7 @@ package chargebee
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,9 +35,7 @@ type customerPage struct {
 // order of creation, which no change moves.
 func (a *Adapter) customers(ctx context.Context, s account, offset string, filter url.Values) (page customerPage, answer exchange.Answer, err error) {
 	query := url.Values{"limit": {"100"}, "sort_by[asc]": {"created_at"}}
-	for name, values := range filter {
-		query[name] = values
-	}
+	maps.Copy(query, filter)
 	if offset != "" {
 		query.Set("offset", offset)
 	}

@@ -29,6 +29,11 @@ otherwise, one fact to an assertion, and never `require` in the handler of a ser
 `protocmp.Transform()`, since `assert.Equal` tells equal messages apart, and JSON with `jsontest.Same`, since `JSONEq`
 rounds large numbers. `providers/tally` shows both rules in use.
 
+A loop whose whole body builds a list or a map from another is a call of `samber/lo` (`Map`, `Filter`, `FilterMap`,
+`KeyBy`, `Uniq`, `OmitByValues` for the fields that are set), and of `slices` or `maps` where the standard library has it.
+A loop that returns early, handles an error or does several things stays a loop, and so does one whose caller or test
+tells nil from an empty list, since `lo` gives the empty one.
+
 Run Go builds, vet, lint and tests through `heavy --`, on the packages the change touches
 (`heavy -- go test ./providers/<name>/...`); CI runs them on the whole module.
 Run live tests only upon explicit request. Follow the

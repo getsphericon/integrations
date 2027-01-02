@@ -24,6 +24,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/warehouse"
 	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -367,10 +368,7 @@ func TestKeepsAColumnThatTheContractNoLongerHas(t *testing.T) {
 func TestTakesALargeLoad(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		const count = 25_000
-		rows := make([]*v1.WarehouseRow, count)
-		for i := range rows {
-			rows[i] = event(int64(i+1), 1, by(int64(i+1)))
-		}
+		rows := lo.Times(count, func(i int) *v1.WarehouseRow { return event(int64(i+1), 1, by(int64(i+1))) })
 		send(t, executor, db.target("events"), nil, rows...)
 		db.answers(t, "SELECT count(*), count(DISTINCT id) FROM NAME.events", "25000|25000")
 		var removals []*v1.WarehouseRemoval
@@ -610,10 +608,9 @@ func TestReadsAPropertyOfAnyValue(t *testing.T) {
 				target := db.target("events")
 				target.Views = clicked(property("value", kind))
 				given := slices.Collect(maps.Keys(cases))
-				rows := make([]*v1.WarehouseRow, len(given))
-				for i, value := range given {
-					rows[i] = event(int64(i+1), 1, with(jsontest.Of(object{"value": json.RawMessage(value)})))
-				}
+				rows := lo.Map(given, func(value string, i int) *v1.WarehouseRow {
+					return event(int64(i+1), 1, with(jsontest.Of(object{"value": json.RawMessage(value)})))
+				})
 				send(t, executor, target, nil, rows...)
 				lines, err := db.ask(db.admin, "SET TimeZone = 'UTC'; SELECT value FROM NAME.message_clicked ORDER BY id")
 				require.NoError(t, err)
@@ -634,13 +631,12 @@ func TestReadsAPartOfTheEventsByAnIndex(t *testing.T) {
 		target := db.target("events")
 		target.Views = clicked(property("url", v1.WarehouseType_WAREHOUSE_TYPE_TEXT))
 		target.Views[0].Columns = []string{"id", "occurred_at", "contact_id"}
-		rows := make([]*v1.WarehouseRow, 20_000)
-		for i := range rows {
-			rows[i] = event(int64(i+1), 1, func(row *v1.WarehouseEvent) {
+		rows := lo.Times(20_000, func(i int) *v1.WarehouseRow {
+			return event(int64(i+1), 1, func(row *v1.WarehouseEvent) {
 				row.Action = []string{"message.clicked", "message.sent"}[i%2]
 				row.ContactId, row.OccurredAt = proto.Int64(int64(i%2000)), timestamppb.New(morning.Add(time.Duration(i)*time.Minute))
 			})
-		}
+		})
 		send(t, executor, target, nil, rows...)
 		swap(t, executor, db.beside(t, executor, "events", "anew", rows...))
 		db.run("ANALYZE NAME.events__internal")
@@ -975,9 +971,9 @@ func TestAsksOnceForAllViews(t *testing.T) {
 	eachFeed(t, func(t *testing.T, executor integrations.Executor, db *feedDatabase) {
 		sent := func(views int) int {
 			target := db.target("events")
-			for i := range views {
-				target.Views = append(target.Views, &v1.WarehouseView{Name: fmt.Sprintf("view_%d", i), Action: "message.clicked", Columns: []string{"id"}})
-			}
+			target.Views = lo.Times(views, func(i int) *v1.WarehouseView {
+				return &v1.WarehouseView{Name: fmt.Sprintf("view_%d", i), Action: "message.clicked", Columns: []string{"id"}}
+			})
 			send(t, executor, target, nil)
 			messages := 0
 			target.Account.Access = integrations.ByCredentials(db.through(func(sent []byte) ([]byte, bool) { messages++; return sent, true }))

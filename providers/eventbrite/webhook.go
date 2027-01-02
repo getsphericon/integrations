@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -156,21 +157,8 @@ func elsewhere(of *event, account string) bool {
 
 // eachAddress gives the tickets of each address of an order.
 func eachAddress(tickets []attendee) [][]attendee {
-	var all [][]attendee
-	at := map[string]int{}
-	for _, one := range tickets {
-		if one.address() == "" {
-			continue
-		}
-		key := strings.ToLower(one.address())
-		i, ok := at[key]
-		if !ok {
-			i, at[key] = len(all), len(all)
-			all = append(all, nil)
-		}
-		all[i] = append(all[i], one)
-	}
-	return all
+	addressed := lo.Filter(tickets, func(one attendee, _ int) bool { return one.address() != "" })
+	return lo.PartitionBy(addressed, func(one attendee) string { return strings.ToLower(one.address()) })
 }
 
 // ResolveNotification reads the order or the ticket a webhook named, as it stands now.

@@ -24,6 +24,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/woocommerce"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -270,11 +271,7 @@ func read(t *testing.T, executor integrations.Executor, stream, checkpoint strin
 
 // upTo are the ids from 1 to count.
 func upTo(count int) []int {
-	var ids []int
-	for id := range count {
-		ids = append(ids, id+1)
-	}
-	return ids
+	return lo.Times(count, func(i int) int { return i + 1 })
 }
 
 // customerList answers pages of the customers with these ids, as WooCommerce pages them by offset. It leaves a hidden
@@ -300,21 +297,15 @@ func customerList(ids *[]int, hidden ...int) func(*http.Request) reply {
 
 // customers are the ones of customerList as the import gives them.
 func customers(ids []int) []*v1.Customer {
-	var all []*v1.Customer
-	for _, id := range ids {
-		all = append(all, &v1.Customer{
+	return lo.Map(ids, func(id int, _ int) *v1.Customer {
+		return &v1.Customer{
 			ExternalId: strconv.Itoa(id), Email: fmt.Sprintf("c%d@example.com", id), FirstName: "John", LastName: "Doe", Phone: "+14155550100",
-		})
-	}
-	return all
+		}
+	})
 }
 
 func imported(page *v1.ReadImportPageResponse) []*v1.Customer {
-	var all []*v1.Customer
-	for _, operation := range page.GetOperations() {
-		all = append(all, operation.GetCustomer())
-	}
-	return all
+	return lo.Map(page.GetOperations(), func(operation *v1.ImportOperation, _ int) *v1.Customer { return operation.GetCustomer() })
 }
 
 // readAll reads the customers from the checkpoint to the end.
@@ -423,11 +414,7 @@ func set(name string, value any) jsontest.Change { return jsontest.Replace("/"+n
 
 // orders is a page of these orders.
 func orders(rows ...string) string {
-	page := list{}
-	for _, row := range rows {
-		page = append(page, json.RawMessage(row))
-	}
-	return jsontest.Of(page)
+	return jsontest.Of(lo.Map(rows, func(row string, _ int) json.RawMessage { return json.RawMessage(row) }))
 }
 
 func TestPastOrders(t *testing.T) {

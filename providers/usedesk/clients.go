@@ -9,6 +9,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 )
 
 // pageSize is what Usedesk returns of a list at most. An offset counts pages, not records.
@@ -56,10 +57,7 @@ func (c client) email() string {
 
 // phone is the first number whose country is known, or the first one when none is.
 func (c client) phone() string {
-	numbers := make([]string, len(c.Phones))
-	for i, row := range c.Phones {
-		numbers[i] = strings.TrimSpace(row.Phone)
-	}
+	numbers := lo.Map(c.Phones, func(row struct{ Phone string }, _ int) string { return strings.TrimSpace(row.Phone) })
 	return phonenumber.PickRegional(numbers...)
 }
 

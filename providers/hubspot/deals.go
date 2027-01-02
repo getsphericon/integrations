@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/deals"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -360,11 +362,9 @@ func (r record) results(one change, person record, currency string) ([]*v1.Event
 	if amount := json.Number(r.text(amountProperty)); json.Valid([]byte(amount)) {
 		properties["value"] = amount
 	}
-	for name, value := range map[string]string{"currency": currency, "stage": one.stage.name, "pipeline": one.stage.pipeline} {
-		if value != "" {
-			properties[name] = value
-		}
-	}
+	maps.Copy(properties, lo.OmitByValues(map[string]any{
+		"currency": currency, "stage": one.stage.name, "pipeline": one.stage.pipeline,
+	}, []any{""}))
 	recorded, err := json.Marshal(properties)
 	if err != nil {
 		return nil, errResponse
@@ -385,12 +385,9 @@ func (r record) results(one change, person record, currency string) ([]*v1.Event
 		return []*v1.EventSourceResult{result}, nil
 	}
 	result.Email = person.text("email")
-	traits := map[string]string{"email": result.Email}
-	for name, property := range map[string]string{"firstName": "firstname", "lastName": "lastname"} {
-		if value := person.text(property); value != "" {
-			traits[name] = value
-		}
-	}
+	traits := lo.OmitByValues(map[string]string{
+		"email": result.Email, "firstName": person.text("firstname"), "lastName": person.text("lastname"),
+	}, []string{""})
 	claim, err := json.Marshal(traits)
 	if err != nil {
 		return nil, errResponse

@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/vkads"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -176,13 +177,9 @@ func pageOf(t *testing.T, executor integrations.Executor, window *v1.ImportReadW
 
 // tracked are the message ids of the events of the operations.
 func tracked(operations []*v1.ImportOperation) []string {
-	var ids []string
-	for _, operation := range operations {
-		if operation.GetEvent().GetTrack() != nil {
-			ids = append(ids, operation.GetEvent().GetMessageId())
-		}
-	}
-	return ids
+	return lo.FilterMap(operations, func(operation *v1.ImportOperation, _ int) (string, bool) {
+		return operation.GetEvent().GetMessageId(), operation.GetEvent().GetTrack() != nil
+	})
 }
 
 // issuing and refreshing are the two ways to a token.
@@ -452,10 +449,8 @@ func TestEveryLeadIsReadOnceThoughOthersComeMeanwhile(t *testing.T) {
 		return vk
 	}
 	each(t, open, func(t *testing.T, executor integrations.Executor, vk *service) {
-		var want, got []string
-		for i := range 233 {
-			want = append(want, fmt.Sprintf("lead:%d", 1000+i))
-		}
+		want := lo.Times(233, func(i int) string { return fmt.Sprintf("lead:%d", 1000+i) })
+		var got []string
 		var checkpoint []byte
 		complete := false
 		for i := range 10 {

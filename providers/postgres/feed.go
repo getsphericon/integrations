@@ -9,6 +9,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -109,9 +110,7 @@ func (a *Adapter) feed(ctx context.Context, target *v1.WarehouseTableTarget, wor
 // survey finds what stands, and refuses a name that is somebody else's.
 func (f *feed) survey(ctx context.Context, t *transaction) error {
 	names := f.place.names()
-	for _, described := range f.target.GetViews() {
-		names = append(names, described.GetName())
-	}
+	names = append(names, lo.Map(f.target.GetViews(), func(described *v1.WarehouseView, _ int) string { return described.GetName() })...)
 	there, err := t.schemaStands(ctx)
 	if err != nil {
 		return err
@@ -124,11 +123,10 @@ func (f *feed) survey(ctx context.Context, t *transaction) error {
 		return err
 	}
 	refused := refusal{foreignTable: foreign(f.place, f.stands, f.target.GetFeed())}
-	for _, described := range f.target.GetViews() {
-		if stands, there := f.stands[described.GetName()]; there && !stands.viewOf(f.target.GetFeed()) {
-			refused.foreignViews = append(refused.foreignViews, described.GetName())
-		}
-	}
+	refused.foreignViews = lo.FilterMap(f.target.GetViews(), func(described *v1.WarehouseView, _ int) (string, bool) {
+		stands, there := f.stands[described.GetName()]
+		return described.GetName(), there && !stands.viewOf(f.target.GetFeed())
+	})
 	if refused.foreignTable || len(refused.foreignViews) != 0 {
 		return refused
 	}

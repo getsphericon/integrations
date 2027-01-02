@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/judgeme"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -127,10 +128,7 @@ func withoutEmail() jsontest.Change {
 
 // reviews is a page of the shop's reviews.
 func reviews(perPage int, items ...string) string {
-	rows := list{}
-	for _, item := range items {
-		rows = append(rows, json.RawMessage(item))
-	}
+	rows := lo.Map(items, func(item string, _ int) any { return json.RawMessage(item) })
 	return jsontest.Of(object{"current_page": 1, "per_page": perPage, "reviews": rows})
 }
 

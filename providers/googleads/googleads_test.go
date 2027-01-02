@@ -31,6 +31,7 @@ import (
 	"github.com/getsphericon/integrations/providers/googleads"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -451,11 +452,8 @@ func (g *google) count(call string) (count int) {
 }
 
 // sizes are how many people each ingest had.
-func (g *google) sizes() (sizes []int) {
-	for _, sent := range g.ingests {
-		sizes = append(sizes, len(membersOf(sent)))
-	}
-	return sizes
+func (g *google) sizes() []int {
+	return lo.Map(g.ingests, func(sent object, _ int) int { return len(membersOf(sent)) })
 }
 
 // hold puts a list of the owner's beside those the adapter makes.
@@ -527,11 +525,9 @@ func same(t *testing.T, want, got proto.Message) {
 func issueOf(kind v1.IssueKind) *v1.Issue { return &v1.Issue{Kind: kind} }
 
 func crowd(from, count int) []*v1.AdAudienceMember {
-	members := make([]*v1.AdAudienceMember, count)
-	for i := range members {
-		members[i] = &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", from+i)}
-	}
-	return members
+	return lo.Times(count, func(i int) *v1.AdAudienceMember {
+		return &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", from+i)}
+	})
 }
 
 func listOf(members []*v1.AdAudienceMember) integrations.AdAudienceList {
@@ -685,10 +681,7 @@ func TestAListBecomesACustomerMatchListOfHashes(t *testing.T) {
 			},
 		}, a.google.lists[id].fields)
 
-		people := list{}
-		for i := range 100 {
-			people = append(people, sentAs(byEmail(fmt.Sprintf("person-%d@example.com", i))))
-		}
+		people := lo.Times(100, func(i int) any { return sentAs(byEmail(fmt.Sprintf("person-%d@example.com", i))) })
 		people = append(people,
 			sentAs(byEmail("annlee@gmail.com"), byPhone("+14155550100")), sentAs(byEmail("bob@googlemail.com")),
 			sentAs(byEmail("cy.d+x@example.com")), sentAs(byPhone("+14155550101")))

@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/smtp"
 	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -204,11 +205,7 @@ func assertEventID(t *testing.T, verify verifier, request func(body string) *v1.
 
 // batch is a callback of several events.
 func batch(events ...string) string {
-	all := list{}
-	for _, event := range events {
-		all = append(all, json.RawMessage(event))
-	}
-	return jsontest.Of(all)
+	return jsontest.Of(lo.Map(events, func(event string, _ int) json.RawMessage { return json.RawMessage(event) }))
 }
 
 const postmarkBounce = `{"RecordType":"Bounce","Type":"HardBounce","ID":42,"MessageID":"postmark-message","Email":"Member@example.com"}`
@@ -582,10 +579,9 @@ func TestFeedbackProvidersListTheirInboundAdapter(t *testing.T) {
 		})
 	}
 	t.Run("plain SMTP", func(t *testing.T) {
-		var relay []string
-		for _, adapter := range smtp.New(smtp.Connection{}, false).Manifest.GetInboundAdapters() {
-			relay = append(relay, adapter.GetName())
-		}
+		relay := lo.Map(smtp.New(smtp.Connection{}, false).Manifest.GetInboundAdapters(), func(adapter *v1.InboundAdapter, _ int) string {
+			return adapter.GetName()
+		})
 		assert.ElementsMatch(t, []string{
 			"sns", "eventPublishing", smtp.PostmarkID, smtp.MailgunID, smtp.SendGridID, smtp.ResendID, smtp.BrevoID, smtp.MailjetID,
 			smtp.SMTP2GOID, smtp.SocketLabsID, smtp.UnisenderGoID,

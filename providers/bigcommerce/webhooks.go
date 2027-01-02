@@ -16,6 +16,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 )
 
 const (
@@ -199,10 +200,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			}
 			query := url.Values{"limit": {strconv.Itoa(webhooksPerPage)}, "page": {strconv.Itoa(page)}}
 			status, issue, err := a.call(ctx, s, http.MethodGet, "/v3/hooks", query, nil, &reply)
-			hooks := make([]webhooks.Hook, len(reply.Data))
-			for i, row := range reply.Data {
-				hooks[i] = webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.Destination, Event: row.Scope, State: webhooks.Outdated}
-			}
+			hooks := lo.Map(reply.Data, func(row webhook, _ int) webhooks.Hook {
+				return webhooks.Hook{ID: strconv.FormatInt(row.ID, 10), Address: row.Destination, Event: row.Scope, State: webhooks.Outdated}
+			})
 			return hooks, page < reply.Meta.Pagination.TotalPages, exchange.Answer{Status: status, Issue: issue}, err
 		}),
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {

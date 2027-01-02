@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/clickhouse"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -185,10 +186,9 @@ func TestReadsAListBesideListsOfOtherTypes(t *testing.T) {
 		}}
 		for turn := range lists {
 			lists := append(slices.Clone(lists[turn:]), lists[:turn]...)
-			rows := make([]*v1.WarehouseRow, len(lists))
-			for i, given := range lists {
-				rows[i] = event(int64(i+1), int64(turn), with(jsontest.Of(object{"list": json.RawMessage(given.list)})))
-			}
+			rows := lo.Map(lists, func(one given, i int) *v1.WarehouseRow {
+				return event(int64(i+1), int64(turn), with(jsontest.Of(object{"list": json.RawMessage(one.list)})))
+			})
 			send(t, executor, target, nil, rows...)
 			shown := db.Rows("lists")
 			require.Len(t, shown, len(lists))
@@ -208,9 +208,9 @@ func TestShowsAPropertyNamedAsAColumn(t *testing.T) {
 	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
 		const action = "it's ? {id:Int64} $1 @p \\ `x`"
 		view := &v1.WarehouseView{Name: "shadows", Action: action, WithoutMachine: true, Columns: []string{"id"}}
-		for _, name := range []string{"action", "machine", "properties", "version"} {
-			view.Properties = append(view.Properties, &v1.WarehouseViewProperty{Name: name, Type: v1.WarehouseType_WAREHOUSE_TYPE_TEXT, Path: []string{name}})
-		}
+		view.Properties = lo.Map([]string{"action", "machine", "properties", "version"}, func(name string, _ int) *v1.WarehouseViewProperty {
+			return &v1.WarehouseViewProperty{Name: name, Type: v1.WarehouseType_WAREHOUSE_TYPE_TEXT, Path: []string{name}}
+		})
 		target := db.target("events")
 		target.Views = []*v1.WarehouseView{view}
 		send(t, executor, target, nil, event(1, 1, func(row *v1.WarehouseEvent) {
@@ -1054,10 +1054,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 func TestTakesALargeLoad(t *testing.T) {
 	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
 		const count = 60_000
-		rows := make([]*v1.WarehouseRow, count)
-		for i := range rows {
-			rows[i] = event(int64(i+1), 1, by(int64(i+1)))
-		}
+		rows := lo.Times(count, func(i int) *v1.WarehouseRow { return event(int64(i+1), 1, by(int64(i+1))) })
 		send(t, executor, db.target("events"), nil, rows...)
 		db.answers(t, "SELECT count(), uniqExact(id) FROM events", "60000	60000")
 		var removals []*v1.WarehouseRemoval

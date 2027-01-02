@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/jotform"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -140,11 +141,7 @@ const questions = `{
 }`
 
 func given(answers object) object {
-	all := object{}
-	for id, answer := range answers {
-		all[id] = object{"answer": answer}
-	}
-	return all
+	return lo.MapValues(answers, func(answer any, _ string) any { return object{"answer": answer} })
 }
 
 func submission(id, created, status string, answers any) object {
@@ -403,10 +400,9 @@ func TestAnAnswerWithoutItsContentIsAnOutage(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string, settings map[string]string, earlier ...string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	var previous []*v1.TopicParameters
-	for _, ids := range earlier {
-		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
-	}
+	previous := lo.Map(earlier, func(ids string, _ int) *v1.TopicParameters {
+		return &v1.TopicParameters{Values: map[string]string{"formIds": ids}}
+	})
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		Account: &v1.Account{ProviderId: jotform.ID, SettingsVersion: jotform.SettingsVersion, Id: owner, Access: integrations.ByCredentials(credentials)}, TopicId: "submissions",
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms},
@@ -417,13 +413,7 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, forms 
 }
 
 func changes(s *service) []string {
-	var all []string
-	for _, call := range s.sent {
-		if !strings.HasPrefix(call, "GET ") {
-			all = append(all, call)
-		}
-	}
-	return all
+	return lo.Filter(s.sent, func(call string, _ int) bool { return !strings.HasPrefix(call, "GET ") })
 }
 
 func TestASubscriptionAddsATokenToTheAddress(t *testing.T) {
@@ -539,10 +529,9 @@ func TestPastSubmissionsAreImportedUnderTheIdsOfLiveOnes(t *testing.T) {
 		assert.Equal(t, int64(1687964421), event.GetOccurredAt().GetSeconds())
 		assert.Nil(t, event.GetTrack().GetConsentSubmission())
 		jsontest.Same(t, event.GetTrack().GetPropertiesJson(), properties)
-		var skipped []string
-		for _, operation := range first.GetOperations()[1:] {
-			skipped = append(skipped, operation.GetSkipped().GetExternalId()+" "+operation.GetSkipped().GetReason().String())
-		}
+		skipped := lo.Map(first.GetOperations()[1:], func(operation *v1.ImportOperation, _ int) string {
+			return operation.GetSkipped().GetExternalId() + " " + operation.GetSkipped().GetReason().String()
+		})
 		assert.Equal(t, []string{
 			"627 SKIPPED_RECORD_REASON_INVALID", "628 SKIPPED_RECORD_REASON_INVALID", "629 SKIPPED_RECORD_REASON_UNREPRESENTABLE",
 		}, skipped)

@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/intercom"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -283,11 +284,9 @@ func pageOf(next string, rows ...any) string {
 
 // idsOf are the ids of the customers of a page.
 func idsOf(page *v1.ReadImportPageResponse) []string {
-	var ids []string
-	for _, operation := range page.GetOperations() {
-		ids = append(ids, operation.GetCustomer().GetExternalId())
-	}
-	return ids
+	return lo.Map(page.GetOperations(), func(operation *v1.ImportOperation, _ int) string {
+		return operation.GetCustomer().GetExternalId()
+	})
 }
 
 // The search is widened by two days, so that neither reading of Intercom's date filter leaves a gap,

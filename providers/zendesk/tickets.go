@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -161,12 +162,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return skipped("the ticket's requester has no email address"), nil
 	}
 	first, last := requester.names()
-	traits := map[string]string{"email": requester.Email}
-	for name, value := range map[string]string{"firstName": first, "lastName": last} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
+	traits := lo.OmitByValues(map[string]string{"email": requester.Email, "firstName": first, "lastName": last}, []string{""})
 	properties := map[string]string{"ticketId": facts.Ticket}
 	if facts.Channel != "" {
 		properties["channel"] = facts.Channel

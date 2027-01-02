@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -156,11 +157,7 @@ func (a *Adapter) all(ctx context.Context, key string, of records, checkpoint []
 }
 
 func (l recordList) ids() []string {
-	ids := make([]string, 0, len(l.Results))
-	for _, row := range l.Results {
-		ids = append(ids, row.ID)
-	}
-	return ids
+	return lo.Map(l.Results, func(row record, _ int) string { return row.ID })
 }
 
 // changePosition is where a read of changes goes on: from the moment of the last record read. After
@@ -244,20 +241,14 @@ func (a *Adapter) importedFields(ctx context.Context, key string) ([]property, *
 	if err != nil || answer.Issue != nil {
 		return nil, answer.Issue, err
 	}
-	fields := ownFields[:len(ownFields):len(ownFields)]
-	for _, definition := range definitions.Results {
-		if !definition.HubspotDefined && propertyName.MatchString(definition.Name) {
-			fields = append(fields, definition)
-		}
-	}
+	fields := append(ownFields[:len(ownFields):len(ownFields)], lo.Filter(definitions.Results, func(definition property, _ int) bool {
+		return !definition.HubspotDefined && propertyName.MatchString(definition.Name)
+	})...)
 	return fields, nil, nil
 }
 
 func (a *Adapter) readContacts(ctx context.Context, key string, ids []string, fields []property) ([]record, *v1.Issue, error) {
-	properties := append([]string(nil), contactProperties...)
-	for _, field := range fields {
-		properties = append(properties, field.Name)
-	}
+	properties := slices.Concat(contactProperties, lo.Map(fields, func(field property, _ int) string { return field.Name }))
 	return a.batch(ctx, key, contactsPath, ids, properties, []string{optOutProperty})
 }
 
@@ -274,11 +265,7 @@ type batchRequest struct {
 }
 
 func inputs(ids []string) batchRequest {
-	var request batchRequest
-	for _, id := range ids {
-		request.Inputs = append(request.Inputs, input{ID: id})
-	}
-	return request
+	return batchRequest{Inputs: lo.Map(ids, func(id string, _ int) input { return input{ID: id} })}
 }
 
 // batch reads the records of the ids with their properties.
@@ -297,13 +284,10 @@ func (a *Adapter) batch(ctx context.Context, key, path string, ids, properties, 
 }
 
 func (c record) fields(definitions []property) map[string]*structpb.Value {
-	values := make(map[string]*structpb.Value)
-	for _, definition := range definitions {
-		if value := definition.value(c.text(definition.Name)); value != nil {
-			values["custom."+definition.Name] = value
-		}
-	}
-	return values
+	return lo.FilterSliceToMap(definitions, func(definition property) (string, *structpb.Value, bool) {
+		value := definition.value(c.text(definition.Name))
+		return "custom." + definition.Name, value, value != nil
+	})
 }
 
 func (p property) value(raw string) *structpb.Value {

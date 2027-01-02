@@ -23,6 +23,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/calendly"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -336,10 +337,7 @@ func TestSubscription(t *testing.T) {
 		run := func(t *testing.T, role, account string, active bool, hooks ...string) (*service, *v1.TopicSubscriptionResponse) {
 			t.Helper()
 			s := newService(role)
-			s.replies[listHook] = nil
-			for _, page := range hooks {
-				s.replies[listHook] = append(s.replies[listHook], reply{200, page})
-			}
+			s.replies[listHook] = lo.Map(hooks, func(page string, _ int) reply { return reply{200, page} })
 			s.replies["DELETE /webhook_subscriptions/HOOK1"] = []reply{{204, ``}}
 			return s, subscribe(t, s.executors(t)[kind], account, active, held)
 		}
@@ -481,12 +479,11 @@ func TestImport(t *testing.T) {
 // A group meeting with more invitees than one answer holds goes on from the invitee page it stopped at.
 func TestImportLargeMeeting(t *testing.T) {
 	people := func(prefix string, next any) reply {
-		var all []object
-		for i := range 100 {
-			all = append(all, person(prefix+strconv.Itoa(i), object{
+		all := lo.Times(100, func(i int) object {
+			return person(prefix+strconv.Itoa(i), object{
 				"cancellation": object{"canceler_type": "host", "created_at": "2026-12-21T09:00:00Z"},
-			}))
-		}
+			})
+		})
 		return reply{200, listed(next, all...)}
 	}
 	for _, kind := range []string{"embedded", "remote"} {

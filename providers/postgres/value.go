@@ -11,6 +11,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 )
 
 // row has its values as PostgreSQL writes them, in the order of the columns. One that is empty is nil.
@@ -61,11 +62,7 @@ func textOf(value any) string {
 	case []int64:
 		return "{" + joined(value, integer) + "}"
 	case []json.RawMessage:
-		objects := make([]json.RawMessage, len(value))
-		for i, object := range value {
-			objects[i] = json.RawMessage(fitJSON(object))
-		}
-		return encoded(objects)
+		return encoded(lo.Map(value, func(object json.RawMessage, _ int) json.RawMessage { return json.RawMessage(fitJSON(object)) }))
 	}
 	return ""
 }
@@ -87,11 +84,7 @@ func indexed(action string) string {
 func integer(number int64) string { return strconv.FormatInt(number, 10) }
 
 func joined[Item any](items []Item, write func(Item) string) string {
-	written := make([]string, len(items))
-	for i, item := range items {
-		written[i] = write(item)
-	}
-	return strings.Join(written, ",")
+	return strings.Join(lo.Map(items, func(item Item, _ int) string { return write(item) }), ",")
 }
 
 // suspectJSON finds a zero byte, half a surrogate pair and a number that may not fit. An object with none of them
@@ -133,11 +126,7 @@ func fitValue(value any) any {
 	case json.Number:
 		return fitNumber(value)
 	case map[string]any:
-		fitted := make(map[string]any, len(value))
-		for key, item := range value {
-			fitted[textOf(key)] = fitValue(item)
-		}
-		return fitted
+		return lo.MapEntries(value, func(key string, item any) (string, any) { return textOf(key), fitValue(item) })
 	case []any:
 		for i, item := range value {
 			value[i] = fitValue(item)

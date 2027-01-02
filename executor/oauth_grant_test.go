@@ -8,6 +8,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/samber/lo"
 )
 
 const keysSchema = `{"x-identity":["clientId"],"required":["clientId","clientSecret"],"properties":{"clientId":{"type":"string"},"clientSecret":{"type":"string","writeOnly":true}}}`
@@ -53,10 +54,7 @@ func TestAProviderAnswersOnlyTheOperationsOfItsGrant(t *testing.T) {
 		if err := registry.Register(grantProvider{&v1.OAuthSetup{Grant: tc.grant}, keysSchema}.provider()); err != nil {
 			t.Fatal(err)
 		}
-		want := make(map[string]bool)
-		for _, operation := range tc.refused {
-			want[operation] = true
-		}
+		want := lo.SliceToMap(tc.refused, func(operation string) (string, bool) { return operation, true })
 		for mode, executor := range map[string]integrations.Executor{"embedded": registry, "grpc": integrationstest.Remote(t, registry)} {
 			for operation, req := range operations {
 				req.Account = &v1.Account{

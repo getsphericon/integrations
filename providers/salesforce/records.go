@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -139,10 +140,7 @@ func (a *Adapter) readRecords(ctx context.Context, s session, req *v1.ReadImport
 	if err != nil || issue != nil {
 		return &v1.ReadImportPageResponse{Issue: issue}, err
 	}
-	ids := make([]string, 0, len(found))
-	for _, row := range found {
-		ids = append(ids, row.text("Id"))
-	}
+	ids := lo.Map(found, func(row record, _ int) string { return row.text("Id") })
 	var records []record
 	issue, err = a.read(ctx, s, http.MethodPost, "/composite/sobjects/"+object.name, map[string][]string{"ids": ids, "fields": names}, &records)
 	if err != nil || issue != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor/internal/manifest"
 	integrationv1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -68,10 +69,9 @@ func (r *Registry) ListProviders(ctx context.Context) ([]*integrationv1.Provider
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make([]*integrationv1.ProviderManifest, 0, len(r.providers))
-	for _, provider := range r.providers {
-		out = append(out, proto.CloneOf(provider.Manifest))
-	}
+	out := lo.MapToSlice(r.providers, func(_ string, provider integrations.Provider) *integrationv1.ProviderManifest {
+		return proto.CloneOf(provider.Manifest)
+	})
 	slices.SortFunc(out, func(a, b *integrationv1.ProviderManifest) int {
 		return strings.Compare(a.GetProviderId(), b.GetProviderId())
 	})

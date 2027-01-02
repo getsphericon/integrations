@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -398,12 +399,9 @@ func changes(moments []int64) routes {
 		for _, filter := range asked.FilterGroups[0].Filters {
 			bounds[filter.Operator] = filter.Value
 		}
-		rows := list{}
-		for id, moment := range moments {
-			if moment >= bounds["GTE"] && moment < bounds["LT"] {
-				rows = append(rows, changedAt(id, time.UnixMilli(moment)))
-			}
-		}
+		rows := lo.FilterMap(moments, func(moment int64, id int) (any, bool) {
+			return changedAt(id, time.UnixMilli(moment)), moment >= bounds["GTE"] && moment < bounds["LT"]
+		})
 		end := min(asked.After+asked.Limit, len(rows))
 		page := object{"results": rows[min(asked.After, end):end]}
 		if end < len(rows) {
@@ -414,10 +412,9 @@ func changes(moments []int64) routes {
 	answers[readContacts] = func(_ url.Values, body string) reply {
 		var asked struct{ Inputs []struct{ ID string } }
 		_ = json.Unmarshal([]byte(body), &asked)
-		rows := list{}
-		for _, input := range asked.Inputs {
-			rows = append(rows, object{"id": input.ID, "properties": object{}})
-		}
+		rows := lo.Map(asked.Inputs, func(input struct{ ID string }, _ int) any {
+			return object{"id": input.ID, "properties": object{}}
+		})
 		return reply{207, jsontest.Of(object{"results": rows})}
 	}
 	return answers

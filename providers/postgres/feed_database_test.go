@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -93,14 +94,12 @@ func (d *feedDatabase) ask(conn *pgx.Conn, statement string) ([][]string, error)
 	var lines [][]string
 	for _, result := range results {
 		for _, row := range result.Rows {
-			line := make([]string, len(row))
-			for i, value := range row {
-				line[i] = string(value)
+			lines = append(lines, lo.Map(row, func(value []byte, _ int) string {
 				if value == nil {
-					line[i] = "null"
+					return "null"
 				}
-			}
-			lines = append(lines, line)
+				return string(value)
+			}))
 		}
 	}
 	return lines, nil
@@ -130,10 +129,7 @@ func (d *feedDatabase) answers(t testing.TB, query string, want ...string) {
 func (d *feedDatabase) answersTo(t testing.TB, conn *pgx.Conn, query string, want ...string) {
 	t.Helper()
 	lines, err := d.ask(conn, query)
-	got := make([]string, len(lines))
-	for i, line := range lines {
-		got[i] = strings.Join(line, "|")
-	}
+	got := lo.Map(lines, func(line []string, _ int) string { return strings.Join(line, "|") })
 	if assert.NoError(t, err, query) {
 		// No line is not the same as an empty one.
 		assert.Equal(t, append([]string{}, want...), got, query)
@@ -148,11 +144,7 @@ func (d *feedDatabase) Tables() []string {
 	d.t.Helper()
 	lines, err := d.ask(d.admin, "SELECT relname FROM pg_class WHERE relnamespace = 'NAME'::regnamespace AND relkind IN ('r', 'v', 'm') ORDER BY relname COLLATE \"C\"")
 	require.NoError(d.t, err)
-	names := make([]string, len(lines))
-	for i, line := range lines {
-		names[i] = line[0]
-	}
-	return names
+	return lo.Map(lines, func(line []string, _ int) string { return line[0] })
 }
 
 // Rows has the values as warehouse.Values names them.

@@ -11,6 +11,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -43,13 +44,10 @@ func (c contact) text(name string) string {
 func (c contact) values(name string) []string {
 	var fields []multifield
 	_ = json.Unmarshal(c[name], &fields)
-	var values []string
-	for _, field := range fields {
-		if value := strings.TrimSpace(field.VALUE); value != "" {
-			values = append(values, value)
-		}
-	}
-	return values
+	return lo.FilterMap(fields, func(field multifield, _ int) (string, bool) {
+		value := strings.TrimSpace(field.VALUE)
+		return value, value != ""
+	})
 }
 
 // ReadImportPage reads the contacts in the order of their ids, going on from the last one read, so a

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -101,13 +103,9 @@ func (p appointment) track(id, action string, at time.Time) (*v1.EventSourceResu
 
 // operations are the claim of who the person is and what happened.
 func (p appointment) operations(id, action string, at time.Time) ([]*v1.EventSourceResult, error) {
-	traits := map[string]string{"email": p.Email}
-	for name, value := range map[string]string{"firstName": p.FirstName, "lastName": p.LastName} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": p.Email, "firstName": p.FirstName, "lastName": p.LastName,
+	}, []string{""}))
 	track, trackErr := p.track(id, action, at)
 	if cmp.Or(claimErr, trackErr) != nil {
 		return nil, errResponse
@@ -164,10 +162,7 @@ func (i *importer) appointments(ctx context.Context, query url.Values) ([]appoin
 func (i *importer) ids(ctx context.Context, path string) ([]int64, bool, error) {
 	var list []struct{ ID int64 }
 	ok, err := i.get(ctx, path, &list)
-	ids := make([]int64, 0, len(list))
-	for _, one := range list {
-		ids = append(ids, one.ID)
-	}
+	ids := lo.Map(list, func(one struct{ ID int64 }, _ int) int64 { return one.ID })
 	slices.Sort(ids)
 	return ids, ok, err
 }
@@ -253,11 +248,7 @@ func (i *importer) from(ctx context.Context, at position) (position, error) {
 	default:
 		return position{Day: at.Day, Split: true}, nil
 	}
-	for id, day := range days {
-		if day >= next.Day {
-			next.Read[id] = day
-		}
-	}
+	maps.Copy(next.Read, lo.PickBy(days, func(_ int64, day string) bool { return day >= next.Day }))
 	return next, nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
+	"github.com/samber/lo"
 )
 
 // eventsTable is the one table that is read as it is. It is the largest, FINAL would slow each query of it, and
@@ -102,10 +103,9 @@ func columnType(column *v1.WarehouseColumn) string {
 
 // createTable is not partitioned: ReplacingMergeTree merges the versions of a row within a partition only.
 func createTable(name string, table *v1.WarehouseTable, comment string) string {
-	definitions := make([]string, len(table.GetColumns()))
-	for i, column := range table.GetColumns() {
-		definitions[i] = identifier(column.GetName()) + " " + columnType(column)
-	}
+	definitions := lo.Map(table.GetColumns(), func(column *v1.WarehouseColumn, _ int) string {
+		return identifier(column.GetName()) + " " + columnType(column)
+	})
 	order := identifier(table.GetKeyColumn())
 	if table.GetName() == eventsTable {
 		// The versions of an Event share these four: only the others of its columns ever change.
@@ -117,10 +117,9 @@ func createTable(name string, table *v1.WarehouseTable, comment string) string {
 }
 
 func addColumns(name string, columns []*v1.WarehouseColumn) string {
-	added := make([]string, len(columns))
-	for i, column := range columns {
-		added[i] = "ADD COLUMN IF NOT EXISTS " + identifier(column.GetName()) + " " + columnType(column)
-	}
+	added := lo.Map(columns, func(column *v1.WarehouseColumn, _ int) string {
+		return "ADD COLUMN IF NOT EXISTS " + identifier(column.GetName()) + " " + columnType(column)
+	})
 	return "ALTER TABLE " + identifier(name) + " " + strings.Join(added, ", ")
 }
 
@@ -151,9 +150,5 @@ func integers(numbers []int64) string {
 }
 
 func joined[Item any](items []Item, write func(Item) string) string {
-	written := make([]string, len(items))
-	for i, item := range items {
-		written[i] = write(item)
-	}
-	return strings.Join(written, ", ")
+	return strings.Join(lo.Map(items, func(item Item, _ int) string { return write(item) }), ", ")
 }

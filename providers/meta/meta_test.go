@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/meta"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -136,11 +137,7 @@ func (g *graph) sent() []request {
 
 // calls are the methods and paths of the requests so far.
 func (g *graph) calls() []string {
-	calls := []string{}
-	for _, request := range g.sent() {
-		calls = append(calls, request.call)
-	}
-	return calls
+	return lo.Map(g.sent(), func(r request, _ int) string { return r.call })
 }
 
 func fixed(r reply) func(*http.Request) reply { return func(*http.Request) reply { return r } }
@@ -209,9 +206,7 @@ func delivery(body string, signatures ...string) *v1.VerifyCallbackRequest {
 	request := &v1.VerifyCallbackRequest{Account: account(credentials), Url: hookAddress, Method: http.MethodPost, Body: []byte(body)}
 	if len(signatures) != 0 {
 		header := &v1.CallbackHeader{Name: "X-Hub-Signature-256"}
-		for _, signature := range signatures {
-			header.Values = append(header.Values, []byte(signature))
-		}
+		header.Values = lo.Map(signatures, func(signature string, _ int) []byte { return []byte(signature) })
 		request.Headers = []*v1.CallbackHeader{header}
 	}
 	return request

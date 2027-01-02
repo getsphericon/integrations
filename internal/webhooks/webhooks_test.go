@@ -14,6 +14,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 )
 
 const (
@@ -269,10 +270,7 @@ func TestReconcile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := &tc.desk
 			response := reconcile(t, d, tc.want)
-			var left []string
-			for _, hook := range d.hooks {
-				left = append(left, hook.ID)
-			}
+			left := lo.Map(d.hooks, func(hook webhooks.Hook, _ int) string { return hook.ID })
 			if response.GetIssue().GetKind() != tc.issue || (response.GetIssue() == nil) != (tc.issue == done) {
 				t.Errorf("issue: want %v, got %v", tc.issue, response.GetIssue())
 			}

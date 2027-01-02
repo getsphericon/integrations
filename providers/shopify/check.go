@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRequest) (*v1.CheckConnectionResponse, error) {
@@ -34,10 +35,7 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if response.Data.Installation == nil {
 		return &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_UNKNOWN, Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE}}, nil
 	}
-	scopes := make([]string, 0, len(response.Data.Installation.AccessScopes))
-	for _, scope := range response.Data.Installation.AccessScopes {
-		scopes = append(scopes, scope.Handle)
-	}
+	scopes := lo.Map(response.Data.Installation.AccessScopes, func(scope struct{ Handle string }, _ int) string { return scope.Handle })
 	slices.Sort(scopes)
 	return &v1.CheckConnectionResponse{
 		Access:        v1.CheckState_CHECK_STATE_AVAILABLE,

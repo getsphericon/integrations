@@ -14,6 +14,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 )
 
 const (
@@ -371,20 +372,13 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 }
 
 func (f facts) properties() map[string]any {
-	properties := map[string]any{}
 	currency := strings.ToUpper(f.Currency)
-	if currency != "" {
-		properties["currency"] = currency
-	}
-	for name, value := range map[string]string{
+	properties := lo.OmitByValues(map[string]any{
+		"currency":       currency,
 		"subscriptionId": f.Subscription, "status": f.Status, "priceId": f.Price, "productId": f.Product, "interval": f.Interval,
 		"cancellationReason": f.Reason, "cancellationFeedback": f.Feedback,
 		"invoiceId": f.Invoice, "invoiceNumber": f.Number, "billingReason": f.BillingReason,
-	} {
-		if value != "" {
-			properties[name] = value
-		}
-	}
+	}, []any{""})
 	for name, seconds := range map[string]int64{
 		"trialEndsAt": f.TrialEnd, "currentPeriodEndsAt": f.PeriodEnd, "cancelsAt": f.CancelAt, "nextPaymentAttemptAt": f.NextAttempt,
 	} {

@@ -15,6 +15,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -88,26 +89,21 @@ func dataOf(t *v1.WhatsAppTemplate) templateData {
 	buttons := slices.SortedStableFunc(slices.Values(t.GetUrlButtons()), func(a, b *v1.WhatsAppURLButton) int {
 		return cmp.Compare(a.GetIndex(), b.GetIndex())
 	})
-	for _, button := range buttons {
-		data.Buttons = append(data.Buttons, templateButton{Type: "URL", Parameter: button.GetSuffix()})
-	}
+	data.Buttons = lo.Map(buttons, func(button *v1.WhatsAppURLButton, _ int) templateButton {
+		return templateButton{Type: "URL", Parameter: button.GetSuffix()}
+	})
 	return data
 }
 
 // bodyOf reads parameters that all have names or none, which the executor checked.
 func bodyOf(parameters []*v1.WhatsAppParameter) templateBody {
 	if len(parameters) > 0 && parameters[0].GetName() != "" {
-		body := templateBody{Type: "NAMED_PARAMETERS"}
-		for _, p := range parameters {
-			body.Named = append(body.Named, namedParameter{Name: p.GetName(), Text: p.GetText()})
-		}
-		return body
+		return templateBody{Type: "NAMED_PARAMETERS", Named: lo.Map(parameters, func(p *v1.WhatsAppParameter, _ int) namedParameter {
+			return namedParameter{Name: p.GetName(), Text: p.GetText()}
+		})}
 	}
-	body := templateBody{Type: "POSITIONAL_PARAMETERS", Placeholders: []string{}}
-	for _, p := range parameters {
-		body.Placeholders = append(body.Placeholders, p.GetText())
-	}
-	return body
+	placeholders := lo.Map(parameters, func(p *v1.WhatsAppParameter, _ int) string { return p.GetText() })
+	return templateBody{Type: "POSITIONAL_PARAMETERS", Placeholders: placeholders}
 }
 
 // filename names a document after its link, because Infobip requires a name and the request has none.

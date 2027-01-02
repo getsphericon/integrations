@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations/internal/publichttp"
 	"github.com/getsphericon/integrations/internal/sesfeedback"
 	"github.com/getsphericon/integrations/internal/sns"
+	"github.com/samber/lo"
 )
 
 //go:embed mailgun.png
@@ -324,12 +325,7 @@ func verifiedFeedback(notices ...*v1.DeliveryNotice) *v1.VerifyCallbackResponse 
 // batchFeedback answers a callback of several events, each read by itself, so that one that cannot
 // be read does not hold back the others. The callback is unreadable only when none can be.
 func batchFeedback(events []json.RawMessage, read func(json.RawMessage) (*v1.DeliveryNotice, bool)) *v1.VerifyCallbackResponse {
-	notices := make([]*v1.DeliveryNotice, 0, len(events))
-	for _, event := range events {
-		if notice, ok := read(event); ok {
-			notices = append(notices, notice)
-		}
-	}
+	notices := lo.FilterMap(events, func(event json.RawMessage, _ int) (*v1.DeliveryNotice, bool) { return read(event) })
 	if len(events) > 0 && len(notices) == 0 {
 		return feedbackOutcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNREADABLE)
 	}

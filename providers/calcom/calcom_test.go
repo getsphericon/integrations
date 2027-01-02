@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/calcom"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -382,10 +383,7 @@ func TestSubscription(t *testing.T) {
 		})
 		// The pages shift when a webhook is made between two reads, so ours may come on both.
 		t.Run(kind+"/listed twice", func(t *testing.T) {
-			var full list
-			for i := range 249 {
-				full = append(full, object{"id": i + 1, "subscriberUrl": "https://other.example.com/"})
-			}
+			full := lo.Times(249, func(i int) any { return object{"id": i + 1, "subscriberUrl": "https://other.example.com/"} })
 			s := newService()
 			s.replies["GET /v2/webhooks"] = []reply{{200, answered(append(full, ours))}, {200, answered(list{ours})}}
 			s.replies["PATCH /v2/webhooks/hook-1"] = []reply{{200, `{}`}}
@@ -439,10 +437,9 @@ func TestImport(t *testing.T) {
 			require.Nil(t, first.GetIssue())
 			assert.False(t, first.GetComplete())
 			assert.Equal(t, "NEXT", string(first.GetCheckpoint()))
-			var got []string
-			for _, operation := range first.GetOperations() {
-				got = append(got, operation.GetEvent().GetMessageId())
-			}
+			got := lo.Map(first.GetOperations(), func(operation *v1.ImportOperation, _ int) string {
+				return operation.GetEvent().GetMessageId()
+			})
 			// C's no-show is of a meeting after the bound.
 			require.Equal(t, []string{
 				"calcom-A-booked", "calcom-B-booked", "calcom-C-booked", "calcom-D-booked", "calcom-G-booked-s1", "calcom-G-booked-s2",

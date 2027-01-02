@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/bigcommerce"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -222,13 +223,13 @@ func TestAStreamWithoutScopeIsNamed(t *testing.T) {
 }
 
 func customers(from, to int) string {
-	rows := list{}
-	for id := from; id <= to; id++ {
-		rows = append(rows, object{
+	rows := lo.Times(to-from+1, func(i int) object {
+		id := from + i
+		return object{
 			"id": id, "email": fmt.Sprintf("c%d@example.com", id), "first_name": "Jane", "last_name": "Doe", "phone": "+1 (415) 555-0100",
 			"accepts_product_review_abandoned_cart_emails": true,
-		})
-	}
+		}
+	})
 	return jsontest.Of(object{"data": rows, "meta": object{"cursor_pagination": object{"end_cursor": fmt.Sprintf("after%d", to)}}})
 }
 
@@ -260,10 +261,7 @@ func TestCustomersThenStorefrontSubscribers(t *testing.T) {
 		}
 		return reply{body: customers(1, 50)}
 	}
-	var want []string
-	for id := 1; id <= 52; id++ {
-		want = append(want, fmt.Sprintf("c%d@example.com", id))
-	}
+	want := lo.Times(52, func(i int) string { return fmt.Sprintf("c%d@example.com", i+1) })
 	want = append(want, "s5@example.com", "s1@example.com")
 	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *api) {
 		var emails, subscribed []string
@@ -333,10 +331,7 @@ func order(t *testing.T, changes ...jsontest.Change) string {
 
 // array is a JSON array of documents.
 func array(documents ...string) string {
-	items := list{}
-	for _, document := range documents {
-		items = append(items, json.RawMessage(document))
-	}
+	items := lo.Map(documents, func(document string, _ int) json.RawMessage { return json.RawMessage(document) })
 	return jsontest.Of(items)
 }
 

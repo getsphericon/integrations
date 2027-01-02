@@ -8,6 +8,7 @@ import (
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -68,10 +69,7 @@ func AdSpend(t *testing.T, open func(t *testing.T, service AdSpendService) AdSpe
 		t.Helper()
 		account := open(t, AdSpendService{Rows: holds})
 		executor, req := executorOf(t, mode, account), request(account)
-		left := map[string]*v1.AdSpendRow{}
-		for _, row := range want {
-			left[row.GetCampaignId()+" "+row.GetDay()] = row
-		}
+		left := lo.KeyBy(want, func(row *v1.AdSpendRow) string { return row.GetCampaignId() + " " + row.GetDay() })
 		for pages := 0; ; pages++ {
 			page, err := executor.ReadAdSpend(t.Context(), req)
 			if err != nil || page.GetIssue() != nil || pages > len(want) {

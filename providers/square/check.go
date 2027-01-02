@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 // merchant is the account id of the seller the token belongs to.
@@ -38,12 +39,9 @@ func (a *Adapter) locations(ctx context.Context, s seller) ([]string, *v1.Issue,
 		Locations []struct{ ID string } `exchange:"required"`
 	}
 	_, issue, err := a.call(ctx, s, http.MethodGet, "/v2/locations", nil, nil, &reply)
-	ids := make([]string, 0, len(reply.Locations))
-	for _, location := range reply.Locations {
-		if location.ID != "" {
-			ids = append(ids, location.ID)
-		}
-	}
+	ids := lo.FilterMap(reply.Locations, func(location struct{ ID string }, _ int) (string, bool) {
+		return location.ID, location.ID != ""
+	})
 	slices.Sort(ids)
 	return ids, issue, err
 }

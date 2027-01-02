@@ -23,6 +23,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/square"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -133,10 +134,7 @@ func one(name, document string) reply {
 
 // many is an answer with a list of documents under its name.
 func many(name string, documents ...string) reply {
-	rows := list{}
-	for _, document := range documents {
-		rows = append(rows, json.RawMessage(document))
-	}
+	rows := lo.Map(documents, func(document string, _ int) json.RawMessage { return json.RawMessage(document) })
 	return reply{body: jsontest.Of(object{name: rows})}
 }
 
@@ -985,10 +983,9 @@ func TestAPageReadsEachRecordOnce(t *testing.T) {
 	each(t, with(routes), func(t *testing.T, executor integrations.Executor, s *api) {
 		page := read(t, executor, "orders", "", changes)
 		assert.Nil(t, page.GetIssue())
-		var got []string
-		for _, operation := range page.GetOperations() {
-			got = append(got, operation.GetEvent().GetOrder().GetExternalId())
-		}
+		got := lo.Map(page.GetOperations(), func(operation *v1.ImportOperation, _ int) string {
+			return operation.GetEvent().GetOrder().GetExternalId()
+		})
 		assert.Equal(t, want, got)
 		// The orders have one payment and one buyer between them.
 		require.Equal(t, []string{getMerchant, getLocations, searchOrders, readOrders, getPayment, readBuyers}, s.calls)

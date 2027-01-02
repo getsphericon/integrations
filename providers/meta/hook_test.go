@@ -11,6 +11,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/jsontest"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,10 +56,7 @@ func (c *callbacks) answer(req *http.Request) reply {
 	case getApp:
 		data := list{object{"object": "page", "callback_url": foreignURL, "active": true, "fields": list{"feed"}}}
 		if c.app != "" {
-			fields := list{}
-			for _, field := range c.fields {
-				fields = append(fields, object{"name": field, "version": "v27.0"})
-			}
+			fields := lo.Map(c.fields, func(field string, _ int) any { return object{"name": field, "version": "v27.0"} })
 			data = append(data, object{"object": "whatsapp_business_account", "callback_url": c.app, "active": !c.inactive, "fields": fields})
 		}
 		return reply{body: jsontest.Of(object{"data": data})}
@@ -159,10 +157,7 @@ func pointApp(fields string) request {
 // wantSent checks every request Meta was sent, in order.
 func wantSent(t *testing.T, g *graph, want ...request) {
 	t.Helper()
-	calls := []string{}
-	for _, request := range want {
-		calls = append(calls, request.call)
-	}
+	calls := lo.Map(want, func(r request, _ int) string { return r.call })
 	require.Equal(t, calls, g.calls())
 	for i, got := range g.sent() {
 		if want[i].media == "application/json" {

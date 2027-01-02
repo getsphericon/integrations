@@ -14,6 +14,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -251,12 +252,10 @@ func plain(value any) any {
 		}
 		return plain(value["value"])
 	case []any:
-		var labels []string
-		for _, item := range value {
-			if label, ok := plain(item).(string); ok && label != "" {
-				labels = append(labels, label)
-			}
-		}
+		labels := lo.FilterMap(value, func(item any, _ int) (string, bool) {
+			label, ok := plain(item).(string)
+			return label, ok && label != ""
+		})
 		return strings.Join(labels, ", ")
 	default:
 		return value

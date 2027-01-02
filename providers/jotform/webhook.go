@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 const (
@@ -71,10 +72,9 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form string, want 
 				}
 				places[number] = address
 			}
-			var hooks []webhooks.Hook
-			for _, number := range slices.Sorted(maps.Keys(places)) {
-				hooks = append(hooks, webhooks.Hook{ID: strconv.Itoa(number), Address: html.UnescapeString(places[number])})
-			}
+			hooks := lo.Map(slices.Sorted(maps.Keys(places)), func(number int, _ int) webhooks.Hook {
+				return webhooks.Hook{ID: strconv.Itoa(number), Address: html.UnescapeString(places[number])}
+			})
 			return hooks, "", answer, nil
 		},
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {
@@ -110,14 +110,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && len(named) == 0 {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
-	var dropped []string
-	for _, earlier := range req.GetPreviousParameters() {
-		for _, id := range formIDs(earlier.GetValues()[formsParameter]) {
-			if !slices.Contains(named, id) && !slices.Contains(dropped, id) {
-				dropped = append(dropped, id)
-			}
-		}
-	}
+	earlier := lo.FlatMap(req.GetPreviousParameters(), func(parameters *v1.TopicParameters, _ int) []string {
+		return formIDs(parameters.GetValues()[formsParameter])
+	})
+	dropped := lo.Without(lo.Uniq(earlier), named...)
 	if !req.GetActive() {
 		dropped, named = append(dropped, named...), nil
 	}

@@ -9,6 +9,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 )
 
 // decimalText is a decimal of the contract.
@@ -42,10 +43,7 @@ func (v *warehouseView) read(rows []map[string]any) []map[string]any {
 		if (v.made.GetAction() != "" && row["action"] != v.made.GetAction()) || (v.made.GetWithoutMachine() && row["machine"] == true) {
 			continue
 		}
-		values := make(map[string]any, len(v.made.GetColumns())+len(v.made.GetProperties()))
-		for _, column := range v.made.GetColumns() {
-			values[column] = row[column]
-		}
+		values := lo.SliceToMap(v.made.GetColumns(), func(column string) (string, any) { return column, row[column] })
 		// There is nothing in the column of a row that was loaded without it.
 		properties, _ := row["properties"].(json.RawMessage)
 		for _, property := range v.made.GetProperties() {

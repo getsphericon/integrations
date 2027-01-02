@@ -15,6 +15,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -142,15 +143,9 @@ func (m meeting) operations(id, action string, person attendee, at time.Time) ([
 	if first == "" && family == "" {
 		first, family, _ = strings.Cut(strings.TrimSpace(person.Name), " ")
 	}
-	traits := map[string]string{}
-	for name, value := range map[string]string{
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
 		"email": person.address(), "phone": person.Phone, "firstName": first, "lastName": strings.TrimSpace(family),
-	} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	}, []string{""}))
 	track, trackErr := m.track(id, action, person, at)
 	if cmp.Or(claimErr, trackErr) != nil {
 		return nil, errResponse
@@ -385,7 +380,7 @@ type booking struct {
 	RescheduledFrom  string    `json:"rescheduledFromUid"`
 	RescheduledTo    string    `json:"rescheduledToUid"`
 	EventType        struct{ ID int64 }
-	Hosts            []struct{ UUID, Email string }
+	Hosts            []host
 	Attendees        []seat
 	BookingResponses struct {
 		Email json.RawMessage
@@ -402,19 +397,15 @@ type seat struct {
 	Joined       time.Time `json:"createdAt"`
 }
 
+type host struct{ UUID, Email string }
+
 func (b booking) seated() bool {
 	return slices.ContainsFunc(b.Attendees, func(s seat) bool { return s.Seat != "" })
 }
 
 func (b booking) meeting(names map[int64]string) meeting {
-	var hosts []string
-	for _, host := range b.Hosts {
-		hosts = append(hosts, host.Email)
-	}
-	attendees := make([]attendee, len(b.Attendees))
-	for i, s := range b.Attendees {
-		attendees[i] = s.attendee
-	}
+	hosts := lo.Map(b.Hosts, func(h host, _ int) string { return h.Email })
+	attendees := lo.Map(b.Attendees, func(s seat, _ int) attendee { return s.attendee })
 	return meeting{
 		eventTypeID: b.EventType.ID, eventTypeName: names[b.EventType.ID], start: b.Start, end: b.End,
 		canceledBy: who(b.CancelledBy, hosts, attendees),

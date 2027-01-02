@@ -11,6 +11,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -91,14 +92,9 @@ func (i invitee) missed() (occurrence, bool) {
 }
 
 func (o occurrence) track(i invitee, m meeting) (*v1.EventSourceResult, error) {
-	properties := map[string]string{}
-	for name, value := range map[string]string{
+	properties := lo.OmitByValues(map[string]string{
 		"eventTypeId": last(m.EventType), "eventTypeName": m.Name, "canceledBy": o.canceledBy,
-	} {
-		if value != "" {
-			properties[name] = value
-		}
-	}
+	}, []string{""})
 	for name, value := range map[string]time.Time{"startTime": m.Start, "endTime": m.End} {
 		if !value.IsZero() {
 			properties[name] = value.UTC().Format(time.RFC3339)
@@ -120,13 +116,9 @@ func (o occurrence) operations(i invitee, m meeting) (identify, track *v1.EventS
 	if first == "" && family == "" {
 		first, family, _ = strings.Cut(strings.TrimSpace(i.Name), " ")
 	}
-	traits := map[string]string{"email": i.Email}
-	for name, value := range map[string]string{"firstName": first, "lastName": strings.TrimSpace(family)} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": i.Email, "firstName": first, "lastName": strings.TrimSpace(family),
+	}, []string{""}))
 	track, trackErr := o.track(i, m)
 	if cmp.Or(claimErr, trackErr) != nil {
 		return nil, nil, errResponse

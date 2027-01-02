@@ -9,6 +9,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 )
 
 func TestCombinedHeader(t *testing.T) {
@@ -56,9 +57,9 @@ func TestCombinedHeader(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := &v1.VerifyCallbackRequest{Body: []byte(body)}
-			for _, value := range test.headers {
-				req.Headers = append(req.Headers, &v1.CallbackHeader{Name: "signature", Values: [][]byte{[]byte(value)}})
-			}
+			req.Headers = lo.Map(test.headers, func(value string, _ int) *v1.CallbackHeader {
+				return &v1.CallbackHeader{Name: "signature", Values: [][]byte{[]byte(value)}}
+			})
 			if got := test.scheme.Verify(req, test.secret, test.now); got != test.want {
 				t.Errorf("Verify = %v, want %v", got, test.want)
 			}

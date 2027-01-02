@@ -7,6 +7,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/mymmrac/telego"
+	"github.com/samber/lo"
 )
 
 func (a *Adapter) SendTelegram(ctx context.Context, req *v1.SendTelegramRequest) (*v1.SendTelegramResponse, error) {
@@ -28,10 +29,9 @@ func send(ctx context.Context, bot *telego.Bot, msg *v1.SendTelegramRequest) *v1
 	// would be sent as "reply_markup": null, which the Bot API refuses.
 	var keyboard telego.ReplyMarkup
 	if len(msg.GetButtons()) > 0 || msg.GetUnsubscribeButton() != "" {
-		rows := make([][]telego.InlineKeyboardButton, 0, len(msg.GetButtons())+1)
-		for _, btn := range msg.GetButtons() {
-			rows = append(rows, []telego.InlineKeyboardButton{{Text: btn.GetLabel(), URL: btn.GetUrl()}})
-		}
+		rows := lo.Map(msg.GetButtons(), func(btn *v1.TelegramButton, _ int) []telego.InlineKeyboardButton {
+			return []telego.InlineKeyboardButton{{Text: btn.GetLabel(), URL: btn.GetUrl()}}
+		})
 		if msg.GetUnsubscribeButton() != "" {
 			rows = append(rows, []telego.InlineKeyboardButton{{Text: msg.GetUnsubscribeButton(), CallbackData: "unsubscribe"}})
 		}

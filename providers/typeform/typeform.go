@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 )
 
 //go:embed typeform.png
@@ -186,11 +187,7 @@ func (a *Adapter) forms(ctx context.Context, acc account, until time.Time) ([]li
 		if err != nil || issue != nil {
 			return nil, issue, err
 		}
-		for _, form := range list.Items {
-			if formID.MatchString(form.ID) {
-				all = append(all, form)
-			}
-		}
+		all = append(all, lo.Filter(list.Items, func(form listedForm, _ int) bool { return formID.MatchString(form.ID) })...)
 		if page >= list.Pages {
 			break
 		}

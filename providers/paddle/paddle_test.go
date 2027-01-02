@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/paddle"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -691,10 +692,7 @@ func destination(id string, active bool, url, traffic string, events ...string) 
 	if id != first {
 		signed = "pdl_ntfset_another_secret"
 	}
-	named := []object{}
-	for _, event := range events {
-		named = append(named, object{"name": event})
-	}
+	named := lo.Map(events, func(event string, _ int) object { return object{"name": event} })
 	return object{
 		"id": id, "type": "url", "destination": url, "active": active, "endpoint_secret_key": signed, "traffic_source": traffic, "subscribed_events": named,
 	}

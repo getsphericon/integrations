@@ -8,6 +8,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 )
 
 // oldestServer is the oldest that PostgreSQL supports: https://www.postgresql.org/support/versioning/
@@ -119,19 +120,14 @@ func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.Featur
 
 func (t *transaction) findForeign(ctx context.Context, feed string, feature *v1.FeatureCheck) error {
 	tables := warehouse.Tables()
-	var names []string
-	for _, table := range tables {
-		names = append(names, placeOf(table.GetName()).names()...)
-	}
+	names := lo.FlatMap(tables, func(table *v1.WarehouseTable, _ int) []string { return placeOf(table.GetName()).names() })
 	stands, err := t.look(ctx, names)
 	if err != nil {
 		return err
 	}
-	for _, table := range tables {
-		if foreign(placeOf(table.GetName()), stands, feed) {
-			feature.ForeignTables = append(feature.ForeignTables, table.GetName())
-		}
-	}
+	feature.ForeignTables = lo.FilterMap(tables, func(table *v1.WarehouseTable, _ int) (string, bool) {
+		return table.GetName(), foreign(placeOf(table.GetName()), stands, feed)
+	})
 	if len(feature.GetForeignTables()) != 0 {
 		feature.Issue = &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED}
 	}
@@ -140,10 +136,7 @@ func (t *transaction) findForeign(ctx context.Context, feed string, feature *v1.
 
 // ownSecured tells whether a swap would be refused for the row security of a table.
 func (t *transaction) ownSecured(ctx context.Context) (bool, error) {
-	var tables []string
-	for _, table := range warehouse.Tables() {
-		tables = append(tables, placeOf(table.GetName()).rows)
-	}
+	tables := lo.Map(warehouse.Tables(), func(table *v1.WarehouseTable, _ int) string { return placeOf(table.GetName()).rows })
 	return t.secured(ctx, tables...)
 }
 
@@ -154,11 +147,10 @@ func (t *transaction) ownSecured(ctx context.Context) (bool, error) {
 // https://www.postgresql.org/docs/current/catalog-pg-depend.html
 // The view of the feed in front of a table lets go of it in a swap. The guide has the same query for a customer.
 func (t *transaction) held(ctx context.Context) (held bool, err error) {
-	var tables []string
-	for _, table := range warehouse.Tables() {
+	tables := lo.FlatMap(warehouse.Tables(), func(table *v1.WarehouseTable, _ int) []string {
 		at := placeOf(table.GetName())
-		tables = append(tables, at.rows, at.beside)
-	}
+		return []string{at.rows, at.beside}
+	})
 	err = t.QueryRow(ctx, `
 		WITH RECURSIVE dropped AS (
 			SELECT oid AS held, 'pg_class'::regclass::oid AS classid, oid AS objid FROM pg_class

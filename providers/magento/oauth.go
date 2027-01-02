@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/samber/lo"
 )
 
 // The filter that keeps a row. Every value must be of letters, digits, hyphens, periods, underscores
@@ -50,28 +52,19 @@ func (s store) authorization(method, address string, query url.Values, nonce, ti
 		"oauth_consumer_key": s.consumerKey, "oauth_token": s.token, "oauth_signature_method": "HMAC-SHA256",
 		"oauth_timestamp": timestamp, "oauth_nonce": nonce, "oauth_version": "1.0",
 	}
-	var pairs [][2]string
-	for name, value := range protocol {
-		pairs = append(pairs, [2]string{percent(name), percent(value)})
-	}
+	pairs := lo.MapToSlice(protocol, func(name, value string) [2]string { return [2]string{percent(name), percent(value)} })
 	for name, values := range query {
 		for _, value := range values {
 			pairs = append(pairs, [2]string{percent(name), percent(value)})
 		}
 	}
 	slices.SortFunc(pairs, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
-	joined := make([]string, len(pairs))
-	for i, pair := range pairs {
-		joined[i] = pair[0] + "=" + pair[1]
-	}
+	joined := lo.Map(pairs, func(pair [2]string, _ int) string { return pair[0] + "=" + pair[1] })
 	base := method + "&" + percent(address) + "&" + percent(strings.Join(joined, "&"))
 	mac := hmac.New(sha256.New, []byte(percent(s.consumerSecret)+"&"+percent(s.tokenSecret)))
 	_, _ = mac.Write([]byte(base))
 	protocol["oauth_signature"] = base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	var header []string
-	for name, value := range protocol {
-		header = append(header, name+`="`+percent(value)+`"`)
-	}
+	header := lo.MapToSlice(protocol, func(name, value string) string { return name + `="` + percent(value) + `"` })
 	slices.Sort(header)
 	return "OAuth " + strings.Join(header, ", ")
 }

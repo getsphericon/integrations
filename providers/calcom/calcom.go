@@ -16,6 +16,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 )
 
 //go:embed calcom.png
@@ -205,10 +206,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 			if err != nil || answer.Issue != nil {
 				return nil, false, answer, err
 			}
-			hooks := make([]webhooks.Hook, len(page.Data))
-			for i, row := range page.Data {
-				hooks[i] = webhooks.Hook{ID: row.name(), Address: row.Subscriber, State: webhooks.Outdated}
-			}
+			hooks := lo.Map(page.Data, func(row webhook, _ int) webhooks.Hook {
+				return webhooks.Hook{ID: row.name(), Address: row.Subscriber, State: webhooks.Outdated}
+			})
 			return hooks, len(page.Data) == webhookPageLength, answer, nil
 		}),
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {

@@ -9,6 +9,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 )
 
 type entry struct {
@@ -95,12 +96,7 @@ func (a *Adapter) ReadImportPage(ctx context.Context, req *v1.ReadImportPageRequ
 				break
 			}
 		}
-		numbers := make([]string, 0, len(row.Embedded.Phones))
-		for _, phone := range row.Embedded.Phones {
-			if phone.Value != "" {
-				numbers = append(numbers, phone.Value)
-			}
-		}
+		numbers := lo.FilterMap(row.Embedded.Phones, func(phone entry, _ int) (string, bool) { return phone.Value, phone.Value != "" })
 		phone := phonenumber.Pick(numbers...)
 		if email == "" && phone == "" {
 			out.Operations = append(out.Operations, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{Skipped: &v1.SkippedRecord{

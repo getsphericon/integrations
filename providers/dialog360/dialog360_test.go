@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/dialog360"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -113,11 +114,7 @@ func (s *service) sent() []request {
 
 // calls are the methods and paths of the requests so far.
 func (s *service) calls() []string {
-	calls := []string{}
-	for _, request := range s.sent() {
-		calls = append(calls, request.call)
-	}
-	return calls
+	return lo.Map(s.sent(), func(request request, _ int) string { return request.call })
 }
 
 // connect registers the adapter with a fake that gives every request this answer.
@@ -340,9 +337,7 @@ func delivery(body string, signatures ...string) *v1.VerifyCallbackRequest {
 	}
 	if len(signatures) != 0 {
 		header := &v1.CallbackHeader{Name: "X-360dialog-Signature"}
-		for _, signature := range signatures {
-			header.Values = append(header.Values, []byte(signature))
-		}
+		header.Values = lo.Map(signatures, func(signature string, _ int) []byte { return []byte(signature) })
 		request.Headers = []*v1.CallbackHeader{header}
 	}
 	return request

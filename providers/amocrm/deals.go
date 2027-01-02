@@ -9,6 +9,8 @@ import (
 	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -141,12 +143,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 	if req.GetMethod() != http.MethodPost || err != nil || len(form) == 0 {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}
-	var keys []string
-	for key := range form {
-		if leadKey.MatchString(key) {
-			keys = append(keys, key)
-		}
-	}
+	keys := lo.Filter(slices.Collect(maps.Keys(form)), func(key string, _ int) bool { return leadKey.MatchString(key) })
 	if len(keys) == 0 {
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED), nil
 	}
@@ -354,14 +351,10 @@ func (a *Adapter) describe(ctx context.Context, req *v1.ResolveNotificationReque
 			properties["stage"] = stage.Name
 		}
 	}
-	traits := map[string]string{"email": email}
 	first, last := row.names()
-	for name, value := range map[string]string{"firstName": first, "lastName": last} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": email, "firstName": first, "lastName": last,
+	}, []string{""}))
 	recorded, recordedErr := json.Marshal(properties)
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse

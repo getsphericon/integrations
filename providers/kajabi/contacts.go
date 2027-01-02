@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 )
 
 const contactsPageSize = 100
@@ -53,10 +54,7 @@ func readPosition(checkpoint []byte) (position, bool) {
 }
 
 func (p position) checkpoint() []byte {
-	parts := make([]string, len(p))
-	for i, number := range p {
-		parts[i] = strconv.Itoa(number)
-	}
+	parts := lo.Map(p[:], func(number int, _ int) string { return strconv.Itoa(number) })
 	return []byte(strings.Join(parts, ":"))
 }
 

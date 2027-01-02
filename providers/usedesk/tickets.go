@@ -9,6 +9,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -299,13 +300,9 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 	}
 	first, last := namesOf(who.Name)
 	city, country := who.place()
-	traits := map[string]string{}
-	for name, value := range map[string]string{"email": email, "phone": phone, "firstName": first, "lastName": last, "city": city, "country": country} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": email, "phone": phone, "firstName": first, "lastName": last, "city": city, "country": country,
+	}, []string{""}))
 	recorded, recordedErr := json.Marshal(map[string]string{"ticketId": reference.GetId()})
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse

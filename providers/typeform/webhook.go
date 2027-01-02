@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 )
 
 const (
@@ -31,13 +32,10 @@ func webhookTag(address string) string {
 }
 
 func formIDs(parameter string) []string {
-	var ids []string
-	for part := range strings.SplitSeq(parameter, ",") {
-		if id := strings.TrimSpace(part); formID.MatchString(id) && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return lo.Uniq(lo.FilterMap(strings.Split(parameter, ","), func(part string, _ int) (string, bool) {
+		id := strings.TrimSpace(part)
+		return id, formID.MatchString(id)
+	}))
 }
 
 // elsewhere tells whether the responses of the form are kept in another data center, whose webhooks
@@ -74,14 +72,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	}
 	until := time.Now().Add(subscribeTime)
 	hook := func(id string) string { return "/forms/" + id + "/webhooks/" + webhookTag(req.GetUrl()) }
-	var remove []string
-	for _, earlier := range req.GetPreviousParameters() {
-		for _, id := range formIDs(earlier.GetValues()[formsParameter]) {
-			if !slices.Contains(named, id) && !slices.Contains(remove, id) {
-				remove = append(remove, id)
-			}
-		}
-	}
+	earlier := lo.FlatMap(req.GetPreviousParameters(), func(parameters *v1.TopicParameters, _ int) []string {
+		return formIDs(parameters.GetValues()[formsParameter])
+	})
+	remove := lo.Without(lo.Uniq(earlier), named...)
 	if !req.GetActive() {
 		remove = append(remove, named...)
 	}

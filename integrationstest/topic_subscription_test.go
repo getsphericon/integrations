@@ -9,6 +9,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/samber/lo"
 )
 
 func TestSupportDeskTopicSubscription(t *testing.T) {
@@ -62,9 +63,7 @@ func TestSupportDeskTopicSubscription(t *testing.T) {
 
 // sets are parameters of about a kilobyte each.
 func sets(count int) []*v1.TopicParameters {
-	out := make([]*v1.TopicParameters, count)
-	for i := range out {
-		out[i] = &v1.TopicParameters{Values: map[string]string{"queue": strings.Repeat("q", 1000)}}
-	}
-	return out
+	return lo.Times(count, func(int) *v1.TopicParameters {
+		return &v1.TopicParameters{Values: map[string]string{"queue": strings.Repeat("q", 1000)}}
+	})
 }

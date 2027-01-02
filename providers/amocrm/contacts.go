@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -317,10 +318,7 @@ func (c contact) properties() map[string]*structpb.Value {
 	if c.ResponsibleID > 0 {
 		properties["custom.owner_id"] = structpb.NewStringValue(strconv.FormatInt(c.ResponsibleID, 10))
 	}
-	var tags []string
-	for _, tag := range c.Embedded.Tags {
-		tags = append(tags, tag.Name)
-	}
+	tags := lo.Map(c.Embedded.Tags, func(tag struct{ Name string }, _ int) string { return tag.Name })
 	if joined := strings.Join(tags, ", "); joined != "" && len(joined) <= maxValueLength {
 		properties["custom.labels"] = structpb.NewStringValue(joined)
 	}

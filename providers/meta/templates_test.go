@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -198,14 +199,8 @@ func TestMarksATemplateTheSendCannotFill(t *testing.T) {
 
 // Meta allows thousands of templates, more than gRPC takes in one message by default.
 func TestListsAnAccountLargerThanADefaultGRPCMessage(t *testing.T) {
-	page := list{}
-	for range 100 {
-		page = append(page, object{"name": "long", "components": list{object{"type": "BODY", "text": strings.Repeat("a", 1024)}}})
-	}
-	all := make([]list, 60)
-	for i := range all {
-		all[i] = page
-	}
+	page := slices.Repeat(list{object{"name": "long", "components": list{object{"type": "BODY", "text": strings.Repeat("a", 1024)}}}}, 100)
+	all := slices.Repeat([]list{page}, 60)
 	each(t, pages(all...), func(t *testing.T, executor integrations.Executor, _ *graph) {
 		response := templates(t, executor, templatesRequest())
 		assert.Nil(t, response.GetIssue())

@@ -25,6 +25,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/yandexaudience"
 	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -344,20 +345,15 @@ func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {
 }
 
 func crowd(count int) []*v1.AdAudienceMember {
-	members := make([]*v1.AdAudienceMember, count)
-	for i := range members {
-		members[i] = &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", i)}
-	}
+	members := lo.Times(count, func(i int) *v1.AdAudienceMember {
+		return &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", i)}
+	})
 	return members
 }
 
 // rowsOf are the rows of a crowd.
 func rowsOf(count int) [][]string {
-	var rows [][]string
-	for _, member := range crowd(count) {
-		rows = append(rows, []string{hashed(member.GetEmail()), ""})
-	}
-	return rows
+	return lo.Map(crowd(count), func(member *v1.AdAudienceMember, _ int) []string { return []string{hashed(member.GetEmail()), ""} })
 }
 
 func hashed(value string) string {

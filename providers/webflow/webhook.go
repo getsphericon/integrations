@@ -16,6 +16,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 const (
@@ -53,17 +54,13 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		List: func(ctx context.Context, _ string) ([]webhooks.Hook, string, exchange.Answer, error) {
 			var list struct{ Webhooks []webhook }
 			status, issue, err := a.site(ctx, token, req.GetAccount().GetId(), http.MethodGet, "/webhooks", nil, &list)
-			var hooks []webhooks.Hook
-			for _, row := range list.Webhooks {
-				if !objectID.MatchString(row.ID) {
-					continue
-				}
+			hooks := lo.FilterMap(list.Webhooks, func(row webhook, _ int) (webhooks.Hook, bool) {
 				hook := webhooks.Hook{ID: row.ID, Address: row.URL, Event: row.Trigger, State: webhooks.Unfit}
 				if row.ID == saved && secret != "" {
 					hook.State, hook.Settings = webhooks.Right, map[string]string{webhookSetting: row.ID, secretSetting: secret}
 				}
-				hooks = append(hooks, hook)
-			}
+				return hook, objectID.MatchString(row.ID)
+			})
 			return hooks, "", exchange.Answer{Status: status, Issue: issue}, err
 		},
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {

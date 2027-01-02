@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -275,10 +276,7 @@ func (r reader) readCustomers(ctx context.Context, changes bool, from, until tim
 		if row.ID <= 0 {
 			return nil, errResponse
 		}
-		var numbers []string
-		for _, phone := range row.Phones {
-			numbers = append(numbers, phone.Number)
-		}
+		numbers := lo.Map(row.Phones, func(phone struct{ Number string }, _ int) string { return phone.Number })
 		customer := &v1.Customer{
 			ExternalId: strconv.FormatInt(row.ID, 10), Email: row.Email, Phone: phonenumber.PickRegional(numbers...),
 			FirstName: row.FirstName, LastName: row.LastName,

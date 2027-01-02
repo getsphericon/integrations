@@ -19,6 +19,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/telegramads"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -27,11 +28,7 @@ import (
 func number(i int) string { return fmt.Sprintf("+1415%07d", i) }
 
 func crowd(count int) []*v1.AdAudienceMember {
-	members := make([]*v1.AdAudienceMember, count)
-	for i := range members {
-		members[i] = &v1.AdAudienceMember{Phone: number(i)}
-	}
-	return members
+	return lo.Times(count, func(i int) *v1.AdAudienceMember { return &v1.AdAudienceMember{Phone: number(i)} })
 }
 
 func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {

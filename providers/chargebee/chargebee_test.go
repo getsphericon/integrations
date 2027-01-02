@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/chargebee"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -183,10 +184,7 @@ func TestCustomersArePagedWithinAPeriod(t *testing.T) {
 		assert.Equal(t, []string{
 			"/api/v2/customers?limit=100&sort_by%5Basc%5D=created_at&updated_at%5Bafter%5D=1796083199&updated_at%5Bbefore%5D=1796169601",
 		}, s.sent)
-		var got []*v1.Customer
-		for _, operation := range page.GetOperations() {
-			got = append(got, operation.GetCustomer())
-		}
+		got := lo.Map(page.GetOperations(), func(operation *v1.ImportOperation, _ int) *v1.Customer { return operation.GetCustomer() })
 		assert.Empty(t, cmp.Diff([]*v1.Customer{
 			{
 				ExternalId: "cus_1", Email: "ada@example.com", Phone: "+442079460958", Locale: "en-GB", FirstName: "Ada", LastName: "Lovelace",

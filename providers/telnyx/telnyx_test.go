@@ -18,6 +18,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/telnyx"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -253,10 +254,7 @@ func verified(events *v1.SMSEvents) *v1.VerifyCallbackResponse {
 
 // The payloads follow https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks
 func report(status string, codes ...string) string {
-	errors := list{}
-	for _, code := range codes {
-		errors = append(errors, object{"code": code})
-	}
+	errors := lo.Map(codes, func(code string, _ int) object { return object{"code": code} })
 	return jsontest.Of(object{
 		"data": object{
 			"event_type": "message.finalized", "id": "4ee8c3a6-4995-4309-a3c6-38e3db9ea4be",
