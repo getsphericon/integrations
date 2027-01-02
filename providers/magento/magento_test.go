@@ -1,13 +1,17 @@
 package magento_test
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
@@ -15,12 +19,18 @@ import (
 	"strings"
 	"testing"
 
+	"code.dny.dev/ssrf"
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/magento"
-	"google.golang.org/protobuf/proto"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 //go:embed testdata/order.json
@@ -88,6 +98,7 @@ type shop struct {
 
 func (s *shop) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != "example.com" || !signed(req) {
+		s.calls = append(s.calls, "unexpected "+req.Method+" "+req.URL.Host)
 		return &http.Response{StatusCode: http.StatusTeapot, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
 	s.calls = append(s.calls, strings.TrimPrefix(req.URL.Path, "/shop/rest/V1"))
@@ -108,12 +119,19 @@ func (s *shop) RoundTrip(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
+
 const empty = `{"items":[],"total_count":0}`
 
 func fixed(r reply) func(*http.Request) reply { return func(*http.Request) reply { return r } }
 
-func list(total int, rows ...string) reply {
-	return reply{body: `{"items":[` + strings.Join(rows, ",") + `],"total_count":` + strconv.Itoa(total) + `}`}
+// found is a page of a search that total rows pass.
+func found(total int, rows ...any) reply {
+	return reply{body: jsontest.Of(object{"items": append(list{}, rows...), "total_count": total})}
 }
 
 // each runs a test against the adapter embedded and over gRPC, with a store of its own.
@@ -123,9 +141,7 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 		t.Run(mode, func(t *testing.T) {
 			s := &shop{answer: answer}
 			registry := executor.NewRegistry()
-			if err := registry.Register(magento.New(&http.Client{Transport: s})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(magento.New(&http.Client{Transport: s})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -135,53 +151,78 @@ func each(t *testing.T, answer func(*http.Request) reply, run func(t *testing.T,
 	}
 }
 
+// at is the credentials of the store at the address as it was typed.
+func at(typed string) map[string]string {
+	values := maps.Clone(credentials)
+	values["storeUrl"] = typed
+	return values
+}
+
+func checkRequest(credentials map[string]string) *v1.CheckConnectionRequest {
+	return &v1.CheckConnectionRequest{
+		Account: &v1.Account{ProviderId: magento.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
+	}
+}
+
 func check(t *testing.T, executor integrations.Executor, credentials map[string]string) *v1.CheckConnectionResponse {
 	t.Helper()
-	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
-		Account: &v1.Account{ProviderId: magento.ID, SettingsVersion: 1, Access: integrations.ByCredentials(credentials)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	report, err := executor.CheckConnection(t.Context(), checkRequest(credentials))
+	require.NoError(t, err)
 	return report
 }
 
-func read(t *testing.T, executor integrations.Executor, stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
-	t.Helper()
+func readRequest(stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageRequest {
 	mode := "backfill"
 	if stream == "customers" {
 		mode = "all"
 	}
-	page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	return &v1.ReadImportPageRequest{
 		Account: &v1.Account{ProviderId: magento.ID, SettingsVersion: 1, Id: "example.com/shop", Access: integrations.ByCredentials(credentials)}, StreamId: stream, SyncMode: mode,
 		Checkpoint: []byte(checkpoint), Window: window,
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+}
+
+func read(t *testing.T, executor integrations.Executor, stream, checkpoint string, window *v1.ImportReadWindow) *v1.ReadImportPageResponse {
+	t.Helper()
+	page, err := executor.ReadImportPage(t.Context(), readRequest(stream, checkpoint, window))
+	require.NoError(t, err)
 	return page
 }
 
 func TestOneStoreTypedTwoWaysIsOneAccount(t *testing.T) {
 	each(t, fixed(reply{body: empty}), func(t *testing.T, executor integrations.Executor, _ *shop) {
-		with := func(typed string) map[string]string {
-			values := map[string]string{}
-			for k, v := range credentials {
-				values[k] = v
-			}
-			values["storeUrl"] = typed
-			return values
+		for name, typed := range map[string]string{
+			"no scheme":        "example.com/shop",
+			"another spelling": " HTTPS://Example.COM.:443/shop/ ",
+			"the admin":        "https://example.com/shop/admin/dashboard",
+			"the API":          "https://example.com/shop/rest/V1",
+		} {
+			t.Run(name, func(t *testing.T) {
+				report := check(t, executor, at(typed))
+				assert.Equal(t, "example.com/shop", report.GetAccountId())
+				assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+			})
 		}
-		for _, typed := range []string{"example.com/shop", " HTTPS://Example.COM.:443/shop/ ", "https://example.com/shop/admin/dashboard", "https://example.com/shop/rest/V1"} {
-			if report := check(t, executor, with(typed)); report.GetAccountId() != "example.com/shop" || report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE {
-				t.Errorf("%q: %v", typed, report)
-			}
+	})
+}
+
+func TestAnAddressThatIsNoPublicStoreIsRefused(t *testing.T) {
+	each(t, fixed(reply{body: empty}), func(t *testing.T, executor integrations.Executor, s *shop) {
+		for name, typed := range map[string]string{
+			"empty":          "",
+			"no TLS":         "http://example.com",
+			"a user":         "https://user@example.com",
+			"another port":   "https://example.com:8443",
+			"a local name":   "https://localhost",
+			"a literal IPv6": "https://[::1]",
+		} {
+			t.Run(name, func(t *testing.T) {
+				report := check(t, executor, at(typed))
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, report.GetIssue().GetKind())
+				assert.Empty(t, report.GetAccountId())
+			})
 		}
-		for _, typed := range []string{"", "http://example.com", "https://user@example.com", "https://example.com:8443", "https://localhost", "https://[::1]"} {
-			if report := check(t, executor, with(typed)); report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || report.GetAccountId() != "" {
-				t.Errorf("%q: %v", typed, report)
-			}
-		}
+		assert.Empty(t, s.calls)
 	})
 }
 
@@ -200,15 +241,15 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		"maintenance page": {reply{body: `<html>Back soon</html>`, media: "text/html"}, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, s *shop) {
-				if report := check(t, executor, credentials); report.GetIssue().GetKind() != test.want || report.GetAccountId() != "" {
-					t.Errorf("report = %v after %v", report, s.calls)
-				}
+			each(t, fixed(test.reply), func(t *testing.T, executor integrations.Executor, _ *shop) {
+				report := check(t, executor, credentials)
+				assert.Equal(t, test.want, report.GetIssue().GetKind())
+				assert.Empty(t, report.GetAccountId())
 				for _, stream := range []string{"customers", "orders"} {
 					page := read(t, executor, stream, "", &v1.ImportReadWindow{UpdatedFrom: "2026-01-01T00:00:00Z", UpdatedUntil: "2026-02-01T00:00:00Z"})
-					if page.GetIssue().GetKind() != test.want || page.GetComplete() || len(page.GetOperations()) != 0 {
-						t.Errorf("%s = %v", stream, page)
-					}
+					assert.Equal(t, test.want, page.GetIssue().GetKind(), stream)
+					assert.False(t, page.GetComplete(), stream)
+					assert.Empty(t, page.GetOperations(), stream)
 				}
 			})
 		})
@@ -223,39 +264,54 @@ func TestAStreamWithoutPermissionIsNamed(t *testing.T) {
 		return reply{body: empty}
 	}, func(t *testing.T, executor integrations.Executor, _ *shop) {
 		report := check(t, executor, credentials)
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
 		streams := report.GetImportStreams()
-		if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || len(streams) != 2 ||
-			streams[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE || streams[1].GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-			t.Errorf("report = %v", report)
-		}
+		require.Len(t, streams, 2)
+		assert.Equal(t, "customers", streams[0].GetId())
+		assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, streams[0].GetAvailability())
+		assert.Equal(t, "orders", streams[1].GetId())
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, streams[1].GetIssue().GetKind())
 	})
 }
 
 func TestTheDefaultClientRefusesAPrivateAddress(t *testing.T) {
-	reached := false
-	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	defer server.Close()
-	registry := executor.NewRegistry()
-	if err := registry.Register(magento.New(nil)); err != nil {
-		t.Fatal(err)
-	}
-	for _, host := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254"} {
-		values := map[string]string{}
-		for k, v := range credentials {
-			values[k] = v
-		}
-		values["storeUrl"] = host
-		report := check(t, registry, values)
-		if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || reached {
-			t.Errorf("%s: %v", host, report)
+	for _, mode := range []string{"embedded", "grpc"} {
+		for _, host := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254"} {
+			t.Run(mode+"/"+host, func(t *testing.T) {
+				// A connection that nobody takes looks the same in the report, so the dialer's own error is read.
+				var dialed []error
+				traced := func(ctx context.Context) context.Context {
+					return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+						ConnectDone: func(_, _ string, err error) { dialed = append(dialed, err) },
+					})
+				}
+				registry := executor.NewRegistry()
+				require.NoError(t, registry.Register(magento.New(nil)))
+				var executor integrations.Executor = registry
+				if mode == "grpc" {
+					executor = integrationstest.Remote(t, registry, grpc.UnaryInterceptor(
+						func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+							return handler(traced(ctx), req)
+						}))
+				}
+				report, err := executor.CheckConnection(traced(t.Context()), checkRequest(at(host)))
+				require.NoError(t, err)
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, report.GetIssue().GetKind())
+				require.Len(t, dialed, 1)
+				assert.ErrorIs(t, dialed[0], ssrf.ErrProhibitedIP)
+			})
 		}
 	}
 }
 
-func customer(id int, subscribed bool) string {
-	n := strconv.Itoa(id)
-	return `{"id":` + n + `,"email":"c` + n + `@example.com","firstname":"Jane","lastname":"Doe","addresses":[{"telephone":"555"},` +
-		`{"telephone":"+1 (415) 555-0100","default_billing":true}],"extension_attributes":{"is_subscribed":` + strconv.FormatBool(subscribed) + `}}`
+func customer(id int, subscribed bool) object {
+	return object{
+		"id": id, "email": fmt.Sprintf("c%d@example.com", id), "firstname": "Jane", "lastname": "Doe",
+		"addresses": list{
+			object{"telephone": "555"}, object{"telephone": "+1 (415) 555-0199"}, object{"telephone": "+1 (415) 555-0100", "default_billing": true},
+		},
+		"extension_attributes": object{"is_subscribed": subscribed},
+	}
 }
 
 // after is the entity id a search reads past.
@@ -269,255 +325,306 @@ func after(query url.Values) int {
 	return 0
 }
 
+// filters are the filters of a search, each after the number of its group.
+func filters(query url.Values) []string {
+	var all []string
+	for group := 0; ; group++ {
+		for i := 0; ; i++ {
+			prefix := fmt.Sprintf("searchCriteria[filterGroups][%d][filters][%d]", group, i)
+			if !query.Has(prefix + "[field]") {
+				if i == 0 {
+					return all
+				}
+				break
+			}
+			all = append(all, fmt.Sprintf("%d: %s %s %s", group, query.Get(prefix+"[field]"), query.Get(prefix+"[conditionType]"), query.Get(prefix+"[value]")))
+		}
+	}
+}
+
 func TestCustomersArePagedByID(t *testing.T) {
 	answer := func(req *http.Request) reply {
 		from := after(req.URL.Query())
-		var rows []string
+		var rows list
 		for id := from + 1; id <= 120 && len(rows) < 50; id++ {
 			rows = append(rows, customer(id, id == 1))
 		}
-		return list(120-from, rows...)
+		return found(120-from, rows...)
 	}
-	each(t, answer, func(t *testing.T, executor integrations.Executor, _ *shop) {
-		var total, subscribed int
+	var want []*v1.Customer
+	for id := 1; id <= 120; id++ {
+		want = append(want, &v1.Customer{
+			ExternalId: strconv.Itoa(id), Email: fmt.Sprintf("c%d@example.com", id), Phone: "+14155550100", FirstName: "Jane", LastName: "Doe",
+		})
+	}
+	want[0].EmailSubscription = &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED}
+	each(t, answer, func(t *testing.T, executor integrations.Executor, s *shop) {
+		var got []*v1.Customer
 		var checkpoint string
-		for i := 0; ; i++ {
+		for complete := false; !complete; {
+			require.Less(t, len(s.calls), 3, "the import does not end")
 			page := read(t, executor, "customers", checkpoint, nil)
-			if page.GetIssue().GetKind() != 0 || i > 5 {
-				t.Fatalf("page %d = %v", i, page)
-			}
+			require.Nil(t, page.GetIssue())
 			for _, operation := range page.GetOperations() {
-				c := operation.GetCustomer()
-				total++
-				if c.GetPhone() != "+14155550100" || c.GetFirstName() != "Jane" {
-					t.Fatalf("customer = %v", c)
-				}
-				if c.GetEmailSubscription() != nil {
-					subscribed++
-				}
+				got = append(got, operation.GetCustomer())
 			}
-			if page.GetComplete() {
-				break
-			}
-			checkpoint = string(page.GetCheckpoint())
+			complete, checkpoint = page.GetComplete(), string(page.GetCheckpoint())
 		}
-		if total != 120 || subscribed != 1 {
-			t.Errorf("read %d customers, %d subscribed", total, subscribed)
-		}
+		assert.Empty(t, cmp.Diff(want, got, protocmp.Transform()))
 	})
 }
 
-func orderWith(replacements ...string) string {
-	return strings.NewReplacer(replacements...).Replace(sampleOrder)
+// orderWith is the order of testdata after changes.
+func orderWith(t *testing.T, changes ...jsontest.Change) string {
+	t.Helper()
+	if len(changes) == 0 {
+		return sampleOrder
+	}
+	return jsontest.Edit(t, sampleOrder, changes...)
 }
 
 func orders(order, memos string) func(*http.Request) reply {
 	return func(req *http.Request) reply {
 		if strings.HasSuffix(req.URL.Path, "/creditmemos") {
-			if memos == "" {
-				return reply{body: empty}
-			}
 			return reply{body: memos}
 		}
-		return list(1, order)
+		return found(1, json.RawMessage(order))
 	}
 }
 
-func assertSample(t *testing.T, order *v1.Order) {
+// onlyOrder is the order of a page that has nothing else.
+func onlyOrder(t *testing.T, page *v1.ReadImportPageResponse) *v1.Order {
 	t.Helper()
-	want := &v1.Order{
-		ExternalId: "100", OccurredAt: "2026-01-10T21:05:30Z", UpdatedAt: "2026-01-12T08:00:00Z",
-		Currency: "USD", Total: "36.39", Email: "jane@example.com",
-		Lines: []*v1.OrderLine{{ProductId: "62", VariantId: "56", Name: "Hoodie", Sku: "MH01-XS-Black", Quantity: "1", UnitPrice: "31.39"}},
-	}
-	if !proto.Equal(order, want) {
-		t.Errorf("order = %v", order)
-	}
+	require.Len(t, page.GetOperations(), 1)
+	order := page.GetOperations()[0].GetEvent().GetOrder()
+	require.NotNil(t, order)
+	return order
 }
 
 var past = &v1.ImportReadWindow{OccurredBefore: "2026-12-01T00:00:00Z"}
 
 func TestPastAndChangedOrders(t *testing.T) {
-	each(t, orders(sampleOrder, ""), func(t *testing.T, executor integrations.Executor, s *shop) {
+	each(t, orders(sampleOrder, empty), func(t *testing.T, executor integrations.Executor, s *shop) {
 		page := read(t, executor, "orders", "", past)
-		if !page.GetComplete() || len(page.GetOperations()) != 1 {
-			t.Fatalf("page = %v", page)
-		}
-		assertSample(t, page.GetOperations()[0].GetEvent().GetOrder())
-		if got := s.queries[0]; got.Get("searchCriteria[filterGroups][0][filters][0][value]") != "20261201000000" || len(s.calls) != 1 {
-			t.Errorf("query = %v, calls %v", got, s.calls)
-		}
+		assert.True(t, page.GetComplete())
+		assert.Empty(t, cmp.Diff(&v1.Order{
+			ExternalId: "100", OccurredAt: "2026-01-10T21:05:30Z", UpdatedAt: "2026-01-12T08:00:00Z",
+			Currency: "USD", Total: "36.39", Email: "jane@example.com",
+			Lines: []*v1.OrderLine{{ProductId: "62", VariantId: "56", Name: "Hoodie", Sku: "MH01-XS-Black", Quantity: "1", UnitPrice: "31.39"}},
+		}, onlyOrder(t, page), protocmp.Transform()))
+		require.Equal(t, []string{"/orders"}, s.calls)
+		assert.Equal(t, []string{"0: created_at lt 20261201000000"}, filters(s.queries[0]))
+
 		read(t, executor, "orders", "90", &v1.ImportReadWindow{UpdatedFrom: "2026-12-01T10:00:00.7Z", UpdatedUntil: "2026-12-01T11:00:00.2Z"})
-		query := s.queries[1]
-		for group, want := range []string{"updated_at gteq 20261201100000", "updated_at lt 20261201110001", "entity_id gt 90"} {
-			prefix := "searchCriteria[filterGroups][" + strconv.Itoa(group) + "][filters][0]"
-			if got := query.Get(prefix+"[field]") + " " + query.Get(prefix+"[conditionType]") + " " + query.Get(prefix+"[value]"); got != want {
-				t.Errorf("filter %d = %s", group, got)
-			}
-		}
-		if page := read(t, executor, "orders", "", nil); page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSUPPORTED {
-			t.Errorf("unbounded read = %v", page)
-		}
+		require.Equal(t, []string{"/orders", "/orders"}, s.calls)
+		assert.Equal(t, []string{
+			"0: updated_at gteq 20261201100000", "1: updated_at lt 20261201110001", "2: entity_id gt 90",
+		}, filters(s.queries[1]))
+
+		unbounded := read(t, executor, "orders", "", nil)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_UNSUPPORTED, unbounded.GetIssue().GetKind())
+		assert.Len(t, s.calls, 2)
 	})
 }
 
 func TestWhichOrdersWerePaid(t *testing.T) {
-	const paid = `"base_total_paid": 36.39,`
+	paid := func(amount any) jsontest.Change { return jsontest.Replace("/base_total_paid", amount) }
+	left := func(amount any) jsontest.Change { return jsontest.Add("/base_total_canceled", amount) }
+	canceled := jsontest.Replace("/state", "canceled")
 	for name, test := range map[string]struct {
-		order string
-		paid  bool
+		changes []jsontest.Change
+		paid    bool
 	}{
-		"paid in full":               {sampleOrder, true},
-		"not paid":                   {orderWith(paid, ""), false},
-		"partly paid":                {orderWith(paid, `"base_total_paid": 10,`), false},
-		"partly paid, canceled":      {orderWith(paid, `"base_total_paid": 10, "base_total_canceled": 26.39,`, `"state": "complete"`, `"state": "canceled"`), true},
-		"partly invoiced, canceled":  {orderWith(paid, `"base_total_paid": 10, "base_total_canceled": 26.39,`), true},
-		"canceled in part, owing":    {orderWith(paid, `"base_total_paid": 10, "base_total_canceled": 16.39,`), false},
-		"nothing paid, all canceled": {orderWith(paid, `"base_total_paid": 0, "base_total_canceled": 36.39,`), false},
-		"partly paid, returned":      {orderWith(paid, `"base_total_paid": 10, "base_total_refunded": 1,`), true},
-		"canceled unpaid":            {orderWith(paid, "", `"state": "complete"`, `"state": "canceled"`), false},
-		"created after the request":  {orderWith(`2026-01-10`, `2027-01-10`), false},
+		"paid in full":               {nil, true},
+		"not paid":                   {[]jsontest.Change{jsontest.Remove("/base_total_paid")}, false},
+		"partly paid":                {[]jsontest.Change{paid(10)}, false},
+		"partly paid, canceled":      {[]jsontest.Change{paid(10), left(26.39), canceled}, true},
+		"partly invoiced, canceled":  {[]jsontest.Change{paid(10), left(26.39)}, true},
+		"canceled in part, owing":    {[]jsontest.Change{paid(10), left(16.39)}, false},
+		"nothing paid, all canceled": {[]jsontest.Change{paid(0), left(36.39)}, false},
+		"partly paid, returned":      {[]jsontest.Change{paid(10), jsontest.Add("/base_total_refunded", 1)}, true},
+		"canceled unpaid":            {[]jsontest.Change{jsontest.Remove("/base_total_paid"), canceled}, false},
+		"created after the request":  {[]jsontest.Change{jsontest.Replace("/created_at", "2027-01-10 21:05:30")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, orders(test.order, ""), func(t *testing.T, executor integrations.Executor, _ *shop) {
+			each(t, orders(orderWith(t, test.changes...), empty), func(t *testing.T, executor integrations.Executor, _ *shop) {
 				page := read(t, executor, "orders", "", past)
-				if !page.GetComplete() || (len(page.GetOperations()) == 1) != test.paid {
-					t.Errorf("page = %v", page)
+				assert.True(t, page.GetComplete())
+				if !test.paid {
+					assert.Empty(t, page.GetOperations())
+					return
 				}
+				assert.Equal(t, "100", onlyOrder(t, page).GetExternalId())
 			})
 		})
 	}
 }
 
+func memo(id, order, state int, total any, created string) object {
+	return object{"entity_id": id, "order_id": order, "state": state, "base_grand_total": total, "created_at": created}
+}
+
 func TestRefundsAndCancellation(t *testing.T) {
-	order := orderWith(`"state": "complete"`, `"state": "canceled"`, `"base_total_paid": 36.39,`, `"base_total_paid": 36.39, "base_total_refunded": 12.5,`)
-	memos := `{"items":[{"entity_id":3,"order_id":100,"state":2,"base_grand_total":10,"created_at":"2026-01-11 00:00:00"},` +
-		`{"entity_id":4,"order_id":100,"state":3,"base_grand_total":9,"created_at":"2026-01-11 00:00:00"},` +
-		`{"entity_id":5,"order_id":100,"state":2,"base_grand_total":2.5,"created_at":"2026-01-12 00:00:00"}],"total_count":3}`
-	each(t, orders(order, memos), func(t *testing.T, executor integrations.Executor, s *shop) {
-		got := read(t, executor, "orders", "", past).GetOperations()[0].GetEvent().GetOrder()
-		if got.GetCancelledAt() != got.GetUpdatedAt() || len(got.GetRefunds()) != 2 ||
-			!proto.Equal(got.GetRefunds()[0], &v1.OrderRefund{ExternalId: "3", OccurredAt: "2026-01-11T00:00:00Z", Total: "10"}) ||
-			got.GetRefunds()[1].GetTotal() != "2.5" {
-			t.Errorf("order = %v", got)
-		}
-		if s.queries[1].Get("searchCriteria[filterGroups][0][filters][0][value]") != "100" {
-			t.Errorf("query = %v", s.queries[1])
-		}
+	order := orderWith(t, jsontest.Replace("/state", "canceled"), jsontest.Add("/base_total_refunded", 12.5))
+	memos := found(3,
+		memo(3, 100, 2, 10, "2026-01-11 00:00:00"), memo(4, 100, 3, 9, "2026-01-11 00:00:00"), memo(5, 100, 2, 2.5, "2026-01-12 00:00:00"))
+	each(t, orders(order, memos.body), func(t *testing.T, executor integrations.Executor, s *shop) {
+		got := onlyOrder(t, read(t, executor, "orders", "", past))
+		assert.Equal(t, "2026-01-12T08:00:00Z", got.GetUpdatedAt())
+		assert.Equal(t, got.GetUpdatedAt(), got.GetCancelledAt())
+		assert.Empty(t, cmp.Diff([]*v1.OrderRefund{
+			{ExternalId: "3", OccurredAt: "2026-01-11T00:00:00Z", Total: "10"}, {ExternalId: "5", OccurredAt: "2026-01-12T00:00:00Z", Total: "2.5"},
+		}, got.GetRefunds(), protocmp.Transform()))
+		require.Equal(t, []string{"/orders", "/creditmemos"}, s.calls)
+		assert.Equal(t, []string{"0: order_id eq 100"}, filters(s.queries[1]))
 	})
 }
 
 func TestTheMoneyReceived(t *testing.T) {
-	const paid = `"base_total_paid": 36.39,`
-	for name, test := range map[string]struct{ order, total, quantity string }{
-		"canceled in part": {orderWith(paid, `"base_total_paid": 10, "base_total_canceled": 26.39,`,
-			`"qty_ordered": 1, "base_price": 29`, `"qty_ordered": 3, "qty_canceled": 2, "base_price": 29`), "10", "1"},
-		"partly paid, returned":      {orderWith(paid, `"base_total_paid": 10, "base_total_refunded": 1,`), "10", "1"},
-		"store credit and gift card": {orderWith(paid, paid+` "extension_attributes": {"base_customer_balance_amount": 5, "base_gift_cards_amount": 2},`), "43.39", "1"},
-		"the same on the order":      {orderWith(paid, paid+` "base_customer_balance_amount": 5, "base_gift_cards_amount": 2,`), "43.39", "1"},
+	for name, test := range map[string]struct {
+		changes         []jsontest.Change
+		total, quantity string
+	}{
+		"canceled in part": {[]jsontest.Change{
+			jsontest.Replace("/base_total_paid", 10), jsontest.Add("/base_total_canceled", 26.39),
+			jsontest.Replace("/items/0/qty_ordered", 3), jsontest.Add("/items/0/qty_canceled", 2),
+		}, "10", "1"},
+		"partly paid, returned": {[]jsontest.Change{jsontest.Replace("/base_total_paid", 10), jsontest.Add("/base_total_refunded", 1)}, "10", "1"},
+		"store credit and gift card": {[]jsontest.Change{
+			jsontest.Add("/extension_attributes", object{"base_customer_balance_amount": 5, "base_gift_cards_amount": 2}),
+		}, "43.39", "1"},
+		"the same on the order": {[]jsontest.Change{
+			jsontest.Add("/base_customer_balance_amount", 5), jsontest.Add("/base_gift_cards_amount", 2),
+		}, "43.39", "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, orders(test.order, ""), func(t *testing.T, executor integrations.Executor, _ *shop) {
-				order := read(t, executor, "orders", "", past).GetOperations()[0].GetEvent().GetOrder()
-				if order.GetTotal() != test.total || order.GetLines()[0].GetQuantity() != test.quantity {
-					t.Errorf("order = %v", order)
-				}
+			each(t, orders(orderWith(t, test.changes...), empty), func(t *testing.T, executor integrations.Executor, _ *shop) {
+				order := onlyOrder(t, read(t, executor, "orders", "", past))
+				assert.Equal(t, test.total, order.GetTotal())
+				require.Len(t, order.GetLines(), 1)
+				assert.Equal(t, test.quantity, order.GetLines()[0].GetQuantity())
 			})
 		})
 	}
 }
 
 func TestCreditMemosAreReadTenOrdersAtATimeAndPaged(t *testing.T) {
-	var rows []string
+	var rows list
 	for id := 101; id <= 112; id++ {
-		rows = append(rows, orderWith(`"entity_id": 100`, `"entity_id": `+strconv.Itoa(id),
-			`"base_total_paid": 36.39,`, `"base_total_paid": 36.39, "base_total_refunded": 2,`))
+		rows = append(rows, json.RawMessage(orderWith(t, jsontest.Replace("/entity_id", id), jsontest.Add("/base_total_refunded", 2))))
 	}
-	memo := func(id, order int) string {
-		return `{"entity_id":` + strconv.Itoa(id) + `,"order_id":` + strconv.Itoa(order) +
-			`,"state":2,"base_grand_total":1,"created_at":"2026-01-11 00:00:00","extension_attributes":{"base_gift_cards_amount":1}}`
+	withGiftCard := func(id, order int) object {
+		made := memo(id, order, 2, 1, "2026-01-11 00:00:00")
+		made["extension_attributes"] = object{"base_gift_cards_amount": 1}
+		return made
 	}
 	answer := func(req *http.Request) reply {
 		query := req.URL.Query()
 		if !strings.HasSuffix(req.URL.Path, "/creditmemos") {
-			return list(len(rows), rows...)
+			return found(len(rows), rows...)
 		}
 		first, _ := strconv.Atoi(query.Get("searchCriteria[filterGroups][0][filters][0][value]"))
 		if from := after(query); from != 0 {
-			return list(1, memo(from+1000, first))
+			return found(1, withGiftCard(from+1000, first))
 		}
-		return list(2, memo(first, first))
+		return found(2, withGiftCard(first, first))
+	}
+	memosOf := func(first, last int, past ...string) []string {
+		var all []string
+		for id := first; id <= last; id++ {
+			all = append(all, fmt.Sprintf("0: order_id eq %d", id))
+		}
+		return append(all, past...)
 	}
 	each(t, answer, func(t *testing.T, executor integrations.Executor, s *shop) {
 		operations := read(t, executor, "orders", "", past).GetOperations()
-		refunds := operations[0].GetEvent().GetOrder().GetRefunds()
-		if len(operations) != 12 || len(refunds) != 2 || refunds[0].GetTotal() != "2" || len(s.queries) != 5 {
-			t.Fatalf("refunds %v after %d requests", refunds, len(s.queries))
+		require.Len(t, operations, 12)
+		for i, operation := range operations {
+			id := 101 + i
+			var want []*v1.OrderRefund
+			// The store above has memos of the first order of each request only.
+			if id == 101 || id == 111 {
+				want = []*v1.OrderRefund{
+					{ExternalId: strconv.Itoa(id), OccurredAt: "2026-01-11T00:00:00Z", Total: "2"},
+					{ExternalId: strconv.Itoa(id + 1000), OccurredAt: "2026-01-11T00:00:00Z", Total: "2"},
+				}
+			}
+			order := operation.GetEvent().GetOrder()
+			assert.Equal(t, strconv.Itoa(id), order.GetExternalId())
+			assert.Empty(t, cmp.Diff(want, order.GetRefunds(), protocmp.Transform()), id)
 		}
+		var asked [][]string
 		for _, query := range s.queries {
-			if query.Get("searchCriteria[sortOrders][0][field]") != "entity_id" || query.Get("searchCriteria[sortOrders][0][direction]") != "ASC" {
-				t.Errorf("unsorted: %v", query)
-			}
-			if query.Has("searchCriteria[filterGroups][0][filters][10][value]") {
-				t.Errorf("more than ten ids: %v", query)
-			}
+			asked = append(asked, filters(query))
+			assert.Equal(t, "entity_id", query.Get("searchCriteria[sortOrders][0][field]"))
+			assert.Equal(t, "ASC", query.Get("searchCriteria[sortOrders][0][direction]"))
 		}
+		assert.Equal(t, [][]string{
+			{"0: created_at lt 20261201000000"},
+			memosOf(101, 110), memosOf(101, 110, "1: entity_id gt 101"),
+			memosOf(111, 112), memosOf(111, 112, "1: entity_id gt 111"),
+		}, asked)
 	})
 }
 
 func TestRowsOutOfOrderFailThePage(t *testing.T) {
-	second := orderWith(`"entity_id": 100`, `"entity_id": 99`)
-	refunded := orderWith(`"base_total_paid": 36.39,`, `"base_total_paid": 36.39, "base_total_refunded": 1,`)
+	second := orderWith(t, jsontest.Replace("/entity_id", 99))
+	refunded := orderWith(t, jsontest.Add("/base_total_refunded", 1))
 	const memos = `{"items":[{"entity_id":5,"order_id":100},{"entity_id":4,"order_id":100}],"total_count":2}`
-	for name, answer := range map[string]func(*http.Request) reply{
-		"orders":       func(*http.Request) reply { return list(2, sampleOrder, second) },
-		"credit memos": orders(refunded, memos),
+	for name, test := range map[string]struct {
+		answer func(*http.Request) reply
+		calls  []string
+	}{
+		"orders":       {fixed(found(2, json.RawMessage(sampleOrder), json.RawMessage(second))), []string{"/orders"}},
+		"credit memos": {orders(refunded, memos), []string{"/orders", "/creditmemos"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, answer, func(t *testing.T, executor integrations.Executor, _ *shop) {
-				page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-					Account: &v1.Account{ProviderId: magento.ID, SettingsVersion: 1, Id: "example.com/shop", Access: integrations.ByCredentials(credentials)}, StreamId: "orders", SyncMode: "backfill",
-					Window: past,
-				})
-				if err == nil {
-					t.Errorf("page = %v", page)
-				}
+			each(t, test.answer, func(t *testing.T, executor integrations.Executor, s *shop) {
+				_, err := executor.ReadImportPage(t.Context(), readRequest("orders", "", past))
+				// The executor keeps the adapter's own error to itself, so the last call shows what it gave up on.
+				require.ErrorContains(t, err, "failed")
+				assert.Equal(t, test.calls, s.calls)
 			})
 		})
 	}
 }
 
 func TestAnOrderThatCannotBeRecordedIsSkipped(t *testing.T) {
-	each(t, orders(orderWith(`"base_currency_code": "USD"`, `"base_currency_code": "points"`), ""), func(t *testing.T, executor integrations.Executor, _ *shop) {
-		skipped := read(t, executor, "orders", "", past).GetOperations()[0].GetSkipped()
-		if skipped.GetExternalId() != "100" || skipped.GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE {
-			t.Errorf("skipped = %v", skipped)
-		}
+	order := orderWith(t, jsontest.Replace("/base_currency_code", "points"))
+	each(t, orders(order, empty), func(t *testing.T, executor integrations.Executor, _ *shop) {
+		operations := read(t, executor, "orders", "", past).GetOperations()
+		require.Len(t, operations, 1)
+		assert.Equal(t, "100", operations[0].GetSkipped().GetExternalId())
+		assert.Equal(t, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE, operations[0].GetSkipped().GetReason())
 	})
 }
 
 func TestSavedSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	if err := registry.Register(magento.New(&http.Client{Transport: &shop{answer: fixed(reply{body: empty})}})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(magento.New(&http.Client{Transport: &shop{answer: fixed(reply{body: empty})}})))
 	integrationstest.SettingsVersions(t, registry, magento.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
 			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 				Account: &v1.Account{ProviderId: magento.ID, SettingsVersion: version, Access: integrations.ByCredentials(example.Account)},
 			})
-			if err != nil || report.GetAccountId() != "example.com/shop" {
-				t.Fatalf("check returned %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, "example.com/shop", report.GetAccountId())
 		})
 }
 
 func TestAPageWithoutItsItemsIsNotTheEnd(t *testing.T) {
-	for body, complete := range map[string]bool{empty: true, `{"total_count":0}`: false} {
-		each(t, fixed(reply{body: body}), func(t *testing.T, executor integrations.Executor, _ *shop) {
-			if page := read(t, executor, "customers", "", nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
-				t.Errorf("%s: page = %v", body, page)
-			}
+	t.Run("missing", func(t *testing.T) {
+		each(t, fixed(reply{body: `{"total_count":0}`}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+			page := read(t, executor, "customers", "", nil)
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, page.GetIssue().GetKind())
+			assert.False(t, page.GetComplete())
 		})
-	}
+	})
+	t.Run("empty", func(t *testing.T) {
+		each(t, fixed(reply{body: empty}), func(t *testing.T, executor integrations.Executor, _ *shop) {
+			page := read(t, executor, "customers", "", nil)
+			assert.Nil(t, page.GetIssue())
+			assert.True(t, page.GetComplete())
+		})
+	})
 }

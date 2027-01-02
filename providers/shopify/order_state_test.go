@@ -6,9 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -16,8 +14,18 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/shopify"
-	"google.golang.org/protobuf/proto"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
+)
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
 )
 
 func orNil(value string) any {
@@ -27,30 +35,43 @@ func orNil(value string) any {
 	return value
 }
 
-func money(value string) map[string]any {
-	return map[string]any{"shopMoney": map[string]any{"amount": value, "currencyCode": "USD"}}
+func money(value, currency string) object {
+	return object{"shopMoney": object{"amount": value, "currencyCode": currency}}
 }
 
-func page(nodes ...any) map[string]any {
-	return map[string]any{"nodes": append([]any{}, nodes...), "pageInfo": map[string]any{}}
+func page(nodes ...any) object {
+	return object{"nodes": append(list{}, nodes...), "pageInfo": object{}}
 }
 
-func transaction(kind, status, amount string) any {
-	return map[string]any{"kind": kind, "status": status, "amountSet": money(amount)}
+// pageBefore is a page that another one follows at cursor.
+func pageBefore(cursor string, nodes ...any) object {
+	return object{"nodes": append(list{}, nodes...), "pageInfo": object{"hasNextPage": true, "endCursor": cursor}}
 }
 
-func refundOf(id string, units int, transactions ...any) any {
+func transaction(kind, status, amount string) object {
+	return object{"kind": kind, "status": status, "amountSet": money(amount, "USD")}
+}
+
+func returnedUnits(units int) object {
+	return object{"quantity": units, "lineItem": object{"id": "gid://shopify/LineItem/1"}}
+}
+
+func refundOf(id string, units int, transactions ...any) object {
 	lines := page()
 	if units != 0 {
-		lines = page(map[string]any{"quantity": units, "lineItem": map[string]any{"id": "gid://shopify/LineItem/1"}})
+		lines = page(returnedUnits(units))
 	}
-	return map[string]any{"id": "gid://shopify/Refund/" + id, "createdAt": "2026-12-03T15:00:00Z",
-		"transactions": page(transactions...), "refundLineItems": lines}
+	return object{
+		"id": "gid://shopify/Refund/" + id, "createdAt": "2026-12-03T15:00:00Z",
+		"transactions": page(transactions...), "refundLineItems": lines,
+	}
 }
 
-func lineOf(id string, current int, price string) any {
-	return map[string]any{"id": "gid://shopify/LineItem/" + id, "product": map[string]any{"id": "gid://shopify/Product/" + id},
-		"variant": nil, "title": "Notebook", "sku": nil, "currentQuantity": current, "originalUnitPriceSet": money(price)}
+func lineOf(id string, current int, price string) object {
+	return object{
+		"id": "gid://shopify/LineItem/" + id, "product": object{"id": "gid://shopify/Product/" + id},
+		"variant": nil, "title": "Notebook", "sku": nil, "currentQuantity": current, "originalUnitPriceSet": money(price, "USD"),
+	}
 }
 
 type state struct {
@@ -67,90 +88,108 @@ func stateOf(change func(*state)) state {
 }
 
 // node is the order as the Admin API answers it.
-func (s state) node() map[string]any {
-	return map[string]any{
+func (s state) node() object {
+	return object{
 		"id": "gid://shopify/Order/42", "processedAt": "2026-12-01T15:00:00Z", "updatedAt": "2026-12-04T15:00:00Z",
 		"cancelledAt": orNil(s.cancelled), "email": "ada@example.com", "displayFinancialStatus": s.status,
-		"totalReceivedSet": money(s.received), "refunds": append([]any{}, s.refunds...), "lineItems": page(s.lines...),
+		"totalReceivedSet": money(s.received, "USD"), "refunds": append(list{}, s.refunds...), "lineItems": page(s.lines...),
+	}
+}
+
+// each runs a test against the adapter embedded and over gRPC.
+func each(t *testing.T, run func(t *testing.T, mode string)) {
+	t.Helper()
+	for _, mode := range []string{"embedded", "grpc"} {
+		t.Run(mode, func(t *testing.T) { run(t, mode) })
 	}
 }
 
 func executorFor(t *testing.T, mode string, client *http.Client) integrations.Executor {
 	t.Helper()
 	registry := executor.NewRegistry()
-	if err := registry.Register(shopify.New(client)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, registry.Register(shopify.New(client)))
 	if mode == "grpc" {
 		return integrationstest.Remote(t, registry)
 	}
 	return registry
 }
 
-func adminAPI(t *testing.T, answer func(query string, variables map[string]any) any) *http.Client {
+// adminAPI is the GraphQL endpoint of shop. Every request has to come to it with the store's access token.
+func adminAPI(t *testing.T, answer func(query string, variables object) any) *http.Client {
 	t.Helper()
 	return &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+		assert.Equal(t, "https://fixture.myshopify.com/admin/api/2026-10/graphql.json", req.URL.String())
+		assert.Equal(t, "fixture-access", req.Header.Get("X-Shopify-Access-Token"))
 		var request struct {
 			Query     string
-			Variables map[string]any
+			Variables object
 		}
 		if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
-			t.Fatal(err)
+			assert.Fail(t, "not a GraphQL request", err.Error())
+			return nil, err
 		}
-		body, _ := json.Marshal(answer(request.Query, request.Variables))
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+		body := jsontest.Of(answer(request.Query, request.Variables))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 }
 
-func data(value map[string]any) any { return map[string]any{"data": value} }
+func data(value object) object { return object{"data": value} }
+
+// failure is the answer to a request that Shopify refuses with a code.
+func failure(code string) object {
+	return object{"errors": list{object{"extensions": object{"code": code}}}}
+}
 
 var shop = &v1.Account{
-	ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
+	ProviderId: shopify.ID, SettingsVersion: shopify.SettingsVersion, Id: "fixture.myshopify.com",
 	Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
 }
 
-// readStream returns what the import makes of a page of a stream.
-func readStream(t *testing.T, mode, stream, syncMode string, answer func(query string, variables map[string]any) any) []*v1.ImportOperation {
+func importPage(t *testing.T, mode string, req *v1.ReadImportPageRequest, answer func(query string, variables object) any) *v1.ReadImportPageResponse {
 	t.Helper()
-	executor := executorFor(t, mode, adminAPI(t, answer))
-	result, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+	result, err := executorFor(t, mode, adminAPI(t, answer)).ReadImportPage(t.Context(), req)
+	require.NoError(t, err)
+	return result
+}
+
+// readStream returns what the import makes of a page of a stream.
+func readStream(t *testing.T, mode, stream, syncMode string, answer func(query string, variables object) any) []*v1.ImportOperation {
+	t.Helper()
+	result := importPage(t, mode, &v1.ReadImportPageRequest{
 		Account: shop, StreamId: stream, SyncMode: syncMode,
 		Window: &v1.ImportReadWindow{OccurredBefore: "2027-01-01T00:00:00Z"},
-	})
-	if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
-		t.Fatalf("page = %v, %v", result, err)
-	}
+	}, answer)
+	require.Nil(t, result.GetIssue())
 	return result.GetOperations()
 }
 
 func readOrders(t *testing.T, mode string, nodes ...any) []*v1.ImportOperation {
 	t.Helper()
-	return readStream(t, mode, "orders", "backfill", func(string, map[string]any) any {
-		return data(map[string]any{"orders": page(nodes...)})
+	return readStream(t, mode, "orders", "backfill", func(string, object) any {
+		return data(object{"orders": page(nodes...)})
 	})
 }
 
-func resolve(t *testing.T, mode string, answer func(query string, variables map[string]any) any) *v1.ResolveNotificationResponse {
+func resolve(t *testing.T, mode string, answer func(query string, variables object) any) *v1.ResolveNotificationResponse {
 	t.Helper()
-	executor := executorFor(t, mode, adminAPI(t, answer))
-	result, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+	result, err := executorFor(t, mode, adminAPI(t, answer)).ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		Account:   shop,
 		Reference: &v1.NotificationReference{Kind: "order", Id: "gid://shopify/Order/42", DeliveryId: "order:1"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return result
 }
 
-func resolveNode(t *testing.T, mode string, node any) []*v1.EventSourceResult {
+// resolveNode returns the one thing a webhook of the order comes to.
+func resolveNode(t *testing.T, mode string, node object) *v1.EventSourceResult {
 	t.Helper()
-	return resolve(t, mode, func(_ string, variables map[string]any) any {
-		if variables["id"] != "gid://shopify/Order/42" {
-			t.Errorf("variables = %v", variables)
-		}
-		return data(map[string]any{"order": node})
-	}).GetOperations().GetItems()
+	result := resolve(t, mode, func(_ string, variables object) any {
+		assert.Equal(t, "gid://shopify/Order/42", variables["id"])
+		return data(object{"order": node})
+	})
+	require.Nil(t, result.GetIssue())
+	require.Len(t, result.GetOperations().GetItems(), 1)
+	return result.GetOperations().GetItems()[0]
 }
 
 var (
@@ -168,7 +207,7 @@ var (
 
 // An order reads the same when a webhook named it and in the import.
 func TestAShopifyOrderAsItStandsNow(t *testing.T) {
-	states := map[string]struct {
+	for name, test := range map[string]struct {
 		state           state
 		total, quantity string
 		refunds         []string
@@ -185,187 +224,245 @@ func TestAShopifyOrderAsItStandsNow(t *testing.T) {
 		"cancelled":         {stateOf(func(s *state) { s.cancelled = "2026-12-02T15:00:00Z" }), "30", "2", nil},
 		// A line the contract cannot hold is left out, and the order stays.
 		"with a broken line": {stateOf(func(s *state) { s.lines = append(s.lines, lineOf("2", 1, "-5.0")) }), "30", "2", nil},
-	}
-	for _, mode := range []string{"embedded", "grpc"} {
-		for _, name := range slices.Sorted(maps.Keys(states)) {
-			test := states[name]
-			t.Run(mode+" "+name, func(t *testing.T) {
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
 				imported := readOrders(t, mode, test.state.node())
-				resolved := resolveNode(t, mode, test.state.node())
-				if len(imported) != 1 || len(resolved) != 1 {
-					t.Fatalf("imported %v, resolved %v", imported, resolved)
+				require.Len(t, imported, 1)
+				order := resolveNode(t, mode, test.state.node()).GetOrder()
+				require.NotNil(t, order)
+				assert.Empty(t, cmp.Diff(order, imported[0].GetEvent().GetOrder(), protocmp.Transform()))
+				assert.Equal(t, test.total, order.GetTotal())
+				assert.Equal(t, "2026-12-04T15:00:00Z", order.GetUpdatedAt())
+				assert.Equal(t, test.state.cancelled, order.GetCancelledAt())
+				var refunds []string
+				for _, refund := range order.GetRefunds() {
+					refunds = append(refunds, refund.GetExternalId()+" "+refund.GetTotal())
+					assert.Equal(t, "2026-12-03T15:00:00Z", refund.GetOccurredAt(), refund.GetExternalId())
 				}
-				got := resolved[0].GetOrder()
-				if !proto.Equal(got, imported[0].GetEvent().GetOrder()) {
-					t.Errorf("imported %v, resolved %v", imported, got)
-				}
-				if got.GetTotal() != test.total || got.GetUpdatedAt() != "2026-12-04T15:00:00Z" || got.GetCancelledAt() != test.state.cancelled ||
-					len(got.GetLines()) != 1 || got.GetLines()[0].GetQuantity() != test.quantity || got.GetLines()[0].GetUnitPrice() != "15" {
-					t.Errorf("order = %v", got)
-				}
-				var listed []string
-				for _, refund := range got.GetRefunds() {
-					listed = append(listed, refund.GetExternalId()+" "+refund.GetTotal())
-					if refund.GetOccurredAt() != "2026-12-03T15:00:00Z" {
-						t.Errorf("refund = %v", refund)
-					}
-				}
-				if !slices.Equal(listed, test.refunds) {
-					t.Errorf("refunds = %v", listed)
-				}
+				assert.Equal(t, test.refunds, refunds)
+				require.Len(t, order.GetLines(), 1)
+				assert.Equal(t, "gid://shopify/Product/1", order.GetLines()[0].GetProductId())
+				assert.Equal(t, test.quantity, order.GetLines()[0].GetQuantity())
+				assert.Equal(t, "15", order.GetLines()[0].GetUnitPrice())
 			})
-		}
-	}
-}
-
-func TestShopifyOrdersThatAreNotReported(t *testing.T) {
-	unpaid := stateOf(func(s *state) { s.status = "PENDING" }).node()
-	deposit := stateOf(func(s *state) { s.status = "PARTIALLY_PAID" }).node()
-	points := stateOf(nil).node()
-	points["totalReceivedSet"] = map[string]any{"shopMoney": map[string]any{"amount": "30.0", "currencyCode": "POINTS"}}
-	undated := stateOf(nil).node()
-	undated["processedAt"] = nil
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			operations := readOrders(t, mode, points, unpaid, deposit, undated)
-			want := []v1.SkippedRecordReason{v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID}
-			if len(operations) != len(want) {
-				t.Fatalf("operations = %v", operations)
-			}
-			for i, operation := range operations {
-				if operation.GetSkipped().GetExternalId() != "gid://shopify/Order/42" || operation.GetSkipped().GetReason() != want[i] {
-					t.Errorf("operation = %v", operation)
-				}
-			}
-			for _, node := range []any{points, unpaid, deposit, undated} {
-				if got := resolveNode(t, mode, node); len(got) != 1 || got[0].GetIgnore() == nil {
-					t.Errorf("resolved %v", got)
-				}
-			}
-			gone := resolve(t, mode, func(string, map[string]any) any { return data(map[string]any{"order": nil}) })
-			if gone.GetIgnored() != v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND {
-				t.Errorf("gone = %v", gone)
-			}
-			throttled := resolve(t, mode, func(string, map[string]any) any {
-				return map[string]any{"errors": []any{map[string]any{"extensions": map[string]any{"code": "THROTTLED"}}}}
-			})
-			if throttled.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_THROTTLED || throttled.GetResult() != nil {
-				t.Errorf("throttled = %v", throttled)
-			}
-			unread := resolve(t, mode, func(string, map[string]any) any { return map[string]any{"errors": "fixture"} })
-			if unread.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE || unread.GetResult() != nil {
-				t.Errorf("errors of another shape = %v", unread)
-			}
 		})
 	}
 }
 
-func deliver(t *testing.T, mode, topic, body string) *v1.VerifyCallbackResponse {
-	t.Helper()
-	const secret, url = "fixture-callback-secret", "https://app.example.com/hooks/commerce/fixture-key"
-	mac := hmac.New(sha256.New, []byte(secret))
+func TestShopifyOrdersThatAreNotReported(t *testing.T) {
+	points := stateOf(nil).node()
+	points["totalReceivedSet"] = money("30.0", "POINTS")
+	undated := stateOf(nil).node()
+	undated["processedAt"] = nil
+	for name, test := range map[string]struct {
+		node object
+		// skipped is why the import skips the order. It says nothing of one that was not paid.
+		skipped v1.SkippedRecordReason
+		ignored string
+	}{
+		"unpaid":  {node: stateOf(func(s *state) { s.status = "PENDING" }).node(), ignored: "the order was not paid"},
+		"deposit": {node: stateOf(func(s *state) { s.status = "PARTIALLY_PAID" }).node(), ignored: "the order was not paid"},
+		"points":  {points, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNREPRESENTABLE, "the order cannot be recorded"},
+		"undated": {undated, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID, "the order cannot be recorded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				var want []*v1.ImportOperation
+				if test.skipped != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_UNSPECIFIED {
+					want = append(want, &v1.ImportOperation{Effect: &v1.ImportOperation_Skipped{
+						Skipped: &v1.SkippedRecord{ExternalId: "gid://shopify/Order/42", Reason: test.skipped},
+					}})
+				}
+				assert.Empty(t, cmp.Diff(want, readOrders(t, mode, test.node), protocmp.Transform()))
+				assert.Equal(t, test.ignored, resolveNode(t, mode, test.node).GetIgnore().GetReason())
+			})
+		})
+	}
+}
+
+// An order that cannot be read or recorded takes no other order of its page with it.
+func TestShopifyOrdersBesideThoseThatAreNotReported(t *testing.T) {
+	undated := stateOf(nil).node()
+	undated["processedAt"] = nil
+	unpaid := stateOf(func(s *state) { s.status = "PENDING" }).node()
+	each(t, func(t *testing.T, mode string) {
+		operations := readOrders(t, mode, undated, unpaid, stateOf(nil).node())
+		require.Len(t, operations, 2)
+		assert.Equal(t, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID, operations[0].GetSkipped().GetReason())
+		assert.Equal(t, "gid://shopify/Order/42", operations[1].GetEvent().GetOrder().GetExternalId())
+	})
+}
+
+func TestShopifyOrderThatCannotBeRead(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer  object
+		issue   v1.IssueKind
+		ignored v1.NotificationIgnoreReason
+	}{
+		"gone":      {answer: data(object{"order": nil}), ignored: v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND},
+		"throttled": {answer: failure("THROTTLED"), issue: v1.IssueKind_ISSUE_KIND_THROTTLED},
+		// Without the errors it would read as an order that is gone.
+		"errors of another shape": {
+			answer: object{"data": object{"order": nil}, "errors": "fixture"}, issue: v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				result := resolve(t, mode, func(string, object) any { return test.answer })
+				assert.Equal(t, test.issue, result.GetIssue().GetKind())
+				assert.Equal(t, test.ignored, result.GetIgnored())
+				assert.Nil(t, result.GetOperations())
+				if test.issue != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
+					assert.Nil(t, result.GetResult())
+				}
+			})
+		})
+	}
+}
+
+const (
+	callbackSecret  = "fixture-callback-secret"
+	callbackAddress = "https://app.example.com/hooks/commerce/fixture-key"
+)
+
+// delivery is a webhook of shop as Shopify signs it.
+func delivery(topic, body string) *v1.VerifyCallbackRequest {
+	mac := hmac.New(sha256.New, []byte(callbackSecret))
 	_, _ = mac.Write([]byte(body))
-	response, err := executorFor(t, mode, nil).VerifyCallback(t.Context(), &v1.VerifyCallbackRequest{
+	return &v1.VerifyCallbackRequest{
 		Account: &v1.Account{
 			ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
-			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
+			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: callbackSecret}},
 		},
-		ExpectedUrl: url,
-		Method:      http.MethodPost, Body: []byte(body), Url: url,
+		ExpectedUrl: callbackAddress, Url: callbackAddress, Method: http.MethodPost, Body: []byte(body),
 		Headers: []*v1.CallbackHeader{
 			{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))}},
 			{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},
 			{Name: "x-shopify-topic", Values: [][]byte{[]byte(topic)}},
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+}
+
+func verify(t *testing.T, mode string, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
+	t.Helper()
+	response, err := executorFor(t, mode, nil).VerifyCallback(t.Context(), req)
+	require.NoError(t, err)
 	return response
 }
 
+// orderReference returns the reference a delivery is taken for.
+func orderReference(t *testing.T, mode string, req *v1.VerifyCallbackRequest) *v1.NotificationReference {
+	t.Helper()
+	response := verify(t, mode, req)
+	require.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
+	assert.Empty(t, response.GetBusinessEvents().GetOperations())
+	require.Len(t, response.GetBusinessEvents().GetNotificationReferences(), 1)
+	reference := response.GetBusinessEvents().GetNotificationReferences()[0]
+	assert.Equal(t, "order", reference.GetKind())
+	assert.Equal(t, "gid://shopify/Order/42", reference.GetId())
+	assert.NotEmpty(t, reference.GetDeliveryId())
+	return reference
+}
+
+const snapshot = `{"admin_graphql_api_id":"gid://shopify/Order/42","financial_status":"paid","updated_at":"2026-12-04T10:00:00-05:00"}`
+
+// snapshotOf is the order of snapshot in another financial status.
+func snapshotOf(t *testing.T, status string) string {
+	t.Helper()
+	return jsontest.Edit(t, snapshot, jsontest.Replace("/financial_status", status))
+}
+
 func TestShopifyDeliveriesNameTheOrder(t *testing.T) {
-	const order = `{"admin_graphql_api_id":"gid://shopify/Order/42","financial_status":"paid","updated_at":"2026-12-04T10:00:00-05:00"}`
-	refunded := strings.Replace(order, `"paid"`, `"refunded"`, 1)
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			// Each snapshot is a delivery of its own, and a retry the same one.
-			id := func(topic, body string) string {
-				references := deliver(t, mode, topic, body).GetBusinessEvents().GetNotificationReferences()
-				if len(references) != 1 {
-					t.Fatalf("references = %v", references)
-				}
-				return references[0].GetDeliveryId()
-			}
-			if id("orders/updated", order) != id("orders/paid", order) || id("orders/updated", order) == id("orders/updated", refunded) {
-				t.Error("delivery ids do not follow the snapshot")
-			}
-			// An order edit can leave a deposit, so the read decides.
-			id("orders/updated", strings.Replace(order, `"paid"`, `"partially_paid"`, 1))
-			for name, test := range map[string]struct {
-				topic, body string
-				want        v1.CallbackOutcome
-			}{
-				"unpaid":        {"orders/updated", strings.Replace(order, `"paid"`, `"pending"`, 1), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"voided":        {"orders/updated", strings.Replace(order, `"paid"`, `"voided"`, 1), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"another topic": {"orders/create", order, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-				"not an order":  {"orders/updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			} {
-				if got := deliver(t, mode, test.topic, test.body); got.GetOutcome() != test.want || got.GetBusinessEvents() != nil {
-					t.Errorf("%s = %v", name, got)
-				}
-			}
+	each(t, func(t *testing.T, mode string) {
+		// Each snapshot is a delivery of its own, and a retry the same one.
+		updated := orderReference(t, mode, delivery("orders/updated", snapshot)).GetDeliveryId()
+		assert.Equal(t, updated, orderReference(t, mode, delivery("orders/updated", snapshot)).GetDeliveryId())
+		assert.Equal(t, updated, orderReference(t, mode, delivery("orders/paid", snapshot)).GetDeliveryId())
+		assert.NotEqual(t, updated, orderReference(t, mode, delivery("orders/updated", snapshotOf(t, "refunded"))).GetDeliveryId())
+		// An order edit can leave a deposit, so the read decides.
+		orderReference(t, mode, delivery("orders/updated", snapshotOf(t, "partially_paid")))
+	})
+}
+
+func TestShopifyDeliveriesThatNameNoPaidOrder(t *testing.T) {
+	for name, test := range map[string]struct {
+		topic, body string
+		want        v1.CallbackOutcome
+	}{
+		"unpaid":        {"orders/updated", snapshotOf(t, "pending"), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"voided":        {"orders/updated", snapshotOf(t, "voided"), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"another topic": {"orders/create", snapshot, v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"not an order":  {"orders/updated", `{"id":1}`, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				response := verify(t, mode, delivery(test.topic, test.body))
+				assert.Equal(t, test.want, response.GetOutcome())
+				assert.Nil(t, response.GetBusinessEvents())
+			})
 		})
 	}
 }
 
 func TestShopifyReadsEveryPageOfARefund(t *testing.T) {
-	more := map[string]any{"hasNextPage": true, "endCursor": "more"}
-	refund := refundOf("999", 1, transaction("REFUND", "SUCCESS", "10.0")).(map[string]any)
-	refund["transactions"].(map[string]any)["pageInfo"] = more
-	refund["refundLineItems"].(map[string]any)["pageInfo"] = more
-	node := stateOf(func(s *state) { s.status, s.refunds = "REFUNDED", []any{refund} }).node()
-	answer := func(query string, variables map[string]any) any {
-		switch {
-		case strings.HasPrefix(query, "query Orders"):
-			return data(map[string]any{"orders": page(node)})
-		case strings.HasPrefix(query, "query Order("):
-			return data(map[string]any{"order": node})
-		case variables["id"] != "gid://shopify/Refund/999" || variables["after"] != "more":
-			t.Errorf("variables = %v", variables)
-		}
-		if strings.HasPrefix(query, "query RefundTransactions") {
-			return data(map[string]any{"node": map[string]any{"transactions": page(transaction("REFUND", "SUCCESS", "2.5"))}})
-		}
-		return data(map[string]any{"node": map[string]any{"refundLineItems": page(
-			map[string]any{"quantity": 1, "lineItem": map[string]any{"id": "gid://shopify/LineItem/1"}})}})
-	}
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			imported := readStream(t, mode, "orders", "backfill", answer)[0].GetEvent().GetOrder()
-			resolved := resolve(t, mode, answer).GetOperations().GetItems()[0].GetOrder()
-			for _, order := range []*v1.Order{imported, resolved} {
-				if len(order.GetRefunds()) != 1 || order.GetRefunds()[0].GetTotal() != "12.5" || order.GetLines()[0].GetQuantity() != "4" {
-					t.Errorf("order = %v", order)
-				}
+	node := stateOf(func(s *state) {
+		s.status, s.refunds = "REFUNDED", []any{object{
+			"id": "gid://shopify/Refund/999", "createdAt": "2026-12-03T15:00:00Z",
+			"transactions":    pageBefore("more", transaction("REFUND", "SUCCESS", "10.0")),
+			"refundLineItems": pageBefore("more", returnedUnits(1)),
+		}}
+	}).node()
+	answer := func(t *testing.T) func(query string, variables object) any {
+		return func(query string, variables object) any {
+			switch {
+			case strings.HasPrefix(query, "query Orders("):
+				return data(object{"orders": page(node)})
+			case strings.HasPrefix(query, "query Order("):
+				return data(object{"order": node})
 			}
+			assert.Equal(t, object{"id": "gid://shopify/Refund/999", "after": "more"}, variables)
+			if strings.HasPrefix(query, "query RefundTransactions(") {
+				return data(object{"node": object{"transactions": page(transaction("REFUND", "SUCCESS", "2.5"))}})
+			}
+			assert.Contains(t, query, "query RefundLines(")
+			return data(object{"node": object{"refundLineItems": page(returnedUnits(1))}})
+		}
+	}
+	for name, read := range map[string]func(t *testing.T, mode string) *v1.Order{
+		"imported": func(t *testing.T, mode string) *v1.Order {
+			operations := readStream(t, mode, "orders", "backfill", answer(t))
+			require.Len(t, operations, 1)
+			return operations[0].GetEvent().GetOrder()
+		},
+		"resolved": func(t *testing.T, mode string) *v1.Order {
+			items := resolve(t, mode, answer(t)).GetOperations().GetItems()
+			require.Len(t, items, 1)
+			return items[0].GetOrder()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				order := read(t, mode)
+				require.Len(t, order.GetRefunds(), 1)
+				assert.Equal(t, "12.5", order.GetRefunds()[0].GetTotal())
+				require.Len(t, order.GetLines(), 1)
+				assert.Equal(t, "4", order.GetLines()[0].GetQuantity())
+			})
 		})
 	}
 }
 
 func TestAShopifyCustomerWithoutAReadableIDIsNamed(t *testing.T) {
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			operations := readStream(t, mode, "customers", "all", func(string, map[string]any) any {
-				return data(map[string]any{"customers": page(
-					map[string]any{"id": "gid://shopify/Customer/unknown"}, map[string]any{"id": "gid://shopify/Customer/7"},
-				)})
-			})
-			if len(operations) != 2 || operations[0].GetSkipped().GetExternalId() != "gid://shopify/Customer/unknown" ||
-				operations[0].GetSkipped().GetReason() != v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID ||
-				operations[1].GetCustomer().GetExternalId() != "7" {
-				t.Errorf("operations = %v", operations)
-			}
+	each(t, func(t *testing.T, mode string) {
+		operations := readStream(t, mode, "customers", "all", func(string, object) any {
+			return data(object{"customers": page(
+				object{"id": "gid://shopify/Customer/unknown"}, object{"id": "gid://shopify/Customer/7"},
+			)})
 		})
-	}
+		require.Len(t, operations, 2)
+		assert.Equal(t, "gid://shopify/Customer/unknown", operations[0].GetSkipped().GetExternalId())
+		assert.Equal(t, v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID, operations[0].GetSkipped().GetReason())
+		assert.Equal(t, "7", operations[1].GetCustomer().GetExternalId())
+	})
 }
