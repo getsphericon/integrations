@@ -618,7 +618,9 @@ func TestSwapsWhileAnEarlierExchangeComesLate(t *testing.T) {
 						if seen == at {
 							came = true
 							// Where the other table is gone, it does nothing.
-							_, _ = db.ask("", "EXCHANGE TABLES "+c.rows+" AND "+c.table+"__new")
+							if _, err := db.ask("", "EXCHANGE TABLES "+c.rows+" AND "+c.table+"__new"); err != nil {
+								assert.ErrorContains(t, err, "UNKNOWN_TABLE", "with an exchange before statement %d", at)
+							}
 						}
 						seen++
 						return "", true
