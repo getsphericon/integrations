@@ -1,253 +1,187 @@
 package shopify_test
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/getsphericon/integrations"
-	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
-	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
+const paidOrder = `{
+	"id":42,"admin_graphql_api_id":"gid://shopify/Order/42","processed_at":"2026-12-16T10:00:00-05:00","updated_at":"2026-12-16T10:05:00-05:00",
+	"currency":"USD","total_price":"7.50","email":"buyer@example.com","financial_status":"paid",
+	"line_items":[{"product_id":23,"variant_id":7,"title":"Tea","sku":"TEA","quantity":2,"price":"3.75"}]
+}`
+
 func TestShopifyPaidOrderCallback(t *testing.T) {
-	const original = `{"id":42,"admin_graphql_api_id":"gid://shopify/Order/42","processed_at":"2026-12-16T10:00:00-05:00","updated_at":"2026-12-16T10:05:00-05:00","currency":"USD","total_price":"7.50","email":"buyer@example.com","financial_status":"paid","line_items":[{"product_id":23,"variant_id":7,"title":"Tea","sku":"TEA","quantity":2,"price":"3.75"}]}`
-	const secret = "fixture-callback-secret"
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(original))
-	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			registry := executor.NewRegistry()
-			if err := registry.Register(shopify.New(nil)); err != nil {
-				t.Fatal(err)
-			}
-			var executor integrations.CallbackExecutor = registry
-			if mode == "grpc" {
-				executor = integrationstest.Remote(t, registry)
-			}
-			req := &v1.VerifyCallbackRequest{
-				Account: &v1.Account{
-					ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
-					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
-				},
-				ExpectedUrl: "https://app.example.com/hooks/commerce/fixture-key",
-				Method:      http.MethodPost, Body: []byte(original),
-				Url: "https://app.example.com/hooks/commerce/fixture-key",
-				Headers: []*v1.CallbackHeader{
-					{Name: "x-shopify-hmac-sha256", Values: [][]byte{[]byte(sig)}},
-					{Name: "x-shopify-shop-domain", Values: [][]byte{[]byte("fixture.myshopify.com")}},
-					{Name: "x-shopify-topic", Values: [][]byte{[]byte("orders/paid")}},
-				},
-			}
-			response, err := executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(response.GetBusinessEvents().GetNotificationReferences()) != 1 {
-				t.Fatalf("expected a verified order reference, outcome=%v error=%v", response.GetOutcome(), err)
-			}
-			reference := response.GetBusinessEvents().GetNotificationReferences()[0]
-			if reference.GetKind() != "order" || reference.GetId() != "gid://shopify/Order/42" || reference.GetDeliveryId() == "" ||
-				reference.GetPerson() != nil || len(reference.GetFacts()) != 0 || len(response.GetBusinessEvents().GetOperations()) != 0 {
-				t.Fatalf("reference = %v", reference)
-			}
-			req.Headers[1].Values[0] = []byte("other.myshopify.com")
-			response, err = executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
-				t.Fatalf("expected store mismatch refusal, outcome=%v error=%v", response.GetOutcome(), err)
-			}
-			req.Headers[1].Values[0] = []byte("fixture.myshopify.com")
-			req.Body = append(req.Body, '\n')
-			response, err = executor.VerifyCallback(t.Context(), req)
-			if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC {
-				t.Fatalf("expected changed bytes refusal, outcome=%v error=%v", response.GetOutcome(), err)
-			}
+	each(t, func(t *testing.T, mode string) {
+		reference := orderReference(t, mode, delivery("orders/paid", paidOrder))
+		// The body tells of the buyer too, and only the store is asked.
+		assert.Nil(t, reference.GetPerson())
+		assert.Empty(t, reference.GetFacts())
+	})
+}
+
+func TestShopifyCallbackThatIsNotAuthentic(t *testing.T) {
+	anotherStore := delivery("orders/paid", paidOrder)
+	anotherStore.Headers[1].Values[0] = []byte("other.myshopify.com")
+	changedBytes := delivery("orders/paid", paidOrder)
+	changedBytes.Body = append(changedBytes.Body, '\n')
+	for name, req := range map[string]*v1.VerifyCallbackRequest{"another store": anotherStore, "changed bytes": changedBytes} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				response := verify(t, mode, req)
+				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC, response.GetOutcome())
+				assert.Nil(t, response.GetBusinessEvents())
+			})
 		})
 	}
 }
 
+// subscribe asks for the orders subscription at callbackAddress, or for none.
+func subscribe(t *testing.T, executor integrations.Executor, active bool) {
+	t.Helper()
+	result, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
+		Account: shop, TopicId: "orders", Url: callbackAddress, Active: active,
+	})
+	require.NoError(t, err)
+	require.Nil(t, result.GetIssue())
+}
+
+func subscriptionID(number int) string {
+	return fmt.Sprintf("gid://shopify/WebhookSubscription/%d", number)
+}
+
 // A subscription that goes between the list and the write is made anew, or is removed already.
 func TestShopifySubscriptionThatIsGone(t *testing.T) {
-	const url = "https://app.example.com/hooks/commerce/example-key"
-	for active, want := range map[bool][]string{true: {"Update", "Create", "Create"}, false: {"Delete"}} {
-		var writes []string
-		client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
-			query, err := io.ReadAll(req.Body)
-			if err != nil {
-				return nil, err
-			}
-			body := `{"data":{"webhookSubscriptions":{"nodes":[{"id":"gid://shopify/WebhookSubscription/8","uri":"` + url + `","topic":"ORDERS_PAID"}]}}}`
-			for _, name := range []string{"Create", "Update", "Delete"} {
-				if !strings.Contains(string(query), "webhookSubscription"+name) {
-					continue
-				}
-				writes = append(writes, name)
-				body = `{"data":{"webhookSubscription` + name + `":{"userErrors":[{"field":["id"],"message":"Webhook subscription does not exist"}]}}}`
-				if name == "Create" {
-					body = fmt.Sprintf(`{"data":{"webhookSubscriptionCreate":{"webhookSubscription":{"id":"gid://shopify/WebhookSubscription/%d"}}}}`, 8+len(writes))
-				}
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
-		})}
-		registry := executor.NewRegistry()
-		if err := registry.Register(shopify.New(client)); err != nil {
-			t.Fatal(err)
-		}
-		result, err := registry.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-			Account: &v1.Account{
-				ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
-				Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
-			},
-			TopicId: "orders",
-			Url:     url, Active: active,
+	for name, test := range map[string]struct {
+		active bool
+		writes []string
+	}{
+		"active":   {true, []string{"update " + subscriptionID(8), "create ORDERS_PAID", "create ORDERS_UPDATED"}},
+		"inactive": {false, []string{"delete " + subscriptionID(8)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				gone := object{"userErrors": list{object{"field": list{"id"}, "message": "Webhook subscription does not exist"}}}
+				var writes []string
+				write := func(kind string, of any) { writes = append(writes, fmt.Sprintf("%s %v", kind, of)) }
+				subscribe(t, executorFor(t, mode, adminAPI(t, func(query string, variables object) any {
+					switch {
+					case strings.Contains(query, "webhookSubscriptionCreate"):
+						write("create", variables["topic"])
+						return data(object{"webhookSubscriptionCreate": object{"webhookSubscription": object{"id": subscriptionID(8 + len(writes))}}})
+					case strings.Contains(query, "webhookSubscriptionUpdate"):
+						write("update", variables["id"])
+						return data(object{"webhookSubscriptionUpdate": gone})
+					case strings.Contains(query, "webhookSubscriptionDelete"):
+						write("delete", variables["id"])
+						return data(object{"webhookSubscriptionDelete": gone})
+					}
+					assert.Contains(t, query, "webhookSubscriptions(")
+					return data(object{"webhookSubscriptions": object{
+						"nodes": list{object{"id": subscriptionID(8), "uri": callbackAddress, "topic": "ORDERS_PAID"}},
+					}})
+				})), test.active)
+				assert.Equal(t, test.writes, writes)
+			})
 		})
-		if err != nil || result.GetIssue() != nil || !slices.Equal(writes, want) {
-			t.Errorf("active=%v: %v, %v after %v", active, result, err, writes)
-		}
 	}
 }
 
 // An existing subscription of orders/paid alone, with the fields an earlier release asked for, gets
 // them and the other topic; asking again writes nothing.
 func TestShopifyOrderSubscriptionLifecycle(t *testing.T) {
-	const url = "https://app.example.com/hooks/commerce/example-key"
-	type subscription struct {
-		ID            string   `json:"id"`
-		URI           string   `json:"uri"`
-		Topic         string   `json:"topic"`
-		IncludeFields []string `json:"includeFields"`
-	}
-	for _, mode := range []string{"embedded", "grpc"} {
-		for name, existing := range map[string]bool{"new": false, "of one topic": true} {
-			t.Run(mode+" "+name, func(t *testing.T) {
-				stored := []subscription{{ID: "gid://shopify/WebhookSubscription/100", URI: "https://other.example.com/hook", Topic: "ORDERS_PAID"}}
-				if existing {
-					stored = append(stored, subscription{ID: "gid://shopify/WebhookSubscription/8", URI: url, Topic: "ORDERS_PAID",
-						IncludeFields: []string{"admin_graphql_api_id", "line_items"}})
+	foreign := object{"id": subscriptionID(100), "uri": "https://other.example.com/hook", "topic": "ORDERS_PAID"}
+	for name, test := range map[string]struct {
+		existing         list
+		written, removed []string
+	}{
+		"new": {
+			written: []string{"create ORDERS_PAID", "create ORDERS_UPDATED"},
+			removed: []string{"delete " + subscriptionID(9), "delete " + subscriptionID(10)},
+		},
+		"of one topic": {
+			existing: list{object{
+				"id": subscriptionID(8), "uri": callbackAddress, "topic": "ORDERS_PAID", "includeFields": list{"admin_graphql_api_id", "line_items"},
+			}},
+			written: []string{"update " + subscriptionID(8), "create ORDERS_UPDATED"},
+			removed: []string{"delete " + subscriptionID(8), "delete " + subscriptionID(9)},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				stored := []object{foreign}
+				for _, one := range test.existing {
+					stored = append(stored, maps.Clone(one.(object)))
 				}
 				var writes []string
 				next := 8
-				client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
-					if req.URL.Host != "fixture.myshopify.com" || req.Header.Get("X-Shopify-Access-Token") != "fixture-access" {
-						t.Fatal("subscription request lacked store authorization")
-					}
-					var operation struct {
-						Query     string
-						Variables struct {
-							ID, Topic    string
-							Subscription subscription
-						}
-					}
-					if err := json.NewDecoder(req.Body).Decode(&operation); err != nil {
-						t.Fatal(err)
-					}
-					variables := operation.Variables
-					answer := func(name string, value any) (*http.Response, error) {
-						body, _ := json.Marshal(map[string]any{"data": map[string]any{name: value}})
-						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
-					}
-					written := func(id string) map[string]any {
-						return map[string]any{"webhookSubscription": map[string]any{"id": id}}
-					}
+				executor := executorFor(t, mode, adminAPI(t, func(query string, variables object) any {
+					asked, _ := variables["subscription"].(object)
+					written := func(id any) object { return object{"webhookSubscription": object{"id": id}} }
 					switch {
-					case strings.Contains(operation.Query, "webhookSubscriptionCreate"):
+					case strings.Contains(query, "webhookSubscriptionCreate"):
 						next++
-						created := variables.Subscription
-						created.ID, created.Topic = fmt.Sprintf("gid://shopify/WebhookSubscription/%d", next), variables.Topic
-						stored = append(stored, created)
-						writes = append(writes, "create "+variables.Topic)
-						return answer("webhookSubscriptionCreate", written(created.ID))
-					case strings.Contains(operation.Query, "webhookSubscriptionUpdate"):
-						for i := range stored {
-							if stored[i].ID == variables.ID {
-								stored[i].IncludeFields = variables.Subscription.IncludeFields
+						stored = append(stored, object{
+							"id": subscriptionID(next), "uri": asked["uri"], "topic": variables["topic"], "includeFields": asked["includeFields"],
+						})
+						writes = append(writes, fmt.Sprint("create ", variables["topic"]))
+						return data(object{"webhookSubscriptionCreate": written(subscriptionID(next))})
+					case strings.Contains(query, "webhookSubscriptionUpdate"):
+						for _, one := range stored {
+							if one["id"] == variables["id"] {
+								one["includeFields"] = asked["includeFields"]
 							}
 						}
-						writes = append(writes, "update "+variables.ID)
-						return answer("webhookSubscriptionUpdate", written(variables.ID))
-					case strings.Contains(operation.Query, "webhookSubscriptionDelete"):
-						stored = slices.DeleteFunc(stored, func(s subscription) bool { return s.ID == variables.ID })
-						writes = append(writes, "delete "+variables.ID)
-						return answer("webhookSubscriptionDelete", map[string]any{"deletedWebhookSubscriptionId": variables.ID})
-					default:
-						return answer("webhookSubscriptions", map[string]any{"nodes": stored})
+						writes = append(writes, fmt.Sprint("update ", variables["id"]))
+						return data(object{"webhookSubscriptionUpdate": written(variables["id"])})
+					case strings.Contains(query, "webhookSubscriptionDelete"):
+						stored = slices.DeleteFunc(stored, func(one object) bool { return one["id"] == variables["id"] })
+						writes = append(writes, fmt.Sprint("delete ", variables["id"]))
+						return data(object{"webhookSubscriptionDelete": object{"deletedWebhookSubscriptionId": variables["id"]}})
 					}
-				})}
-				registry := executor.NewRegistry()
-				if err := registry.Register(shopify.New(client)); err != nil {
-					t.Fatal(err)
-				}
-				var executor integrations.TopicSubscriber = registry
-				if mode == "grpc" {
-					executor = integrationstest.Remote(t, registry)
-				}
-				set := func(active bool) {
-					result, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-						Account: &v1.Account{
-							ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
-							Access: &v1.Account_Oauth{Oauth: &v1.OAuthAccess{AccessToken: "fixture-access"}},
-						},
-						TopicId: "orders",
-						Url:     url, Active: active,
-					})
-					if err != nil || result.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED {
-						t.Fatalf("set active=%v failed, issue=%v error=%v", active, result.GetIssue().GetKind(), err)
-					}
-				}
-				set(true)
-				set(true)
-				want := []string{"create ORDERS_PAID", "create ORDERS_UPDATED"}
-				if existing {
-					want = []string{"update gid://shopify/WebhookSubscription/8", "create ORDERS_UPDATED"}
-				}
-				if !slices.Equal(writes, want) {
-					t.Fatalf("writes = %v", writes)
-				}
+					assert.Contains(t, query, "webhookSubscriptions(")
+					return data(object{"webhookSubscriptions": object{"nodes": stored}})
+				}))
+				subscribe(t, executor, true)
+				subscribe(t, executor, true)
+				require.Equal(t, test.written, writes)
+				require.Len(t, stored, 3)
 				for _, kept := range stored[1:] {
-					for _, field := range []string{"updated_at", "cancelled_at", "financial_status", "refunds"} {
-						if !slices.Contains(kept.IncludeFields, field) {
-							t.Errorf("%s lacks %s", kept.Topic, field)
-						}
-					}
+					assert.Equal(t, callbackAddress, kept["uri"], kept["topic"])
+					assert.Subset(t, kept["includeFields"],
+						list{"admin_graphql_api_id", "updated_at", "cancelled_at", "financial_status", "refunds"}, kept["topic"])
 				}
-				set(false)
-				set(false)
-				if len(stored) != 1 || len(writes) != 4 {
-					t.Errorf("release left %v after %v", stored, writes)
-				}
+				subscribe(t, executor, false)
+				subscribe(t, executor, false)
+				assert.Equal(t, []object{foreign}, stored)
+				assert.ElementsMatch(t, test.removed, writes[2:])
 			})
-		}
+		})
 	}
 }
 
 // The request a caller's tests build is one the adapter takes for a paid order.
 func TestShopifyPaidOrderFixture(t *testing.T) {
-	const secret, url = "fixture-callback-secret", "https://app.example.com/hooks/commerce/fixture-key"
-	fixture := integrationstest.ShopifyPaidOrder(t.Context(), url, secret, "fixture.myshopify.com", "42", "2026-12-16T10:00:00Z")
+	fixture := integrationstest.ShopifyPaidOrder(t.Context(), callbackAddress, callbackSecret, "fixture.myshopify.com", "42", "2026-12-16T10:00:00Z")
 	body, err := io.ReadAll(fixture.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := &v1.VerifyCallbackRequest{
-		Account: &v1.Account{
-			ProviderId: shopify.ID, SettingsVersion: 1, Id: "fixture.myshopify.com",
-			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientSecret: secret}},
-		},
-		ExpectedUrl: url,
-		Method:      fixture.Method, Body: body, Url: url,
+	require.NoError(t, err)
+	req := &v1.VerifyCallbackRequest{
+		Account:     delivery("", "").GetAccount(),
+		ExpectedUrl: callbackAddress, Url: callbackAddress, Method: fixture.Method, Body: body,
 	}
 	for name, values := range fixture.Header {
-		request.Headers = append(request.Headers, &v1.CallbackHeader{Name: name, Values: [][]byte{[]byte(values[0])}})
+		require.Len(t, values, 1, name)
+		req.Headers = append(req.Headers, &v1.CallbackHeader{Name: name, Values: [][]byte{[]byte(values[0])}})
 	}
-	response, err := shopify.New(nil).Callbacks.VerifyCallback(t.Context(), request)
-	if err != nil || response.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED {
-		t.Fatalf("outcome = %v, %v", response.GetOutcome(), err)
-	}
+	each(t, func(t *testing.T, mode string) { orderReference(t, mode, req) })
 }

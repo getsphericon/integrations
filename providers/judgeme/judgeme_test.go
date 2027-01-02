@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +19,10 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/judgeme"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -30,6 +32,12 @@ const (
 )
 
 var credentials = map[string]string{"shopDomain": account, "apiToken": token}
+
+// object and list are a JSON object and a JSON array.
+type (
+	object = map[string]any
+	list   = []any
+)
 
 // service answers "METHOD /path" and keeps the requests it was sent.
 type service struct {
@@ -43,18 +51,19 @@ type service struct {
 }
 
 func (s *service) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" || req.URL.Host != "api.judge.me" || req.Header.Get("X-Api-Token") != token ||
-		req.URL.Query().Get("shop_domain") != account {
-		return nil, fmt.Errorf("unexpected host, token or shop")
-	}
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	if req.URL.Scheme != "https" || req.URL.Host != "api.judge.me" || req.Header.Get("X-Api-Token") != token ||
+		req.URL.Query().Get("shop_domain") != account {
+		s.sent = append(s.sent, "unexpected "+req.Method+" "+req.URL.Host)
+		return nil, fmt.Errorf("unexpected host, token or shop")
+	}
 	call := req.Method + " " + strings.TrimPrefix(req.URL.Path, "/api/v1")
 	s.sent = append(s.sent, call)
 	s.queries[call] = req.URL.Query()
 	if req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
-		s.bodies[call] = strings.TrimSpace(string(body))
+		s.bodies[call] = string(body)
 	}
 	status, answer := http.StatusNotFound, `{}`
 	if known, ok := s.answers[call]; ok {
@@ -84,9 +93,7 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 		t.Run(mode, func(t *testing.T) {
 			s := fresh()
 			registry := executor.NewRegistry()
-			if err := registry.Register(judgeme.New(&http.Client{Transport: s})); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, registry.Register(judgeme.New(&http.Client{Transport: s})))
 			var executor integrations.Executor = registry
 			if mode == "grpc" {
 				executor = integrationstest.Remote(t, registry)
@@ -99,37 +106,38 @@ func each(t *testing.T, fresh func() *service, run func(t *testing.T, executor i
 func fixture(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile("testdata/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return string(data)
 }
 
-// review is the documented review with some of its fields replaced.
-func review(t *testing.T, changes map[string]any) string {
+// review is the documented review after changes.
+func review(t *testing.T, changes ...jsontest.Change) string {
 	t.Helper()
-	var fields map[string]any
-	if err := json.Unmarshal([]byte(fixture(t, "review.json")), &fields); err != nil {
-		t.Fatal(err)
+	documented := fixture(t, "review.json")
+	if len(changes) == 0 {
+		return documented
 	}
-	for name, value := range changes {
-		fields[name] = value
-	}
-	data, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
+	return jsontest.Edit(t, documented, changes...)
 }
 
-func list(perPage int, reviews ...string) string {
-	return `{"current_page":1,"per_page":` + strconv.Itoa(perPage) + `,"reviews":[` + strings.Join(reviews, ",") + `]}`
+// withoutEmail is a change of the review to a reviewer who gave no address.
+func withoutEmail() jsontest.Change {
+	return jsontest.Replace("/reviewer", object{"name": "private-value"})
+}
+
+// reviews is a page of the shop's reviews.
+func reviews(perPage int, items ...string) string {
+	rows := list{}
+	for _, item := range items {
+		rows = append(rows, json.RawMessage(item))
+	}
+	return jsontest.Of(object{"current_page": 1, "per_page": perPage, "reviews": rows})
 }
 
 func noPrivate(t *testing.T, what fmt.Stringer) {
 	t.Helper()
-	if text := what.String(); strings.Contains(text, "private-value") || strings.Contains(text, token) || strings.Contains(text, "+61") {
-		t.Fatalf("private data in %s", text)
+	for _, private := range []string{"private-value", token, "+61"} {
+		assert.NotContains(t, what.String(), private)
 	}
 }
 
@@ -138,68 +146,73 @@ func check(t *testing.T, executor integrations.Executor, values map[string]strin
 	report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{
 		Account: &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Access: integrations.ByCredentials(values)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return report
 }
 
 func TestSettingsVersions(t *testing.T) {
 	registry := executor.NewRegistry()
-	s := open(map[string]string{"GET /reviews": list(1)})
-	if err := registry.Register(judgeme.New(&http.Client{Transport: s})); err != nil {
-		t.Fatal(err)
-	}
+	s := open(map[string]string{"GET /reviews": reviews(1)})
+	require.NoError(t, registry.Register(judgeme.New(&http.Client{Transport: s})))
 	integrationstest.SettingsVersions(t, registry, judgeme.ID,
 		func(t *testing.T, executor integrations.Executor, _ uint32, example integrationstest.SettingsExample) {
-			if report := check(t, executor, example.Account); report.GetAccountId() != account {
-				t.Fatalf("report = %v", report)
-			}
+			assert.Equal(t, account, check(t, executor, example.Account).GetAccountId())
 		})
 }
 
 func TestTheAccountIsTheShopDomain(t *testing.T) {
-	each(t, func() *service { return open(map[string]string{"GET /reviews": list(1)}) },
-		func(t *testing.T, executor integrations.Executor, _ *service) {
+	fresh := func() *service { return open(map[string]string{"GET /reviews": reviews(1)}) }
+	t.Run("pasted from a browser", func(t *testing.T) {
+		each(t, fresh, func(t *testing.T, executor integrations.Executor, _ *service) {
 			report := check(t, executor, map[string]string{"shopDomain": " https://Example.MyShopify.com/ ", "apiToken": token})
-			if report.GetAccess() != v1.CheckState_CHECK_STATE_AVAILABLE || report.GetAccountId() != account {
-				t.Fatalf("report = %v", report)
-			}
-			for _, name := range []string{"example", "example.com/shop", "a@example.com", "example.com?x=1"} {
-				report := check(t, executor, map[string]string{"shopDomain": name, "apiToken": token})
-				if report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED || report.GetAccountId() != "" {
-					t.Fatalf("%s: report = %v", name, report)
-				}
-			}
+			assert.Equal(t, v1.CheckState_CHECK_STATE_AVAILABLE, report.GetAccess())
+			assert.Equal(t, account, report.GetAccountId())
 		})
+	})
+	for name, typed := range map[string]string{
+		"a bare name": "example", "a path": "example.com/shop", "an email address": "a@example.com", "a query": "example.com?x=1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, fresh, func(t *testing.T, executor integrations.Executor, s *service) {
+				report := check(t, executor, map[string]string{"shopDomain": typed, "apiToken": token})
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, report.GetIssue().GetKind())
+				assert.Empty(t, report.GetAccountId())
+				assert.Empty(t, s.sent)
+			})
+		})
+	}
 }
 
 func TestEveryOperationSaysWhyItWasRefused(t *testing.T) {
-	for _, tc := range []struct {
+	for name, tc := range map[string]struct {
 		status int
 		issue  v1.IssueKind
+		access v1.CheckState
 	}{
-		{http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
-		{http.StatusNotFound, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		{http.StatusUnprocessableEntity, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED},
-		{http.StatusFound, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED},
+		"a wrong token": {http.StatusUnauthorized, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"no such shop":  {http.StatusNotFound, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		"not accepted":  {http.StatusUnprocessableEntity, v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED, v1.CheckState_CHECK_STATE_UNAVAILABLE},
+		// A redirect says nothing of the account.
+		"sent elsewhere": {http.StatusFound, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, v1.CheckState_CHECK_STATE_UNKNOWN},
 	} {
-		each(t, func() *service {
-			s := open(nil)
-			s.status["GET /reviews"], s.status["GET /webhooks"] = tc.status, tc.status
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			report := check(t, executor, credentials)
-			imported := read(t, executor, nil, nil)
-			subscribed := subscribe(t, executor, true)
-			if report.GetIssue().GetKind() != tc.issue || imported.GetIssue().GetKind() != tc.issue || subscribed.GetIssue().GetKind() != tc.issue || len(s.sent) != 3 {
-				t.Fatalf("%d: %v, %v, %v after %v", tc.status, report, imported, subscribed, s.sent)
-			}
-			// A redirect says nothing of the account.
-			if tc.status == http.StatusFound && report.GetAccess() != v1.CheckState_CHECK_STATE_UNKNOWN {
-				t.Fatalf("access = %v", report.GetAccess())
-			}
-			noPrivate(t, report)
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := open(nil)
+				s.status["GET /reviews"], s.status["GET /webhooks"] = tc.status, tc.status
+				return s
+			}, func(t *testing.T, executor integrations.Executor, s *service) {
+				report := check(t, executor, credentials)
+				imported := read(t, executor, nil, nil)
+				subscribed := subscribe(t, executor, true)
+				assert.Equal(t, tc.issue, report.GetIssue().GetKind())
+				assert.Equal(t, tc.access, report.GetAccess())
+				assert.Equal(t, tc.issue, imported.GetIssue().GetKind())
+				assert.Equal(t, tc.issue, subscribed.GetIssue().GetKind())
+				assert.Equal(t, []string{"GET /reviews", "GET /reviews", "GET /webhooks"}, s.sent)
+				noPrivate(t, report)
+				noPrivate(t, imported)
+				noPrivate(t, subscribed)
+			})
 		})
 	}
 }
@@ -210,67 +223,67 @@ func read(t *testing.T, executor integrations.Executor, checkpoint []byte, windo
 		Account:  &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)},
 		StreamId: "reviews", SyncMode: "backfill", Checkpoint: checkpoint, Window: window,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return page
 }
 
 const properties = `{"productId":"7001","productName":"Example product","rating":5,"reviewId":"434","verifiedBuyer":true}`
 
 func TestPastReviewsAreReadToTheEnd(t *testing.T) {
+	pages := map[string]string{
+		"1": reviews(3, review(t), review(t, jsontest.Replace("/id", 2), jsontest.Replace("/imported", true)),
+			review(t, jsontest.Replace("/id", 3), jsontest.Replace("/source", "admin"))),
+		"2": reviews(3, review(t, jsontest.Replace("/id", 4), withoutEmail()),
+			review(t, jsontest.Replace("/id", 5), jsontest.Replace("/product_external_id", 0), jsontest.Replace("/product_title", nil)),
+			review(t, jsontest.Replace("/id", 6), jsontest.Replace("/created_at", "private-value"))),
+		"3": reviews(3, review(t, jsontest.Replace("/id", 7))),
+		"4": reviews(3),
+	}
 	each(t, func() *service {
 		s := open(nil)
-		s.pages["1"] = list(3, review(t, nil), review(t, map[string]any{"id": 2, "imported": true}), review(t, map[string]any{"id": 3, "source": "admin"}))
-		s.pages["2"] = list(3, review(t, map[string]any{"id": 4, "reviewer": map[string]any{"name": "private-value"}}),
-			review(t, map[string]any{"id": 5, "product_external_id": 0, "product_title": nil}), review(t, map[string]any{"id": 6, "created_at": "private-value"}))
-		s.pages["3"] = list(3, review(t, map[string]any{"id": 7}))
-		s.pages["4"] = list(3)
+		s.pages = pages
 		return s
 	}, func(t *testing.T, executor integrations.Executor, s *service) {
 		first := read(t, executor, nil, nil)
-		if len(first.GetOperations()) != 1 || first.GetComplete() {
-			t.Fatalf("first = %v", first)
-		}
+		assert.False(t, first.GetComplete())
+		require.Len(t, first.GetOperations(), 1)
 		event := first.GetOperations()[0].GetEvent()
-		if event.GetMessageId() != "review:434" || event.GetEmail() != "laura@example.com" || event.GetUserId() != "" ||
-			event.GetOccurredAt().GetSeconds() != 1777711149 || event.GetTrack().GetAction() != "Review Submitted" ||
-			event.GetTrack().GetConsentSubmission() != nil || string(event.GetTrack().GetPropertiesJson()) != properties {
-			t.Fatalf("event = %v", event)
-		}
+		assert.Equal(t, "review:434", event.GetMessageId())
+		assert.Equal(t, "laura@example.com", event.GetEmail())
+		assert.Empty(t, event.GetUserId())
+		assert.Equal(t, int64(1777711149), event.GetOccurredAt().GetSeconds())
+		assert.Equal(t, "Review Submitted", event.GetTrack().GetAction())
+		assert.Nil(t, event.GetTrack().GetConsentSubmission())
+		jsontest.Same(t, event.GetTrack().GetPropertiesJson(), properties)
 		noPrivate(t, first)
 		second := read(t, executor, first.GetCheckpoint(), nil)
 		operations := second.GetOperations()
-		if len(operations) != 3 || operations[0].GetSkipped().GetExternalId() != "4" || operations[2].GetSkipped().GetExternalId() != "6" ||
-			string(operations[1].GetEvent().GetTrack().GetPropertiesJson()) != `{"rating":5,"reviewId":"5","verifiedBuyer":true}` {
-			t.Fatalf("second = %v", second)
-		}
+		require.Len(t, operations, 3)
+		assert.Equal(t, "4", operations[0].GetSkipped().GetExternalId())
+		jsontest.Same(t, operations[1].GetEvent().GetTrack().GetPropertiesJson(), `{"rating":5,"reviewId":"5","verifiedBuyer":true}`)
+		assert.Equal(t, "6", operations[2].GetSkipped().GetExternalId())
 		noPrivate(t, second)
 		// A page shorter than asked for is not the end.
 		third := read(t, executor, second.GetCheckpoint(), nil)
-		short := read(t, executor, third.GetCheckpoint(), nil)
-		if len(third.GetOperations()) != 1 || third.GetComplete() || !short.GetComplete() {
-			t.Fatalf("third = %v, then %v", third, short)
-		}
-		last := short
-		if !last.GetComplete() || len(last.GetCheckpoint()) != 0 || s.queries["GET /reviews"].Get("page") != "4" ||
-			s.queries["GET /reviews"].Get("per_page") != "100" {
-			t.Fatalf("last = %v", last)
-		}
+		assert.Len(t, third.GetOperations(), 1)
+		assert.False(t, third.GetComplete())
+		last := read(t, executor, third.GetCheckpoint(), nil)
+		assert.True(t, last.GetComplete())
+		assert.Empty(t, last.GetCheckpoint())
+		assert.Equal(t, url.Values{"shop_domain": {account}, "page": {"4"}, "per_page": {"100"}}, s.queries["GET /reviews"])
 	})
 }
 
 func TestTheBoundIsExclusive(t *testing.T) {
-	each(t, func() *service {
-		return open(map[string]string{"GET /reviews": list(100,
-			review(t, map[string]any{"id": 1, "created_at": "2026-05-02T08:39:09+00:00"}),
-			review(t, map[string]any{"id": 2, "created_at": "2026-05-02T10:39:08+02:00"}))})
-	}, func(t *testing.T, executor integrations.Executor, _ *service) {
-		page := read(t, executor, nil, &v1.ImportReadWindow{OccurredBefore: "2026-05-02T08:39:09Z"})
-		if len(page.GetOperations()) != 1 || page.GetOperations()[0].GetEvent().GetMessageId() != "review:2" {
-			t.Fatalf("page = %v", page)
-		}
-	})
+	page := reviews(100,
+		review(t, jsontest.Replace("/id", 1), jsontest.Replace("/created_at", "2026-05-02T08:39:09+00:00")),
+		review(t, jsontest.Replace("/id", 2), jsontest.Replace("/created_at", "2026-05-02T10:39:08+02:00")))
+	each(t, func() *service { return open(map[string]string{"GET /reviews": page}) },
+		func(t *testing.T, executor integrations.Executor, _ *service) {
+			operations := read(t, executor, nil, &v1.ImportReadWindow{OccurredBefore: "2026-05-02T08:39:09Z"}).GetOperations()
+			require.Len(t, operations, 1)
+			assert.Equal(t, "review:2", operations[0].GetEvent().GetMessageId())
+		})
 }
 
 func signed(body string) *v1.VerifyCallbackRequest {
@@ -286,9 +299,7 @@ func signed(body string) *v1.VerifyCallbackRequest {
 func callback(t *testing.T, executor integrations.Executor, req *v1.VerifyCallbackRequest) *v1.VerifyCallbackResponse {
 	t.Helper()
 	reply, err := executor.VerifyCallback(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
@@ -297,80 +308,89 @@ func resolve(t *testing.T, executor integrations.Executor, ref *v1.NotificationR
 	reply, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
 		Account: &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, Reference: ref,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
+// found is the answer about one review.
+func found(review string) string {
+	return jsontest.Of(object{"review": json.RawMessage(review)})
+}
+
 func TestANewReviewIsReadAndReportedOnce(t *testing.T) {
-	each(t, func() *service {
-		return open(map[string]string{"GET /reviews/434": `{"review":` + review(t, nil) + `}`})
-	}, func(t *testing.T, executor integrations.Executor, s *service) {
-		req := signed(fixture(t, "webhook.json"))
-		reply := callback(t, executor, req)
-		references := reply.GetBusinessEvents().GetNotificationReferences()
-		if reply.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(references) != 1 || len(s.sent) != 0 ||
-			references[0].GetDeliveryId() != "review:434" || len(references[0].GetFacts()) != 0 {
-			t.Fatalf("reply = %v", reply)
-		}
-		noPrivate(t, reply)
-		// Judge.me signs no time, so a replay is the same occurrence.
-		if again := callback(t, executor, req).GetBusinessEvents().GetNotificationReferences(); again[0].GetDeliveryId() != "review:434" {
-			t.Fatalf("again = %v", again)
-		}
-		resolved := resolve(t, executor, references[0])
-		items := resolved.GetOperations().GetItems()
-		if len(items) != 2 || items[0].GetMessageId() != "review:434" || items[1].GetMessageId() != "review:434" ||
-			string(items[0].GetIdentify().GetTraitsJson()) != `{"email":"laura@example.com"}` ||
-			string(items[1].GetTrack().GetPropertiesJson()) != properties || items[1].GetEmail() != "laura@example.com" {
-			t.Fatalf("resolved = %v", resolved)
-		}
-		noPrivate(t, resolved)
-	})
+	each(t, func() *service { return open(map[string]string{"GET /reviews/434": found(review(t))}) },
+		func(t *testing.T, executor integrations.Executor, s *service) {
+			req := signed(fixture(t, "webhook.json"))
+			reply := callback(t, executor, req)
+			assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, reply.GetOutcome())
+			references := reply.GetBusinessEvents().GetNotificationReferences()
+			require.Len(t, references, 1)
+			assert.Equal(t, "review:434", references[0].GetDeliveryId())
+			assert.Empty(t, references[0].GetFacts())
+			assert.Empty(t, s.sent)
+			noPrivate(t, reply)
+			// Judge.me signs no time, so a replay is the same occurrence.
+			again := callback(t, executor, req).GetBusinessEvents().GetNotificationReferences()
+			require.Len(t, again, 1)
+			assert.Equal(t, "review:434", again[0].GetDeliveryId())
+			resolved := resolve(t, executor, references[0])
+			items := resolved.GetOperations().GetItems()
+			require.Len(t, items, 2)
+			for _, item := range items {
+				assert.Equal(t, "review:434", item.GetMessageId())
+				assert.Equal(t, "laura@example.com", item.GetEmail())
+			}
+			jsontest.Same(t, items[0].GetIdentify().GetTraitsJson(), `{"email":"laura@example.com"}`)
+			jsontest.Same(t, items[1].GetTrack().GetPropertiesJson(), properties)
+			noPrivate(t, resolved)
+		})
 }
 
 func TestAReviewThatIsNotTheReviewersOwnIsIgnored(t *testing.T) {
-	for name, changes := range map[string]map[string]any{
-		"imported": {"imported": true},
-		"admin":    {"source": "admin"},
-		"no email": {"reviewer": map[string]any{"name": "private-value"}},
+	for name, tc := range map[string]struct {
+		change jsontest.Change
+		reason string
+	}{
+		"imported": {jsontest.Replace("/imported", true), "imported"},
+		"admin":    {jsontest.Replace("/source", "admin"), "the store made"},
+		"no email": {withoutEmail(), "no email address"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *service {
-				return open(map[string]string{"GET /reviews/434": `{"review":` + review(t, changes) + `}`})
-			}, func(t *testing.T, executor integrations.Executor, _ *service) {
-				reply := resolve(t, executor, &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"})
-				items := reply.GetOperations().GetItems()
-				if len(items) != 1 || items[0].GetIgnore().GetReason() == "" {
-					t.Fatalf("reply = %v", reply)
-				}
-				noPrivate(t, reply)
-			})
+			answer := found(review(t, tc.change))
+			each(t, func() *service { return open(map[string]string{"GET /reviews/434": answer}) },
+				func(t *testing.T, executor integrations.Executor, _ *service) {
+					reply := resolve(t, executor, &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"})
+					items := reply.GetOperations().GetItems()
+					require.Len(t, items, 1)
+					assert.Contains(t, items[0].GetIgnore().GetReason(), tc.reason)
+					noPrivate(t, reply)
+				})
 		})
 	}
 }
 
 func TestAReviewThatCannotBeRead(t *testing.T) {
 	ref := &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"}
-	for _, tc := range []struct {
+	for name, tc := range map[string]struct {
 		status  int
 		ignored v1.NotificationIgnoreReason
 		issue   v1.IssueKind
 	}{
-		{http.StatusNotFound, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, 0},
-		{http.StatusForbidden, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED, 0},
-		{http.StatusUnauthorized, 0, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
+		"gone":          {http.StatusNotFound, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_NOT_FOUND, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"not allowed":   {http.StatusForbidden, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_ACCESS_DENIED, v1.IssueKind_ISSUE_KIND_UNSPECIFIED},
+		"a wrong token": {http.StatusUnauthorized, v1.NotificationIgnoreReason_NOTIFICATION_IGNORE_REASON_UNSPECIFIED, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS},
 	} {
-		each(t, func() *service {
-			s := open(nil)
-			s.status["GET /reviews/434"] = tc.status
-			return s
-		}, func(t *testing.T, executor integrations.Executor, s *service) {
-			reply := resolve(t, executor, ref)
-			if reply.GetIgnored() != tc.ignored || reply.GetIssue().GetKind() != tc.issue || len(s.sent) != 1 {
-				t.Fatalf("%d: reply = %v", tc.status, reply)
-			}
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service {
+				s := open(nil)
+				s.status["GET /reviews/434"] = tc.status
+				return s
+			}, func(t *testing.T, executor integrations.Executor, s *service) {
+				reply := resolve(t, executor, ref)
+				assert.Equal(t, tc.ignored, reply.GetIgnored())
+				assert.Equal(t, tc.issue, reply.GetIssue().GetKind())
+				assert.Equal(t, []string{"GET /reviews/434"}, s.sent)
+			})
 		})
 	}
 }
@@ -385,24 +405,26 @@ func TestCallbacksThatAreNotTaken(t *testing.T) {
 	other.Settings = map[string]string{"signingKey": "another-token"}
 	unkeyed := signed(body)
 	unkeyed.Settings = nil
-	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
-		for name, tc := range map[string]struct {
-			req  *v1.VerifyCallbackRequest
-			want v1.CallbackOutcome
-		}{
-			"forged":      {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"unsigned":    {unsigned, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"other token": {other, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"no key":      {unkeyed, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
-			"updated":     {signed(`{"event":"review/updated","review":{"id":434}}`), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
-			"not JSON":    {signed(`private-value`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-			"no review":   {signed(`{"event":"review/created"}`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
-		} {
-			if reply := callback(t, executor, tc.req); reply.GetOutcome() != tc.want {
-				t.Errorf("%s: reply = %v", name, reply)
-			}
-		}
-	})
+	for name, tc := range map[string]struct {
+		req  *v1.VerifyCallbackRequest
+		want v1.CallbackOutcome
+	}{
+		"forged":      {forged, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"unsigned":    {unsigned, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"other token": {other, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"no key":      {unkeyed, v1.CallbackOutcome_CALLBACK_OUTCOME_UNAUTHENTIC},
+		"updated":     {signed(`{"event":"review/updated","review":{"id":434}}`), v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED},
+		"not JSON":    {signed(`private-value`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+		"no review":   {signed(`{"event":"review/created"}`), v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
+				reply := callback(t, executor, tc.req)
+				assert.Equal(t, tc.want, reply.GetOutcome())
+				assert.Nil(t, reply.GetBusinessEvents())
+			})
+		})
+	}
 }
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, earlier ...string) *v1.TopicSubscriptionResponse {
@@ -411,54 +433,57 @@ func subscribe(t *testing.T, executor integrations.Executor, active bool, earlie
 	for _, key := range earlier {
 		settings["signingKey"] = key
 	}
-	t.Helper()
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		Account: &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: account, Access: integrations.ByCredentials(credentials)}, TopicId: "reviews", Url: address,
 		Active: active, VerificationSettings: settings,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return reply
 }
 
+func hook(url string, failures int) object {
+	return object{"id": 1, "key": "review/created", "url": url, "failure_count": failures}
+}
+
+// hooked is a shop with webhooks.
+func hooked(hooks ...any) *service {
+	return open(map[string]string{
+		"GET /webhooks": jsontest.Of(object{"webhooks": append(list{}, hooks...)}), "POST /webhooks": `{}`, "DELETE /webhooks": `{}`,
+	})
+}
+
 func TestOneWebhookIsKeptToTheAddress(t *testing.T) {
-	hook := func(url string, failures int) string {
-		return `{"id":1,"key":"review/created","url":"` + url + `","failure_count":` + strconv.Itoa(failures) + `}`
-	}
 	other := hook("https://other.example.com/", 0)
 	for name, tc := range map[string]struct {
-		hooks  []string
+		hooks  list
 		active bool
 		key    string
 		want   []string
 	}{
-		"none":            {[]string{other}, true, "", []string{"GET /webhooks", "POST /webhooks"}},
-		"there":           {[]string{hook(address, 0)}, true, token, []string{"GET /webhooks"}},
-		"key unknown":     {[]string{hook(address, 0)}, true, "", []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
-		"failing":         {[]string{hook(address, 3)}, true, token, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
-		"twice":           {[]string{hook(address, 0), hook(address, 0)}, true, token, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
-		"turned off":      {[]string{hook(address, 0), other}, false, "", []string{"GET /webhooks", "DELETE /webhooks"}},
-		"nothing to drop": {[]string{other}, false, "", []string{"GET /webhooks"}},
+		"none":            {list{other}, true, "", []string{"GET /webhooks", "POST /webhooks"}},
+		"there":           {list{hook(address, 0)}, true, token, []string{"GET /webhooks"}},
+		"key unknown":     {list{hook(address, 0)}, true, "", []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
+		"failing":         {list{hook(address, 3)}, true, token, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
+		"twice":           {list{hook(address, 0), hook(address, 0)}, true, token, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}},
+		"turned off":      {list{hook(address, 0), other}, false, "", []string{"GET /webhooks", "DELETE /webhooks"}},
+		"nothing to drop": {list{other}, false, "", []string{"GET /webhooks"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			each(t, func() *service {
-				return open(map[string]string{
-					"GET /webhooks": `{"webhooks":[` + strings.Join(tc.hooks, ",") + `]}`, "POST /webhooks": `{}`, "DELETE /webhooks": `{}`,
-				})
-			}, func(t *testing.T, executor integrations.Executor, s *service) {
-				want := ""
+			each(t, func() *service { return hooked(tc.hooks...) }, func(t *testing.T, executor integrations.Executor, s *service) {
+				reply := subscribe(t, executor, tc.active, tc.key)
+				assert.Nil(t, reply.GetIssue())
 				if tc.active {
-					want = token
+					assert.Equal(t, token, reply.GetVerificationSettings()["signingKey"])
+				} else {
+					assert.Empty(t, reply.GetVerificationSettings())
 				}
-				if reply := subscribe(t, executor, tc.active, tc.key); reply.GetIssue().GetKind() != 0 || reply.GetVerificationSettings()["signingKey"] != want || !slices.Equal(s.sent, tc.want) {
-					t.Fatalf("reply = %v after %v", reply, s.sent)
+				require.Equal(t, tc.want, s.sent)
+				named := object{"key": "review/created", "url": address}
+				if slices.Contains(tc.want, "POST /webhooks") {
+					jsontest.Same(t, []byte(s.bodies["POST /webhooks"]), jsontest.Of(object{"webhook": named}))
 				}
-				if body := s.bodies["POST /webhooks"]; body != "" && body != `{"webhook":{"key":"review/created","url":"`+address+`"}}` {
-					t.Fatalf("created %s", body)
-				}
-				if body := s.bodies["DELETE /webhooks"]; body != "" && body != `{"key":"review/created","url":"`+address+`"}` {
-					t.Fatalf("removed %s", body)
+				if slices.Contains(tc.want, "DELETE /webhooks") {
+					jsontest.Same(t, []byte(s.bodies["DELETE /webhooks"]), jsontest.Of(named))
 				}
 			})
 		})
@@ -468,57 +493,64 @@ func TestOneWebhookIsKeptToTheAddress(t *testing.T) {
 // The key a subscription returns verifies the callbacks, which carry no credentials, and a
 // replaced token takes its place.
 func TestTheSigningKeyFollowsTheToken(t *testing.T) {
-	each(t, func() *service {
-		return open(map[string]string{
-			"GET /webhooks":  `{"webhooks":[{"id":1,"key":"review/created","url":"` + address + `","failure_count":0}]}`,
-			"POST /webhooks": `{}`, "DELETE /webhooks": `{}`,
-		})
-	}, func(t *testing.T, executor integrations.Executor, s *service) {
+	each(t, func() *service { return hooked(hook(address, 0)) }, func(t *testing.T, executor integrations.Executor, s *service) {
 		reply := subscribe(t, executor, true, "replaced-token")
-		if reply.GetVerificationSettings()["signingKey"] != token || !slices.Equal(s.sent, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}) {
-			t.Fatalf("reply = %v after %v", reply, s.sent)
-		}
+		assert.Equal(t, token, reply.GetVerificationSettings()["signingKey"])
+		assert.Equal(t, []string{"GET /webhooks", "DELETE /webhooks", "POST /webhooks"}, s.sent)
 		req := signed(`{"event":"review/created","review":{"id":434}}`)
 		req.Settings = reply.GetVerificationSettings()
-		if got := callback(t, executor, req); got.GetOutcome() != v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED || len(req.GetAccount().GetCredentials().GetValues()) != 0 {
-			t.Fatalf("callback = %v", got)
-		}
+		require.Empty(t, req.GetAccount().GetCredentials().GetValues())
+		assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, callback(t, executor, req).GetOutcome())
 	})
 }
 
 func TestAnotherShopIsNotReached(t *testing.T) {
-	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, s *service) {
-		page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			Account:  &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: "other.myshopify.com", Access: integrations.ByCredentials(credentials)},
-			StreamId: "reviews", SyncMode: "backfill",
+	another := &v1.Account{
+		ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: "other.myshopify.com", Access: integrations.ByCredentials(credentials),
+	}
+	for name, issue := range map[string]func(t *testing.T, executor integrations.Executor) (*v1.Issue, error){
+		"import": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			page, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{Account: another, StreamId: "reviews", SyncMode: "backfill"})
+			return page.GetIssue(), err
+		},
+		"subscription": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{Account: another, TopicId: "reviews", Url: address, Active: true})
+			return reply.GetIssue(), err
+		},
+		"notification": func(t *testing.T, executor integrations.Executor) (*v1.Issue, error) {
+			resolved, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
+				Account: another, Reference: &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"},
+			})
+			return resolved.GetIssue(), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, s *service) {
+				got, err := issue(t, executor)
+				require.NoError(t, err)
+				assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, got.GetKind())
+				assert.Empty(t, s.sent)
+			})
 		})
-		if err != nil || page.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-			t.Fatalf("page = %v, %v", page, err)
-		}
-		reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
-			Account: &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: "other.myshopify.com", Access: integrations.ByCredentials(credentials)}, TopicId: "reviews",
-			Url: address, Active: true,
-		})
-		if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-			t.Fatalf("subscription = %v, %v", reply, err)
-		}
-		resolved, err := executor.ResolveNotification(t.Context(), &v1.ResolveNotificationRequest{
-			Account:   &v1.Account{ProviderId: judgeme.ID, SettingsVersion: judgeme.SettingsVersion, Id: "other.myshopify.com", Access: integrations.ByCredentials(credentials)},
-			Reference: &v1.NotificationReference{Kind: "review", Id: "434", DeliveryId: "review:434"},
-		})
-		if err != nil || resolved.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || len(s.sent) != 0 {
-			t.Fatalf("resolved = %v, %v after %v", resolved, err, s.sent)
-		}
-	})
+	}
 }
 
 func TestAPageWithoutItsReviewsIsNotTheEnd(t *testing.T) {
-	for body, complete := range map[string]bool{list(3): true, `{"current_page":1,"per_page":100}`: false} {
-		each(t, func() *service { return open(map[string]string{"GET /reviews": body}) },
-			func(t *testing.T, executor integrations.Executor, _ *service) {
-				if page := read(t, executor, nil, nil); page.GetComplete() != complete || (page.GetIssue() == nil) != complete {
-					t.Errorf("%s: page = %v", body, page)
-				}
-			})
+	for name, tc := range map[string]struct {
+		body     string
+		issue    v1.IssueKind
+		complete bool
+	}{
+		"empty":   {reviews(3), v1.IssueKind_ISSUE_KIND_UNSPECIFIED, true},
+		"missing": {`{"current_page":1,"per_page":100}`, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func() *service { return open(map[string]string{"GET /reviews": tc.body}) },
+				func(t *testing.T, executor integrations.Executor, _ *service) {
+					page := read(t, executor, nil, nil)
+					assert.Equal(t, tc.issue, page.GetIssue().GetKind())
+					assert.Equal(t, tc.complete, page.GetComplete())
+				})
+		})
 	}
 }

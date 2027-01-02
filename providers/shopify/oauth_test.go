@@ -1,7 +1,6 @@
 package shopify_test
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,190 +13,192 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/getsphericon/integrations"
-	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
-	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/shopify"
+	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 type oauthTransport func(*http.Request) (*http.Response, error)
 
 func (f oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestShopifyExchangesOnlyVerifiedCallbacks(t *testing.T) {
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) { testShopifyExchange(t, mode) })
-	}
+const (
+	appSecret  = "example-app-secret"
+	oauthState = "example-state"
+)
+
+// app is the store as it is before its authorization.
+var app = &v1.Account{
+	ProviderId: shopify.ID, SettingsVersion: 1, Id: "sample-store.myshopify.com",
+	Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: appSecret}},
 }
 
-func testShopifyExchange(t *testing.T, mode string) {
-	t.Helper()
-	var calls atomic.Int32
-	client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		if req.URL.String() != "https://sample-store.myshopify.com/admin/oauth/access_token" {
-			t.Fatalf("unexpected Shopify URL: %v", req.URL)
+// callbackQuery is what Shopify brings the Member back with, after changes and before the signature.
+func callbackQuery(changes url.Values) url.Values {
+	query := url.Values{"code": {"example-code"}, "shop": {app.GetId()}, "state": {oauthState}, "timestamp": {"1800000000"}}
+	maps.Copy(query, changes)
+	maps.DeleteFunc(query, func(_ string, values []string) bool { return len(values) == 0 })
+	return query
+}
+
+// with is the query and one more value of a field.
+func with(query url.Values, key, value string) url.Values {
+	query.Add(key, value)
+	return query
+}
+
+// signature is the hmac field of a callback whose other fields are text.
+func signature(text string) string {
+	mac := hmac.New(sha256.New, []byte(appSecret))
+	_, _ = mac.Write([]byte(text))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func signedQuery(query url.Values) url.Values {
+	return with(query, "hmac", signature(query.Encode()))
+}
+
+func TestShopifyExchangesOnlyVerifiedCallbacks(t *testing.T) {
+	each(t, func(t *testing.T, mode string) {
+		var calls atomic.Int32
+		executor := executorFor(t, mode, &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			assert.Equal(t, "https://sample-store.myshopify.com/admin/oauth/access_token", req.URL.String())
+			if err := req.ParseForm(); err != nil {
+				return nil, err
+			}
+			// The token is an expiring offline one.
+			assert.Equal(t, url.Values{
+				"expiring": {"1"}, "code": {"example-code"}, "client_id": {"example-app-id"}, "client_secret": {appSecret},
+			}, req.PostForm)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+				`{"access_token":"example-access","refresh_token":"example-refresh","expires_in":3600,"refresh_token_expires_in":7776000,"scope":"read_customers,read_orders"}`))}, nil
+		})})
+		exchange := func(query url.Values) *v1.OAuthResponse {
+			t.Helper()
+			response, err := executor.OAuth(t.Context(), &v1.OAuthRequest{Account: app, Operation: &v1.OAuthRequest_Exchange{
+				Exchange: &v1.OAuthExchange{CallbackQuery: query.Encode(), State: oauthState},
+			}})
+			require.NoError(t, err)
+			return response
 		}
-		if err := req.ParseForm(); err != nil || req.PostForm.Get("expiring") != "1" ||
-			req.PostForm.Get("code") != "example-code" || req.PostForm.Get("client_secret") != "example-app-secret" {
-			t.Fatal("expected an expiring offline exchange with the configured app")
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
-			`{"access_token":"example-access","refresh_token":"example-refresh","expires_in":3600,"refresh_token_expires_in":7776000,"scope":"read_customers,read_orders"}`))}, nil
-	})}
-	registry := executor.NewRegistry()
-	if err := registry.Register(shopify.New(client)); err != nil {
-		t.Fatal(err)
-	}
-	var executor integrations.OAuthExecutor = registry
-	if mode == "grpc" {
-		executor = integrationstest.Remote(t, registry)
-	}
-	query := "code=example-code&shop=sample-store.myshopify.com&state=example-state&timestamp=1800000000"
-	mac := hmac.New(sha256.New, []byte("example-app-secret"))
-	_, _ = mac.Write([]byte(query))
-	request := &v1.OAuthRequest{Account: &v1.Account{
-		ProviderId: "shopify", SettingsVersion: 1, Id: "sample-store.myshopify.com",
-		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: "example-app-secret"}},
-	},
-		Operation: &v1.OAuthRequest_Exchange{Exchange: &v1.OAuthExchange{CallbackQuery: query + "&hmac=bad", State: "example-state"}}}
-	response, err := executor.OAuth(t.Context(), request)
-	if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || calls.Load() != 0 {
-		t.Fatalf("unsigned callback reached exchange, issue=%v, calls=%d, err=%v", response.GetIssue().GetKind(), calls.Load(), err)
-	}
-	request.GetExchange().CallbackQuery = query + "&hmac=" + hex.EncodeToString(mac.Sum(nil))
-	response, err = executor.OAuth(t.Context(), request)
-	if err != nil || response.GetTokens().GetAccessToken() != "example-access" || response.GetTokens().GetRefreshToken() != "example-refresh" ||
-		response.GetTokens().GetExpiresInSeconds() != 3600 || calls.Load() != 1 {
-		t.Fatalf("expected expiring offline credentials, calls=%d, err=%v", calls.Load(), err)
-	}
+		refused := exchange(with(callbackQuery(nil), "hmac", "bad"))
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, refused.GetIssue().GetKind())
+		assert.Nil(t, refused.GetTokens())
+		assert.Zero(t, calls.Load())
+		// The signature is of this very text, the fields in the order of their names.
+		const text = "code=example-code&shop=sample-store.myshopify.com&state=example-state&timestamp=1800000000"
+		exchanged := exchange(with(callbackQuery(nil), "hmac", signature(text)))
+		assert.Nil(t, exchanged.GetIssue())
+		assert.Empty(t, cmp.Diff(&v1.OAuthTokens{
+			AccessToken: "example-access", RefreshToken: "example-refresh", ExpiresInSeconds: 3600, RefreshExpiresInSeconds: 7776000,
+			GrantedScopes: []string{"read_customers", "read_orders"},
+		}, exchanged.GetTokens(), protocmp.Transform()))
+		assert.Equal(t, int32(1), calls.Load())
+	})
 }
 
 func TestShopifyAuthorizationURL(t *testing.T) {
-	registry := executor.NewRegistry()
-	if err := registry.Register(shopify.New(nil)); err != nil {
-		t.Fatal(err)
+	begin := func(t *testing.T, mode, shop string) *v1.OAuthResponse {
+		t.Helper()
+		response, err := executorFor(t, mode, nil).OAuth(t.Context(), &v1.OAuthRequest{
+			Account: &v1.Account{
+				ProviderId: shopify.ID, SettingsVersion: 1, Id: shop,
+				Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id"}},
+			},
+			Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{State: oauthState, RedirectUri: "https://console.example.com/callback"}},
+		})
+		require.NoError(t, err)
+		return response
 	}
-	request := &v1.OAuthRequest{Account: &v1.Account{
-		ProviderId: "shopify", SettingsVersion: 1, Id: "sample-store.myshopify.com",
-		Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id"}},
-	},
-		Operation: &v1.OAuthRequest_Begin{Begin: &v1.OAuthBegin{
-			State: "example-state", RedirectUri: "https://console.example.com/callback",
-		}}}
-	response, err := registry.OAuth(context.Background(), request)
-	redirect, parseErr := url.Parse(response.GetAuthorizationUrl())
-	if err != nil || parseErr != nil || redirect.Host != "sample-store.myshopify.com" ||
-		redirect.Path != "/admin/oauth/authorize" || redirect.Query().Get("state") != "example-state" ||
-		redirect.Query().Get("scope") != "read_customers,read_orders" {
-		t.Fatalf("unexpected authorization redirect: %v, %v", redirect, err)
-	}
-	request.Account.Id = "sample-store.myshopify.com.example.com"
-	response, err = registry.OAuth(context.Background(), request)
-	if err != nil || response.GetAuthorizationUrl() != "" {
-		t.Fatal("accepted an unrelated host")
-	}
+	t.Run("a store", func(t *testing.T) {
+		each(t, func(t *testing.T, mode string) {
+			redirect, err := url.Parse(begin(t, mode, "sample-store.myshopify.com").GetAuthorizationUrl())
+			require.NoError(t, err)
+			assert.Equal(t, "https", redirect.Scheme)
+			assert.Equal(t, "sample-store.myshopify.com", redirect.Host)
+			assert.Equal(t, "/admin/oauth/authorize", redirect.Path)
+			assert.Equal(t, url.Values{
+				"client_id": {"example-app-id"}, "redirect_uri": {"https://console.example.com/callback"},
+				"state": {oauthState}, "scope": {"read_customers,read_orders"},
+			}, redirect.Query())
+		})
+	})
+	t.Run("an unrelated host", func(t *testing.T) {
+		each(t, func(t *testing.T, mode string) {
+			response := begin(t, mode, "sample-store.myshopify.com.example.com")
+			assert.Empty(t, response.GetAuthorizationUrl())
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, response.GetIssue().GetKind())
+		})
+	})
 }
 
 func TestShopifyVerifiesACallbackWithoutExchangingIt(t *testing.T) {
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) { testShopifyVerifyCallback(t, mode) })
-	}
-}
-
-func testShopifyVerifyCallback(t *testing.T, mode string) {
-	t.Helper()
-	const shop, secret, state = "sample-store.myshopify.com", "example-app-secret", "example-state"
-	var calls atomic.Int32
-	registry := executor.NewRegistry()
-	if err := registry.Register(shopify.New(&http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
-		calls.Add(1)
-		return nil, errors.New("a verification must send nothing")
-	})})); err != nil {
-		t.Fatal(err)
-	}
-	var executor integrations.OAuthExecutor = registry
-	if mode == "grpc" {
-		executor = integrationstest.Remote(t, registry)
-	}
-	valid := url.Values{"code": {"example-code"}, "shop": {shop}, "state": {state}, "timestamp": {"1800000000"}}
-	signed := func(key, value string) string {
-		query := maps.Clone(valid)
-		if value == "" {
-			query.Del(key)
-		} else {
-			query.Set(key, value)
-		}
-		mac := hmac.New(sha256.New, []byte(secret))
-		_, _ = mac.Write([]byte(query.Encode()))
-		return query.Encode() + "&hmac=" + hex.EncodeToString(mac.Sum(nil))
-	}
-	verify := func(callbackQuery string) *v1.OAuthResponse {
-		t.Helper()
-		response, err := executor.OAuth(t.Context(), &v1.OAuthRequest{Account: &v1.Account{
-			ProviderId: "shopify", SettingsVersion: 1, Id: shop,
-			Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: secret}},
-		},
-			Operation: &v1.OAuthRequest_VerifyCallback{VerifyCallback: &v1.OAuthVerifyCallback{State: state, CallbackQuery: callbackQuery}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return response
-	}
-
-	response := verify(signed("code", "example-code"))
-	if !response.GetCallbackVerified() || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || response.GetTokens() != nil {
-		t.Fatalf("expected a verified callback and no token, issue=%v", response.GetIssue().GetKind())
-	}
-	refused := map[string]string{
-		"no signature":      valid.Encode(),
-		"wrong signature":   valid.Encode() + "&hmac=" + strings.Repeat("0", 64),
-		"another shop":      signed("shop", "another-store.myshopify.com"),
-		"another state":     signed("state", "another-state"),
-		"missing shop":      signed("shop", ""),
-		"missing state":     signed("state", ""),
-		"missing code":      signed("code", ""),
-		"missing timestamp": signed("timestamp", ""),
-		"repeated field":    signed("code", "example-code") + "&code=another-code",
-	}
-	for name, callbackQuery := range refused {
-		response := verify(callbackQuery)
-		if response.GetCallbackVerified() || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS || response.GetTokens() != nil {
-			t.Errorf("%s: expected a refusal, issue=%v", name, response.GetIssue().GetKind())
-		}
-	}
-	if calls.Load() != 0 {
-		t.Fatalf("a verification reached Shopify %d times", calls.Load())
+	for name, test := range map[string]struct {
+		query    url.Values
+		verified bool
+	}{
+		"signed":            {signedQuery(callbackQuery(nil)), true},
+		"no signature":      {callbackQuery(nil), false},
+		"wrong signature":   {with(callbackQuery(nil), "hmac", strings.Repeat("0", 64)), false},
+		"another shop":      {signedQuery(callbackQuery(url.Values{"shop": {"another-store.myshopify.com"}})), false},
+		"another state":     {signedQuery(callbackQuery(url.Values{"state": {"another-state"}})), false},
+		"missing shop":      {signedQuery(callbackQuery(url.Values{"shop": nil})), false},
+		"missing state":     {signedQuery(callbackQuery(url.Values{"state": nil})), false},
+		"missing code":      {signedQuery(callbackQuery(url.Values{"code": nil})), false},
+		"missing timestamp": {signedQuery(callbackQuery(url.Values{"timestamp": nil})), false},
+		"repeated field":    {with(signedQuery(callbackQuery(nil)), "code", "another-code"), false},
+		// The signature is right, so the repetition alone refuses it.
+		"repeated field, signed": {signedQuery(callbackQuery(url.Values{"code": {"example-code", "another-code"}})), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, mode string) {
+				var calls atomic.Int32
+				executor := executorFor(t, mode, &http.Client{Transport: oauthTransport(func(*http.Request) (*http.Response, error) {
+					calls.Add(1)
+					return nil, errors.New("a verification must send nothing")
+				})})
+				response, err := executor.OAuth(t.Context(), &v1.OAuthRequest{Account: app, Operation: &v1.OAuthRequest_VerifyCallback{
+					VerifyCallback: &v1.OAuthVerifyCallback{State: oauthState, CallbackQuery: test.query.Encode()},
+				}})
+				require.NoError(t, err)
+				issue := v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS
+				if test.verified {
+					issue = v1.IssueKind_ISSUE_KIND_UNSPECIFIED
+				}
+				assert.Equal(t, test.verified, response.GetCallbackVerified())
+				assert.Equal(t, issue, response.GetIssue().GetKind())
+				assert.Nil(t, response.GetTokens())
+				assert.Zero(t, calls.Load())
+			})
+		})
 	}
 }
 
 func TestShopifyRefusedCodeAndRefusedAccess(t *testing.T) {
-	for _, mode := range []string{"embedded", "grpc"} {
-		t.Run(mode, func(t *testing.T) {
-			client := &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Path == "/admin/oauth/access_token" {
-					return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
-				}
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
-					`{"errors":[{"extensions":{"code":"ACCESS_DENIED"}}]}`))}, nil
-			})}
-			executor := executorFor(t, mode, client)
+	t.Run("refresh", func(t *testing.T) {
+		each(t, func(t *testing.T, mode string) {
+			executor := executorFor(t, mode, &http.Client{Transport: oauthTransport(func(req *http.Request) (*http.Response, error) {
+				assert.Equal(t, "https://sample-store.myshopify.com/admin/oauth/access_token", req.URL.String())
+				return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
+			})})
 			refreshed, err := executor.OAuth(t.Context(), &v1.OAuthRequest{
-				Account: &v1.Account{
-					ProviderId: shopify.ID, SettingsVersion: 1, Id: "sample-store.myshopify.com",
-					Access: &v1.Account_OauthClient{OauthClient: &v1.OAuthClient{ClientId: "example-app-id", ClientSecret: "example-app-secret"}},
-				},
-				Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "example-refresh"}},
+				Account: app, Operation: &v1.OAuthRequest_Refresh{Refresh: &v1.OAuthRefresh{RefreshToken: "example-refresh"}},
 			})
-			if err != nil || refreshed.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS {
-				t.Errorf("refresh = %v, %v", refreshed, err)
-			}
-			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: shop})
-			if err != nil || report.GetAccess() != v1.CheckState_CHECK_STATE_UNAVAILABLE ||
-				report.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED {
-				t.Errorf("check = %v, %v", report, err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_INVALID_CREDENTIALS, refreshed.GetIssue().GetKind())
 		})
-	}
+	})
+	t.Run("check", func(t *testing.T) {
+		each(t, func(t *testing.T, mode string) {
+			executor := executorFor(t, mode, adminAPI(t, func(string, object) any { return failure("ACCESS_DENIED") }))
+			report, err := executor.CheckConnection(t.Context(), &v1.CheckConnectionRequest{Account: shop})
+			require.NoError(t, err)
+			assert.Equal(t, v1.CheckState_CHECK_STATE_UNAVAILABLE, report.GetAccess())
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, report.GetIssue().GetKind())
+		})
+	})
 }
