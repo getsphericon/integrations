@@ -1,7 +1,6 @@
 package rudderstack_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/getsphericon/integrations"
@@ -9,25 +8,24 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/rudderstack"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A source saved in each settings version the adapter reads normalizes a delivery.
 func TestSavedSettingsVersions(t *testing.T) {
-	body, err := os.ReadFile("testdata/track_server.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := fixture(t, "track_server")
 	registry := executor.NewRegistry()
-	if err := registry.Register(rudderstack.New()); err != nil {
-		t.Fatal(err)
-	}
-	integrationstest.SettingsVersions(t, registry, "rudderstack",
+	require.NoError(t, registry.Register(rudderstack.New()))
+	integrationstest.SettingsVersions(t, registry, rudderstack.ID,
 		func(t *testing.T, executor integrations.Executor, version uint32, example integrationstest.SettingsExample) {
+			assert.Empty(t, example.Account, "a delivery is normalized without any setting")
 			reply, err := executor.NormalizeEventSource(t.Context(), &v1.NormalizeEventSourceRequest{
-				ProviderId: "rudderstack", SettingsVersion: version, Body: body,
+				ProviderId: rudderstack.ID, SettingsVersion: version, Body: body,
 			})
-			if err != nil || reply.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_UNSPECIFIED || len(reply.GetResults()) != 1 {
-				t.Fatalf("normalization returned %v, %v", reply, err)
-			}
+			require.NoError(t, err)
+			assert.Nil(t, reply.GetIssue())
+			require.Len(t, reply.GetResults(), 1)
+			assert.Equal(t, "Invoice Paid", reply.GetResults()[0].GetTrack().GetAction())
 		})
 }

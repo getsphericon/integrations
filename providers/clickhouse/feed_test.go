@@ -1,15 +1,14 @@
 package clickhouse_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"iter"
 	"maps"
 	"math"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -18,12 +17,19 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/getsphericon/integrations/internal/jsontest"
+	"github.com/getsphericon/integrations/providers/clickhouse"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const example = "example-feed"
+
+// object is a JSON object.
+type object = map[string]any
 
 var morning = time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 
@@ -34,7 +40,7 @@ func tableOf(t testing.TB, name string) *v1.WarehouseTable {
 			return table
 		}
 	}
-	t.Fatalf("the contract has no table %s", name)
+	require.FailNow(t, "the contract has no such table", name)
 	return nil
 }
 
@@ -67,17 +73,15 @@ func removeContact(id int64) *v1.WarehouseRemoval {
 func send(t testing.TB, executor integrations.Executor, target *v1.WarehouseTableTarget, removals []*v1.WarehouseRemoval, rows ...*v1.WarehouseRow) {
 	t.Helper()
 	response, err := executor.LoadWarehouseTable(t.Context(), target, listOf(removals), listOf(rows))
-	if err != nil || response.GetIssue() != nil {
-		t.Fatalf("a load of %s answers %v, %v", target.GetTable().GetName(), response, err)
-	}
+	require.NoError(t, err, "a load of %s", target.GetTable().GetName())
+	require.Nil(t, response.GetIssue(), "a load of %s", target.GetTable().GetName())
 }
 
 func swap(t testing.TB, executor integrations.Executor, target *v1.WarehouseTableTarget) {
 	t.Helper()
 	response, err := executor.SwapWarehouseTable(t.Context(), target)
-	if err != nil || response.GetIssue() != nil {
-		t.Fatalf("a swap of %s answers %v, %v", target.GetTable().GetName(), response, err)
-	}
+	require.NoError(t, err, "a swap of %s", target.GetTable().GetName())
+	require.Nil(t, response.GetIssue(), "a swap of %s", target.GetTable().GetName())
 }
 
 // loadAnew puts a table with these rows in the place of the present one.
@@ -123,9 +127,7 @@ func movement(id, version int64, currency, amount string, at time.Time) *v1.Ware
 // answers wants a query to give these lines of tab-separated values.
 func (d *database) answers(t testing.TB, query string, want ...string) {
 	t.Helper()
-	if got := d.run(query); got != strings.Join(want, "\n") {
-		t.Errorf("%s\ngives\n%s\nwant\n%s", query, got, strings.Join(want, "\n"))
-	}
+	assert.Equal(t, strings.Join(want, "\n"), d.run(query), query)
 }
 
 func TestAddsUpWhileTwoVersionsOfARowStand(t *testing.T) {
@@ -162,11 +164,17 @@ func TestSumsWholeAndFractionalNumbers(t *testing.T) {
 // not depend on its neighbours.
 func TestReadsAListBesideListsOfOtherTypes(t *testing.T) {
 	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
-		lists := []string{
-			`[1.5]`, `[1,2]`, `[18446744073709551615]`, `[{"a":1},null]`, `[3]`, `[{"a":1}]`, `[{},{"b":[1]}]`, `[1,"a"]`, `[4]`, `[{"c":1}]`, `[]`, `["a"]`, `[true]`, `[5]`,
+		type given struct {
+			list     string
+			integers []int64
+			objects  string
 		}
-		whole := map[string][]int64{`[1,2]`: {1, 2}, `[3]`: {3}, `[4]`: {4}, `[5]`: {5}}
-		objects := map[string][]string{`[{"a":1}]`: {`{"a":1}`}, `[{},{"b":[1]}]`: {`{}`, `{"b":[1]}`}, `[{"c":1}]`: {`{"c":1}`}}
+		lists := []given{
+			{`[1.5]`, []int64{}, `[]`}, {`[1,2]`, []int64{1, 2}, `[]`}, {`[18446744073709551615]`, []int64{}, `[]`}, {`[{"a":1},null]`, []int64{}, `[]`},
+			{`[3]`, []int64{3}, `[]`}, {`[{"a":1}]`, []int64{}, `[{"a":1}]`}, {`[{},{"b":[1]}]`, []int64{}, `[{},{"b":[1]}]`}, {`[1,"a"]`, []int64{}, `[]`},
+			{`[4]`, []int64{4}, `[]`}, {`[{"c":1}]`, []int64{}, `[{"c":1}]`}, {`[]`, []int64{}, `[]`}, {`["a"]`, []int64{}, `[]`}, {`[true]`, []int64{}, `[]`},
+			{`[5]`, []int64{5}, `[]`},
+		}
 		target := db.target("events")
 		target.Views = []*v1.WarehouseView{{
 			Name: "lists", Action: "message.clicked", Columns: []string{"id"},
@@ -178,21 +186,17 @@ func TestReadsAListBesideListsOfOtherTypes(t *testing.T) {
 		for turn := range lists {
 			lists := append(slices.Clone(lists[turn:]), lists[:turn]...)
 			rows := make([]*v1.WarehouseRow, len(lists))
-			for i, list := range lists {
-				rows[i] = event(int64(i+1), int64(turn), with(`{"list":`+list+`}`))
+			for i, given := range lists {
+				rows[i] = event(int64(i+1), int64(turn), with(jsontest.Of(object{"list": json.RawMessage(given.list)})))
 			}
 			send(t, executor, target, nil, rows...)
-			for i, row := range db.Rows("lists") {
-				if got := row["integers"].([]int64); !slices.Equal(got, whole[lists[i]]) {
-					t.Errorf("%s of %v shows the integers %v", lists[i], lists, got)
-				}
-				var got []string
-				for _, object := range row["objects"].([]json.RawMessage) {
-					got = append(got, string(object))
-				}
+			shown := db.Rows("lists")
+			require.Len(t, shown, len(lists))
+			for i, given := range lists {
+				assert.Equal(t, given.integers, shown[i]["integers"], "%s as integers, with %s first", given.list, lists[0].list)
 				// An older server keeps the null among objects as an empty one, if an object came before it.
-				if !slices.Equal(got, objects[lists[i]]) && lists[i] != `[{"a":1},null]` {
-					t.Errorf("%s of %v shows the objects %v", lists[i], lists, got)
+				if given.list != `[{"a":1},null]` {
+					jsontest.Same(t, []byte(jsontest.Of(shown[i]["objects"])), given.objects)
 				}
 			}
 		}
@@ -213,9 +217,7 @@ func TestShowsAPropertyNamedAsAColumn(t *testing.T) {
 			row.Action, row.Properties = action, `{"action":"a","machine":true,"properties":"p","version":7}`
 		}))
 		want := []map[string]any{{"id": int64(1), "action": "a", "machine": "true", "properties": "p", "version": "7"}}
-		if got := db.Rows("shadows"); !reflect.DeepEqual(got, want) {
-			t.Errorf("the view shows %v, want %v", got, want)
-		}
+		assert.Equal(t, want, db.Rows("shadows"))
 	})
 }
 
@@ -248,34 +250,34 @@ func TestTakesEveryObject(t *testing.T) {
 				send(t, executor, db.target("events"), nil, event(1, 1, with(c.given)), event(2, 1, nil))
 				send(t, executor, db.target("contacts"), nil, contact(1, func(row *v1.WarehouseContact) { row.CustomFields = c.given }))
 				send(t, executor, db.target("orders"), nil, &v1.WarehouseRow{Row: &v1.WarehouseRow_Order{Order: order}})
+				db.answers(t, "SELECT (SELECT count() FROM events), (SELECT count() FROM contacts), (SELECT count() FROM orders)", "2	1	1")
 				if c.want == "" {
 					return
 				}
-				for _, got := range []json.RawMessage{
-					db.Rows("events")[0]["properties"].(json.RawMessage), db.Rows("contacts")[0]["custom_fields"].(json.RawMessage),
-					db.Rows("orders")[0]["lines"].([]json.RawMessage)[0],
-				} {
-					if !same(t, string(got), c.want) {
-						t.Errorf("%s is held as %s, want %s", c.given, got, c.want)
-					}
-				}
+				events, contacts, orders := db.Rows("events"), db.Rows("contacts"), db.Rows("orders")
+				require.Len(t, events, 2)
+				require.Len(t, contacts, 1)
+				require.Len(t, orders, 1)
+				lines := orders[0]["lines"].([]json.RawMessage)
+				require.Len(t, lines, 2)
+				want := digits(t, []byte(c.want))
+				assert.Equal(t, want, digits(t, events[0]["properties"].(json.RawMessage)))
+				assert.Equal(t, want, digits(t, contacts[0]["custom_fields"].(json.RawMessage)))
+				assert.Equal(t, want, digits(t, lines[0]))
 			})
 		})
 	}
 }
 
-// same compares numbers by their digits, but for those only a double can hold.
-func same(t testing.TB, got, want string) bool {
+// digits is a JSON document with its numbers as they are written, but for those only a double can hold, which the server
+// writes in a way of its own.
+func digits(t testing.TB, document []byte) any {
 	t.Helper()
-	read := func(text string) (value any) {
-		decoder := json.NewDecoder(strings.NewReader(text))
-		decoder.UseNumber()
-		if err := decoder.Decode(&value); err != nil {
-			t.Fatal(err)
-		}
-		return plain(value)
-	}
-	return reflect.DeepEqual(read(got), read(want))
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	decoder.UseNumber()
+	var value any
+	require.NoError(t, decoder.Decode(&value))
+	return plain(value)
 }
 
 func plain(value any) any {
@@ -352,17 +354,19 @@ func TestReportsNoPartOfARemovalAsDone(t *testing.T) {
 				db.versions(t, executor, db.target("events"))
 				// The person has 200 Events more, all over the table, whose first versions are another's.
 				db.run("INSERT INTO events (id, version, contact_id, action, occurred_at) SELECT number * 500 + 100, 2, 9, 'a', '2026-01-01 00:00:00' FROM numbers(200)")
+				credentials := maps.Clone(db.credentials)
+				credentials["username"] = db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+profile)
+				credentials["password"] = userPassword
 				target := db.target("events")
-				target.Account.Access = integrations.ByCredentials(maps.Clone(db.credentials))
-				target.Account.GetCredentials().GetValues()["username"] = db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+profile)
-				target.Account.GetCredentials().GetValues()["password"] = userPassword
+				target.Account.Access = integrations.ByCredentials(credentials)
 				response, err := executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeContact(9)}), nil)
-				if err != nil {
-					t.Fatal(err)
+				require.NoError(t, err)
+				if response.GetIssue() != nil {
+					// The server refuses to go past the limit, and the removal is sent again.
+					assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, response.GetIssue().GetKind())
+					return
 				}
-				if left := db.run("SELECT count() FROM events WHERE id IN (1, 2) OR id >= 100 AND id % 500 = 100"); response.GetIssue() == nil && left != "0" {
-					t.Errorf("a load answers that it is done, and %s rows of the person are left", left)
-				}
+				db.answers(t, "SELECT count() FROM events WHERE id IN (1, 2) OR id >= 100 AND id % 500 = 100", "0")
 			})
 		})
 	}
@@ -381,9 +385,7 @@ func TestDoesTheSameWithEveryProfile(t *testing.T) {
 			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
 				user := db.user("GRANT "+strings.Join(everyRight, ", ")+" ON "+db.name+".* TO NAME", "ALTER USER NAME SETTINGS "+strings.ReplaceAll(profile, "DATABASE", db.name))
 				db.credentials["username"], db.credentials["password"] = user, userPassword
-				if got := check(t, executor, db.credentials, example).GetFeatures(); len(got) != 1 || got[0].GetIssue() != nil {
-					t.Fatalf("the check says %v", got)
-				}
+				checksFeed(t, executor, db.credentials, feature(nil))
 				target := db.target("events")
 				target.Views = []*v1.WarehouseView{{
 					Name: "clicked", Action: "message.clicked", Columns: []string{"id"},
@@ -392,7 +394,7 @@ func TestDoesTheSameWithEveryProfile(t *testing.T) {
 				db.versions(t, executor, target, event(4, 1, with(held)))
 				send(t, executor, target, []*v1.WarehouseRemoval{removeContact(9)})
 				db.answers(t, "SELECT id, version FROM events WHERE id < 100 ORDER BY id", "3	2", "4	1")
-				db.answers(t, "SELECT toString(properties) FROM events WHERE id = 4", `{"a":{"b":1},"m":[1,"a"],"n":12,"s":"12"}`)
+				jsontest.Same(t, []byte(db.run("SELECT toString(properties) FROM events WHERE id = 4")), `{"a":{"b":1},"m":[1,"a"],"n":12,"s":"12"}`)
 				db.answers(t, "SELECT n FROM clicked WHERE id = 4", "12")
 				db.loadAnew(t, executor, "contacts", "anew", contact(1, nil))
 				db.answers(t, "SELECT id FROM contacts", "1")
@@ -423,11 +425,12 @@ func TestLeavesNoStatementRunningPastItsCall(t *testing.T) {
 		defer cancel()
 		removals := []*v1.WarehouseRemoval{removeContact(10)}
 		response, err := executor.LoadWarehouseTable(ctx, db.target("events"), listOf(removals), nil)
-		if err == nil && response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE {
-			t.Errorf("a load whose removal had to wait answers %v", response)
+		if err == nil {
+			// The server gave up first.
+			assert.Equal(t, v1.IssueKind_ISSUE_KIND_TEMPORARILY_UNAVAILABLE, response.GetIssue().GetKind())
 		}
 		<-ctx.Done()
-		db.answers(t, "SELECT count() FROM system.processes WHERE current_database = '"+db.name+"' AND query_id != queryID()", "0")
+		db.answers(t, "SELECT count() FROM system.processes WHERE current_database = currentDatabase() AND query_id != queryID()", "0")
 		db.run("INSERT INTO events (id, version, contact_id) VALUES (1, 1, 10)")
 		db.run("SYSTEM START MERGES events")
 		// It waits for the delete before it, and removes nothing itself.
@@ -438,29 +441,43 @@ func TestLeavesNoStatementRunningPastItsCall(t *testing.T) {
 
 // A write whose answer is lost may still run, so it must not be answered as if it was over.
 func TestDoesNotKnowTheOutcomeOfALostAnswer(t *testing.T) {
-	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
-		for _, lost := range []string{"CREATE TABLE", "DELETE FROM", "INSERT INTO", "EXCHANGE TABLES", "MODIFY COMMENT"} {
-			db.loadAnew(t, executor, "events", "before", event(1, 1, nil))
-			if lost == "CREATE TABLE" {
-				db.run("DROP TABLE events")
-			}
-			target := db.target("events")
-			target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) { return "", !strings.Contains(statement, lost) }))
-			response, err := executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeRow(1)}), listOf([]*v1.WarehouseRow{event(2, 1, nil)}))
-			if lost == "EXCHANGE TABLES" || lost == "MODIFY COMMENT" {
-				target.Reload = &v1.WarehouseReload{Name: "after", First: true, Last: true}
-				response, err = executor.LoadWarehouseTable(t.Context(), target, nil, nil)
-			}
-			if lost == "EXCHANGE TABLES" {
-				target.Reload = &v1.WarehouseReload{Name: "after"}
-				swapped, failed := executor.SwapWarehouseTable(t.Context(), target)
-				response, err = &v1.LoadWarehouseTableResponse{Issue: swapped.GetIssue()}, failed
-			}
-			if err == nil || errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("without an answer to %s the call answers %v, %v", lost, response, err)
-			}
-		}
-	})
+	load := func(t *testing.T, executor integrations.Executor, target *v1.WarehouseTableTarget) error {
+		_, err := executor.LoadWarehouseTable(t.Context(), target, listOf([]*v1.WarehouseRemoval{removeRow(1)}), listOf([]*v1.WarehouseRow{event(2, 1, nil)}))
+		return err
+	}
+	for lost, call := range map[string]func(t *testing.T, executor integrations.Executor, target *v1.WarehouseTableTarget) error{
+		"CREATE TABLE": load, "DELETE FROM": load, "INSERT INTO": load,
+		"MODIFY COMMENT": func(t *testing.T, executor integrations.Executor, target *v1.WarehouseTableTarget) error {
+			target.Reload = &v1.WarehouseReload{Name: "after", First: true, Last: true}
+			_, err := executor.LoadWarehouseTable(t.Context(), target, nil, nil)
+			return err
+		},
+		"EXCHANGE TABLES": func(t *testing.T, executor integrations.Executor, target *v1.WarehouseTableTarget) error {
+			target.Reload = &v1.WarehouseReload{Name: "after", First: true, Last: true}
+			send(t, executor, target, nil)
+			target.Reload = &v1.WarehouseReload{Name: "after"}
+			_, err := executor.SwapWarehouseTable(t.Context(), target)
+			return err
+		},
+	} {
+		t.Run(lost, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				db.loadAnew(t, executor, "events", "before", event(1, 1, nil))
+				if lost == "CREATE TABLE" {
+					db.run("DROP TABLE events")
+				}
+				reached := false
+				target := db.target("events")
+				target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
+					reached = reached || strings.Contains(statement, lost)
+					return "", !strings.Contains(statement, lost)
+				}))
+				// It is the adapter's own error, and not the end of the call's time.
+				require.ErrorContains(t, call(t, executor, target), "failed")
+				assert.True(t, reached)
+			})
+		})
+	}
 }
 
 func TestRepairsTheViewInFrontOfTheRows(t *testing.T) {
@@ -542,7 +559,7 @@ func TestFinishesASwapThatWasCutOff(t *testing.T) {
 							target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
 								if comes && exchanged {
 									comes = false
-									db.run("EXCHANGE TABLES " + c.rows + " AND " + c.table + "__new")
+									db.runBetween("EXCHANGE TABLES " + c.rows + " AND " + c.table + "__new")
 								}
 								exchanged = strings.HasPrefix(statement, "EXCHANGE")
 								if !changes(statement) {
@@ -552,26 +569,27 @@ func TestFinishesASwapThatWasCutOff(t *testing.T) {
 								return "", seen <= cut
 							}))
 							response, err := executor.SwapWarehouseTable(t.Context(), target)
-							if whole = seen <= cut; whole != (err == nil && response.GetIssue() == nil) {
-								t.Errorf("a swap cut off at %d of %d statements answers %v, %v", cut, seen, response, err)
+							if whole = seen <= cut; whole {
+								require.NoError(t, err, "a swap of %d statements", seen)
+								assert.Nil(t, response.GetIssue(), "a swap of %d statements", seen)
+							} else {
+								require.ErrorContains(t, err, "failed", "a swap cut off after %d statements", cut)
 							}
 							target.Account.Access = integrations.ByCredentials(db.credentials)
 							if given == "a swap" {
 								swap(t, executor, target)
 								got := db.Rows(c.table)
-								if len(got) != 1 || got[0]["id"] != int64(2) || len(got[0]) != len(target.GetTable().GetColumns()) {
-									t.Errorf("cut off after %d statements, %s holds %v", cut, c.table, got)
-								}
+								require.Len(t, got, 1, "cut off after %d statements", cut)
+								assert.Equal(t, int64(2), got[0]["id"], "cut off after %d statements", cut)
+								assert.Len(t, got[0], len(target.GetTable().GetColumns()), "cut off after %d statements", cut)
 							} else {
 								// What a cut-off leaves is never a table that is missing.
 								target.Reload, target.Continues = nil, true
 								send(t, executor, target, nil)
 							}
-							if got := db.Tables(); !slices.Equal(got, stood) {
-								t.Errorf("cut off after %d statements, %s leaves %v, want %v", cut, given, got, stood)
-							}
+							assert.Equal(t, stood, db.Tables(), "cut off after %d statements, and then %s", cut, given)
 							for _, name := range db.Tables() {
-								db.run("DROP TABLE " + name)
+								db.run("DROP TABLE " + clickhouse.Identifier(name))
 							}
 						}
 					}
@@ -607,20 +625,17 @@ func TestSwapsWhileAnEarlierExchangeComesLate(t *testing.T) {
 					}))
 					// It may answer that it did not do it, and is sent again. What it may not do is to lose the table.
 					response, err := executor.SwapWarehouseTable(t.Context(), target)
-					if err != nil || response.GetIncompleteReload() {
-						t.Errorf("a swap answers %v, %v", response, err)
-					}
+					require.NoError(t, err, "with an exchange before statement %d", at)
+					assert.False(t, response.GetIncompleteReload(), "with an exchange before statement %d", at)
 					if response.GetIssue() != nil {
 						swap(t, executor, target)
 					}
-					if got := db.Rows(c.table); len(got) != 1 || got[0]["id"] != int64(2) {
-						t.Errorf("with an exchange before statement %d, %s holds %v", at, c.table, got)
-					}
-					if got := db.Tables(); !slices.Equal(got, stood) {
-						t.Errorf("with an exchange before statement %d, the database has %v, want %v", at, got, stood)
-					}
+					got := db.Rows(c.table)
+					require.Len(t, got, 1, "with an exchange before statement %d", at)
+					assert.Equal(t, int64(2), got[0]["id"], "with an exchange before statement %d", at)
+					assert.Equal(t, stood, db.Tables(), "with an exchange before statement %d", at)
 					for _, name := range db.Tables() {
-						db.run("DROP TABLE " + name)
+						db.run("DROP TABLE " + clickhouse.Identifier(name))
 					}
 				}
 			})
@@ -630,20 +645,21 @@ func TestSwapsWhileAnEarlierExchangeComesLate(t *testing.T) {
 
 // Whatever stands under a name that the feed uses for itself is left alone.
 func TestRefusesATableUnderEachOfItsNames(t *testing.T) {
-	each(t, func(t *testing.T, executor integrations.Executor, db *database) {
-		for _, name := range []string{"tags", "tags__internal", "tags__new", "tags__old"} {
-			db.MakeTable(name)
-			response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
-			if err != nil || !response.GetForeignTable() {
-				t.Errorf("a load beside %s answers %v, %v", name, response, err)
-			}
-			if got := check(t, executor, db.credentials, example).GetFeatures(); len(got) != 1 || !slices.Equal(got[0].GetForeignTables(), []string{"tags"}) {
-				t.Errorf("the check beside %s says %v", name, got)
-			}
-			db.answers(t, "SELECT id FROM "+name, "7")
-			db.run("DROP TABLE " + name)
-		}
-	})
+	for _, name := range []string{"tags", "tags__internal", "tags__new", "tags__old"} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, executor integrations.Executor, db *database) {
+				db.MakeTable(name)
+				response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, nil)
+				require.NoError(t, err)
+				same(t, &v1.LoadWarehouseTableResponse{Issue: setup(""), ForeignTable: true}, response)
+				foreign := feature(setup(""))
+				foreign.ForeignTables = []string{"tags"}
+				checksFeed(t, executor, db.credentials, foreign)
+				db.answers(t, "SELECT id FROM "+clickhouse.Identifier(name), "7")
+				assert.Equal(t, []string{name}, db.Tables())
+			})
+		})
+	}
 }
 
 // A person who was erased does not wait until the user of the feed has a right again that only a change needs.
@@ -702,10 +718,8 @@ func TestRemovesBeforeItChangesAnything(t *testing.T) {
 
 				removals := []*v1.WarehouseRemoval{removeRow(1), removeContact(11)}
 				response, err := executor.LoadWarehouseTable(t.Context(), target(c.after), listOf(removals), listOf([]*v1.WarehouseRow{event(3, 1, by(12))}))
-				denied := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 497}
-				if err != nil || !proto.Equal(response, &v1.LoadWarehouseTableResponse{Issue: denied}) {
-					t.Errorf("a load without the right answers %v, %v", response, err)
-				}
+				require.NoError(t, err)
+				same(t, &v1.LoadWarehouseTableResponse{Issue: denied()}, response)
 				var left []string
 				if c.lost == "ALTER DELETE" || c.nameless {
 					left = []string{"1", "2"}
@@ -735,7 +749,9 @@ func TestRemovesFromTheTableThatALateExchangePutsInPlace(t *testing.T) {
 		target := db.target("events")
 		target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
 			if strings.HasPrefix(statement, "DROP TABLE") {
-				late.Do(func() { db.run("EXCHANGE TABLES events AND events__new") })
+				late.Do(func() {
+					db.runBetween("EXCHANGE TABLES events AND events__new")
+				})
 			}
 			return "", true
 		}))
@@ -760,7 +776,6 @@ func TestTakesNoLostGrantForADroppedTable(t *testing.T) {
 				stood := db.Tables()
 				db.run("REVOKE ALL ON " + db.name + "." + lost + " FROM " + user)
 
-				denied := &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED, ErrorCode: 497}
 				target := func(change func(*v1.WarehouseTableTarget)) *v1.WarehouseTableTarget {
 					target := db.target("events")
 					change(target)
@@ -772,18 +787,14 @@ func TestTakesNoLostGrantForADroppedTable(t *testing.T) {
 					"a part":                target(func(target *v1.WarehouseTableTarget) { target.Reload = &v1.WarehouseReload{Name: "anew"} }),
 				} {
 					response, err := executor.LoadWarehouseTable(t.Context(), target, nil, listOf([]*v1.WarehouseRow{event(3, 1, nil)}))
-					if err != nil || !proto.Equal(response, &v1.LoadWarehouseTableResponse{Issue: denied}) {
-						t.Errorf("%s answers %v, %v", name, response, err)
-					}
+					require.NoError(t, err, name)
+					same(t, &v1.LoadWarehouseTableResponse{Issue: denied()}, response, name)
 				}
 				full.Reload = &v1.WarehouseReload{Name: "anew"}
 				response, err := executor.SwapWarehouseTable(t.Context(), full)
-				if err != nil || !proto.Equal(response, &v1.SwapWarehouseTableResponse{Issue: denied}) {
-					t.Errorf("a swap answers %v, %v", response, err)
-				}
-				if got := db.Tables(); !slices.Equal(got, stood) {
-					t.Errorf("the refused calls left %v, want %v", got, stood)
-				}
+				require.NoError(t, err)
+				same(t, &v1.SwapWarehouseTableResponse{Issue: denied()}, response)
+				assert.Equal(t, stood, db.Tables())
 				db.answers(t, "SELECT id FROM events", "1")
 
 				db.run(strings.ReplaceAll(grant, "NAME", user))
@@ -808,15 +819,14 @@ func TestTakesNoGrantLostDuringASwapForAnUnfinishedLoad(t *testing.T) {
 		renamed := false
 		target.Account.Access = integrations.ByCredentials(db.through(func(statement string) (string, bool) {
 			if renamed {
-				db.run("REVOKE ALL ON " + db.name + ".* FROM " + user)
+				db.runBetween("REVOKE ALL ON " + db.name + ".* FROM " + user)
 			}
 			renamed = strings.HasPrefix(statement, "RENAME")
 			return "", true
 		}))
 		response, err := executor.SwapWarehouseTable(t.Context(), target)
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_PERMISSION_DENIED || response.GetIncompleteReload() {
-			t.Errorf("a swap answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.SwapWarehouseTableResponse{Issue: denied()}, response)
 		db.run(strings.ReplaceAll(grant, "NAME", user))
 		target.Account.Access = integrations.ByCredentials(db.credentials)
 		swap(t, executor, target)
@@ -833,9 +843,8 @@ func TestLeavesACopyOfATableAlone(t *testing.T) {
 		target := db.target("events")
 		target.Views = []*v1.WarehouseView{{Name: "message_clicked", Action: "message.clicked", Columns: []string{"id"}}}
 		response, err := executor.LoadWarehouseTable(t.Context(), target, nil, nil)
-		if err != nil || !slices.Equal(response.GetForeignViews(), []string{"message_clicked"}) {
-			t.Errorf("a load answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		same(t, &v1.LoadWarehouseTableResponse{Issue: setup(""), ForeignViews: []string{"message_clicked"}}, response)
 		db.answers(t, "SELECT count() FROM message_clicked", "1")
 	})
 }
@@ -847,9 +856,9 @@ func TestSaysThatATableWasChanged(t *testing.T) {
 		db.run("ALTER TABLE tags__internal MODIFY COLUMN name Int64")
 		row := &v1.WarehouseRow{Row: &v1.WarehouseRow_Tag{Tag: &v1.WarehouseTag{Id: 1, Name: "ann@example.com"}}}
 		response, err := executor.LoadWarehouseTable(t.Context(), db.target("tags"), nil, listOf([]*v1.WarehouseRow{row}))
-		if err != nil || response.GetIssue().GetKind() != v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED || strings.Contains(fmt.Sprint(response, err), "ann@") {
-			t.Errorf("a load answers %v, %v", response, err)
-		}
+		require.NoError(t, err)
+		assert.Equal(t, v1.IssueKind_ISSUE_KIND_REQUEST_REFUSED, response.GetIssue().GetKind())
+		assert.NotContains(t, response.String(), "ann@")
 	})
 }
 
@@ -873,9 +882,7 @@ func campaignSpend() []*v1.WarehouseView {
 func guide(t testing.TB, db *database) []string {
 	t.Helper()
 	text, err := os.ReadFile("README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var blocks []string
 	for i, part := range strings.Split(string(text), "```") {
 		if statement, ok := strings.CutPrefix(part, "sql\n"); ok && i%2 == 1 {
@@ -884,6 +891,7 @@ func guide(t testing.TB, db *database) []string {
 			blocks = append(blocks, strings.TrimSpace(statement))
 		}
 	}
+	require.Len(t, blocks, 13)
 	return blocks
 }
 
@@ -913,9 +921,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 		// The server refuses to drop a table of more than 50 GB, here of more than a byte.
 		db.run("ALTER USER user_" + db.name + " SETTINGS max_table_size_to_drop = 1, max_partition_size_to_drop = 1")
 		db.credentials["username"], db.credentials["password"] = "user_"+db.name, userPassword
-		if feature := check(t, executor, db.credentials, example).GetFeatures(); len(feature) != 1 || feature[0].GetAvailability() != v1.CheckState_CHECK_STATE_AVAILABLE {
-			t.Fatalf("the check says %v", feature)
-		}
+		checksFeed(t, executor, db.credentials, feature(nil))
 
 		click := func(id, contact, broadcast int64, at time.Time) *v1.WarehouseRow {
 			return event(id, 1, func(row *v1.WarehouseEvent) {
@@ -925,7 +931,7 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 		}
 		paid := func(id int64, amount string) *v1.WarehouseRow {
 			return event(id, 1, func(row *v1.WarehouseEvent) {
-				row.Action, row.OccurredAt, row.Properties = "order.completed", timestamppb.New(morning.Add(time.Hour)), `{"amount":`+amount+`}`
+				row.Action, row.OccurredAt, row.Properties = "order.completed", timestamppb.New(morning.Add(time.Hour)), jsontest.Of(object{"amount": json.RawMessage(amount)})
 				row.ContactId = proto.Int64(1)
 			})
 		}
@@ -998,13 +1004,11 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 						// Two of the Events happened at one time.
 						slices.Sort(lines)
 					}
-					if err != nil || !slices.Equal(lines, want) {
-						t.Errorf("%s\ngives\n%s\n%v\nwant\n%s", query, got, err, strings.Join(want, "\n"))
+					if assert.NoError(t, err, query) {
+						assert.Equal(t, want, lines, query)
 					}
 				}
-				if !found {
-					t.Errorf("no answer is known for\n%s", query)
-				}
+				assert.True(t, found, "no answer is known for\n%s", query)
 			}
 		}
 		for table, rows := range rows {
@@ -1028,9 +1032,9 @@ func TestDoesWhatTheGuideSays(t *testing.T) {
 		wants["AS broadcast"] = []string{"Spring	2", "Summer	2"}
 		asked()
 		db.answers(t, clicks, "1", "2", "3", "4", "7")
-		if got, err := db.ask("analyst_"+db.name, "SELECT count() FROM message_clicked"); err != nil || got != "5" {
-			t.Errorf("the reader finds %q in a view of Events, %v", got, err)
-		}
+		got, err := db.ask("analyst_"+db.name, "SELECT count() FROM message_clicked")
+		require.NoError(t, err)
+		assert.Equal(t, "5", got)
 
 		removed := "SELECT count() FROM events WHERE id = 7 SETTINGS apply_deleted_mask = "
 		db.run("OPTIMIZE TABLE events FINAL")
