@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -60,15 +61,9 @@ func traits(values map[string]string) map[string]string {
 	if phone != "" {
 		phone = phonenumber.Pick(phone)
 	}
-	out := map[string]string{}
-	for name, value := range map[string]string{
+	return lo.OmitByValues(map[string]string{
 		"email": cmp.Or(values["EMAIL"], values["WORK_EMAIL"]), "firstName": first, "lastName": last, "phone": phone,
-	} {
-		if value != "" {
-			out[name] = value
-		}
-	}
-	return out
+	}, []string{""})
 }
 
 func (l lead) properties(values map[string]string) map[string]any {

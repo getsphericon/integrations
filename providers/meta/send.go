@@ -9,6 +9,7 @@ import (
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/whatsappcloud"
 	"github.com/getsphericon/sphericon/libs/whatsapp"
+	"github.com/samber/lo"
 )
 
 func refusal(diagnostic v1.Diagnostic, kind v1.FailureKind, code int) *v1.SendWhatsAppResponse {
@@ -42,14 +43,12 @@ func templateMessage(to string, t *v1.WhatsAppTemplate) whatsapp.TemplateMessage
 		}
 		message.HeaderMedia = media
 	}
-	for _, p := range t.GetBodyParameters() {
-		message.Body = append(message.Body, parameterOf(p))
-	}
-	for _, button := range t.GetUrlButtons() {
-		message.URLButtons = append(message.URLButtons, whatsapp.URLButton{
+	message.Body = lo.Map(t.GetBodyParameters(), func(p *v1.WhatsAppParameter, _ int) whatsapp.Parameter { return parameterOf(p) })
+	message.URLButtons = lo.Map(t.GetUrlButtons(), func(button *v1.WhatsAppURLButton, _ int) whatsapp.URLButton {
+		return whatsapp.URLButton{
 			Index: int(button.GetIndex()), Suffix: whatsapp.Parameter{Name: button.GetParameterName(), Text: button.GetSuffix()},
-		})
-	}
+		}
+	})
 	return message
 }
 

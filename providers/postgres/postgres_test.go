@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/providers/postgres"
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -142,11 +143,9 @@ func readAll(t *testing.T, executor integrations.Executor, req *v1.ReadImportPag
 }
 
 func ids(operations []*v1.ImportOperation) []string {
-	out := make([]string, len(operations))
-	for i, operation := range operations {
-		out[i] = operation.GetCustomer().GetExternalId() + operation.GetSkipped().GetExternalId()
-	}
-	return out
+	return lo.Map(operations, func(operation *v1.ImportOperation, _ int) string {
+		return operation.GetCustomer().GetExternalId() + operation.GetSkipped().GetExternalId()
+	})
 }
 
 func request(credentials map[string]string, feed string) *v1.CheckConnectionRequest {
@@ -278,20 +277,14 @@ func TestPagesInTheOrderOfTheID(t *testing.T) {
 	db.exec(t, `INSERT INTO SCHEMA.numbered SELECT n, n || '@example.com', now() FROM generate_series(1, 401) n`)
 	db.exec(t, `CREATE TABLE SCHEMA."Camel" (id uuid PRIMARY KEY, email varchar(80), "updatedAt" timestamp)`)
 	db.exec(t, `INSERT INTO SCHEMA."Camel" SELECT gen_random_uuid(), n || '@example.com', now() FROM generate_series(1, 400) n`)
-	columns := make([]string, 20)
-	for i := range columns {
-		columns[i] = fmt.Sprintf("c%d", i)
-	}
+	columns := lo.Times(20, func(i int) string { return fmt.Sprintf("c%d", i) })
 	db.exec(t, `CREATE TABLE SCHEMA.wide (id text PRIMARY KEY, email text, updated_at timestamptz, `+strings.Join(columns, " text, ")+` text)`)
 	db.exec(t, `INSERT INTO SCHEMA.wide SELECT 'it''s ' || n, n || '@example.com', now()`+strings.Repeat(", repeat('x', 1000)", len(columns))+
 		` FROM generate_series(1, 100) n`)
 	each(t, true, func(t *testing.T, executor integrations.Executor) {
 		t.Run("numbers", func(t *testing.T) {
 			operations, pages := readAll(t, executor, db.request("numbered"))
-			want := make([]string, 401)
-			for i := range want {
-				want[i] = strconv.Itoa(i + 1)
-			}
+			want := lo.Times(401, func(i int) string { return strconv.Itoa(i + 1) })
 			assert.Equal(t, want, ids(operations))
 			assert.Equal(t, 3, pages)
 		})
@@ -306,10 +299,7 @@ func TestPagesInTheOrderOfTheID(t *testing.T) {
 			req := db.request("wide")
 			req.Parameters["columns"] = strings.Join(columns, ",")
 			operations, pages := readAll(t, executor, req)
-			want := make([]string, 100)
-			for i := range want {
-				want[i] = fmt.Sprintf("it's %d", i+1)
-			}
+			want := lo.Times(100, func(i int) string { return fmt.Sprintf("it's %d", i+1) })
 			// The order of texts is that of the database.
 			assert.ElementsMatch(t, want, ids(operations))
 			assert.Equal(t, 2, pages)

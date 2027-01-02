@@ -22,6 +22,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/metaleads"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -605,10 +606,7 @@ func TestANotificationThatNamesNoLead(t *testing.T) {
 	unsupported, malformed := v1.CallbackOutcome_CALLBACK_OUTCOME_UNSUPPORTED, v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED
 	put := delivery(appSecret, batch(change(4004)))
 	put.Method = http.MethodPut
-	tooMany := list{}
-	for i := range integrations.MaxNotificationReferences + 1 {
-		tooMany = append(tooMany, change(i+1))
-	}
+	tooMany := lo.Times(integrations.MaxNotificationReferences+1, func(i int) any { return change(i + 1) })
 	for name, test := range map[string]struct {
 		request *v1.VerifyCallbackRequest
 		outcome v1.CallbackOutcome
@@ -950,10 +948,9 @@ func TestAListOfFormsIsCutAtItsBound(t *testing.T) {
 		"at the bound": {integrations.MaxConsentForms, false}, "past the bound": {integrations.MaxConsentForms + 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rows := list{}
-			for i := range test.count {
-				rows = append(rows, object{"id": strconv.Itoa(i + 1), "status": "ACTIVE", "legal_content": asking(boxes)})
-			}
+			rows := lo.Times(test.count, func(i int) any {
+				return object{"id": strconv.Itoa(i + 1), "status": "ACTIVE", "legal_content": asking(boxes)}
+			})
 			each(t, answering(getForms, dataOf(rows...)), func(t *testing.T, executor integrations.Executor, _ *graph) {
 				reply := listForms(t, executor)
 				assert.Nil(t, reply.GetIssue())
@@ -965,10 +962,9 @@ func TestAListOfFormsIsCutAtItsBound(t *testing.T) {
 }
 
 func TestTheQuestionsOfAFormAreCutAtTheirBound(t *testing.T) {
-	checkboxes := list{}
-	for i := range integrations.MaxConsentQuestions + 1 {
-		checkboxes = append(checkboxes, object{"key": strconv.Itoa(i), "text": "News", "is_checked_by_default": false})
-	}
+	checkboxes := lo.Times(integrations.MaxConsentQuestions+1, func(i int) any {
+		return object{"key": strconv.Itoa(i), "text": "News", "is_checked_by_default": false}
+	})
 	each(t, answering(getForms, dataOf(object{"id": "3003", "status": "ACTIVE", "legal_content": asking(checkboxes)})),
 		func(t *testing.T, executor integrations.Executor, _ *graph) {
 			forms := listForms(t, executor).GetForms()

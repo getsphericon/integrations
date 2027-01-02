@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/smsru"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -301,10 +302,7 @@ func TestCallbackIsAcknowledgedOnlyWhenEveryMessageIsSettled(t *testing.T) {
 				response := verify(t, executor, callback(event("sms_status", "1-1", 103), event("sms_status", "1-2", 104)))
 				assert.Equal(t, v1.CallbackOutcome_CALLBACK_OUTCOME_VERIFIED, response.GetOutcome())
 				assert.Empty(t, cmp.Diff(test.want, response.GetAcknowledgement(), protocmp.Transform()))
-				var notices []string
-				for _, notice := range response.GetSms().GetNotices() {
-					notices = append(notices, notice.GetEventId())
-				}
+				notices := lo.Map(response.GetSms().GetNotices(), func(notice *v1.DeliveryNotice, _ int) string { return notice.GetEventId() })
 				assert.Equal(t, test.notices, notices)
 			})
 		})
@@ -329,10 +327,7 @@ func TestCallbackReadsMoreThanOneBatch(t *testing.T) {
 	each(t, delivered, func(t *testing.T, executor integrations.Executor, s *service) {
 		notices := verify(t, executor, callback(entries...)).GetSms().GetNotices()
 		assert.Len(t, notices, 250)
-		got := map[string]bool{}
-		for _, notice := range notices {
-			got[notice.GetMessageId()] = true
-		}
+		got := lo.SliceToMap(notices, func(notice *v1.DeliveryNotice) (string, bool) { return notice.GetMessageId(), true })
 		assert.Equal(t, want, got)
 		assert.Equal(t, []string{statusCall, statusCall, statusCall}, s.calls)
 		for _, form := range s.forms {

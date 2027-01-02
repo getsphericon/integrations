@@ -10,6 +10,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/meta"
+	"github.com/samber/lo"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -197,10 +198,7 @@ func validate(t *testing.T, raw string, values map[string]string) setupSchema {
 	require.NoError(t, compiler.AddResource("schema.json", document))
 	compiled, err := compiler.Compile("schema.json")
 	require.NoError(t, err)
-	instance := object{}
-	for name, value := range values {
-		instance[name] = value
-	}
+	instance := lo.MapValues(values, func(value string, _ string) any { return value })
 	require.NoError(t, compiled.Validate(instance))
 	var schema setupSchema
 	require.NoError(t, json.Unmarshal([]byte(raw), &schema))

@@ -15,6 +15,7 @@ import (
 	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -265,12 +266,9 @@ func (a *Adapter) describe(ctx context.Context, token, action, message string, f
 			properties[name] = title
 		}
 	}
-	traits := map[string]string{"email": email}
-	for name, value := range map[string]string{"firstName": contact.Data.FirstName, "lastName": contact.Data.LastName} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
+	traits := lo.OmitByValues(map[string]string{
+		"email": email, "firstName": contact.Data.FirstName, "lastName": contact.Data.LastName,
+	}, []string{""})
 	claim, claimErr := json.Marshal(traits)
 	recorded, recordedErr := json.Marshal(properties)
 	if cmp.Or(claimErr, recordedErr) != nil {

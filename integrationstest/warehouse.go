@@ -11,6 +11,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -273,15 +274,9 @@ func (d *WarehouseDatabase) rowsOf(table string) []map[string]any {
 	if held == nil {
 		return nil
 	}
-	rows := make([]map[string]any, 0, len(held.rows))
-	for _, id := range slices.Sorted(maps.Keys(held.rows)) {
-		row := make(map[string]any, len(held.columns))
-		for _, column := range held.columns {
-			row[column] = held.rows[id][column]
-		}
-		rows = append(rows, row)
-	}
-	return rows
+	return lo.Map(slices.Sorted(maps.Keys(held.rows)), func(id int64, _ int) map[string]any {
+		return lo.SliceToMap(held.columns, func(column string) (string, any) { return column, held.rows[id][column] })
+	})
 }
 
 // MakeTable makes a table of somebody else's, in place of what has the name: a column `id` and one row, in
@@ -383,13 +378,9 @@ func (d *WarehouseDatabase) statement(ctx context.Context, table string, run fun
 func (d *WarehouseDatabase) foreign(feed string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var names []string
-	for _, table := range warehouse.Tables() {
-		if d.taken(feed, table.GetName()) {
-			names = append(names, table.GetName())
-		}
-	}
-	return names
+	return lo.FilterMap(warehouse.Tables(), func(table *v1.WarehouseTable, _ int) (string, bool) {
+		return table.GetName(), d.taken(feed, table.GetName())
+	})
 }
 
 // taken tells whether something that is not a table of the feed has the name of one, or of the table a load
@@ -405,14 +396,10 @@ func (d *WarehouseDatabase) taken(feed, table string) bool {
 
 // foreignViews are the names of views that something else has. It runs with d.mu held.
 func (d *WarehouseDatabase) foreignViews(feed string, views []*v1.WarehouseView) []string {
-	var names []string
-	for _, view := range views {
+	return lo.FilterMap(views, func(view *v1.WarehouseView, _ int) (string, bool) {
 		held := d.views[view.GetName()]
-		if d.tables[view.GetName()] != nil || (held != nil && held.feed != feed) {
-			names = append(names, view.GetName())
-		}
-	}
-	return names
+		return view.GetName(), d.tables[view.GetName()] != nil || (held != nil && held.feed != feed)
+	})
 }
 
 func (d *WarehouseDatabase) failure(table string) *v1.Issue {

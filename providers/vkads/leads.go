@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"golang.org/x/net/idna"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -211,12 +212,9 @@ func put(values map[string]any, name, value string) {
 func (l lead) answers() map[string]string {
 	answers := map[string]string{}
 	for _, answer := range l.Answers {
-		var given []string
-		for _, option := range answer.Options {
-			if option.Text != "" {
-				given = append(given, string(option.Text))
-			}
-		}
+		given := lo.FilterMap(answer.Options, func(option struct{ Text text }, _ int) (string, bool) {
+			return string(option.Text), option.Text != ""
+		})
 		if answer.Text != "" {
 			given = append(given, string(answer.Text))
 		}

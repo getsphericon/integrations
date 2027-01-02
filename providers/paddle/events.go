@@ -3,6 +3,7 @@ package paddle
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 )
 
 const (
@@ -188,13 +190,9 @@ func (e event) payment(data transaction) (kind, object string, facts billing.Fac
 	}
 	properties := map[string]any{"currency": data.Currency, "invoiceId": data.ID}
 	digits.Set(properties, "total", total, data.Currency)
-	for name, value := range map[string]string{
+	maps.Copy(properties, lo.OmitByValues(map[string]any{
 		"invoiceNumber": data.InvoiceNumber, "subscriptionId": data.Subscription, "billingReason": billingReasons[data.Origin],
-	} {
-		if value != "" {
-			properties[name] = value
-		}
-	}
+	}, []any{""}))
 	facts.Read, facts.Properties = map[string]string{"customer": data.Customer}, properties
 	// A transaction of nothing, such as the one that opens a free trial, is no payment. One paid wholly
 	// by credit is: its grand total is zero and its total is not.

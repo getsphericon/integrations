@@ -23,6 +23,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/metaads"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -249,10 +250,9 @@ func (m *meta) page(query url.Values) answer {
 	from, _ := strconv.Atoi(query.Get("after"))
 	from = min(from, len(ids))
 	to := min(from+limit, len(ids))
-	data := list{}
-	for _, id := range ids[from:to] {
-		data = append(data, object{"id": id, "name": m.audiences[id].name, "subtype": m.audiences[id].subtype})
-	}
+	data := lo.Map(ids[from:to], func(id string, _ int) any {
+		return object{"id": id, "name": m.audiences[id].name, "subtype": m.audiences[id].subtype}
+	})
 	paging := object{"cursors": object{"after": strconv.Itoa(to)}}
 	if to < len(ids) {
 		next := url.URL{Scheme: "https", Host: "graph.facebook.com", Path: "/next", RawQuery: url.Values{"access_token": {token}}.Encode()}

@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/getcourse"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -201,19 +202,15 @@ func TestUsersAreExportedAndRead(t *testing.T) {
 
 // users is an export of users with the ids from 1 to count.
 func users(count int) string {
-	rows := []list{}
-	for i := range count {
+	rows := lo.Times(count, func(i int) list {
 		id := strconv.Itoa(i + 1)
-		rows = append(rows, list{id, "p" + id + "@example.com"})
-	}
+		return list{id, "p" + id + "@example.com"}
+	})
 	return jsontest.Of(object{"success": true, "info": object{"fields": list{"id", "Email"}, "items": rows}})
 }
 
 func TestAnExportIsPagedToItsEnd(t *testing.T) {
-	var all []string
-	for i := range 1201 {
-		all = append(all, strconv.Itoa(i+1))
-	}
+	all := lo.Times(1201, func(i int) string { return strconv.Itoa(i + 1) })
 	each(t, map[string]reply{"exports/77": {body: users(1201)}}, func(t *testing.T, executor integrations.Executor, _ *api) {
 		checkpoint, complete := exported(t), false
 		var sizes []int

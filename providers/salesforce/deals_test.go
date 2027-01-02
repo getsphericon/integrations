@@ -16,6 +16,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -224,11 +225,10 @@ func events(t *testing.T, executor integrations.Executor) []*v1.EventSourceResul
 	for range 20 {
 		page := read(t, executor, req)
 		require.Nil(t, page.GetIssue())
-		for _, operation := range page.GetOperations() {
-			if event := operation.GetEvent(); event.GetIdentify() == nil {
-				out = append(out, event)
-			}
-		}
+		out = append(out, lo.FilterMap(page.GetOperations(), func(operation *v1.ImportOperation, _ int) (*v1.EventSourceResult, bool) {
+			event := operation.GetEvent()
+			return event, event.GetIdentify() == nil
+		})...)
 		if page.GetComplete() {
 			return out
 		}
@@ -256,11 +256,7 @@ func lines(told []*v1.EventSourceResult) []string {
 }
 
 func messages(told []*v1.EventSourceResult) []string {
-	var out []string
-	for _, event := range told {
-		out = append(out, event.GetMessageId())
-	}
-	return out
+	return lo.Map(told, func(event *v1.EventSourceResult, _ int) string { return event.GetMessageId() })
 }
 
 func TestWonDeals(t *testing.T) {
@@ -373,9 +369,7 @@ func TestAnAmountStaysExact(t *testing.T) {
 				assert.Equal(t, test.want, won.GetAmount())
 				assert.Equal(t, "USD", won.GetCurrency())
 				want := object{"dealId": dealID(0), "stage": "Closed Won", "currency": "USD"}
-				for name, value := range test.value {
-					want[name] = value
-				}
+				maps.Copy(want, test.value)
 				jsontest.Same(t, told[0].GetTrack().GetPropertiesJson(), jsontest.Of(want))
 			})
 		})

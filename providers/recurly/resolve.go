@@ -3,12 +3,14 @@ package recurly
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 )
 
 const (
@@ -165,14 +167,10 @@ func (s subscription) fact(kind string, at time.Time) found {
 		status = "paused"
 	}
 	properties := map[string]any{"subscriptionId": s.ID}
-	for name, value := range map[string]string{
+	maps.Copy(properties, lo.OmitByValues(map[string]any{
 		"currency": s.Currency, "status": status, "priceId": s.Plan.Code, "productId": s.Plan.ID, "plan": s.Plan.Name,
 		"trialEndsAt": s.TrialEndsAt, "currentPeriodEndsAt": s.PeriodEndsAt, "cancellationReason": s.ExpirationReason,
-	} {
-		if value != "" {
-			properties[name] = value
-		}
-	}
+	}, []any{""}))
 	if s.State == stateCanceled && s.ExpiresAt != "" {
 		properties["cancelsAt"] = s.ExpiresAt
 	}

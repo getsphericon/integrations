@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/insales"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -263,11 +264,9 @@ func TestAnErrorInPlaceOfAPageIsNotShown(t *testing.T) {
 
 // old is a page of records changed before the checkpoint.
 func old(count int) string {
-	rows := []object{}
-	for id := range count {
-		rows = append(rows, object{"id": id + 1, "updated_at": "2026-02-01T10:00:00Z"})
-	}
-	return jsontest.Of(rows)
+	return jsontest.Of(lo.Times(count, func(id int) object {
+		return object{"id": id + 1, "updated_at": "2026-02-01T10:00:00Z"}
+	}))
 }
 
 func TestAShortPageWithNothingNewEndsTheRead(t *testing.T) {

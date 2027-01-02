@@ -24,6 +24,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/vkads"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -111,11 +112,10 @@ func (r *remarketing) next() int { r.made++; return r.made }
 
 func (r *remarketing) answer(req *http.Request) answer {
 	path, _ := strings.CutSuffix(req.URL.Path, ".json")
-	var ids []int
-	for _, number := range numbers.FindAllString(path, -1) {
+	ids := lo.Map(numbers.FindAllString(path, -1), func(number string, _ int) int {
 		id, _ := strconv.Atoi(number[1:])
-		ids = append(ids, id)
-	}
+		return id
+	})
 	page := func(items []object) answer {
 		limit, _ := strconv.Atoi(req.URL.Query().Get("limit"))
 		offset, _ := strconv.Atoi(req.URL.Query().Get("offset"))
@@ -123,12 +123,12 @@ func (r *remarketing) answer(req *http.Request) answer {
 	}
 	switch call := req.Method + " " + numbers.ReplaceAllString(path, "/N"); call {
 	case "GET " + lists:
-		items := []object{}
-		for _, id := range slices.Sorted(maps.Keys(r.lists)) {
-			if !r.lists[id].unlisted {
-				items = append(items, r.describe(id))
+		items := lo.FilterMap(slices.Sorted(maps.Keys(r.lists)), func(id int, _ int) (object, bool) {
+			if r.lists[id].unlisted {
+				return nil, false
 			}
-		}
+			return r.describe(id), true
+		})
 		return page(items)
 	case "GET " + lists + "/N":
 		if r.lists[ids[0]] == nil {
@@ -154,12 +154,9 @@ func (r *remarketing) answer(req *http.Request) answer {
 		delete(r.lists, ids[0])
 		return answer{status: http.StatusNoContent}
 	case "GET " + segments:
-		items := []object{}
-		for id, segment := range r.segments {
-			if segment.name == req.URL.Query().Get("_name") {
-				items = append(items, object{"id": id, "name": segment.name})
-			}
-		}
+		items := lo.FilterMapToSlice(r.segments, func(id int, segment *storedSegment) (object, bool) {
+			return object{"id": id, "name": segment.name}, segment.name == req.URL.Query().Get("_name")
+		})
 		return page(items)
 	case "POST " + segments:
 		var body struct {
@@ -322,10 +319,9 @@ func eachAudience(t *testing.T, run func(t *testing.T, executor integrations.AdA
 }
 
 func crowd(count int) []*v1.AdAudienceMember {
-	members := make([]*v1.AdAudienceMember, count)
-	for i := range members {
-		members[i] = &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", i)}
-	}
+	members := lo.Times(count, func(i int) *v1.AdAudienceMember {
+		return &v1.AdAudienceMember{Email: fmt.Sprintf("person-%d@example.com", i)}
+	})
 	return members
 }
 
@@ -405,9 +401,9 @@ func TestAListBecomesAnAudienceOfHashes(t *testing.T) {
 		assert.Regexp(t, "^"+audienceName+" #sync-[0-9]{10}$", stored.name)
 		assert.Equal(t, audienceName, vk.segment(t, id).name)
 		want := [][]string{{"email", "phone"}}
-		for i := range 100 {
-			want = append(want, []string{hashed(fmt.Sprintf("person-%d@example.com", i)), ""})
-		}
+		want = append(want, lo.Times(100, func(i int) []string {
+			return []string{hashed(fmt.Sprintf("person-%d@example.com", i)), ""}
+		})...)
 		want = append(want, []string{hashed("ann@example.com"), hashed("14155550100")}, []string{"", hashed("14155550101")})
 		assert.Equal(t, want, stored.rows)
 

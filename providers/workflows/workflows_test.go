@@ -8,6 +8,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/providers/workflows"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,10 +24,7 @@ func TestWorkflowGuides(t *testing.T) {
 			listed, err := executor.ListProviders(t.Context())
 			require.NoError(t, err)
 			assert.Len(t, listed, len(steps))
-			guides := map[string]*v1.ProviderManifest{}
-			for _, guide := range listed {
-				guides[guide.GetProviderId()] = guide
-			}
+			guides := lo.KeyBy(listed, func(guide *v1.ProviderManifest) string { return guide.GetProviderId() })
 			for id, action := range steps {
 				t.Run(id, func(t *testing.T) {
 					require.Contains(t, guides, id)

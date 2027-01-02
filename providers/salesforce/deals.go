@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/deals"
+	"github.com/samber/lo"
 	"github.com/shopspring/decimal"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -310,13 +311,9 @@ func report(dealID, currency string, change transition, who person) ([]*v1.Impor
 	if who.ignored != "" {
 		return []*v1.ImportOperation{event(tracked)}, nil
 	}
-	traits := map[string]string{"email": who.Email}
-	for name, value := range map[string]string{"firstName": who.FirstName, "lastName": who.LastName} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, err := json.Marshal(traits)
+	claim, err := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": who.Email, "firstName": who.FirstName, "lastName": who.LastName,
+	}, []string{""}))
 	if err != nil {
 		return nil, errResponse
 	}
@@ -428,9 +425,7 @@ func (a *Adapter) people(ctx context.Context, s session, ids []string) (map[stri
 		if err != nil || issue != nil {
 			return nil, issue, err
 		}
-		for _, row := range rows {
-			contacts[row.ID] = row
-		}
+		contacts = lo.KeyBy(rows, func(row contact) string { return row.ID })
 	}
 	people := make(map[string]person, len(ids))
 	for _, id := range ids {

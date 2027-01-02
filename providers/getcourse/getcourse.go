@@ -16,6 +16,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -230,9 +231,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 		return unavailable(got.Issue), nil
 	}
 	out := &v1.CheckConnectionResponse{Access: v1.CheckState_CHECK_STATE_AVAILABLE, AccountId: to.name}
-	for _, stream := range a.Manifest().GetDataSource().GetImportStreams() {
-		out.ImportStreams = append(out.ImportStreams, &v1.ResourceAccess{Id: stream.GetId(), Availability: v1.CheckState_CHECK_STATE_AVAILABLE})
-	}
+	out.ImportStreams = lo.Map(a.Manifest().GetDataSource().GetImportStreams(), func(stream *v1.ImportStream, _ int) *v1.ResourceAccess {
+		return &v1.ResourceAccess{Id: stream.GetId(), Availability: v1.CheckState_CHECK_STATE_AVAILABLE}
+	})
 	return out, nil
 }
 

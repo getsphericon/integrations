@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/cloudpayments"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -544,11 +545,7 @@ func TestSubscriptions(t *testing.T) {
 	kinds := []string{"pay", "fail", "confirm", "refund", "recurrent"}
 	get := func(kind string) string { return "/site/notifications/" + kind + "/get" }
 	all := func(answer string) map[string]string {
-		out := map[string]string{}
-		for _, kind := range kinds {
-			out[get(kind)] = answer
-		}
-		return out
+		return lo.SliceToMap(kinds, func(kind string) (string, string) { return get(kind), answer })
 	}
 	for name, test := range map[string]struct {
 		answers map[string]string

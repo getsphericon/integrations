@@ -13,6 +13,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 )
 
 type version struct{ year, month uint64 }
@@ -113,10 +114,7 @@ func stateOf(issue *v1.Issue) v1.CheckState {
 // checkFeed writes what stands in the way into feature.
 func (s *session) checkFeed(ctx context.Context, feed string, feature *v1.FeatureCheck) error {
 	tables := warehouse.Tables()
-	var names []string
-	for _, table := range tables {
-		names = append(names, placeOf(table.GetName()).names()...)
-	}
+	names := lo.FlatMap(tables, func(table *v1.WarehouseTable, _ int) []string { return placeOf(table.GetName()).names() })
 	stands, err := s.look(ctx, names)
 	if err != nil {
 		return err

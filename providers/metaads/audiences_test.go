@@ -15,6 +15,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/providers/metaads"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,11 +23,7 @@ import (
 func addressOf(i int) string { return fmt.Sprintf("person-%d@example.com", i) }
 
 func crowd(count int) []*v1.AdAudienceMember {
-	members := make([]*v1.AdAudienceMember, count)
-	for i := range members {
-		members[i] = &v1.AdAudienceMember{Email: addressOf(i)}
-	}
-	return members
+	return lo.Times(count, func(i int) *v1.AdAudienceMember { return &v1.AdAudienceMember{Email: addressOf(i)} })
 }
 
 func listOf(members ...*v1.AdAudienceMember) integrations.AdAudienceList {

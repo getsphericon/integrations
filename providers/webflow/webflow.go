@@ -13,6 +13,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 )
 
 //go:embed webflow.png
@@ -141,12 +142,9 @@ func (a *Adapter) CheckConnection(ctx context.Context, req *v1.CheckConnectionRe
 	if issue != nil {
 		return refused(issue), nil
 	}
-	var sites []string
-	for _, site := range list.Sites {
-		if objectID.MatchString(site.ID) {
-			sites = append(sites, site.ID)
-		}
-	}
+	sites := lo.FilterMap(list.Sites, func(site struct{ ID string }, _ int) (string, bool) {
+		return site.ID, objectID.MatchString(site.ID)
+	})
 	var site string
 	switch {
 	case len(sites) == 0:

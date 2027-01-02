@@ -9,6 +9,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 )
 
 const orderSubscriptionTopic = "orders"
@@ -77,10 +78,7 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 		return &v1.TopicSubscriptionResponse{Issue: &v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_UNSUPPORTED}}, nil
 	}
 	shop := req.GetAccount()
-	topics := make([]string, len(orderTopics))
-	for i, topic := range orderTopics {
-		topics[i] = topic.name
-	}
+	topics := lo.Map(orderTopics, func(topic struct{ header, name string }, _ int) string { return topic.name })
 	input := map[string]any{"uri": req.GetUrl(), "format": "JSON", "includeFields": includeFields}
 	// A mutation says what it refuses in userErrors, beside a successful status.
 	// An error of the id is a subscription that is not there.

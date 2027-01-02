@@ -10,6 +10,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 )
 
 const (
@@ -83,11 +84,7 @@ func readRows[T record](ctx context.Context, a *Adapter, s store, path string, s
 		if total(reply) < 0 {
 			return nil, nil, errResponse
 		}
-		for _, row := range rows {
-			if row.recordID() > at.After {
-				fresh = append(fresh, row)
-			}
-		}
+		fresh = lo.Filter(rows, func(row T, _ int) bool { return row.recordID() > at.After })
 		complete := at.Offset+size >= total(reply)
 		// A store or a cache that ignores the offset answers the same rows again, and a page left
 		// with nothing new before the end would be asked for again for ever.

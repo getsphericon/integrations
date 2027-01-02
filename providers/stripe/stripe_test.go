@@ -19,6 +19,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/stripe"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -183,11 +184,9 @@ func read(t *testing.T, executor integrations.Executor, checkpoint string, windo
 
 // imported are the operations of a page that holds these customers.
 func imported(customers ...*v1.Customer) []*v1.ImportOperation {
-	var all []*v1.ImportOperation
-	for _, customer := range customers {
-		all = append(all, &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: customer}})
-	}
-	return all
+	return lo.Map(customers, func(customer *v1.Customer, _ int) *v1.ImportOperation {
+		return &v1.ImportOperation{Effect: &v1.ImportOperation_Customer{Customer: customer}}
+	})
 }
 
 func TestCustomersAreImportedByPages(t *testing.T) {

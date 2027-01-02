@@ -8,6 +8,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 )
 
 // place is where a table of the contract stands in the schema.
@@ -36,11 +37,7 @@ func (p place) text() string {
 type field struct{ name, kind string }
 
 func namesOf(columns []field) []string {
-	names := make([]string, len(columns))
-	for i, column := range columns {
-		names[i] = column.name
-	}
-	return names
+	return lo.Map(columns, func(column field, _ int) string { return column.name })
 }
 
 // lacking are the columns of wanted that have no column of their name.
@@ -96,9 +93,7 @@ func (t *transaction) look(ctx context.Context, names []string) (map[string]stan
 	var owned, usable bool
 	_, err = pgx.ForEachRow(rows, []any{&name, &kind, &comment, &columns, &kinds, &options, &owned, &usable}, func() error {
 		found := standing{Mark: warehousemark.Of(comment), kind: kind, options: options, owned: owned, usable: usable}
-		for i := range columns {
-			found.columns = append(found.columns, field{columns[i], kinds[i]})
-		}
+		found.columns = lo.Map(columns, func(column string, i int) field { return field{column, kinds[i]} })
 		stands[name] = found
 		return nil
 	})
@@ -132,9 +127,8 @@ func foreign(at place, stands map[string]standing, feed string) bool {
 // columnsOf has a type for every type of the contract that a table has. No column but the key is declared as never
 // empty: a caller may leave one out.
 func columnsOf(table *v1.WarehouseTable) []field {
-	columns := make([]field, len(table.GetColumns()))
-	for i, described := range table.GetColumns() {
-		columns[i] = field{described.GetName(), map[v1.WarehouseType]string{
+	return lo.Map(table.GetColumns(), func(described *v1.WarehouseColumn, _ int) field {
+		return field{described.GetName(), map[v1.WarehouseType]string{
 			v1.WarehouseType_WAREHOUSE_TYPE_INTEGER:      "bigint",
 			v1.WarehouseType_WAREHOUSE_TYPE_TEXT:         "text",
 			v1.WarehouseType_WAREHOUSE_TYPE_BOOLEAN:      "boolean",
@@ -145,17 +139,13 @@ func columnsOf(table *v1.WarehouseTable) []field {
 			v1.WarehouseType_WAREHOUSE_TYPE_INTEGER_LIST: "bigint[]",
 			v1.WarehouseType_WAREHOUSE_TYPE_JSON_LIST:    "jsonb",
 		}[described.GetType()]}
-	}
-	return columns
+	})
 }
 
 // createTable makes a table with its indexes. They serve one action over a period, one person's history and a
 // removal by Contact. The names of the indexes are the server's choice, which is always a free one.
 func (t *transaction) createTable(ctx context.Context, name string, table *v1.WarehouseTable, mark warehousemark.Mark, text string) error {
-	definitions := make([]string, 0, len(table.GetColumns())+1)
-	for _, column := range columnsOf(table) {
-		definitions = append(definitions, identifier(column.name)+" "+column.kind)
-	}
+	definitions := lo.Map(columnsOf(table), func(column field, _ int) string { return identifier(column.name) + " " + column.kind })
 	definitions = append(definitions, "PRIMARY KEY ("+identifier(table.GetKeyColumn())+")")
 	statements := []string{"CREATE TABLE " + t.name(name) + " (" + strings.Join(definitions, ", ") + ")", t.commentOn("TABLE", name, mark, text)}
 	contact, events := table.GetContactColumn(), table.GetName() == eventsTable
@@ -184,10 +174,7 @@ func (t *transaction) addColumns(ctx context.Context, name string, columns []fie
 	if len(columns) == 0 {
 		return nil
 	}
-	added := make([]string, len(columns))
-	for i, column := range columns {
-		added[i] = "ADD COLUMN " + identifier(column.name) + " " + column.kind
-	}
+	added := lo.Map(columns, func(column field, _ int) string { return "ADD COLUMN " + identifier(column.name) + " " + column.kind })
 	return t.run(ctx, "ALTER TABLE "+t.name(name)+" "+strings.Join(added, ", "))
 }
 
@@ -224,11 +211,7 @@ func (t *transaction) upsert(ctx context.Context, into string, table *v1.Warehou
 		casts[i], parameters[i] = "given.c"+number+"::"+column.kind, "$"+number+"::text[]"
 		held[i], given[i] = "held."+names[i], "excluded."+names[i]
 		sets[i] = names[i] + " = " + given[i]
-		values := make([]*string, len(rows))
-		for j, row := range rows {
-			values[j] = row.values[i]
-		}
-		arguments[i] = values
+		arguments[i] = lo.Map(rows, func(one row, _ int) *string { return one.values[i] })
 	}
 	list := func(items []string) string { return strings.Join(items, ", ") }
 	version := identifier(table.GetVersionColumn())

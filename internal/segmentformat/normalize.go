@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -41,11 +42,9 @@ func Normalize(body []byte) []*v1.EventSourceResult {
 			Limit:  integrations.MaxEventSourceOperations,
 		})
 	}
-	results := make([]*v1.EventSourceResult, 0, len(items))
-	for _, item := range items {
-		results = append(results, normalizeMessage(object(item), false))
-	}
-	return results
+	return lo.Map(items, func(item json.RawMessage, _ int) *v1.EventSourceResult {
+		return normalizeMessage(object(item), false)
+	})
 }
 
 func invalidEnvelope(refusal *v1.EventSourceRefusal) []*v1.EventSourceResult {
@@ -141,13 +140,7 @@ func trackOf(call string, raw map[string]json.RawMessage) *v1.EventSourceTrack {
 	switch call {
 	case "page":
 		action = "page.view"
-		input := properties
-		properties = map[string]json.RawMessage{}
-		for _, key := range []string{"url", "path", "title", "referrer"} {
-			if value, ok := input[key]; ok {
-				properties[key] = value
-			}
-		}
+		properties = lo.PickByKeys(properties, []string{"url", "path", "title", "referrer"})
 	case "screen":
 		action = "screen.view"
 		name := raw["name"]

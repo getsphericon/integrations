@@ -17,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 	"resty.dev/v3"
 )
 
@@ -151,13 +152,9 @@ func (r resource) relatedMany(name string) []string {
 	if json.Unmarshal(r.Relationships[name].Data, &many) != nil {
 		return nil
 	}
-	ids := make([]string, 0, len(many))
-	for _, one := range many {
-		if recordID.MatchString(one.ID) {
-			ids = append(ids, one.ID)
-		}
-	}
-	return ids
+	return lo.FilterMap(many, func(one struct{ ID string }, _ int) (string, bool) {
+		return one.ID, recordID.MatchString(one.ID)
+	})
 }
 
 func (r resource) attributes(output any) error {

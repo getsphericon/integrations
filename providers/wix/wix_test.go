@@ -23,6 +23,7 @@ import (
 	"github.com/getsphericon/integrations/providers/wix"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -248,10 +249,7 @@ func TestContactsAndTheirConsent(t *testing.T) {
 	each(t, fixed(reply{body: sampleContacts}), func(t *testing.T, executor integrations.Executor, _ *api) {
 		page := read(t, executor, "contacts", "", nil)
 		assert.True(t, page.GetComplete())
-		var got []*v1.Customer
-		for _, operation := range page.GetOperations() {
-			got = append(got, operation.GetCustomer())
-		}
+		got := lo.Map(page.GetOperations(), func(operation *v1.ImportOperation, _ int) *v1.Customer { return operation.GetCustomer() })
 		assert.Empty(t, cmp.Diff([]*v1.Customer{
 			{
 				ExternalId: "0b000000-0000-4000-8000-000000000001", Email: "jane@example.com", Phone: "+15550100100",

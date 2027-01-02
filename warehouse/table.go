@@ -12,6 +12,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -95,11 +96,7 @@ func specOf(name string) *tableSpec {
 // Tables describe the tables of a Warehouse feed, read from the messages of their rows. A caller
 // names one of them in each load.
 func Tables() []*v1.WarehouseTable {
-	tables := make([]*v1.WarehouseTable, len(specs()))
-	for i, record := range specs() {
-		tables[i] = proto.CloneOf(record.table)
-	}
-	return tables
+	return lo.Map(specs(), func(record *tableSpec, _ int) *v1.WarehouseTable { return proto.CloneOf(record.table) })
 }
 
 // Values are the values of row in the order of the columns of table, for an adapter to insert. A

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -155,9 +156,7 @@ const fields = `{"data":[
 // firstPage is the query for a page of people.
 func firstPage(more url.Values) url.Values {
 	query := url.Values{"limit": {"100"}, "include_option_labels": {"true"}, "include_labels": {"true"}}
-	for name, values := range more {
-		query[name] = values
-	}
+	maps.Copy(query, more)
 	return query
 }
 
@@ -358,9 +357,7 @@ func TestDealSubscription(t *testing.T) {
 			"id": id, "subscription_url": url, "event_object": "deal", "is_active": 1,
 			"http_auth_user": "sphericon", "http_auth_password": password,
 		}
-		for name, value := range changes {
-			row[name] = value
-		}
+		maps.Copy(row, changes)
 		return row
 	}
 	replaced := []string{listHooks, createHook, deleteFirst}

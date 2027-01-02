@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 )
 
 const (
@@ -205,10 +206,7 @@ func (a *Adapter) creditMemos(ctx context.Context, s store, orders []int64) (map
 	all := make(map[int64][]creditMemo)
 	// Ten ids at most: with more, Magento's versions sort the signed parameters differently.
 	for chunk := range slices.Chunk(orders, 10) {
-		anyOf := make([]filter, len(chunk))
-		for i, id := range chunk {
-			anyOf[i] = filter{"order_id", "eq", strconv.FormatInt(id, 10)}
-		}
+		anyOf := lo.Map(chunk, func(id int64, _ int) filter { return filter{"order_id", "eq", strconv.FormatInt(id, 10)} })
 		var after int64
 		for {
 			groups := [][]filter{anyOf}

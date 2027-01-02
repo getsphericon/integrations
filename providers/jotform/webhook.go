@@ -72,10 +72,9 @@ func (a *Adapter) reconcile(ctx context.Context, acc account, form string, want 
 				}
 				places[number] = address
 			}
-			var hooks []webhooks.Hook
-			for _, number := range slices.Sorted(maps.Keys(places)) {
-				hooks = append(hooks, webhooks.Hook{ID: strconv.Itoa(number), Address: html.UnescapeString(places[number])})
-			}
+			hooks := lo.Map(slices.Sorted(maps.Keys(places)), func(number int, _ int) webhooks.Hook {
+				return webhooks.Hook{ID: strconv.Itoa(number), Address: html.UnescapeString(places[number])}
+			})
 			return hooks, "", answer, nil
 		},
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {

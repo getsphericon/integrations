@@ -11,6 +11,7 @@ import (
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
+	"github.com/samber/lo"
 )
 
 // adExecutors are the registry of provider and a client of it.
@@ -122,10 +123,9 @@ func TestABadRecordDoesNotKeepTheRestFromThePlatform(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
-		var emails []string
-		for _, member := range platform.Audiences()[made.GetExternalId()].Members {
-			emails = append(emails, member.GetEmail())
-		}
+		emails := lo.Map(platform.Audiences()[made.GetExternalId()].Members, func(member *v1.AdAudienceMember, _ int) string {
+			return member.GetEmail()
+		})
 		if got := strings.Join(emails, " "); got != "ann@example.com   bob@example.com" {
 			t.Errorf("%s: sent %q", mode, got)
 		}

@@ -16,6 +16,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/deals"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -329,13 +330,9 @@ func (a *Adapter) describe(ctx context.Context, acc account, found deal, track *
 	if pipeline != "" {
 		properties["pipeline"] = pipeline
 	}
-	traits := map[string]string{"email": email}
-	for name, value := range map[string]string{"firstName": row.text("NAME"), "lastName": row.text("LAST_NAME")} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": email, "firstName": row.text("NAME"), "lastName": row.text("LAST_NAME"),
+	}, []string{""}))
 	recorded, recordedErr := json.Marshal(properties)
 	if cmp.Or(claimErr, recordedErr) != nil {
 		return nil, errResponse

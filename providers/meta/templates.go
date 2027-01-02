@@ -6,6 +6,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/sphericon/libs/whatsapp"
+	"github.com/samber/lo"
 )
 
 // ListWhatsAppTemplates reads the templates of the sender's WhatsApp Business account. The client
@@ -26,11 +27,10 @@ func (a *Adapter) ListWhatsAppTemplates(ctx context.Context, req *v1.ListWhatsAp
 	if err != nil {
 		return listFailure(err), nil
 	}
-	response := &v1.ListWhatsAppTemplatesResponse{}
-	for _, template := range templates {
-		response.Templates = append(response.Templates, definitionOf(template))
-	}
-	return response, nil
+	definitions := lo.Map(templates, func(template whatsapp.Template, _ int) *v1.WhatsAppTemplateDefinition {
+		return definitionOf(template)
+	})
+	return &v1.ListWhatsAppTemplatesResponse{Templates: definitions}, nil
 }
 
 // invalidParameter is Meta's code for a request it cannot use, such as one of an unknown id.
@@ -58,16 +58,14 @@ var buttonKinds = map[whatsapp.ButtonType]v1.WhatsAppButtonKind{
 }
 
 func variablesOf(text string) []*v1.WhatsAppTemplateVariable {
-	var out []*v1.WhatsAppTemplateVariable
-	for _, placeholder := range whatsapp.Variables(text) {
+	return lo.Map(whatsapp.Variables(text), func(placeholder string, _ int) *v1.WhatsAppTemplateVariable {
 		variable := &v1.WhatsAppTemplateVariable{Placeholder: placeholder}
 		// Meta's named parameters start with a letter, so a number is a positional one.
 		if strings.Trim(placeholder, "0123456789") != "" {
 			variable.ParameterName = placeholder
 		}
-		out = append(out, variable)
-	}
-	return out
+		return variable
+	})
 }
 
 // definitionOf describes a template and says whether the send request can fill all it needs. What

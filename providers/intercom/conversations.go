@@ -10,6 +10,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -177,12 +178,7 @@ func (a *Adapter) ResolveNotification(ctx context.Context, req *v1.ResolveNotifi
 		return operations(ignore("the " + said.Object + "'s contact has no email address")), nil
 	}
 	first, last := person.names()
-	traits := map[string]string{"email": person.Email}
-	for name, value := range map[string]string{"firstName": first, "lastName": last} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
+	traits := lo.OmitByValues(map[string]string{"email": person.Email, "firstName": first, "lastName": last}, []string{""})
 	properties := map[string]string{idProperties[said.Object]: said.ID}
 	if said.Channel != "" {
 		properties["channel"] = said.Channel

@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/ses"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -102,11 +103,7 @@ func (s *service) calls() []call {
 }
 
 func (s *service) names() []string {
-	var names []string
-	for _, call := range s.calls() {
-		names = append(names, call.name)
-	}
-	return names
+	return lo.Map(s.calls(), func(call call, _ int) string { return call.name })
 }
 
 // answer gives one answer to every call, with the code of an error when there is one.

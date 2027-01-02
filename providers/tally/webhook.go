@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 )
 
 const responseEvent = "FORM_RESPONSE"
@@ -21,13 +22,10 @@ const responseEvent = "FORM_RESPONSE"
 var signature = webhookhmac.Scheme{SignatureHeader: "Tally-Signature", Encoding: webhookhmac.Base64}
 
 func formIDs(parameter string) []string {
-	var ids []string
-	for part := range strings.SplitSeq(parameter, ",") {
-		if id := strings.TrimSpace(part); formID.MatchString(id) && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return lo.Uniq(lo.FilterMap(strings.Split(parameter, ","), func(part string, _ int) (string, bool) {
+		id := strings.TrimSpace(part)
+		return id, formID.MatchString(id)
+	}))
 }
 
 // webhooks are the calls for the webhooks of the given forms. form narrows the list to one, which is
@@ -104,14 +102,10 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 	if req.GetActive() && (secret == "" || len(named) == 0) {
 		return answer(&v1.Issue{Kind: v1.IssueKind_ISSUE_KIND_SETUP_REQUIRED})
 	}
-	var dropped []string
-	for _, earlier := range req.GetPreviousParameters() {
-		for _, id := range formIDs(earlier.GetValues()[formsParameter]) {
-			if !slices.Contains(named, id) && !slices.Contains(dropped, id) {
-				dropped = append(dropped, id)
-			}
-		}
-	}
+	earlier := lo.FlatMap(req.GetPreviousParameters(), func(parameters *v1.TopicParameters, _ int) []string {
+		return formIDs(parameters.GetValues()[formsParameter])
+	})
+	dropped := lo.Without(lo.Uniq(earlier), named...)
 	if !req.GetActive() {
 		dropped = append(dropped, named...)
 	}
@@ -191,10 +185,7 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 		return outcome(v1.CallbackOutcome_CALLBACK_OUTCOME_MALFORMED), nil
 	}
 	for _, f := range data.Fields {
-		options := map[string]string{}
-		for _, option := range f.Options {
-			options[option.ID] = option.Text
-		}
+		options := lo.SliceToMap(f.Options, func(option struct{ ID, Text string }) (string, string) { return option.ID, option.Text })
 		sent.fields = append(sent.fields, field{id: f.Key, title: f.Label, kind: f.Type, value: f.Value, options: options})
 	}
 	kept, reason, _ := sent.read()

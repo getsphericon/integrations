@@ -9,6 +9,7 @@ import (
 	"time"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 var (
@@ -44,11 +45,7 @@ func fit(columns []*v1.WarehouseColumn, values []any) {
 		case json.RawMessage:
 			values[i] = fitJSON(value)
 		case []json.RawMessage:
-			objects := make([]string, len(value))
-			for j, object := range value {
-				objects[j] = fitJSON(object)
-			}
-			values[i] = objects
+			values[i] = lo.Map(value, func(object json.RawMessage, _ int) string { return fitJSON(object) })
 		}
 	}
 }

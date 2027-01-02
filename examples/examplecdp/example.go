@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getsphericon/integrations"
+	"github.com/samber/lo"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -82,11 +83,7 @@ func normalizeDelivery(body []byte) []*v1.EventSourceResult {
 		}
 		return []*v1.EventSourceResult{refuse(&v1.EventSourceResult{}, refusal)}
 	}
-	results := make([]*v1.EventSourceResult, 0, len(records))
-	for _, record := range records {
-		results = append(results, normalize(record))
-	}
-	return results
+	return lo.Map(records, func(record json.RawMessage, _ int) *v1.EventSourceResult { return normalize(record) })
 }
 
 func normalize(body []byte) *v1.EventSourceResult {

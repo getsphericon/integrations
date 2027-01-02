@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/eventbrite"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,11 +142,7 @@ func expanded(t *testing.T, changes ...jsontest.Change) string {
 }
 
 func raw(tickets []string) []json.RawMessage {
-	all := make([]json.RawMessage, len(tickets))
-	for i, ticket := range tickets {
-		all[i] = json.RawMessage(ticket)
-	}
-	return all
+	return lo.Map(tickets, func(ticket string, _ int) json.RawMessage { return json.RawMessage(ticket) })
 }
 
 func order(tickets ...string) string {
@@ -350,11 +347,10 @@ func TestResolvedEvent(t *testing.T) {
 func TestLargeOrder(t *testing.T) {
 	for addresses, want := range map[int]struct{ operations, events int }{50: {100, 50}, 80: {80, 80}, 130: {100, 100}} {
 		t.Run(strconv.Itoa(addresses)+" addresses", func(t *testing.T) {
-			var tickets []string
-			for i := range addresses {
-				tickets = append(tickets, attendee(t,
-					jsontest.Replace("/profile/email", fmt.Sprintf("guest%d@example.com", i)), jsontest.Replace("/id", strconv.Itoa(1000+i))))
-			}
+			tickets := lo.Times(addresses, func(i int) string {
+				return attendee(t,
+					jsontest.Replace("/profile/email", fmt.Sprintf("guest%d@example.com", i)), jsontest.Replace("/id", strconv.Itoa(1000+i)))
+			})
 			each(t, func() *service {
 				s := newService()
 				s.replies["GET /orders/700/"] = []reply{{200, order(tickets...)}}
@@ -386,10 +382,9 @@ func TestImportRefusedContinuation(t *testing.T) {
 		// The executor keeps the adapter's own error to itself. The fourth read is the one refused again.
 		_, err := executor.ReadImportPage(t.Context(), importRequest("attendees", "all", checkpoint, nil))
 		require.ErrorContains(t, err, "failed")
-		var continuations []string
-		for _, query := range s.queries["GET /organizations/100/attendees/"] {
-			continuations = append(continuations, query.Get("continuation"))
-		}
+		continuations := lo.Map(s.queries["GET /organizations/100/attendees/"], func(query url.Values, _ int) string {
+			return query.Get("continuation")
+		})
 		assert.Equal(t, []string{"", "NEXT", "", "NEXT"}, continuations)
 	})
 }
@@ -480,10 +475,9 @@ func TestImportOfTickets(t *testing.T) {
 		return s
 	}, func(t *testing.T, executor integrations.Executor, _ *service) {
 		history := read(t, executor, importRequest("tickets", "backfill", nil, &v1.ImportReadWindow{OccurredBefore: "2026-12-25T00:00:00Z"}))
-		var actions []string
-		for _, operation := range history.GetOperations() {
-			actions = append(actions, operation.GetEvent().GetTrack().GetAction())
-		}
+		actions := lo.Map(history.GetOperations(), func(operation *v1.ImportOperation, _ int) string {
+			return operation.GetEvent().GetTrack().GetAction()
+		})
 		assert.True(t, history.GetComplete())
 		assert.Equal(t, []string{"Ticket Purchased", "Event Attended"}, actions)
 		// The end is exclusive.

@@ -22,6 +22,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/telegramads"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -215,18 +216,15 @@ func (m *telegram) answer(call string, params request) answer {
 				to = min(to, from+size)
 			}
 		}
-		items := list{}
-		for _, id := range ids[from:to] {
-			items = append(items, m.view(id))
-		}
+		items := lo.Map(ids[from:to], func(id int64, _ int) object { return m.view(id) })
 		return ok(object{"total_count": len(ids), "audiences": items})
 	case readCall:
-		items := list{}
-		for _, id := range params.AudienceIDs {
-			if m.audiences[id] != nil {
-				items = append(items, m.view(id))
+		items := lo.FilterMap(params.AudienceIDs, func(id int64, _ int) (object, bool) {
+			if m.audiences[id] == nil {
+				return nil, false
 			}
-		}
+			return m.view(id), true
+		})
 		return ok(items)
 	case createCall:
 		title := ""

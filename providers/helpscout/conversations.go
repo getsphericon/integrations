@@ -12,6 +12,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -112,15 +113,10 @@ func (a *Adapter) VerifyCallback(ctx context.Context, req *v1.VerifyCallbackRequ
 			{Operation: &v1.EventSourceResult_Ignore{Ignore: &v1.EventSourceIgnore{Reason: reason}}},
 		}}), nil
 	}
-	traits := map[string]string{}
-	for name, value := range map[string]string{
+	traits := lo.OmitByValues(map[string]string{
 		"email": customer.Email, "phone": phone,
 		"firstName": cmp.Or(customer.FirstName, customer.First), "lastName": cmp.Or(customer.LastName, customer.Last),
-	} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
+	}, []string{""})
 	properties := map[string]string{"conversationId": id}
 	if said.Source.Type != "" {
 		properties["channel"] = said.Source.Type

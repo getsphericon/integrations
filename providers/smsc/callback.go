@@ -17,6 +17,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 )
 
 // virtualSend is the error code SMSC puts on every message of an account in test mode.
@@ -126,10 +127,7 @@ func validHash(form url.Values, signed []string, secret string) (string, bool) {
 	if err != nil || secret == "" {
 		return "", false
 	}
-	parts := make([]string, 0, len(signed)+1)
-	for _, name := range signed {
-		parts = append(parts, form.Get(name))
-	}
+	parts := lo.Map(signed, func(name string, _ int) string { return form.Get(name) })
 	_, _ = digest.Write([]byte(strings.Join(append(parts, secret), ":")))
 	return hex.EncodeToString(signature), subtle.ConstantTimeCompare(digest.Sum(nil), signature) == 1
 }

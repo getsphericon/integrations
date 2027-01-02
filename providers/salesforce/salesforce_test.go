@@ -22,6 +22,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/salesforce"
 	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -448,9 +449,7 @@ func TestChangesAreReadWithoutGaps(t *testing.T) {
 	until := from.Add(time.Hour)
 	each(t, nil, func(t *testing.T, executor integrations.Executor, org *organization) {
 		moments := []time.Time{from.Add(-time.Hour), until}
-		for n := range 230 {
-			moments = append(moments, from.Add(time.Duration(max(0, n-150))*time.Second))
-		}
+		moments = append(moments, lo.Times(230, func(n int) time.Time { return from.Add(time.Duration(max(0, n-150)) * time.Second) })...)
 		org.routes = people(moments, nil)
 		seen, _ := readAll(t, executor, period(from, until), func(page int) { moments[2+page] = until.Add(time.Minute) })
 		assert.Equal(t, ids(2, 230), seen)

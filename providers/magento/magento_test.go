@@ -27,6 +27,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/magento"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -67,15 +68,9 @@ func signed(req *http.Request) bool {
 		}
 		params[name] = value
 	}
-	names := make([]string, 0, len(params))
-	for name := range params {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	pairs := make([]string, len(names))
-	for i, name := range names {
-		pairs[i] = url.QueryEscape(name) + "=" + url.QueryEscape(params[name])
-	}
+	pairs := lo.Map(slices.Sorted(maps.Keys(params)), func(name string, _ int) string {
+		return url.QueryEscape(name) + "=" + url.QueryEscape(params[name])
+	})
 	base := req.Method + "&" + url.QueryEscape("https://"+req.URL.Host+req.URL.Path) + "&" + url.QueryEscape(strings.Join(pairs, "&"))
 	mac := hmac.New(sha256.New, []byte("example-consumer-secret&example-token-secret"))
 	mac.Write([]byte(base))
@@ -351,12 +346,12 @@ func TestCustomersArePagedByID(t *testing.T) {
 		}
 		return found(120-from, rows...)
 	}
-	var want []*v1.Customer
-	for id := 1; id <= 120; id++ {
-		want = append(want, &v1.Customer{
+	want := lo.Times(120, func(i int) *v1.Customer {
+		id := i + 1
+		return &v1.Customer{
 			ExternalId: strconv.Itoa(id), Email: fmt.Sprintf("c%d@example.com", id), Phone: "+14155550100", FirstName: "Jane", LastName: "Doe",
-		})
-	}
+		}
+	})
 	want[0].EmailSubscription = &v1.EmailSubscription{State: v1.EmailSubscriptionState_EMAIL_SUBSCRIPTION_STATE_SUBSCRIBED}
 	each(t, answer, func(t *testing.T, executor integrations.Executor, s *shop) {
 		var got []*v1.Customer

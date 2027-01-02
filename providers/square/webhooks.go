@@ -15,6 +15,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
 	"github.com/getsphericon/integrations/internal/webhooks"
+	"github.com/samber/lo"
 )
 
 const (
@@ -257,12 +258,9 @@ func (a *Adapter) SetTopicSubscription(ctx context.Context, req *v1.TopicSubscri
 				Cursor        string
 			}
 			answer, err := call(ctx, http.MethodGet, subscriptions, query, nil, &page)
-			var hooks []webhooks.Hook
-			for _, row := range page.Subscriptions {
-				if recordID.MatchString(row.ID) {
-					hooks = append(hooks, webhooks.Hook{ID: row.ID, Address: row.URL, State: webhooks.Outdated})
-				}
-			}
+			hooks := lo.FilterMap(page.Subscriptions, func(row subscription, _ int) (webhooks.Hook, bool) {
+				return webhooks.Hook{ID: row.ID, Address: row.URL, State: webhooks.Outdated}, recordID.MatchString(row.ID)
+			})
 			return hooks, page.Cursor, answer, err
 		},
 		Create: func(ctx context.Context, hook webhooks.Hook) (webhooks.Hook, exchange.Answer, error) {

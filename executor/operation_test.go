@@ -15,6 +15,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -379,15 +380,12 @@ func invalid(response proto.Message, err error, diagnostic v1.Diagnostic) bool {
 
 // A new RPC joins the table, and with it every test below.
 func TestTheTableHoldsEveryOperation(t *testing.T) {
-	want := []string{}
-	for _, method := range v1.ExecutorService_ServiceDesc.Methods {
-		if method.MethodName != "ListProviders" {
-			want = append(want, method.MethodName)
-		}
-	}
-	for _, stream := range v1.ExecutorService_ServiceDesc.Streams {
-		want = append(want, stream.StreamName)
-	}
+	want := lo.FilterMap(v1.ExecutorService_ServiceDesc.Methods, func(method grpc.MethodDesc, _ int) (string, bool) {
+		return method.MethodName, method.MethodName != "ListProviders"
+	})
+	want = append(want, lo.Map(v1.ExecutorService_ServiceDesc.Streams, func(stream grpc.StreamDesc, _ int) string {
+		return stream.StreamName
+	})...)
 	slices.Sort(want)
 	if got := slices.Sorted(maps.Keys(operationCalls)); !slices.Equal(got, want) {
 		t.Errorf("the table holds %v, the contract %v", got, want)

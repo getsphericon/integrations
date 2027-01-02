@@ -18,6 +18,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -97,11 +98,7 @@ func parts(raw json.RawMessage) map[string]string {
 	var all map[string]json.RawMessage
 	// An answer that is not an object has no parts.
 	_ = json.Unmarshal(raw, &all)
-	named := map[string]string{}
-	for name, value := range all {
-		named[name] = text(value)
-	}
-	return named
+	return lo.MapValues(all, func(value json.RawMessage, _ string) string { return text(value) })
 }
 
 // chosen are the choices of an answer that are options of the question. What a person typed beside them
@@ -112,11 +109,9 @@ func chosen(raw json.RawMessage, options []string) []string {
 	switch {
 	case json.Unmarshal(raw, &picked) == nil:
 	case json.Unmarshal(raw, &keyed) == nil:
-		for _, key := range slices.Sorted(maps.Keys(keyed)) {
-			if key != "other" {
-				picked = append(picked, keyed[key])
-			}
-		}
+		picked = lo.Map(lo.Without(slices.Sorted(maps.Keys(keyed)), "other"), func(key string, _ int) json.RawMessage {
+			return keyed[key]
+		})
 	default:
 		picked = []json.RawMessage{bytes.TrimSpace(raw)}
 	}
@@ -196,12 +191,9 @@ func ordered(questions map[string]question) []string {
 
 // only is the answer of the one question of the type, nil when the form has none or several.
 func (s submission) only(questions map[string]question, kind string) json.RawMessage {
-	var found []json.RawMessage
-	for id, q := range questions {
-		if q.Type == kind {
-			found = append(found, s.Answers[id].Answer)
-		}
-	}
+	found := lo.FilterMapToSlice(questions, func(id string, q question) (json.RawMessage, bool) {
+		return s.Answers[id].Answer, q.Type == kind
+	})
 	if len(found) != 1 {
 		return nil
 	}
@@ -296,12 +288,9 @@ func (s submission) track(kept record, title string, questions map[string]questi
 
 // events are the claim of who the person is and what they did.
 func (s submission) events(kept record, title string, questions map[string]question) ([]*v1.EventSourceResult, error) {
-	traits := map[string]string{"email": kept.email}
-	for name, value := range map[string]string{"firstName": kept.first, "lastName": kept.last, "phone": kept.phone} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
+	traits := lo.OmitByValues(map[string]string{
+		"email": kept.email, "firstName": kept.first, "lastName": kept.last, "phone": kept.phone,
+	}, []string{""})
 	claim, claimErr := json.Marshal(traits)
 	track, trackErr := s.track(kept, title, questions)
 	if cmp.Or(claimErr, trackErr) != nil {

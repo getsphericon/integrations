@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/usedesk"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -636,10 +637,7 @@ func TestThePhoneOfAClientWithoutAnEmail(t *testing.T) {
 		"dialled within the country": {[]string{"87011234567"}, "+77011234567"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			phones := list{}
-			for _, number := range test.numbers {
-				phones = append(phones, object{"phone": number})
-			}
+			phones := lo.Map(test.numbers, func(number string, _ int) object { return object{"phone": number} })
 			person := jsontest.Of(list{object{"client": object{"id": 2, "company_id": 153561, "emails": list{}, "phones": phones}}})
 			each(t, map[string]string{"ticket": ticketOf(2, 2, "client"), "client": person}, func(t *testing.T, executor integrations.Executor, _ *desk) {
 				items := resolve(t, executor, changed(1, 2), company).GetOperations().GetItems()

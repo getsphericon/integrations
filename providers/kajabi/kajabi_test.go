@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -730,9 +731,7 @@ func TestSubscriptionMakesAWebhookOfEachEvent(t *testing.T) {
 				assert.Nil(t, response.GetIssue())
 				assert.Empty(t, response.GetVerificationSettings())
 				calls := []string{"POST /v1/oauth/token", "GET /v1/sites/2", "GET /v1/hooks"}
-				for range test.made {
-					calls = append(calls, "POST /v1/hooks")
-				}
+				calls = append(calls, slices.Repeat([]string{"POST /v1/hooks"}, len(test.made))...)
 				for _, id := range test.deleted {
 					calls = append(calls, "DELETE /v1/hooks/"+id)
 				}

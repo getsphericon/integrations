@@ -16,6 +16,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/phonenumber"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -55,11 +56,7 @@ func (a answer) labels() []string {
 	if json.Unmarshal(a.Choices, &list) != nil {
 		return nil
 	}
-	var labels []string
-	for _, c := range list {
-		labels = append(labels, c.Label)
-	}
-	return labels
+	return lo.Map(list, func(c choice, _ int) string { return c.Label })
 }
 
 // value is the answer as a property, nil for free text, a file, a payment and whatever else has no
@@ -78,10 +75,7 @@ func (a answer) value() any {
 	case a.Type == "text" && a.Field.Type == "dropdown" && a.Text != "":
 		return cut(a.Text, maxValue)
 	case a.Type == "choices":
-		var labels []string
-		for _, label := range a.labels() {
-			labels = append(labels, cut(label, maxValue))
-		}
+		labels := lo.Map(a.labels(), func(label string, _ int) string { return cut(label, maxValue) })
 		if len(labels) != 0 {
 			return labels[:min(len(labels), maxAnswers)]
 		}
@@ -170,10 +164,7 @@ func ofType(kind string) (func(field) bool, func(answer) bool) {
 // the link.
 func (r response) read(fields []field) (kept record, reason string, skipped v1.SkippedRecordReason) {
 	fields = flatten(fields)
-	answers := map[string]answer{}
-	for _, a := range r.Answers {
-		answers[a.Field.ID] = a
-	}
+	answers := lo.KeyBy(r.Answers, func(a answer) string { return a.Field.ID })
 	at, err := time.Parse(time.RFC3339, r.Submitted)
 	if err != nil {
 		return record{}, "the response has no submission time", v1.SkippedRecordReason_SKIPPED_RECORD_REASON_INVALID
@@ -202,10 +193,7 @@ func (r response) read(fields []field) (kept record, reason string, skipped v1.S
 			*name = cut(strings.TrimSpace(answers[id].Text), maxName)
 		}
 	}
-	titles := map[string]field{}
-	for _, f := range fields {
-		titles[f.ID] = f
-	}
+	titles := lo.KeyBy(fields, func(f field) string { return f.ID })
 	for _, a := range r.Answers {
 		value := a.value()
 		if value == nil {
@@ -269,10 +257,7 @@ func (r record) messageID() string { return "response:" + r.Form + ":" + r.Token
 
 // properties are the form and its answers, each under the title of its question.
 func (r record) properties(title string, fields []field) map[string]any {
-	titles := map[string]string{}
-	for _, f := range flatten(fields) {
-		titles[f.ID] = strings.TrimSpace(f.Title)
-	}
+	titles := lo.SliceToMap(flatten(fields), func(f field) (string, string) { return f.ID, strings.TrimSpace(f.Title) })
 	answers := map[string]any{}
 	for _, item := range r.Answers {
 		name := cut(titles[item.Field], maxKey)
@@ -311,13 +296,9 @@ func (r record) track(title string, fields []field, submission *v1.ConsentSubmis
 
 // events are the claim of who the person is and what they did.
 func (r record) events(title string, fields []field, submission *v1.ConsentSubmission) ([]*v1.EventSourceResult, error) {
-	traits := map[string]string{"email": r.Email}
-	for name, value := range map[string]string{"firstName": r.First, "lastName": r.Last, "phone": r.Phone} {
-		if value != "" {
-			traits[name] = value
-		}
-	}
-	claim, claimErr := json.Marshal(traits)
+	claim, claimErr := json.Marshal(lo.OmitByValues(map[string]string{
+		"email": r.Email, "firstName": r.First, "lastName": r.Last, "phone": r.Phone,
+	}, []string{""}))
 	track, trackErr := r.track(title, fields, submission)
 	if cmp.Or(claimErr, trackErr) != nil {
 		return nil, errResponse
@@ -333,10 +314,7 @@ func (r record) events(title string, fields []field, submission *v1.ConsentSubmi
 // form asks them. The caller has made sure that the form is the one they answered. A title or label
 // other than the webhook's, as a translation would give, is left out.
 func (r record) submission(form definition) *v1.ConsentSubmission {
-	asked := map[string]string{}
-	for _, f := range flatten(form.Fields) {
-		asked[f.ID] = wording(f.Type, f.Title, f.label())
-	}
+	asked := lo.SliceToMap(flatten(form.Fields), func(f field) (string, string) { return f.ID, wording(f.Type, f.Title, f.label()) })
 	out := &v1.ConsentSubmission{FormId: r.Form, FormName: cmp.Or(strings.TrimSpace(form.Title), r.Form)}
 	for _, question := range consentQuestions(form.Fields) {
 		index := slices.IndexFunc(r.Consents, func(c consent) bool { return c.Field == question.GetId() })

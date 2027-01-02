@@ -9,6 +9,7 @@ import (
 	"github.com/getsphericon/integrations"
 	"github.com/getsphericon/integrations/executor"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -251,12 +252,10 @@ func WonDeals(t *testing.T, limits DealCRM, crm func(t *testing.T, history DealH
 func everyTurn(t *testing.T, kind string, turns []time.Time, items []*v1.EventSourceResult, of func(*v1.EventSourceTrack) *timestamppb.Timestamp) {
 	t.Helper()
 	for _, turn := range turns {
-		var told []*v1.EventSourceResult
-		for _, item := range items {
-			if at := of(item.GetTrack()); at != nil && at.AsTime().Equal(turn) {
-				told = append(told, item)
-			}
-		}
+		told := lo.Filter(items, func(item *v1.EventSourceResult, _ int) bool {
+			at := of(item.GetTrack())
+			return at != nil && at.AsTime().Equal(turn)
+		})
 		if len(told) != 1 || !told[0].GetOccurredAt().AsTime().Equal(turn) {
 			t.Errorf("the %s at %v is told by %v", kind, turn, told)
 		}

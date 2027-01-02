@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/acuity"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -363,11 +364,7 @@ func (s *service) holds(all []booking) {
 
 // bookedIDs are the message ids of the bookings.
 func bookedIDs(all []booking) map[string]bool {
-	ids := map[string]bool{}
-	for _, one := range all {
-		ids[fmt.Sprintf("acuity-%d-booked", one.id)] = true
-	}
-	return ids
+	return lo.SliceToMap(all, func(one booking) (string, bool) { return fmt.Sprintf("acuity-%d-booked", one.id), true })
 }
 
 // everything imports to the end and gives the message ids of what was imported.
@@ -396,11 +393,9 @@ func everything(t *testing.T, executor integrations.Executor) (map[string]bool, 
 }
 
 func days(count int, day string, calendars, kinds int) []booking {
-	var all []booking
-	for i := range count {
-		all = append(all, booking{id: 1500000000 + i, calendar: 1 + i%calendars, kind: 1 + i/calendars%kinds, day: day})
-	}
-	return all
+	return lo.Times(count, func(i int) booking {
+		return booking{id: 1500000000 + i, calendar: 1 + i%calendars, kind: 1 + i/calendars%kinds, day: day}
+	})
 }
 
 func TestImportReadsEveryDay(t *testing.T) {
@@ -451,15 +446,12 @@ func TestImportDayBeyondReach(t *testing.T) {
 
 // imported are the message ids of a page's events and "skipped id" of each record left out.
 func imported(page *v1.ReadImportPageResponse) []string {
-	var got []string
-	for _, operation := range page.GetOperations() {
+	return lo.Map(page.GetOperations(), func(operation *v1.ImportOperation, _ int) string {
 		if operation.GetSkipped() != nil {
-			got = append(got, "skipped "+operation.GetSkipped().GetExternalId())
-			continue
+			return "skipped " + operation.GetSkipped().GetExternalId()
 		}
-		got = append(got, operation.GetEvent().GetMessageId())
-	}
-	return got
+		return operation.GetEvent().GetMessageId()
+	})
 }
 
 func TestImport(t *testing.T) {

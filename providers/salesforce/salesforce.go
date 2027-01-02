@@ -16,6 +16,7 @@ import (
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/exchange"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -57,12 +58,12 @@ func New(client *http.Client) integrations.Provider {
 
 func (*Adapter) Manifest() *v1.ProviderManifest {
 	source := &v1.DataSourceDefinition{WonDeals: true}
-	for _, object := range objects {
-		source.ImportStreams = append(source.ImportStreams, &v1.ImportStream{
+	source.ImportStreams = lo.Map(objects, func(object object, _ int) *v1.ImportStream {
+		return &v1.ImportStream{
 			Id: object.stream, DisplayName: object.title, Reader: v1.ImportReader_IMPORT_READER_CUSTOMERS, SyncModes: []string{"manual", "all"},
 			ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour), ParametersSchemaJson: consentSchema,
-		})
-	}
+		}
+	})
 	source.ImportStreams = append(source.ImportStreams, &v1.ImportStream{
 		Id: opportunities.stream, DisplayName: opportunities.title, Reader: v1.ImportReader_IMPORT_READER_EVENTS, SyncModes: []string{"backfill"},
 		ReadsChanges: true, ReconcileInterval: durationpb.New(time.Hour),

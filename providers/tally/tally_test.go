@@ -20,6 +20,7 @@ import (
 	"github.com/getsphericon/integrations/integrationstest"
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/tally"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -226,10 +227,9 @@ func TestAResponseIsAnEventAboutItsOneEmail(t *testing.T) {
 }
 
 func TestAnswersPastTheBoundAreOmitted(t *testing.T) {
-	questions := []object{emailQuestion}
-	for i := range 51 {
-		questions = append(questions, question("question_"+strconv.Itoa(i), "Number "+strconv.Itoa(i), "INPUT_NUMBER", 1))
-	}
+	questions := append([]object{emailQuestion}, lo.Times(51, func(i int) object {
+		return question("question_"+strconv.Itoa(i), "Number "+strconv.Itoa(i), "INPUT_NUMBER", 1)
+	})...)
 	each(t, func() *service { return open(nil) }, func(t *testing.T, executor integrations.Executor, _ *service) {
 		track := callback(t, executor, signed(payload(questions...))).GetBusinessEvents().GetOperations()[1].GetTrack()
 		var got struct {
@@ -306,10 +306,9 @@ func TestASourceWithoutASecretTakesNoCallback(t *testing.T) {
 
 func subscribe(t *testing.T, executor integrations.Executor, active bool, forms string, earlier ...string) *v1.TopicSubscriptionResponse {
 	t.Helper()
-	var previous []*v1.TopicParameters
-	for _, ids := range earlier {
-		previous = append(previous, &v1.TopicParameters{Values: map[string]string{"formIds": ids}})
-	}
+	previous := lo.Map(earlier, func(ids string, _ int) *v1.TopicParameters {
+		return &v1.TopicParameters{Values: map[string]string{"formIds": ids}}
+	})
 	reply, err := executor.SetTopicSubscription(t.Context(), &v1.TopicSubscriptionRequest{
 		Account: &v1.Account{ProviderId: tally.ID, SettingsVersion: tally.SettingsVersion, Id: "atL65s", Access: integrations.ByCredentials(credentials)}, TopicId: "responses",
 		Url: address, Active: active, Parameters: map[string]string{"formIds": forms},
@@ -328,13 +327,7 @@ func hook(id, form, to string) object {
 }
 
 func changes(s *service) []string {
-	var all []string
-	for _, call := range s.sent {
-		if !strings.HasPrefix(call, "GET ") {
-			all = append(all, call)
-		}
-	}
-	return all
+	return lo.Filter(s.sent, func(call string, _ int) bool { return !strings.HasPrefix(call, "GET ") })
 }
 
 func TestASubscriptionCreatesAWebhookWithTheSecret(t *testing.T) {

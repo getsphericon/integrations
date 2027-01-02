@@ -11,6 +11,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/smtp"
 	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -19,10 +20,9 @@ import (
 // unisenderGoBody is a callback signed with the key as Unisender Go signs one: over the body that holds the key in the
 // place of the signature. Each user is the list of their events.
 func unisenderGoBody(key string, users ...[]string) string {
-	byUser := list{}
-	for i, events := range users {
-		byUser = append(byUser, object{"user_id": 456 + i, "events": json.RawMessage(batch(events...))})
-	}
+	byUser := lo.Map(users, func(events []string, i int) object {
+		return object{"user_id": 456 + i, "events": json.RawMessage(batch(events...))}
+	})
 	signedWith := func(auth string) string { return jsontest.Of(object{"auth": auth, "events_by_user": byUser}) }
 	sum := md5.Sum([]byte(signedWith(key)))
 	return signedWith(hex.EncodeToString(sum[:]))

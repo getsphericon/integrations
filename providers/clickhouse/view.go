@@ -7,6 +7,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/warehousemark"
 	"github.com/getsphericon/integrations/warehouse"
+	"github.com/samber/lo"
 )
 
 // eventRow names the table inside a view. ClickHouse lets the name of a view's column stand for its expression
@@ -51,10 +52,9 @@ func viewOver(table string, described *v1.WarehouseView) view {
 func subjectView(table string, described *v1.WarehouseView) view {
 	subject := described.GetSubject()
 	id, name := identifier(subject.GetIdColumn()), identifier(subject.GetNameColumn())
-	var columns []string
-	for _, column := range described.GetColumns() {
-		columns = append(columns, "each__row."+identifier(column)+" AS "+identifier(column))
-	}
+	columns := lo.Map(described.GetColumns(), func(column string, _ int) string {
+		return "each__row." + identifier(column) + " AS " + identifier(column)
+	})
 	columns = append(columns,
 		"coalesce(each__row."+id+", named.id__only, each__row."+name+") AS "+identifier(subject.GetName()),
 		"(each__row."+id+" IS NOT NULL OR named.id__only IS NOT NULL)::Bool AS "+identifier(subject.GetKnownById()))
@@ -68,10 +68,9 @@ func subjectView(table string, described *v1.WarehouseView) view {
 
 // eventView shows the Events of a table with the columns of the Events.
 func eventView(table string, described *v1.WarehouseView) view {
-	var columns []string
-	for _, column := range described.GetColumns() {
-		columns = append(columns, eventRow+"."+identifier(column)+" AS "+identifier(column))
-	}
+	columns := lo.Map(described.GetColumns(), func(column string, _ int) string {
+		return eventRow + "." + identifier(column) + " AS " + identifier(column)
+	})
 	for _, property := range described.GetProperties() {
 		value := propertyValue(property)
 		if property.GetWithoutPlaceholder() {

@@ -21,6 +21,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/amocrm"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -260,11 +261,7 @@ type book struct {
 }
 
 func contactsOf(count int, at func(id int) int) *book {
-	b := &book{}
-	for id := 1; id <= count; id++ {
-		b.entries = append(b.entries, entry{id, at(id)})
-	}
-	return b
+	return &book{entries: lo.Times(count, func(i int) entry { return entry{i + 1, at(i + 1)} })}
 }
 
 func (b *book) drop(ids ...int) {
@@ -296,10 +293,7 @@ func (b *book) list(query url.Values) reply {
 	if start == end {
 		return reply{http.StatusNoContent, ""}
 	}
-	var rows list
-	for _, e := range found[start:end] {
-		rows = append(rows, changedAt(e.id, e.at))
-	}
+	rows := lo.Map(found[start:end], func(e entry, _ int) any { return changedAt(e.id, e.at) })
 	return contacts(end < len(found), rows...)
 }
 
@@ -398,12 +392,7 @@ func TestNoContactIsPassedOver(t *testing.T) {
 	window := &v1.ImportReadWindow{UpdatedFrom: "1970-01-01T00:16:40.7Z", UpdatedUntil: "1970-01-01T00:33:19.2Z"}
 	oneSecond := func(int) int { return 1005 }
 	spread := func(id int) int { return 1000 + id/150 }
-	ids := func(from, to int) (ids []int) {
-		for id := from; id <= to; id++ {
-			ids = append(ids, id)
-		}
-		return ids
-	}
+	ids := func(from, to int) []int { return lo.RangeFrom(from, to-from+1) }
 	for name, test := range map[string]struct {
 		window  *v1.ImportReadWindow
 		account func() *book
@@ -434,12 +423,9 @@ func TestNoContactIsPassedOver(t *testing.T) {
 						c.book.drop(test.drop...)
 					}
 				})
-				var passedOver []int
-				for _, e := range c.book.entries {
-					if !seen[strconv.Itoa(e.id)] {
-						passedOver = append(passedOver, e.id)
-					}
-				}
+				passedOver := lo.FilterMap(c.book.entries, func(e entry, _ int) (int, bool) {
+					return e.id, !seen[strconv.Itoa(e.id)]
+				})
 				assert.Empty(t, passedOver)
 				until := ""
 				if test.window != nil {
@@ -459,9 +445,9 @@ func TestWhereAPageGoesOn(t *testing.T) {
 	window := &v1.ImportReadWindow{UpdatedFrom: "1970-01-01T00:16:40Z", UpdatedUntil: "1970-01-01T00:33:20Z"}
 	at := func(checkpoint string, ids ...int) *v1.ReadImportPageResponse {
 		page := &v1.ReadImportPageResponse{Checkpoint: []byte(checkpoint), Complete: checkpoint == ""}
-		for _, id := range ids {
-			page.Operations = append(page.Operations, imported(&v1.Customer{ExternalId: strconv.Itoa(id)}))
-		}
+		page.Operations = lo.Map(ids, func(id int, _ int) *v1.ImportOperation {
+			return imported(&v1.Customer{ExternalId: strconv.Itoa(id)})
+		})
 		return page
 	}
 	issue := func(kind v1.IssueKind) *v1.ReadImportPageResponse {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/getsphericon/integrations"
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -54,13 +55,10 @@ func validImportResult(result *v1.ReadImportPageResponse) bool {
 }
 
 func importedEvents(result *v1.ReadImportPageResponse) []*v1.EventSourceResult {
-	var events []*v1.EventSourceResult
-	for _, operation := range result.GetOperations() {
-		if event := operation.GetEvent(); event != nil {
-			events = append(events, event)
-		}
-	}
-	return events
+	return lo.FilterMap(result.GetOperations(), func(operation *v1.ImportOperation, _ int) (*v1.EventSourceResult, bool) {
+		event := operation.GetEvent()
+		return event, event != nil
+	})
 }
 
 // asksForChanges says whether a window bounds a read by the time of a change.

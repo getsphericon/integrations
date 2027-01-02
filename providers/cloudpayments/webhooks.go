@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
 	"github.com/getsphericon/integrations/webhookhmac"
+	"github.com/samber/lo"
 )
 
 const (
@@ -170,11 +172,9 @@ func failed(body []byte, form url.Values) (*v1.VerifyCallbackResponse, error) {
 	properties := map[string]any{
 		"currency": form.Get("Currency"), "invoiceId": id, "total": json.Number(total), "amountDue": json.Number(total),
 	}
-	for name, field := range map[string]string{"invoiceNumber": "InvoiceId", "subscriptionId": "SubscriptionId"} {
-		if value := form.Get(field); value != "" {
-			properties[name] = value
-		}
-	}
+	maps.Copy(properties, lo.OmitByValues(map[string]any{
+		"invoiceNumber": form.Get("InvoiceId"), "subscriptionId": form.Get("SubscriptionId"),
+	}, []any{""}))
 	return referred(billing.Failed, id, billing.Facts{
 		ID: billing.Failed + ":" + id, At: at.UTC(), Email: strings.TrimSpace(form.Get("Email")), Properties: properties,
 	})

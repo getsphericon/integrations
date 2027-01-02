@@ -3,6 +3,7 @@ package hubspot_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/getsphericon/integrations/internal/jsontest"
 	"github.com/getsphericon/integrations/providers/hubspot"
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -94,13 +96,9 @@ func readDeals(t *testing.T, executor integrations.Executor, change func(*v1.Rea
 func tracks(t *testing.T, page *v1.ReadImportPageResponse) []*v1.EventSourceResult {
 	t.Helper()
 	require.Nil(t, page.GetIssue())
-	var out []*v1.EventSourceResult
-	for _, operation := range page.GetOperations() {
-		if operation.GetEvent().GetTrack() != nil {
-			out = append(out, operation.GetEvent())
-		}
-	}
-	return out
+	return lo.FilterMap(page.GetOperations(), func(operation *v1.ImportOperation, _ int) (*v1.EventSourceResult, bool) {
+		return operation.GetEvent(), operation.GetEvent().GetTrack() != nil
+	})
 }
 
 // oneWinning is the winning that the only Track of a page tells, beside what the Track says of the deal.
@@ -132,11 +130,7 @@ func told(t *testing.T, page *v1.ReadImportPageResponse) []string {
 func TestTheStageHistoryTellsWhatHappened(t *testing.T) {
 	// long is a history of as many values as HubSpot keeps, or of fewer.
 	long := func(values int) []string {
-		var stages []string
-		for n := range values {
-			stages = append(stages, []string{"won", "900"}[n%2])
-		}
-		return stages
+		return lo.Times(values, func(n int) string { return []string{"won", "900"}[n%2] })
 	}
 	var moved []string
 	for n := 2; n <= 20; n++ {
@@ -203,10 +197,7 @@ func TestAChangeKeepsItsNameAtEveryRead(t *testing.T) {
 		later := tracks(t, readDeals(t, executor, nil))
 		require.Len(t, later, 4)
 		assert.Empty(t, cmp.Diff(first, later[:2], protocmp.Transform()))
-		ids := map[string]bool{}
-		for _, event := range later {
-			ids[event.GetMessageId()] = true
-		}
+		ids := lo.SliceToMap(later, func(event *v1.EventSourceResult) (string, bool) { return event.GetMessageId(), true })
 		assert.Len(t, ids, 4)
 		assert.Equal(t, "7", later[3].GetTrack().GetDealLeftWon().GetExternalId())
 	})
@@ -269,9 +260,7 @@ func TestTheAmountAndTheCurrency(t *testing.T) {
 				assert.Equal(t, test.amount, won.GetAmount())
 				assert.Equal(t, test.currency, won.GetCurrency())
 				want := object{"dealId": "7", "pipeline": "Sales", "stage": "Signed"}
-				for name, value := range test.told {
-					want[name] = value
-				}
+				maps.Copy(want, test.told)
 				jsontest.Same(t, properties, jsontest.Of(want))
 			})
 		})
@@ -330,23 +319,14 @@ func TestADealOfNoContactAndNoChangeIsNotNamed(t *testing.T) {
 // Full histories hold more moves than a page takes, so the read goes on within its deals.
 func TestTheMovesOfAPageOfDealsSpanPages(t *testing.T) {
 	const deals, moves = 25, 20
-	var stages []string
-	for i := range moves {
-		stages = append(stages, []string{"open", "won"}[i%2])
-	}
-	listed := list{}
-	for id := range deals {
-		listed = append(listed, object{"id": strconv.Itoa(id + 1)})
-	}
+	stages := lo.Times(moves, func(i int) string { return []string{"open", "won"}[i%2] })
+	listed := lo.Times(deals, func(id int) any { return object{"id": strconv.Itoa(id + 1)} })
 	// of answers a batch read with a row for each id it is asked for.
 	of := func(row func(id string) object) func(url.Values, string) reply {
 		return func(_ url.Values, body string) reply {
 			var asked struct{ Inputs []struct{ ID string } }
 			_ = json.Unmarshal([]byte(body), &asked)
-			rows := list{}
-			for _, input := range asked.Inputs {
-				rows = append(rows, row(input.ID))
-			}
+			rows := lo.Map(asked.Inputs, func(input struct{ ID string }, _ int) any { return row(input.ID) })
 			return reply{body: results(rows...)}
 		}
 	}

@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/getsphericon/integrations/gen/integration/v1"
 	"github.com/getsphericon/integrations/internal/billing"
+	"github.com/samber/lo"
 )
 
 const (
@@ -204,12 +205,10 @@ func (r *reading) refund(ctx context.Context, id string) (*refundRecord, *v1.Iss
 
 // emails reads the addresses of the customers not read yet, together. A deleted one has none.
 func (r *reading) emails(ctx context.Context, ids []string) (*v1.Issue, error) {
-	var missing []string
-	for _, id := range ids {
-		if _, known := r.customers[id]; !known && id != "" && !slices.Contains(missing, id) {
-			missing = append(missing, id)
-		}
-	}
+	missing := lo.Uniq(lo.Filter(ids, func(id string, _ int) bool {
+		_, known := r.customers[id]
+		return !known && id != ""
+	}))
 	for batch := range slices.Chunk(missing, batchSize) {
 		var reply struct {
 			Responses map[string]struct {
@@ -333,10 +332,7 @@ func (r *reading) report(ctx context.Context, orders []orderRecord) ([]finding, 
 	if issue, err := r.emails(ctx, buyers); err != nil || issue != nil {
 		return nil, issue, err
 	}
-	found := make([]finding, len(orders))
-	for i, o := range orders {
-		found[i] = r.finding(o, receipts[i])
-	}
+	found := lo.Map(orders, func(o orderRecord, i int) finding { return r.finding(o, receipts[i]) })
 	return found, nil, nil
 }
 
