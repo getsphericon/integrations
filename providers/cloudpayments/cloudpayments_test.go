@@ -731,15 +731,17 @@ func TestAPageWithoutItsList(t *testing.T) {
 	listing := func(body string) func() *service {
 		return func() *service { return &service{answers: map[string]string{"/v2/payments/list#1": body}} }
 	}
-	each(t, listing(`{"Success":true}`), func(t *testing.T, executor integrations.Executor, _ *service) {
-		reply, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
-			Account:  &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Id: public, Access: integrations.ByCredentials(credentials)},
-			StreamId: "payments", SyncMode: "all", Window: &v1.ImportReadWindow{OccurredBefore: "2026-06-01T00:00:00Z"},
+	for _, body := range []string{`{"Success":true}`, model(`null`)} {
+		each(t, listing(body), func(t *testing.T, executor integrations.Executor, _ *service) {
+			reply, err := executor.ReadImportPage(t.Context(), &v1.ReadImportPageRequest{
+				Account:  &v1.Account{ProviderId: cloudpayments.ID, SettingsVersion: cloudpayments.SettingsVersion, Id: public, Access: integrations.ByCredentials(credentials)},
+				StreamId: "payments", SyncMode: "all", Window: &v1.ImportReadWindow{OccurredBefore: "2026-06-01T00:00:00Z"},
+			})
+			if err == nil || reply.GetComplete() {
+				t.Errorf("%s: reply = %v, %v", body, reply, err)
+			}
 		})
-		if err == nil || reply.GetComplete() {
-			t.Errorf("reply = %v, %v", reply, err)
-		}
-	})
+	}
 	each(t, listing(model(`[]`)), func(t *testing.T, executor integrations.Executor, _ *service) {
 		if reply := read(t, executor, nil); reply.GetIssue() != nil || !reply.GetComplete() {
 			t.Errorf("an empty list: %v", reply)
